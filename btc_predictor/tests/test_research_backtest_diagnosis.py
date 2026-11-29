@@ -199,10 +199,15 @@ def test_a_missing_price_hour_is_traced_through_its_absent_session():
     world = fx.Scenario(missing_hours=(MISSING_HOUR,)).build()
     instants = tuple(fx.utc(2024, 4, 11) + fx.DAY * index for index in range(2))
     rows = ledger_rows(world, instants)
-    for evidence, origin in ((EVIDENCE, "STILL_MISSING_AFTER_REREQUEST"), (replace(EVIDENCE, still_missing_hours={}), "HOUR_MISSING_NOT_REREQUESTED")):
+    cases = (
+        (EVIDENCE, "STILL_MISSING_AFTER_REREQUEST", dg.SOURCE_ABSENT),
+        # not re-requested does not show the source supplied nothing: a named OTHER (owner choice 2026-11-27)
+        (replace(EVIDENCE, still_missing_hours={}), "HOUR_MISSING_NOT_REREQUESTED", dg.OTHER),
+    )
+    for evidence, origin, kind in cases:
         first, second = diagnose(world, instants, evidence, rows)["decisions"]
         assert first["disagreements"] == second["disagreements"] == []
-        hour = [(MISSING_HOUR.isoformat(), origin, dg.SOURCE_ABSENT)]
+        hour = [(MISSING_HOUR.isoformat(), origin, kind)]
         (volatility,) = roots(first, "volatility")
         assert volatility["code"] == "RANGE_PERCENTILE_INPUT_MISSING" and volatility["rule"] == "DAILY_SESSION_NEEDS_EVERY_HOUR"
         assert [(item["hour"], item["origin"], item["class"]) for item in volatility["observations"]] == hour

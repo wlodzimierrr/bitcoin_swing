@@ -103,7 +103,8 @@ ORIGIN_CLASS = {
     "INSUFFICIENT_COMPLETE_DAYS": OTHER,
     # venue price hours (owner Part B ruling 15)
     "STILL_MISSING_AFTER_REREQUEST": SOURCE_ABSENT,
-    "HOUR_MISSING_NOT_REREQUESTED": SOURCE_ABSENT,
+    # not re-requested does not show the source supplied nothing (owner choice 2026-11-27, after review)
+    "HOUR_MISSING_NOT_REREQUESTED": OTHER,
     "SESSION_ABSENT_NO_MISSING_HOUR": OTHER,
     # open interest
     "SOURCE_ZERO_TOTAL": OTHER,
