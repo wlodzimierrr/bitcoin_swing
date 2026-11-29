@@ -263,11 +263,18 @@ def test_a_stop_refused_by_geometry_is_traced_to_its_rule(base):
     codes = ["STRUCTURAL_INVALIDATION_WRONG_SIDE", "INITIAL_STOP_INVALIDATION_INCOMPLETE", "STRUCTURAL_INVALIDATION_NO_CANDIDATE"]
     traced = dg._trace_component("structure", codes, run, EVIDENCE, 15)
     assert traced["untraced"] == [] and traced["derived"] == ["INITIAL_STOP_INVALIDATION_INCOMPLETE"]
+    geometry = ["STRUCTURAL_INVALIDATION_NO_CANDIDATE", "STRUCTURAL_INVALIDATION_WRONG_SIDE"]
     assert traced["roots"] == [
         {
             "code": "STRUCTURAL_INVALIDATION_NO_CANDIDATE+STRUCTURAL_INVALIDATION_WRONG_SIDE",
             "rule": "STRUCTURAL_STOP_GEOMETRY",
-            "observations": [{"codes": ["STRUCTURAL_INVALIDATION_NO_CANDIDATE", "STRUCTURAL_INVALIDATION_WRONG_SIDE"], "origin": "MARKET_GEOMETRY", "class": dg.OTHER}],
+            "observations": [{"codes": geometry, "origin": "MARKET_GEOMETRY", "class": dg.OTHER}],
+            "provenance": {
+                "owner": ["btc_predictor.risk.invalidation.select_structural_invalidation", "btc_predictor.risk.stop.initial_stop_for_setup"],
+                "feature": ["STRUCTURAL_INVALIDATION", "INITIAL_STOP"],
+                "series": ["ohlcv_1h_bitstamp"],
+                "accounting": [ec.accounted_cause(code).as_record() for code in geometry],
+            },
         }
     ]
 
@@ -284,12 +291,124 @@ def test_a_complete_decision_is_attributed_per_setup_from_the_ledger(base):
     assert all(found["first"] == (found["codes"][0] if found["codes"] else None) for found in decision["setups"].values())
 
 
-def test_setups_keep_the_owners_code_order():
-    row = {"owner_reason_codes": {"setup:B": {"complete": False, "reason_codes": ["Z_FIRST", "A_SECOND"]}, "setup:A": {"complete": True, "reason_codes": []}, "flow_score": {}}}
-    assert dg._setups(row) == {
-        "A": {"complete": True, "codes": [], "first": None},
-        "B": {"complete": False, "codes": ["Z_FIRST", "A_SECOND"], "first": "Z_FIRST"},
+def test_setups_keep_the_owners_code_order_and_flag_an_unmapped_setup():
+    row = {
+        "decision_at": "2024-04-12T00:00:00+00:00",
+        "owner_reason_codes": {"setup:B": {"complete": False, "reason_codes": ["Z_FIRST", "A_SECOND"]}, "setup:A": {"complete": True, "reason_codes": []}, "flow_score": {}},
     }
+    found, problems = dg._setups(row, states={}, ledger_start=fx.utc(2024, 4, 12), requirements=fx.CONFIG.setup_requirements)
+    assert {setup: (entry["complete"], entry["codes"], entry["first"]) for setup, entry in found.items()} == {
+        "A": (True, [], None),
+        "B": (False, ["Z_FIRST", "A_SECOND"], "Z_FIRST"),
+    }
+    assert problems == ["setup A has no input map", "setup B has no input map"]
+
+
+SETUP_DETECTORS = {
+    "detect_bull_trend_continuation": (ec.BULL_TREND_CONTINUATION_SETUP, "_bull_trend_input_values"),
+    "detect_bullish_reset": (ec.BULLISH_RESET_SETUP, "_bullish_reset_input_values"),
+    "detect_capitulation_reversal": (ec.CAPITULATION_REVERSAL_SETUP, "_capitulation_reversal_input_values"),
+    "detect_bearish_distribution": (ec.BEARISH_DISTRIBUTION_SETUP, "_bearish_distribution_input_values"),
+}
+
+
+def composed_with_setup_inputs(world, instants):
+    """The ledger rows, and each setup's actually-None inputs as its own owner reads them, captured at each call."""
+
+    from btc_predictor.features import setup as setup_owner
+
+    captured, current = {}, {}
+    with pytest.MonkeyPatch.context() as patch:
+        for name, (setup, values) in SETUP_DETECTORS.items():
+            real, read = getattr(ec, name), getattr(setup_owner, values)
+
+            def wrapper(inputs, *args, _real=real, _read=read, _setup=setup, **kwargs):
+                captured[(current["t"], _setup)] = {key for key, value in _read(inputs).items() if value is None}
+                return _real(inputs, *args, **kwargs)
+
+            patch.setattr(ec, name, wrapper)
+        composer = ec.EntryComposer(world, strategy_config=fx.CONFIG)
+        for instant in instants:
+            current["t"] = instant.isoformat()
+            composer.record(composer.decide(instant))
+    return json.loads(composer.ledger_bytes())["rows"], captured
+
+
+def test_each_setups_missing_inputs_are_the_ones_its_owner_reads_as_none(base):
+    """Review F5: the inputs named missing are exactly the composer's None inputs, captured at the owners' calls."""
+
+    instants = tuple(fx.utc(2024, 3, 27) + fx.DAY * index for index in range(17))
+    rows, captured = composed_with_setup_inputs(base, instants)
+    result = diagnose(base, instants, rows=rows)
+    determined = 0
+    for decision in result["decisions"]:
+        assert decision["disagreements"] == []
+        for setup, found in decision.get("setups", {}).items():
+            actual = captured[(decision["decision_at"], setup)]
+            missing = {item["input"] for item in found["missing_inputs"]}
+            undetermined = {item["input"] for item in found["undetermined_inputs"]}
+            assert missing <= actual and actual - missing <= undetermined, (decision["decision_at"], setup, actual, missing, undetermined)
+            if not undetermined:
+                assert missing == actual
+                determined += 1
+    no_setup = [decision for decision in result["decisions"] if "setups" in decision]
+    assert len(no_setup) >= 10 and determined >= 3 * len(no_setup)  # most setups fully named, every setup checked
+    first, last = no_setup[0]["setups"][ec.CAPITULATION_REVERSAL_SETUP], no_setup[-1]["setups"][ec.CAPITULATION_REVERSAL_SETUP]
+    assert {item["input"] for item in first["undetermined_inputs"]} == {"capitulation_flagged", "capitulation_detected_at"}
+    assert last["undetermined_inputs"] == []  # the whole confirmation lag lies inside the ledger
+    bearish = no_setup[-1]["setups"][ec.BEARISH_DISTRIBUTION_SETUP]["missing_inputs"]
+    assert {item["input"] for item in bearish} >= {"risk_reward", "distribution_flagged", "short_trigger_confirmed"}
+
+
+def test_a_setup_disagreeing_with_its_owners_code_refuses_publication(base):
+    rows = ledger_rows(base, INSTANTS[:1])
+    tampered = json.loads(json.dumps(rows))
+    setup = tampered[0]["owner_reason_codes"][f"setup:{ec.BEARISH_DISTRIBUTION_SETUP}"]
+    setup["reason_codes"] = [code for code in setup["reason_codes"] if code != "BEARISH_DISTRIBUTION_INPUT_MISSING"]
+    (decision,) = diagnose(base, INSTANTS[:1], rows=tampered)["decisions"]
+    assert decision["disagreements"] and "read as missing, but its owner reports none" in decision["disagreements"][0]
+    # here Bull Trend's only missing input is its reward-risk; recorded as valued, its owner's code no longer agrees
+    tampered = json.loads(json.dumps(rows))
+    assert "BULL_TREND_CONTINUATION_INPUT_MISSING" in tampered[0]["owner_reason_codes"][f"setup:{ec.BULL_TREND_CONTINUATION_SETUP}"]["reason_codes"]
+    tampered[0]["owner_reason_codes"][f"reward_risk:{ec.BULL_TREND_CONTINUATION_SETUP}"]["reason_codes"] = ["REWARD_RISK_PASS"]
+    (decision,) = diagnose(base, INSTANTS[:1], rows=tampered)["decisions"]
+    assert decision["disagreements"] == [f"setup {ec.BULL_TREND_CONTINUATION_SETUP}: its owner reports a missing input, but every input reads as present"]
+
+
+def test_each_root_names_its_owner_feature_and_series(base, flow_result):
+    """Review F5: every root kind has its provenance; owners resolve to frozen functions; features and series exist."""
+
+    import importlib
+
+    from btc_predictor.research_backtest.dataset_reader import SERIES_BY_NAME
+
+    root_keys = set(dg.ROOT_RULE) | {("structure", dg.GEOMETRY_ROOT)}
+    assert set(dg.PROVENANCE) == root_keys
+    for key, entry in dg.PROVENANCE.items():
+        for owner in entry["owner"]:
+            parts = owner.split(".")
+            for split in range(len(parts) - 1, 0, -1):
+                try:
+                    target = importlib.import_module(".".join(parts[:split]))
+                except ModuleNotFoundError:
+                    continue
+                for attribute in parts[split:]:
+                    target = getattr(target, attribute)
+                assert callable(target), owner
+                break
+            else:
+                raise AssertionError(f"{owner} does not resolve")
+        for series in entry["series"]:
+            assert series in SERIES_BY_NAME or series in (dg.VENUE_SERIES, "kraken-liquidations hour evidence"), (key, series)
+    # the features the owners themselves report, in a composed ledger row
+    reported = {result["feature_id"] for result in ledger_rows(base, INSTANTS[:1])[0]["owner_reason_codes"].values() if result.get("feature_id")}
+    for key in (("flow", "ETF_FLOW_INPUT_MISSING"), ("structure", "VOLATILITY_BUFFER_INPUT_MISSING"), ("positioning", "OI_GROWTH_PRIOR_INPUT_MISSING"), ("structure", dg.GEOMETRY_ROOT)):
+        assert set(dg.PROVENANCE[key]["feature"]) <= reported, key
+    for decision in flow_result["decisions"]:
+        (root,) = roots(decision, "flow")
+        assert root["provenance"]["series"] == ["etf_flows"] and root["provenance"]["feature"] == ["ETF_FLOW_5D", "ETF_FLOW_20D"]
+        assert root["provenance"]["accounting"] == [ec.accounted_cause("ETF_FLOW_INPUT_MISSING").as_record()]
+        assert root["provenance"]["accounting"][0]["reference"].startswith("btc_predictor.features.flow.five_day_etf_flow")
 
 
 # --- disagreements, untraced causes and refusals -------------------------------------------------------

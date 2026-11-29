@@ -35,13 +35,19 @@ For every RBT-007 evaluation-window decision on every venue it:
      why it is unusable;
    - the structural stop: the market geometry the stop rules refuse.
 3. **Attributes each evaluable decision without a setup**, per setup, to the
-   setup owner's reason codes, its first code first, from the ledger.
+   setup owner's reason codes, its first code first, from the ledger, and
+   names the setup's missing inputs from the ledger fields that record the
+   composer's values for them; an input that needs decisions before the
+   ledger's first is listed as undetermined. Where the inputs determine it,
+   the owner's own missing-input code must agree, or nothing is published
+   (review F5).
 
 Each traced observation carries its origin and class: ``SOURCE_ABSENT`` (the
 source supplied nothing), ``BUILD_RULE`` (collected, but left out by a build
 rule or a recorded ruling), ``WARM_UP``, or ``OTHER`` (named). Each root cause
 also names the definition that turns the missing observation into an
-incomplete component (``DEFINITION``).
+incomplete component (``DEFINITION``), and its owner, feature and input
+series, with the composer's own accounting of its code (review F5).
 """
 
 from __future__ import annotations
@@ -188,6 +194,67 @@ DERIVED = {
         "POSITIONING_SCORE_INPUT_MISSING": "a positioning owner result is missing",
     },
 }
+
+# Review F5: each root's owner functions, the feature it leaves incomplete and the dataset input series it reads
+# ("{venue}" is the decision's venue series, ohlcv_1h_<venue>). Each root also carries the composer's own
+# CAUSE_ACCOUNTING record for its code, so the frozen inventory binds the owner.
+GEOMETRY_ROOT = "STRUCTURAL_STOP_GEOMETRY"
+VENUE_SERIES = "{venue}"
+PROVENANCE = {
+    ("flow", "ETF_FLOW_INPUT_MISSING"): {
+        "owner": ["btc_predictor.features.flow.five_day_etf_flow", "btc_predictor.features.flow.twenty_day_etf_flow"],
+        "feature": ["ETF_FLOW_5D", "ETF_FLOW_20D"],
+        "series": ["etf_flows"],
+    },
+    ("volatility", ec.CAUSE_LIQUIDATION_PERCENTILE_MISSING): {
+        "owner": [
+            "btc_predictor.research_backtest.replay_inputs_v2._liquidation_percentiles",
+            "btc_predictor.features.volatility.calculate_orderliness_score",
+        ],
+        "feature": ["LIQUIDATION_PERCENTILE", "ORDERLINESS_SCORE"],
+        "series": ["liquidations", "kraken-liquidations hour evidence"],
+    },
+    ("volatility", "RANGE_PERCENTILE_INPUT_MISSING"): {
+        "owner": ["btc_predictor.research_backtest.entry_composer._DecisionRun._range_percentile"],
+        "feature": ["RANGE_PERCENTILE"],
+        "series": [VENUE_SERIES],
+    },
+    ("structure", "VOLATILITY_BUFFER_INPUT_MISSING"): {
+        "owner": ["btc_predictor.risk.buffer.volatility_buffer_for_invalidation"],
+        "feature": ["VOLATILITY_BUFFER"],
+        "series": [VENUE_SERIES],
+    },
+    ("positioning", "OI_GROWTH_PRIOR_INPUT_MISSING"): {
+        "owner": ["btc_predictor.features.positioning.open_interest_growth_health"],
+        "feature": ["OI_GROWTH_HEALTH"],
+        "series": ["open_interest"],
+    },
+    ("decision_instant", ec.CAUSE_DECISION_PRICE_BAR_MISSING): {
+        "owner": ["btc_predictor.research_backtest.entry_composer._DecisionRun.run"],
+        "feature": ["the decision instant's hourly bar"],
+        "series": [VENUE_SERIES],
+    },
+    ("structure", GEOMETRY_ROOT): {
+        "owner": ["btc_predictor.risk.invalidation.select_structural_invalidation", "btc_predictor.risk.stop.initial_stop_for_setup"],
+        "feature": ["STRUCTURAL_INVALIDATION", "INITIAL_STOP"],
+        "series": [VENUE_SERIES],
+    },
+}
+
+
+def _provenance(component: str, key: str, codes: Sequence[str], venue: str) -> dict[str, Any]:
+    entry = PROVENANCE[(component, key)]
+    accounting = []
+    for code in codes:
+        accounted = ec.accounted_cause(code)
+        accounting.append(accounted.as_record() if accounted is not None else {"cause": code, "reference": None})
+    return {
+        "owner": list(entry["owner"]),
+        "feature": list(entry["feature"]),
+        "series": [f"ohlcv_1h_{venue.lower()}" if name == VENUE_SERIES else name for name in entry["series"]],
+        "accounting": accounting,
+    }
+
 
 LEDGER_OUTCOME_UNEVALUABLE = ec.OUTCOME_STRUCTURALLY_UNEVALUABLE
 REASON_NO_STOP = ec.REASON_NO_VALID_STRUCTURAL_STOP
@@ -420,7 +487,8 @@ def _trace_component(
             if any(item["origin"] in LIQUIDATION_HISTORY_ORIGINS for item in observations):
                 rule = "LIQUIDATION_PERCENTILE_NEEDS_MIN_COMPLETE_DAYS"  # a complete day refused for its history (F6)
             if observations:
-                roots.append({"code": code, "rule": rule, "observations": observations})
+                provenance = _provenance(component, code, [code], run.c.venue)
+                roots.append({"code": code, "rule": rule, "observations": observations, "provenance": provenance})
             else:
                 untraced.append({"code": code, "reason": "its root trace found no missing or unusable observation"})
         elif code in geometry:
@@ -433,8 +501,9 @@ def _trace_component(
         roots.append(
             {
                 "code": "+".join(geometry),
-                "rule": "STRUCTURAL_STOP_GEOMETRY",
+                "rule": GEOMETRY_ROOT,
                 "observations": [_observation("MARKET_GEOMETRY", codes=geometry)],
+                "provenance": _provenance(component, GEOMETRY_ROOT, geometry, run.c.venue),
             }
         )
     if not roots and not untraced:
@@ -459,13 +528,246 @@ def _expected_replay(row: Mapping[str, Any]) -> dict[str, tuple[str, ...]] | Non
     return {}
 
 
-def _setups(row: Mapping[str, Any]) -> dict[str, Any]:
-    found = {}
+# --- the setups' missing inputs (review F5) ----------------------------------------------------------
+#
+# Each setup owner reports ``<SETUP>_INPUT_MISSING`` when any of its inputs is None. Each input below is read back
+# from the ledger row field that records the composer's value for it (``_DecisionRun._setups``), so the missing
+# inputs are named; an input that depends on decisions before the ledger's first is listed as undetermined. Where
+# the inputs determine it, the owner's code must agree with them, or the decision disagrees.
+
+REWARD_RISK_VALUE_CODES = frozenset({"REWARD_RISK_PASS", "REWARD_RISK_BELOW_MINIMUM"})  # the owner's one valued path
+INERT_SHORT_SIDE = "the composer passes None: the inert short side (spec DISTRIBUTION_STATE / SHORT_TRIGGER)"
+
+
+class _Undetermined(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class _SetupContext:
+    row: Mapping[str, Any]
+    codes: tuple[str, ...]
+    states: Mapping[datetime, Any]
+    ledger_start: datetime
+    capitulation_lag_days: int
+    capitulation_required: bool
+    confirmation_required: bool
+
+    @property
+    def instant(self) -> datetime:
+        return datetime.fromisoformat(self.row["decision_at"])
+
+
+def _feature(name: str) -> Callable[[_SetupContext], tuple[bool, str]]:
+    def read(context: _SetupContext) -> tuple[bool, str]:
+        features = context.row.get("features") or {}
+        if name not in features:
+            raise _Undetermined(f"feature {name} is not in the ledger row")
+        return features[name] is None, f"feature {name}"
+
+    return read
+
+
+def _flag(flag: str, key: str) -> Callable[[_SetupContext], tuple[bool, str]]:
+    def read(context: _SetupContext) -> tuple[bool, str]:
+        record = (context.row.get("flags") or {}).get(flag)
+        if record is None or key not in record:
+            raise _Undetermined(f"flag {flag}.{key} is not in the ledger row")
+        return record[key] is None, f"flag {flag}.{key}"
+
+    return read
+
+
+def _conviction(context: _SetupContext) -> tuple[bool, str]:
+    if "entry_conviction" not in context.row:
+        raise _Undetermined("the entry conviction is not in the ledger row")
+    return context.row["entry_conviction"] is None, "the row's entry_conviction (ENTRY_CONVICTION)"
+
+
+def _reward(setup: str) -> Callable[[_SetupContext], tuple[bool, str]]:
+    def read(context: _SetupContext) -> tuple[bool, str]:
+        record = context.row["owner_reason_codes"].get(f"reward_risk:{setup}")
+        if record is None:
+            raise _Undetermined(f"no reward_risk:{setup} result in the ledger row")
+        return not set(record.get("reason_codes") or ()) & REWARD_RISK_VALUE_CODES, f"owner result reward_risk:{setup} (REWARD_RISK_FILTER)"
+
+    return read
+
+
+def _never_none(context: _SetupContext) -> tuple[bool, str]:
+    return False, "a history tuple the composer always builds, never None"
+
+
+def _inert(context: _SetupContext) -> tuple[bool, str]:
+    return True, INERT_SHORT_SIDE
+
+
+def _reclaim(context: _SetupContext) -> tuple[bool, str]:
+    record = context.row["owner_reason_codes"].get("reclaim_trigger")
+    if record is None:
+        return False, "no reclaim level visible: the composer passes False"
+    return not record.get("complete"), "owner result reclaim_trigger (ENTRY_TRIGGER_RECLAIM)"
+
+
+def _confirmation(context: _SetupContext) -> bool | None:
+    """Setup C's ``confirmation_triggered`` as ``_DecisionRun._higher_low_trigger`` returns it."""
+
+    record = context.row["owner_reason_codes"].get("higher_low_trigger")
+    if record is None:
+        return False  # no weekly swing low visible
+    if "HIGHER_LOW_SOURCE_BAR_MISSING" in (record.get("reason_codes") or ()):
+        return None
+    if not context.confirmation_required:
+        raise _Undetermined("confirmation is not required, so the setup's codes do not show whether it triggered")
+    return "CAPITULATION_REVERSAL_CONFIRMATION_MISSING" not in context.codes
+
+
+def _confirmation_triggered(context: _SetupContext) -> tuple[bool, str]:
+    return _confirmation(context) is None, "owner result higher_low_trigger (ENTRY_TRIGGER_HIGHER_LOW)"
+
+
+def _confirmation_at(context: _SetupContext) -> tuple[bool, str]:
+    return _confirmation(context) is not True, "set only when the higher-low trigger fires at the instant"
+
+
+def _episode(context: _SetupContext) -> tuple[bool | None, datetime | None]:
+    """``_DecisionRun._capitulation_episode`` from the ledger's flag states; undetermined before the ledger's first row."""
+
+    t, states, start_of_ledger = context.instant, context.states, context.ledger_start
+
+    def state(instant: datetime) -> Any:
+        if instant < start_of_ledger:
+            raise _Undetermined("the capitulation episode reads flag states from before the ledger's first decision")
+        return states.get(instant)
+
+    window = [t - days_back * timedelta(days=1) for days_back in range(context.capitulation_lag_days, -1, -1)]
+    known = [instant for instant in window if instant >= start_of_ledger and states.get(instant) is True]
+    if not known:
+        if any(instant < start_of_ledger for instant in window):
+            raise _Undetermined("the capitulation episode reads flag states from before the ledger's first decision")
+        return (None if any(states.get(instant) is None for instant in window) else False), None
+    start = known[-1]
+    while state(start - timedelta(days=1)) is True:
+        start -= timedelta(days=1)
+    if state(start - timedelta(days=1)) is None:
+        return True, None
+    return True, start
+
+
+def _capitulation_flagged(context: _SetupContext) -> tuple[bool, str]:
+    return _episode(context)[0] is None, "the ledger's capitulation_flag_state over the confirmation lag"
+
+
+def _capitulation_detected_at(context: _SetupContext) -> tuple[bool, str]:
+    return _episode(context)[1] is None, "the first instant of the capitulation episode in the ledger"
+
+
+SETUP_INPUTS: Mapping[str, Mapping[str, Callable[[_SetupContext], tuple[bool, str]]]] = {
+    ec.BULL_TREND_CONTINUATION_SETUP: {
+        "regime_score": _feature("REGIME_SMOOTHED_SCORE"),
+        "trend_score": _feature("TREND_SCORE"),
+        "flow_score": _feature("FLOW_SCORE"),
+        "positioning_score": _feature("POSITIONING_SCORE"),
+        "structure_score": _feature("STRUCTURE_SCORE"),
+        "stress_flagged": _flag("stress", "mapped"),
+        "severe_crowding_flagged": _flag("crowding", "severe_crowding_state"),
+        "risk_reward": _reward(ec.BULL_TREND_CONTINUATION_SETUP),
+    },
+    ec.BULLISH_RESET_SETUP: {
+        "regime_score": _feature("REGIME_SMOOTHED_SCORE"),
+        "trend_score": _feature("TREND_SCORE"),
+        "correction_from_local_high_fraction": _feature("HIGH_DISTANCE_52W"),
+        "funding_health_history": _never_none,
+        "oi_health_history": _never_none,
+        "flow_accel_history": _never_none,
+        "structure_score": _feature("STRUCTURE_SCORE"),
+        "entry_trigger_confirmed": _reclaim,
+        "entry_conviction_score": _conviction,
+        "risk_reward": _reward(ec.BULLISH_RESET_SETUP),
+    },
+    ec.CAPITULATION_REVERSAL_SETUP: {
+        "capitulation_flagged": _capitulation_flagged,
+        "capitulation_detected_at": _capitulation_detected_at,
+        "confirmation_triggered": _confirmation_triggered,
+        "confirmation_at": _confirmation_at,
+        "structure_score": _feature("STRUCTURE_SCORE"),
+        "entry_conviction_score": _conviction,
+        "risk_reward": _reward(ec.CAPITULATION_REVERSAL_SETUP),
+    },
+    ec.BEARISH_DISTRIBUTION_SETUP: {
+        "regime_score": _feature("REGIME_SMOOTHED_SCORE"),
+        "trend_score": _feature("TREND_SCORE"),
+        "flow_score": _feature("FLOW_SCORE"),
+        "positioning_score": _feature("POSITIONING_SCORE"),
+        "structure_score": _feature("STRUCTURE_SCORE"),
+        "entry_conviction_score": _conviction,
+        "risk_reward": _inert,
+        "distribution_flagged": _inert,
+        "short_trigger_confirmed": _inert,
+        "stress_flagged": _flag("stress", "mapped"),
+    },
+}
+
+
+def _setup_inputs(setup: str, context: _SetupContext) -> tuple[list[dict[str, str]], list[dict[str, str]], list[str]]:
+    """A setup's missing and undetermined inputs, and any disagreement with the owner's own missing-input code."""
+
+    missing, undetermined = [], []
+    for name, read in SETUP_INPUTS.get(setup, {}).items():
+        try:
+            is_missing, source = read(context)
+        except _Undetermined as unknown:
+            undetermined.append({"input": name, "reason": unknown.reason})
+            continue
+        if is_missing:
+            missing.append({"input": name, "from": source})
+    problems = []
+    reported = f"{setup}_INPUT_MISSING" in context.codes
+    if setup not in SETUP_INPUTS:
+        problems.append(f"setup {setup} has no input map")
+    elif missing and not reported:
+        problems.append(f"setup {setup}: inputs {[item['input'] for item in missing]} read as missing, but its owner reports none")
+    elif reported and not missing and not undetermined:
+        problems.append(f"setup {setup}: its owner reports a missing input, but every input reads as present")
+    if setup == ec.CAPITULATION_REVERSAL_SETUP and context.capitulation_required:
+        try:
+            flagged = _episode(context)[0]
+        except _Undetermined:
+            flagged = None
+        else:
+            if (flagged is False) != ("CAPITULATION_REVERSAL_CAPITULATION_NOT_ACTIVE" in context.codes):
+                problems.append(f"setup {setup}: the ledger's capitulation episode disagrees with the owner's code")
+    return missing, undetermined, problems
+
+
+def _setups(row: Mapping[str, Any], *, states: Mapping[datetime, Any], ledger_start: datetime, requirements: Any) -> tuple[dict[str, Any], list[str]]:
+    found, problems = {}, []
+    capitulation = requirements.capitulation_reversal
     for label, result in sorted(row["owner_reason_codes"].items()):
         if label.startswith("setup:"):
+            setup = label.split(":", 1)[1]
             codes = list(result.get("reason_codes") or [])
-            found[label.split(":", 1)[1]] = {"complete": result.get("complete"), "codes": codes, "first": codes[0] if codes else None}
-    return found
+            context = _SetupContext(
+                row,
+                tuple(codes),
+                states,
+                ledger_start,
+                int(capitulation["max_confirmation_lag_days"]),
+                bool(capitulation["capitulation_required"]),
+                bool(capitulation["confirmation_required"]),
+            )
+            missing, undetermined, setup_problems = _setup_inputs(setup, context)
+            found[setup] = {
+                "complete": result.get("complete"),
+                "codes": codes,
+                "first": codes[0] if codes else None,
+                "missing_inputs": missing,
+                "undetermined_inputs": undetermined,
+            }
+            problems += setup_problems
+    return found, problems
 
 
 def diagnose_venue(
@@ -487,6 +789,8 @@ def diagnose_venue(
         raise DiagnosisRefused("LEDGER_REFUSED", "the ledger's decisions are not exactly the evaluation window's instants")
     composer = ec.EntryComposer(inputs, strategy_config=strategy_config)
     atr_bars = int(strategy_config.stop_buffers.atr_period) + 1
+    states = {datetime.fromisoformat(row["decision_at"]): row.get("capitulation_flag_state") for row in ledger_rows}
+    ledger_start = min(states) if states else DATA_WINDOW_FIRST
     decisions = []
     for count, instant in enumerate(instants, 1):
         row = rows[instant.isoformat()]
@@ -513,6 +817,10 @@ def diagnose_venue(
         for component, codes in sorted(incomplete.items()):
             source_run = positioning_run if component == "positioning" and positioning_run is not None else run
             traced[component] = _trace_component(component, codes, source_run, evidence, atr_bars)
+        setups = None
+        if row["outcome"] == ec.OUTCOME_NO_TRADE and list(row["reasons"]) == [REASON_NO_SETUP]:
+            setups, problems = _setups(row, states=states, ledger_start=ledger_start, requirements=strategy_config.setup_requirements)
+            disagreements += problems
         decision = {
             "decision_at": instant.isoformat(),
             "outcome": row["outcome"],
@@ -520,8 +828,8 @@ def diagnose_venue(
             "incomplete": traced,
             "disagreements": disagreements,
         }
-        if row["outcome"] == ec.OUTCOME_NO_TRADE and list(row["reasons"]) == [REASON_NO_SETUP]:
-            decision["setups"] = _setups(row)
+        if setups is not None:
+            decision["setups"] = setups
         decisions.append(decision)
         if progress is not None and count % 50 == 0:
             progress(f"{composer.venue}: {count}/{len(instants)}")
@@ -579,9 +887,11 @@ def venue_summary(decisions: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     setups: dict[str, dict[str, Counter]] = {}
     for decision in decisions:
         for setup, found in decision.get("setups", {}).items():
-            entry = setups.setdefault(setup, {"first": Counter(), "codes": Counter()})
+            entry = setups.setdefault(setup, {"first": Counter(), "codes": Counter(), "missing": Counter(), "undetermined": Counter()})
             entry["first"][found["first"]] += 1
             entry["codes"].update(found["codes"])
+            entry["missing"].update(item["input"] for item in found["missing_inputs"])
+            entry["undetermined"].update(item["input"] for item in found["undetermined_inputs"])
     etf_by_fund: Counter = Counter(fund for fund, _ in etf)
     etf_by_month: Counter = Counter(day[:7] for _, day in etf)
     worst = sorted(etf.items(), key=lambda item: (-item[1]["decisions"], item[0]))[:10]
@@ -615,7 +925,13 @@ def venue_summary(decisions: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         ],
         "open_interest_prior": [{"decision_at": key, **value} for key, value in sorted(open_interest.items())],
         "setups": {
-            setup: {"first_code": _counter(entry["first"]), "codes": _counter(entry["codes"])} for setup, entry in sorted(setups.items())
+            setup: {
+                "first_code": _counter(entry["first"]),
+                "codes": _counter(entry["codes"]),
+                "missing_inputs": _counter(entry["missing"]),
+                "undetermined_inputs": _counter(entry["undetermined"]),
+            }
+            for setup, entry in sorted(setups.items())
         },
         "untraced": [
             {"decision_at": d["decision_at"], "component": name, **item}
@@ -724,6 +1040,11 @@ def report_markdown(report: Mapping[str, Any]) -> str:
         for setup, found in summary["setups"].items():
             lines += ["", f"**Setup {setup}** on decisions without a setup (first code).", "",
                       *_table(("First code", "Decisions"), list(found["first_code"].items()))]
+            if found["missing_inputs"] or found["undetermined_inputs"]:
+                lines += ["", *_table(("Input", "Missing on decisions", "Undetermined on decisions"), [
+                    (name, found["missing_inputs"].get(name, 0), found["undetermined_inputs"].get(name, 0))
+                    for name in sorted(set(found["missing_inputs"]) | set(found["undetermined_inputs"]))
+                ])]
         lines += ["", f"Untraced causes: {len(summary['untraced'])}. Disagreements with the ledger: {len(summary['disagreements'])}."]
     return "\n".join(lines) + "\n"
 
