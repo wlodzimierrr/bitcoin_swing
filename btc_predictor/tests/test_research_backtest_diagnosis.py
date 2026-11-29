@@ -575,3 +575,52 @@ def test_the_evidence_loader_reads_the_stored_collection(world_store):
     assert set(evidence.liquidation_history) >= {dt.LIQUIDATION_DAY, dt.DISAGREEING_DAY}
     assert set(evidence.still_missing_hours) == {"BITFINEX", "BITSTAMP", "COINBASE"} and evidence.still_missing_hours["BITSTAMP"] == frozenset()
     assert evidence.liquidation_window_days > 0 and evidence.liquidation_minimum > 0
+    # the CoinGlass binding is computed exactly as the build's evidence record binds the unit
+    from btc_predictor.research_backtest import dataset_build as build
+
+    marker = store.completed("coinglass-etf", "all")[0]
+    assert dg.unit_binding([("all", marker)]) == build.load_dataset(store).record["evidence"]["units"]["coinglass-etf"]
+
+
+def test_the_evidence_loader_refuses_evidence_the_frozen_dataset_was_not_built_from(world_store, monkeypatch):
+    """Review F1: a replaced collection unit, even an internally valid one, never classifies a cause."""
+
+    from btc_predictor.research_backtest import dataset_build as build
+
+    dt.built(world_store)
+    store = dt.git_store(world_store)
+    venues = ("BITFINEX", "BITSTAMP", "COINBASE")
+    real_load = build.load_build_evidence
+
+    def replaced_unit(store, *, units=None):
+        evidence = real_load(store, units=units)
+        record = json.loads(json.dumps(evidence.record))
+        record["units"]["coinglass-etf"]["done_sha256"] = "0" * 64  # another CoinGlass unit's completion marker
+        return replace(evidence, record=record)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(build, "load_build_evidence", replaced_unit)
+        with pytest.raises(dg.DiagnosisRefused, match="EVIDENCE_REFUSED: the collection evidence is not the evidence"):
+            dg.load_source_evidence(store, venues, units=dt.units_of)
+    real_completed = store.completed
+    state = {"build_loaded": False}
+
+    def loaded_then_replaced(store, *, units=None):
+        evidence = real_load(store, units=units)
+        state["build_loaded"] = True
+        return evidence
+
+    def other_coinglass(source, unit):  # the unit changes after the build's evidence was read and checked
+        found = real_completed(source, unit)
+        return ({**found[0], "replaced": True}, found[1]) if source == "coinglass-etf" and state["build_loaded"] else found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(build, "load_build_evidence", loaded_then_replaced)
+        patch.setattr(store, "completed", other_coinglass)
+        with pytest.raises(dg.DiagnosisRefused, match="the CoinGlass unit read is not the one"):
+            dg.load_source_evidence(store, venues, units=dt.units_of)
+        state["build_loaded"] = False
+        with pytest.raises(dg.DiagnosisRefused, match="the collection evidence is not the evidence"):
+            patch.setattr(build, "load_build_evidence", lambda store, *, units=None: real_load(store, units=units))
+            state["build_loaded"] = True  # replaced before the build reads it: the record check refuses first
+            dg.load_source_evidence(store, venues, units=dt.units_of)

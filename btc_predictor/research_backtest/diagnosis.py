@@ -794,6 +794,18 @@ def unobserved_hour_origins(records: Sequence[Mapping[str, Any]]) -> dict[dateti
     return origins
 
 
+def unit_binding(items: Sequence[tuple[str, Mapping[str, Any]]]) -> dict[str, Any]:
+    """A source's units bound as the dataset build binds them in its evidence record: each completion marker's digest."""
+
+    markers = [[unit, hashlib.sha256(canonical_json_bytes(marker)).hexdigest()] for unit, marker in items]
+    return {
+        "unit_count": len(items),
+        "first_unit": items[0][0],
+        "last_unit": items[-1][0],
+        "done_sha256": hashlib.sha256(canonical_json_bytes(markers)).hexdigest(),
+    }
+
+
 def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[str], Sequence[str]] | None = None) -> SourceEvidence:
     """The frozen evidence the traces classify against, each file proven as the build proves it."""
 
@@ -807,16 +819,26 @@ def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[
     from btc_predictor.research_backtest import backfill_run as run
     from btc_predictor.research_backtest import dataset_build as build
 
+    # Review F1: the collection evidence must be exactly what the frozen dataset was built from. The private commit
+    # binds the dataset directory only, so the build's evidence record (every unit's completion marker) is compared
+    # with the one BUILD.json stores, as verify_dataset's evidence_unchanged does.
+    evidence = build.load_build_evidence(store, units=units)
+    stored = build.load_dataset(store)
+    frozen_evidence = stored.record["evidence"]
+    if canonical_json_bytes(dict(evidence.record)) != canonical_json_bytes(frozen_evidence):
+        raise DiagnosisRefused("EVIDENCE_REFUSED", "the collection evidence is not the evidence the frozen dataset was built from")
+
     found = store.completed("coinglass-etf", "all")
     if found is None:
         raise DiagnosisRefused("EVIDENCE_REFUSED", "the CoinGlass unit does not verify")
+    if unit_binding([("all", found[0])]) != frozen_evidence["units"]["coinglass-etf"]:
+        raise DiagnosisRefused("EVIDENCE_REFUSED", "the CoinGlass unit read is not the one the frozen dataset was built from")
     flow = run.coinglass_proven(found[1])[0]
     etf_days: dict[date, dict[str, bool]] = {}
     for entry in coinglass._envelope(flow, "the flow history", coinglass.FLOW_DATE_KEYS):
         day = coinglass._trading_day(entry["timestamp"], "a flow day", flow.first_day, flow.last_day)
         etf_days[day] = {item["etf_ticker"]: item.get("flow_usd") is not None for item in entry["etf_flows"]}
 
-    evidence = build.load_build_evidence(store, units=units)
     withheld = evidence.withheld_hours
     hours: dict[datetime, str] = {}
     for hour in evidence.liquidation_hours:
@@ -839,7 +861,6 @@ def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[
         for start, origin in unobserved_hour_origins(json.loads(data)["hours"]).items():
             hours.setdefault(start, origin)  # a withheld hour keeps its ruling
     all_days = sorted({hour.hour_start.date() for hour in evidence.liquidation_hours})
-    stored = build.load_dataset(store)
     datasets = build.build_replay_datasets(build.frozen_rows(stored), evidence)
     if datasets.manifests() != stored.manifests:
         raise DiagnosisRefused("EVIDENCE_REFUSED", "the frozen inputs do not rebuild the stored manifests")
