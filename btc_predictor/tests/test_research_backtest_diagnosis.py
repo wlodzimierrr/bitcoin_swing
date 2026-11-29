@@ -439,6 +439,65 @@ def test_each_setups_missing_inputs_are_the_ones_its_owner_reads_as_none(base):
     assert {item["input"] for item in bearish} >= {"risk_reward", "distribution_flagged", "short_trigger_confirmed"}
 
 
+def test_the_stress_and_crowding_inputs_are_the_composers_mapped_values(base):
+    """The setups receive the composer's mapped stress flag and severe-crowding state, which the ledger records as such."""
+
+    source = Path(ec.__file__).read_text()
+    for wiring in (
+        '"stress": {"flagged": stress.flagged, "mapped": stress_flagged,',
+        "self.stress_flagged = stress_flagged",
+        "stress_flagged=self.stress_flagged,",
+        '"crowding": {"flagged": crowding.flagged, "severe_crowding_state": severe_crowding,',
+        "self.severe_crowding = severe_crowding",
+        "severe_crowding_flagged=self.severe_crowding,",
+    ):
+        assert wiring in source, wiring
+    row = json.loads(json.dumps(ledger_rows(base, INSTANTS[:1])[0]))
+    assert row["flags"]["stress"]["flagged"] is not None and row["flags"]["crowding"]["flagged"] is not None
+    row["flags"]["stress"]["mapped"] = None  # a non-discretionary stress input missing: the raw flag stays, the mapped is None
+    row["flags"]["crowding"]["severe_crowding_state"] = None
+    found, problems = dg._setups(row, states={INSTANTS[0]: row["capitulation_flag_state"]}, ledger_start=INSTANTS[0], requirements=fx.CONFIG.setup_requirements)
+    assert {"stress_flagged", "severe_crowding_flagged"} <= {item["input"] for item in found[ec.BULL_TREND_CONTINUATION_SETUP]["missing_inputs"]}
+    assert "stress_flagged" in {item["input"] for item in found[ec.BEARISH_DISTRIBUTION_SETUP]["missing_inputs"]}
+
+
+def test_the_capitulation_episode_replay_matches_the_composers_own():
+    """Whenever the ledger determines the episode, the replay is the composer's own result, whatever came before it."""
+
+    import random
+    from collections import Counter
+    from types import SimpleNamespace
+
+    rng = random.Random(20261129)
+    lag = int(fx.CONFIG.setup_requirements.capitulation_reversal["max_confirmation_lag_days"])
+    t = fx.utc(2024, 4, 30)
+    outcomes = Counter()
+    for _ in range(3000):
+        weights = rng.choice(((0, 8, 1, 1), (1, 16, 0, 0), (4, 4, 1, 1), (8, 2, 1, 0)))  # from never flagged to mostly flagged
+        history = {t - fx.DAY * back: rng.choices((True, False, None, "absent"), weights=weights)[0] for back in range(1, 3 * lag)}
+        now = rng.choice((True, False, None))
+        ledger_start = t - fx.DAY * rng.randrange(0, 3 * lag)
+        rows = [SimpleNamespace(decision_at=instant, capitulation_flag_state=state) for instant, state in sorted(history.items()) if state != "absent"]
+        composer_run = SimpleNamespace(c=SimpleNamespace(_ledger=rows), t=t, capitulation_now=now, config=fx.CONFIG)
+        expected = ec._DecisionRun._capitulation_episode(composer_run)
+        states = {row.decision_at: row.capitulation_flag_state for row in rows if row.decision_at >= ledger_start}
+        states[t] = now
+        context = dg._SetupContext({"decision_at": t.isoformat()}, (), states, ledger_start, lag, True, True)
+        try:
+            found = dg._episode(context)
+        except dg._Undetermined:
+            outcomes["undetermined"] += 1
+            continue
+        assert found == expected, (ledger_start, now, expected, found)
+        partial = ledger_start > t - fx.DAY * lag
+        outcomes[(expected[0], expected[1] is not None, partial)] += 1
+    # every branch is exercised: undetermined, not flagged, unknown, an episode with and without a start, and an
+    # episode determined although the window reaches before the ledger
+    assert outcomes["undetermined"] > 0 and outcomes[(False, False, False)] > 0 and outcomes[(None, False, False)] > 0
+    assert outcomes[(True, True, False)] > 0 and outcomes[(True, False, False)] > 0
+    assert sum(count for key, count in outcomes.items() if key != "undetermined" and key[2]) > 0
+
+
 def test_a_setup_disagreeing_with_its_owners_code_refuses_publication(base):
     rows = ledger_rows(base, INSTANTS[:1])
     tampered = json.loads(json.dumps(rows))
