@@ -11477,7 +11477,7 @@ for good, so it starts only after the owner's decision.
 
 ## RBT-007A — `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1`
 
-**Status:** `IN PROGRESS — implementation 82b6d23 committed 2026-11-27; its full suite failed two RBT-007 guards (the diagnosis imports the runner, and is new since the frozen commit); owner: extend both guards exactly; guard fix 514330c committed 2026-11-27 (tests only); its run on the frozen dataset completed 2026-11-27 (every decision traced: 0 untraced, 0 ledger disagreements; reproduced byte-for-byte in a fresh process); private commit c5224b2, public index committed; awaiting its independent xHigh review; owner choice 2026-11-26: diagnose before the holdout decision`
+**Status:** `IN PROGRESS — implementation 82b6d23 committed 2026-11-27; its full suite failed two RBT-007 guards (the diagnosis imports the runner, and is new since the frozen commit); owner: extend both guards exactly; guard fix 514330c committed 2026-11-27 (tests only); its run on the frozen dataset completed 2026-11-27 (every decision traced: 0 untraced, 0 ledger disagreements; reproduced byte-for-byte in a fresh process); private commit c5224b2, public index committed; its review FAIL 2026-11-27 (two P1, F1-F2; five P2, F3-F7; one P3, F8); owner: fix all eight (F3 a diagnosis launcher; F4 positioning replayed at every instant, in parallel), rerun as V2 files and re-review; owner choice 2026-11-26: diagnose before the holdout decision`
 **Dependencies:** RBT-007
 **Implementation effort:** medium
 **Review:** independent xHigh ticket review
@@ -11750,6 +11750,97 @@ outputs stay in the private repository (ruling 1).
 Next: RBT-007A's independent xHigh review. After it, the owner decides on
 RBT-008 and any successor version.
 
+### RBT-007A review outcome
+
+**Date:** 2026-11-27. **Review:** independent xHigh ticket review, run at the
+owner's request by the OpenAI Codex CLI (0.171.0, reasoning `xhigh`) in a
+detached worktree at `7114a77`, over `2a6f0f0..7114a77`. Report-only: a
+workspace-write sandbox with network disabled, no database, no `.env*`
+file, no private evidence, synthetic fixtures only, and no probe whose
+loading runs code; its worktree stayed clean.
+**Result: FAIL**, with two P1 findings (F1-F2), five P2 (F3-F7) and one P3
+(F8). Each is confirmed against the code; none was shown to have changed
+the recorded run.
+
+**What Codex found sound.**
+- **The scope.** Exactly the seven permitted files changed; no owner,
+  composer, runner, configuration, completion spec, preregistration,
+  `data/`, `research_artifacts/`, EPIC X or BTC-019 file.
+- **The replay.** It is faithful for trend, flow, volatility and
+  structure: the same hourly visibility and canonical bars as
+  `_DecisionRun.run`, the frozen component methods and
+  `_component_causes`. The no-valid-stop expectation is right.
+- **The tracers.** The ETF windows, funds and dates; the liquidation day
+  t-1 and ruling 16's precedence; the ATR's `atr_period + 1` daily bars and
+  the range percentile's two; the open-interest prior the owner reads; the
+  geometry codes. No derived code was found to hide an independent cause.
+- **The run and the reproduction.** The evidence supports the recorded
+  commit, times, exit statuses, clean worktree and three byte-identical
+  files. `compare.py` refuses missing, empty, symlinked and self-compared
+  files, and the reproduced index is byte-identical to the committed one.
+- **The guard fix.** The loaded-code exemption is exactly the diagnosis
+  and asserts its absence from `2be45ad`; every other loaded module is
+  still checked. The static guard keeps all its earlier checks (see F8).
+- **The index and the record.** Value-free under ruling 1, and consistent
+  with the evidence, apart from the guarantees the findings below
+  contradict.
+- **No exposure.** Out-of-window instants are refused before composition;
+  the holdout is NOT COLLECTED.
+
+**Classification.** Consistent with the ticket, with one further
+correction: an hour missing but never re-requested should be a named
+`OTHER`, not `SOURCE_ABSENT`, since "not re-requested" does not show that
+the source supplied nothing.
+
+**Findings.** Locations refer to `7114a77`'s
+`btc_predictor/research_backtest/diagnosis.py` unless named.
+
+| ID / severity | Location | Defect; impact | Evidence |
+| --- | --- | --- | --- |
+| F1 / P1 | `:819` | `load_source_evidence` rebuilds the manifests but never requires the collection evidence's record to equal the one `BUILD.json` stores, which `verify_dataset` checks as `evidence_unchanged`. The private commit check covers the dataset directory only, so a different, internally valid CoinGlass unit would change the origins the diagnosis assigns. | CONFIRMED by a synthetic replacement: a missing fund-day moved from `SOURCE_ABSENT` to `BUILD_RULE`, the manifests still rebuilt, and `verify_dataset` reported `evidence_unchanged: false`. |
+| F2 / P1 | `:944` | `--out` is written as given; nothing keeps the value-bearing reports out of the public repository. | CONFIRMED: a synthetic `main` wrote both reports under a temporary public repository's `data/`. |
+| F3 / P2 | `:872` | The source files are checked against the frozen commit, but the diagnosis starts as ordinary Python, with none of the runner's isolated launch, startup checks or empty bytecode cache. | CONFIRMED from the code; any effect on the recorded runs is not shown. |
+| F4 / P2 | `:493` | Positioning is replayed only where the ledger marks it incomplete, so a positioning gap the ledger omits is neither traced nor reported as a disagreement. | CONFIRMED: removing a synthetic ledger's positioning entry left no trace, no disagreement and no refusal. |
+| F5 / P2 | `:412` | A root names its code, rule and observations, but not its owner, feature and input series, which the acceptance criteria require; a setup's generic missing-input code leaves the missing input unnamed. | CONFIRMED from the trace schema and the report. |
+| F6 / P2 | `:310` | A liquidation day refused for too short a history is called warm-up whenever its window starts before the evidence, even when the elapsed days could meet the minimum, and its root names the 24-hour rule instead of the minimum-history rule. | CONFIRMED: 680 prior days, 12 complete against a minimum of 365, gave `WARM_UP` under the 24-hour rule. |
+| F7 / P2 | `:944` | The private files are written before the public index's destination is checked, so a refusal there leaves new private files published. | CONFIRMED: a fresh private directory with an existing public index returned `OUTPUT_REFUSED` after writing both reports. |
+| F8 / P3 | `test_research_backtest_preregistration.py:468` | The runner modules stay exempt from the scan, so they may import the diagnosis, though the record says no module outside the tests may. | CONFIRMED by a static probe on `runner_report.py`. |
+
+**What rests on the owner's PC alone,** per Codex: the private reports'
+contents, the private store's evidence against the frozen build, the
+private commit and its push, the full suite and the mutants, and the
+private files' reproduced bytes. The real run's store, a clean clone at
+`f36ad14`, held no change, untracked or ignored file outside RBT-007's own
+files.
+
+**Codex's runs** (`.venv312`, one pytest process at a time): the
+diagnosis tests and the two changed guard tests, 30 passed; the report-band
+guard, 1 passed; synthetic probes for F1, F2, F4, F6, F7 and F8. No full
+suite, PAD, ETF proof or BTC-019 module.
+
+No real-data value; the holdout is NOT COLLECTED; BTC-019 and its sealed
+sample untouched.
+
+**Owner choices (2026-11-27, asked; each the recommended option).**
+1. **Fix all eight findings** as Codex requires, and class an hour missing
+   but never re-requested as a named `OTHER`.
+2. **F4: replay positioning at every decision instant,** once per instant
+   for the three venues after checking that their positioning inputs are
+   equal, in worker processes, with a test that the parallel and
+   single-process results are identical.
+3. **The rerun writes new V2 files:** `rbt007a_diagnosis_v2.json` and
+   `.md` privately, and a V2 public index. The V1 files stay, as history
+   superseded after this review; nothing is deleted.
+4. **F3: a diagnosis launcher** copied from the reviewed
+   `runner_launch.sh`, with only its entry changed, reusing the runner's
+   startup checks; the diagnosis refuses any other start.
+
+Then: validate in full, rerun the diagnosis on the frozen dataset and
+reproduce it in a fresh process on the owner's PC, record it, and have
+Codex re-review.
+
+Next: the F1-F8 fixes, their validation, the V2 run and the re-review.
+
 ## RBT-008 — `EVALUATE_HOLDOUT_ONCE_V1`
 
 **Status:** `READY — RBT-007 DONE (2026-11-26); it spends the holdout once and for good, so it starts only after the owner's decision, which follows RBT-007A's diagnosis (owner choice 2026-11-26)`
@@ -11780,7 +11871,7 @@ version or any version derived from inspecting its result.
 | RBT-005 | `COMPOSE_CHAMPION_POSITION_MANAGEMENT_V1` | DONE — independent xHigh re-review PASS WITH NON-BLOCKING FINDINGS (2026-11-01); review FAIL (three P1, two P2) fixed in `56ab0ca`, `f69140f` and `5052cbb`, N1 in `dddd6a6` — rulings `1b52760`, Part A `0856352`, Part B `8fdd5a3`; spec rebound `9a619596...15f6313`; 100 management tests (+4 RBT-004, +1 coverage guard); full suite at `dddd6a6` 7,632 passed, 3 skipped, 1 xfailed, 0 failed in 4711.30s |
 | RBT-006 | `FREEZE_RESEARCH_CHAMPION_AND_PREREGISTER_V1` | DONE (2026-11-18) — independent xHigh Part B review PASS WITH NON-BLOCKING FINDINGS (B1-B2 corrected in the docs); owner rulings 1-4 (2026-11-11: ETF launch dates from the frozen CoinGlass history, cross-checked; 182-period folds from each venue's evaluation start; a uniform ±10/±20% sweep grid on all ten BTC-185 parameters; frozen metric definitions); clarifications 3a-3c and 4a; Part A review fixes `00f832a`..`51f3d81` committed 2026-11-11 (full suite 9,058 passed, 3 skipped, 1 xfailed, 0 failed in 81 min); re-review FAIL 2026-11-12 (one P2, N1: a filesystem change after the destination checks; owner: fix); N1 fix `b1171d4` committed 2026-11-12 (full suite 9,069 passed, 3 skipped, 1 xfailed, 0 failed in 81 min); second re-review FAIL 2026-11-12 (four P2, N2-N5, and two P3, N6-N7: a swapped partial file, faults after a link, the repository directory's link, cleanup stopping at an error; owner: fix all six, the rollback race accepted); N2-N7 fix `d062eb5` committed 2026-11-12 (full suite 9,088 passed, 3 skipped, 1 xfailed, 0 failed in 81 min); third re-review PASS 2026-11-13 (no finding; Part A code review closed); Part B freeze committed 2026-11-17 (evaluation start 2024-03-10 on every venue, 3 folds each, 0 unaccounted; 192-211 of 662 evaluation days complete; owner: commit as is); Part A review FAIL 2026-11-11 (four P2, F1-F4, and two P3, F5-F6; owner ruling 3d: sweep the Hold Score thresholds the champion reads; owner: fix all, then re-review); Part A `b167d90` committed 2026-11-11 (full suite 9,039 passed, 3 skipped, 1 xfailed, 0 failed in 80 min); RBT-003 DONE (2026-11-11); RBT-005 DONE; POSTP1-002V2A-T1 PASS / table dependency SATISFIED |
 | RBT-007 | `RUN_FIRST_RESEARCH_BACKTEST_V1` | DONE (2026-11-26) — independent xHigh closure review PASS (step 1 after the C1-C2 fixes; step 2's full reproduction 6 of 6 files byte-identical, its record's check PASS); Part A review FAIL 2026-11-18 (four P1, six P2, three P3); owner review ruling 3a (the whole-chain audit) and fix all; fixes `5ca17ca`..`68e1055` committed 2026-11-19 (9,156 passed, 3 skipped, 1 xfailed, 0 failed in 5,547.37s); their re-review FAIL 2026-11-19 (two P1, two P2); owner: fix all four; fixes `5685a49`..`be33733` committed 2026-11-19 (9,163 passed, 3 skipped, 1 xfailed, 0 failed in 5,808.06s); their re-review FAIL 2026-11-19 (one P1, two P2); owner: fix all three; fixes `29368db`..`69765f0` committed 2026-11-20 (9,165 passed, 3 skipped, 1 xfailed, 0 failed in 5,850.45s); their re-review FAIL 2026-11-20 (two P2); owner: fix both; fixes `0375ce0`..`8fa396b` committed 2026-11-20 (9,167 passed, 3 skipped, 1 xfailed, 0 failed in 6,156.21s); their re-review FAIL 2026-11-20 (one P2); owner: fix Q1; fix `1cf27ce` committed 2026-11-20 (9,169 passed, 3 skipped, 1 xfailed, 0 failed in 6,140.07s); its re-review PASS WITH NON-BLOCKING FINDINGS 2026-11-21 (one P3, D1, corrected in `fd6a223`; Part A's code review closed); Part B's first run 2026-11-21 stopped at the engine's exact fee check (rounding in the order of addition); owner ruling 8; its fix `091ac73` committed 2026-11-21 (9,174 passed, 3 skipped, 1 xfailed, 0 failed in 6,181.93s); its review PASS 2026-11-21 (no finding); Part B's second run 2026-11-21 stopped at the BTC-184 setup-costs check (the same rounding); owner ruling 9; its fix `6e2334f` committed 2026-11-21 (9,179 passed, 3 skipped, 1 xfailed, 0 failed in 6,215.01s); its review PASS WITH NON-BLOCKING FINDINGS 2026-11-22 (one P3, R9-1, owner-accepted); Part B completed 2026-11-23 at `05bda40` (243 of 243 runs, the look-ahead audit passed; private commit `c62d9e8`, public index committed); the closure review in two steps, the review then a full reproduction on the owner's PC (owner choice 2026-11-24); step 1 FAIL 2026-11-24 (one P2, C1, a test the committed index broke; one P3, C2, in the record), owner: fix both and re-review; fixes C1 `f6b0082` and C2 `1475140` committed 2026-11-24 (9,180 passed, 3 skipped, 1 xfailed, 0 failed in 6,200.25s), their re-review PASS 2026-11-24 (no finding; step 1 closed); step 2's reproduction completed 2026-11-26 at 05bda40 (6 of 6 files byte-identical); its record's check PASS 2026-11-26 (no finding); Part A `badbe00` and `0b32e94`; owner rulings 1-7 and the runtime ruling |
-| RBT-007A | `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` | IN PROGRESS — implementation `82b6d23` committed 2026-11-27 (9,206 passed, 2 failed: two RBT-007 guards); owner: extend both guards exactly; guard fix `514330c` committed 2026-11-27 (9,208 passed, 3 skipped, 1 xfailed, 0 failed in 6,343.29s); its run on the frozen dataset completed 2026-11-27 (0 untraced, 0 ledger disagreements; reproduced byte-for-byte); private commit `c5224b2`, public index committed; awaiting its independent xHigh review; owner choice 2026-11-26: a read-only diagnosis before the holdout decision |
+| RBT-007A | `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` | IN PROGRESS — implementation `82b6d23` committed 2026-11-27 (9,206 passed, 2 failed: two RBT-007 guards); owner: extend both guards exactly; guard fix `514330c` committed 2026-11-27 (9,208 passed, 3 skipped, 1 xfailed, 0 failed in 6,343.29s); its run on the frozen dataset completed 2026-11-27 (0 untraced, 0 ledger disagreements; reproduced byte-for-byte); private commit `c5224b2`, public index committed; review FAIL 2026-11-27 (F1-F2 P1, F3-F7 P2, F8 P3); owner: fix all eight, rerun as V2 and re-review; owner choice 2026-11-26: a read-only diagnosis before the holdout decision |
 | RBT-008 | `EVALUATE_HOLDOUT_ONCE_V1` | READY — RBT-007 DONE (2026-11-26); the owner's holdout decision, after RBT-007A, before it starts |
 
 **Pre-review findings recorded by RBT-002 (2026-10-01).** The section 5A
@@ -11820,9 +11911,10 @@ neither an availability rule, so as specified every Entry Conviction would be
 structurally incomplete. Policy V3 answered this before any run: RBT-002
 enumerates the full input surface and RBT-001A extends the reviewed builder.
 See the RBT-001 Implementation Notes and review outcome. Next
-dependency-satisfied EPIC Y work is **RBT-007A**'s independent xHigh
-review (IN PROGRESS: its run on the frozen dataset completed on
-2026-11-27); RBT-008 waits for it and the owner's holdout decision.
+dependency-satisfied EPIC Y work is **RBT-007A**'s review fixes (IN
+PROGRESS: its review FAILED on 2026-11-27; owner: fix all eight
+findings, rerun as V2 and re-review); RBT-008 waits for it and the
+owner's holdout decision.
 RBT-002A closed after independent xHigh review PASS and the separate V7
 owner-ruled conformance update (2026-10-03).
 EPIC X's next ticket remains **POSTP1-001V2R1**.

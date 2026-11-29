@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-11-27
+- **Last updated:** 2026-11-29
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1523,7 +1523,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-007's structurally unevaluable and setup-less decisions first;
   implementation `82b6d23` and its guard fix `514330c`; its run on the
   frozen dataset on 2026-11-27 traced every decision and reproduced
-  byte-for-byte; awaiting its independent xHigh review).
+  byte-for-byte; its independent xHigh review FAILED on 2026-11-27,
+  two P1, five P2 and one P3; owner: fix all eight, rerun as V2 and
+  re-review).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1820,8 +1822,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1`, a read-only diagnosis (owner
   choice of 2026-11-26): its implementation `82b6d23`, its guard fix
-  `514330c` and its run on the frozen dataset done on 2026-11-27,
-  awaiting its independent xHigh review. **RBT-007**
+  `514330c` and its run on the frozen dataset done on 2026-11-27; its
+  independent xHigh review FAILED on 2026-11-27 (F1-F2 P1: the
+  collection evidence not bound to the build, the private output not
+  kept out of the public repository; F3-F7 P2; F8 P3), and the owner
+  chose to fix all eight, rerun as V2 files and re-review. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2508,8 +2513,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
-  independent xHigh review. RBT-007A
+- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s review
+  fixes F1-F8 (owner choice of 2026-11-27: all eight; a diagnosis
+  launcher; positioning replayed at every instant, in parallel; the
+  rerun as new V2 files, V1 kept as history), their validation, the V2
+  run and reproduction, and the re-review. RBT-007A
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` (IN PROGRESS; owner choice of
   2026-11-26) explains, changing nothing, why RBT-007's decisions were
   structurally unevaluable or found no setup, from the frozen dataset
@@ -3329,7 +3337,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   record `2670916`; its check's outcome and RBT-007's closure
   `3c980a0`; the RBT-007A ticket (owner choice) `2a6f0f0`; its
   implementation `82b6d23`; its guard fix `514330c`; its run, public
-  index and record in this commit.
+  index and record `7114a77`; its review FAIL and the owner's choices
+  in this commit.
   Before them, EPIC Y RBT-003 rulings
   `239578c` and Part A `1427053` with docs `5ec5cad`; the review FAIL and
   owner review rulings 6-7 `7faea78`; the review-fix `a3bfa6e`, `22bef37`,
