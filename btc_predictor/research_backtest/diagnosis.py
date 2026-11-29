@@ -896,6 +896,23 @@ def private_output_directory(out: Path, repository: Path) -> Path:
     return directory
 
 
+def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, public: Path) -> None:
+    """Write the private files, then the public index, only if none of them exists yet (review F7).
+
+    Every destination is checked before anything is written, so a refusal at
+    the public index never leaves new private files behind.
+    """
+
+    from btc_predictor.research_backtest import runner
+
+    destinations = [private / name for name in sorted(files)] + [public / INDEX_FILE]
+    existing = [str(path) for path in destinations if path.exists() or path.is_symlink()]
+    if existing:
+        raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published, these already exist: {existing}")
+    runner._write_fresh(private, files)
+    runner._write_fresh(public, {INDEX_FILE: index})
+
+
 def _refusals() -> tuple[type[Exception], ...]:
     from btc_predictor.research_backtest.backfill_sources import BackfillRefused
     from btc_predictor.research_backtest.dataset_reader import DatasetBuildRefused
@@ -956,8 +973,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         if refusals:
             raise DiagnosisRefused("PUBLICATION_REFUSED", f"nothing published: {refusals}")
         files = report_files(report)
-        runner._write_fresh(private_out, files)
-        runner._write_fresh(repository / prereg.ARTIFACT_DIRECTORY, {INDEX_FILE: canonical_json_bytes(public_index(report, files))})
+        publish(files, canonical_json_bytes(public_index(report, files)), private=private_out, public=repository / prereg.ARTIFACT_DIRECTORY)
     except REFUSALS as refused:
         out(f"refused: {refused}")
         return 2

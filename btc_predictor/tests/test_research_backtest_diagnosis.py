@@ -495,6 +495,21 @@ def test_main_publishes_the_private_files_and_the_index_once(flow_result, tmp_pa
     assert {path.name: path.read_bytes() for path in (tmp_path / "out").iterdir()} == written
 
 
+def test_an_existing_public_index_refuses_before_any_private_file_is_written(flow_result, tmp_path, monkeypatch):
+    """Review F7: a fresh private directory with the public index already present publishes nothing."""
+
+    public, store = stub_pipeline(monkeypatch, tmp_path, flow_result)
+    index = public / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE
+    index.write_bytes(b"an earlier index\n")
+    status, lines = run_main(store, tmp_path / "fresh")
+    assert status == 2 and "OUTPUT_REFUSED" in lines[-1]
+    assert not (tmp_path / "fresh").exists() and index.read_bytes() == b"an earlier index\n"
+    index.unlink()
+    index.symlink_to(tmp_path / "nowhere")  # a dangling link is an existing destination too
+    status, lines = run_main(store, tmp_path / "fresh")
+    assert status == 2 and "OUTPUT_REFUSED" in lines[-1] and not (tmp_path / "fresh").exists()
+
+
 def test_the_private_output_must_lie_outside_the_public_repository(flow_result, tmp_path, monkeypatch):
     """Review F2: the value-bearing reports never land in a public path, however ``--out`` names it."""
 
