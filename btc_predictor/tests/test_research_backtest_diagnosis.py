@@ -153,22 +153,46 @@ def test_an_unavailable_liquidation_day_is_traced_to_its_hours(base):
     assert sorted(decision["incomplete"]["volatility"]["derived"]) == ["ORDERLINESS_INPUT_MISSING", "VOLATILITY_SCORE_INPUT_MISSING"]
 
 
-def test_a_short_liquidation_history_is_warm_up_only_near_the_evidence_start(base):
+def test_a_short_liquidation_history_is_warm_up_only_when_the_evidence_cannot_hold_the_minimum(base):
+    """Review F6: warm-up only when even a fully complete record before the day falls short of the minimum."""
+
     observations = [
         ec.LiquidationPercentileObservation(item.observation_date, None, item.available_at, ("LIQUIDATION_PERCENTILE_INSUFFICIENT_HISTORY",))
         if item.observation_date == LIQUIDATION_DAY
         else item
         for item in base.liquidation_percentiles
     ]
-    composer = ec.EntryComposer(replace(base, liquidation_percentiles=tuple(observations)), strategy_config=fx.CONFIG)
-    run = dg._DiagnosisRun(composer, INSTANTS[0], position_open=False)
-    late_start = replace(EVIDENCE, liquidation_evidence_days=(date(2023, 6, 1), date(2024, 4, 30)), liquidation_history={LIQUIDATION_DAY: 12})
-    (item,) = dg._trace_liquidation(run, late_start)
-    assert (item["origin"], item["class"], item["complete_days"], item["minimum"]) == ("INSUFFICIENT_COMPLETE_DAYS_WARM_UP", dg.WARM_UP, 12, 30)
-    (item,) = dg._trace_liquidation(run, EVIDENCE)
-    assert (item["origin"], item["class"]) == ("INSUFFICIENT_COMPLETE_DAYS", dg.OTHER)
+    world = replace(base, liquidation_percentiles=tuple(observations))
+    run = dg._DiagnosisRun(ec.EntryComposer(world, strategy_config=fx.CONFIG), INSTANTS[0], position_open=False)
+
+    def traced(first_day, minimum=30, complete=12):
+        evidence = replace(
+            EVIDENCE,
+            liquidation_evidence_days=(first_day, date(2024, 4, 30)),
+            liquidation_history={LIQUIDATION_DAY: complete},
+            liquidation_minimum=minimum,
+        )
+        (item,) = dg._trace_liquidation(run, evidence)
+        return item["origin"], item["class"], item["complete_days"], item["possible_days"], item["incomplete_days"], item["minimum"]
+
+    near = LIQUIDATION_DAY - timedelta(days=22)
+    assert traced(near) == ("INSUFFICIENT_COMPLETE_DAYS_WARM_UP", dg.WARM_UP, 12, 22, 10, 30)
+    # Codex's case: 680 possible prior days, 12 complete, a minimum of 365: incomplete days, not warm-up
+    assert traced(LIQUIDATION_DAY - timedelta(days=680), minimum=365) == ("INSUFFICIENT_COMPLETE_DAYS", dg.OTHER, 12, 680, 668, 365)
+    # the boundary: exactly the minimum of possible days is not warm-up, one fewer is
+    assert traced(LIQUIDATION_DAY - timedelta(days=30))[:2] == ("INSUFFICIENT_COMPLETE_DAYS", dg.OTHER)
+    assert traced(LIQUIDATION_DAY - timedelta(days=29))[:2] == ("INSUFFICIENT_COMPLETE_DAYS_WARM_UP", dg.WARM_UP)
+    # the window caps the possible days: a start earlier than the window reaches counts the window only
+    assert traced(LIQUIDATION_DAY - timedelta(days=1000))[3:5] == (730, 718)
     (item,) = dg._trace_liquidation(run, replace(EVIDENCE, liquidation_evidence_days=None))
     assert item["origin"] == "DAY_NOT_IN_EVIDENCE"
+    # through the whole diagnosis: the ledger agrees, and the root names the minimum-history rule
+    for first_day, origin in ((near, "INSUFFICIENT_COMPLETE_DAYS_WARM_UP"), (LIQUIDATION_DAY - timedelta(days=680), "INSUFFICIENT_COMPLETE_DAYS")):
+        evidence = replace(EVIDENCE, liquidation_evidence_days=(first_day, date(2024, 4, 30)), liquidation_history={LIQUIDATION_DAY: 12})
+        (decision,) = diagnose(world, INSTANTS[:1], evidence)["decisions"]
+        assert decision["disagreements"] == []
+        (root,) = roots(decision, "volatility")
+        assert root["rule"] == "LIQUIDATION_PERCENTILE_NEEDS_MIN_COMPLETE_DAYS" and root["observations"][0]["origin"] == origin
 
 
 def test_a_missing_price_hour_is_traced_through_its_absent_session():

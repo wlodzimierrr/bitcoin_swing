@@ -150,6 +150,8 @@ ROOT_RULE = {
     ("positioning", "OI_GROWTH_PRIOR_INPUT_MISSING"): "OI_GROWTH_NEEDS_NONZERO_PRIOR",
     ("decision_instant", ec.CAUSE_DECISION_PRICE_BAR_MISSING): "DAILY_SESSION_NEEDS_EVERY_HOUR",
 }
+# A complete previous day refused for its too-short history names the minimum-history rule, not the 24-hour one.
+LIQUIDATION_HISTORY_ORIGINS = frozenset({"INSUFFICIENT_COMPLETE_DAYS", "INSUFFICIENT_COMPLETE_DAYS_WARM_UP"})
 GEOMETRY_CODES = frozenset(
     {
         "STRUCTURAL_INVALIDATION_NO_CANDIDATE",
@@ -307,13 +309,19 @@ def _trace_liquidation(run: _DiagnosisRun, evidence: SourceEvidence) -> list[dic
             if origin is not None:
                 observations.append(_observation(origin, day=day.isoformat(), hour=hour.isoformat()))
     elif "LIQUIDATION_PERCENTILE_INSUFFICIENT_HISTORY" in item.reason_codes:
-        window_start = day - timedelta(days=evidence.liquidation_window_days)
-        origin = "INSUFFICIENT_COMPLETE_DAYS_WARM_UP" if window_start < bounds[0] else "INSUFFICIENT_COMPLETE_DAYS"
+        # Review F6: the builder counts the complete days in the half-open trailing window, from the evidence's first
+        # day. Warm-up only when the evidence before the day cannot hold the minimum even were every day complete;
+        # otherwise the shortfall is the window's incomplete days.
+        possible = min(evidence.liquidation_window_days, (day - bounds[0]).days)
+        complete = evidence.liquidation_history.get(day)
+        origin = "INSUFFICIENT_COMPLETE_DAYS_WARM_UP" if possible < evidence.liquidation_minimum else "INSUFFICIENT_COMPLETE_DAYS"
         observations.append(
             _observation(
                 origin,
                 day=day.isoformat(),
-                complete_days=evidence.liquidation_history.get(day),
+                complete_days=complete,
+                possible_days=possible,
+                incomplete_days=None if complete is None else possible - complete,
                 minimum=evidence.liquidation_minimum,
             )
         )
@@ -408,6 +416,8 @@ def _trace_component(
         rule = ROOT_RULE.get((component, code))
         if rule is not None:
             observations = _trace_root(component, code, run, evidence, atr_bars)
+            if any(item["origin"] in LIQUIDATION_HISTORY_ORIGINS for item in observations):
+                rule = "LIQUIDATION_PERCENTILE_NEEDS_MIN_COMPLETE_DAYS"  # a complete day refused for its history (F6)
             if observations:
                 roots.append({"code": code, "rule": rule, "observations": observations})
             else:
