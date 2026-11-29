@@ -882,6 +882,20 @@ def require_code(repository: Path, frozen_commit: str, run_commit: str) -> dict[
     return {"frozen_code_files_checked": len(frozen_paths), "runner_files_checked": len(runner_paths)}
 
 
+def private_output_directory(out: Path, repository: Path) -> Path:
+    """The private directory for the value-bearing reports, resolved (review F2).
+
+    Never the public repository, a directory inside it or one holding it, so a
+    value-bearing report can never land in a public path; a symbolic link is
+    followed before the check.
+    """
+
+    directory, public = Path(out).expanduser().resolve(), Path(repository).resolve()
+    if directory == public or public in directory.parents or directory in public.parents:
+        raise DiagnosisRefused("OUTPUT_REFUSED", "the private output directory must lie outside the public repository")
+    return directory
+
+
 def _refusals() -> tuple[type[Exception], ...]:
     from btc_predictor.research_backtest.backfill_sources import BackfillRefused
     from btc_predictor.research_backtest.dataset_reader import DatasetBuildRefused
@@ -906,6 +920,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     REFUSALS = _refusals()
     try:
         repository = build.PUBLIC_REPOSITORY
+        private_out = private_output_directory(Path(args.out), repository)
         code = build.code_commit(repository)  # refuses uncommitted tracked changes
         preregistration = runner.read_preregistration(repository)
         champion = load_strategy_config()
@@ -941,7 +956,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         if refusals:
             raise DiagnosisRefused("PUBLICATION_REFUSED", f"nothing published: {refusals}")
         files = report_files(report)
-        runner._write_fresh(Path(args.out).expanduser(), files)
+        runner._write_fresh(private_out, files)
         runner._write_fresh(repository / prereg.ARTIFACT_DIRECTORY, {INDEX_FILE: canonical_json_bytes(public_index(report, files))})
     except REFUSALS as refused:
         out(f"refused: {refused}")

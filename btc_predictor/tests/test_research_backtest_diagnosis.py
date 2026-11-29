@@ -495,6 +495,24 @@ def test_main_publishes_the_private_files_and_the_index_once(flow_result, tmp_pa
     assert {path.name: path.read_bytes() for path in (tmp_path / "out").iterdir()} == written
 
 
+def test_the_private_output_must_lie_outside_the_public_repository(flow_result, tmp_path, monkeypatch):
+    """Review F2: the value-bearing reports never land in a public path, however ``--out`` names it."""
+
+    public, store = stub_pipeline(monkeypatch, tmp_path / "work", flow_result)
+    (public / "data").mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(public / "data", target_is_directory=True)
+    for out in (public / "data" / "private", public, public / prereg.ARTIFACT_DIRECTORY, tmp_path / "work", tmp_path, link / "x"):
+        status, lines = run_main(store, out)
+        assert status == 2 and "OUTPUT_REFUSED" in lines[-1], out
+    assert not [path for path in tmp_path.rglob("*") if path.name.startswith("rbt007a_diagnosis")]
+    outside = tmp_path / "elsewhere"
+    assert dg.private_output_directory(outside, public) == outside.resolve()
+    status, lines = run_main(store, outside)
+    assert status == 0, lines
+    assert sorted(path.name for path in outside.iterdir()) == [dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE]
+
+
 def test_main_publishes_nothing_when_a_replay_disagrees_or_the_ledgers_bind_another_dataset(flow_world, flow_rows, tmp_path, monkeypatch):
     tampered = json.loads(json.dumps(flow_rows))
     tampered[0]["unevaluable"] = []
