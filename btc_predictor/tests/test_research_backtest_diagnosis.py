@@ -247,6 +247,85 @@ def test_a_zero_open_interest_prior_is_traced():
     assert decision["incomplete"]["positioning"]["derived"] == ["POSITIONING_SCORE_INPUT_MISSING"]
 
 
+def zero_prior_world():
+    start = fx.utc(2023, 6, 1)
+
+    def open_interest(index):
+        day = start + timedelta(days=index)
+        return 0 if fx.utc(2024, 4, 4) <= day <= fx.utc(2024, 4, 5) else 5_000_000_000 + 1_000_000 * ((index % 97) - 48)
+
+    return fx.Scenario(oi_at=open_interest).build()
+
+
+def test_a_positioning_gap_the_ledger_omits_disagrees():
+    """Review F4: positioning is replayed at every decision, so a ledger silent about a positioning gap disagrees."""
+
+    world = zero_prior_world()
+    rows = ledger_rows(world, INSTANTS[:1])
+    omitted = json.loads(json.dumps(rows))
+    omitted[0]["unevaluable"] = [item for item in omitted[0]["unevaluable"] if item["component"] != "positioning"]
+    (decision,) = diagnose(world, INSTANTS[:1], rows=omitted)["decisions"]
+    assert len(decision["disagreements"]) == 1 and decision["disagreements"][0].startswith("replayed positioning ('OI_GROWTH_PRIOR_INPUT_MISSING'")
+    assert decision["disagreements"][0].endswith("!= ledger None")
+    # and the reverse: a positioning gap the replay does not find
+    base = fx.Scenario().build()
+    rows = ledger_rows(base, INSTANTS[:1])
+    added = json.loads(json.dumps(rows))
+    added[0]["unevaluable"].append({"component": "positioning", "causes": [{"code": "OI_GROWTH_PRIOR_INPUT_MISSING", "accounted": {}}]})
+    (decision,) = diagnose(base, INSTANTS[:1], rows=added)["decisions"]
+    assert decision["disagreements"] == ["replayed positioning None != ledger ('OI_GROWTH_PRIOR_INPUT_MISSING',)"]
+
+
+def test_the_parallel_positioning_replay_equals_the_single_process_one():
+    world = zero_prior_world()
+    instants = tuple(fx.utc(2024, 4, 9) + fx.DAY * index for index in range(5))
+    single = dg.replay_positioning_everywhere(world, instants, EVIDENCE, strategy_config=fx.CONFIG, workers=1)
+    parallel = dg.replay_positioning_everywhere(world, instants, EVIDENCE, strategy_config=fx.CONFIG, workers=3)
+    assert canonical_json_bytes(parallel) == canonical_json_bytes(single)
+    assert sorted(single) == [instant.isoformat() for instant in instants]
+    assert any(entry["causes"] for entry in single.values()) and any(entry["causes"] is None for entry in single.values())
+    assert dg._POOL == {}
+    with pytest.raises(dg.DiagnosisRefused, match="WINDOW_REFUSED"):
+        dg.replay_positioning_everywhere(world, (datetime(2026, 1, 1, tzinfo=UTC),), EVIDENCE, strategy_config=fx.CONFIG)
+    with pytest.raises(dg.DiagnosisRefused, match="at least one worker"):
+        dg.replay_positioning_everywhere(world, instants, EVIDENCE, strategy_config=fx.CONFIG, workers=0)
+
+
+def test_a_positioning_worker_loading_an_unchecked_module_refuses(monkeypatch):
+    real = dg._positioning_at
+
+    def loads_more(instant):
+        key, result = real(instant)
+        return key, {**result, "modules": [*result["modules"], "btc_predictor.not_checked"]}
+
+    monkeypatch.setattr(dg, "_positioning_at", loads_more)
+    with pytest.raises(dg.DiagnosisRefused, match="FROZEN_CODE_REFUSED: a positioning worker loaded unchecked modules"):
+        dg.replay_positioning_everywhere(fx.Scenario().build(), INSTANTS[:1], EVIDENCE, strategy_config=fx.CONFIG)
+    assert dg._POOL == {}
+
+
+def test_the_positioning_inputs_must_be_equal_on_every_venue(base):
+    assert dg.require_shared_positioning_inputs({"BITSTAMP": base, "COINBASE": base}) is base
+    shared = base.dataset.shared_snapshot
+    fewer = replace(base, dataset=replace(base.dataset, shared_snapshot=replace(shared, open_interest=shared.open_interest[:-1])))
+    with pytest.raises(dg.DiagnosisRefused, match="POSITIONING_REFUSED: COINBASE's positioning inputs differ"):
+        dg.require_shared_positioning_inputs({"BITSTAMP": base, "COINBASE": fewer})
+    caps = replace(base, market_caps=base.market_caps[:-1])
+    with pytest.raises(dg.DiagnosisRefused, match="POSITIONING_REFUSED"):
+        dg.require_shared_positioning_inputs({"BITSTAMP": base, "COINBASE": caps})
+
+
+def test_a_ledger_positioning_gap_without_a_decision_bar_disagrees():
+    hour = fx.utc(2024, 4, 11, 23)
+    world = fx.Scenario(missing_hours=(hour,)).build()
+    rows = ledger_rows(world, INSTANTS[:1])
+    tampered = json.loads(json.dumps(rows))
+    tampered[0]["unevaluable"].append({"component": "positioning", "causes": [{"code": "OI_GROWTH_PRIOR_INPUT_MISSING", "accounted": {}}]})
+    evidence = replace(EVIDENCE, still_missing_hours={VENUE: frozenset({hour})})
+    (decision,) = diagnose(world, INSTANTS[:1], evidence, tampered)["decisions"]
+    assert decision["disagreements"] == ["the ledger has a positioning gap at an instant without its decision bar"]
+
+
 def test_a_missing_decision_bar_is_traced_to_its_hour():
     hour = fx.utc(2024, 4, 11, 23)
     world = fx.Scenario(missing_hours=(hour,)).build()
@@ -617,6 +696,8 @@ def stub_pipeline(monkeypatch, tmp_path, result, *, dataset_commit="d" * 40):
     monkeypatch.setattr(dg, "rbt007_ledgers", lambda root, repository, venues: ({VENUE: []}, {"index_sha256": "1" * 64, "identity": identity}))
     monkeypatch.setattr(dg, "load_source_evidence", lambda store, venues: EVIDENCE)
     monkeypatch.setattr(dg, "require_code", lambda repository, frozen_commit, run_commit: {"frozen_code_files_checked": 1, "runner_files_checked": 4})
+    monkeypatch.setattr(dg, "require_shared_positioning_inputs", lambda inputs_by_venue: next(iter(inputs_by_venue.values())))
+    monkeypatch.setattr(dg, "replay_positioning_everywhere", lambda inputs, instants, evidence, **kwargs: {})
     monkeypatch.setattr(dg, "diagnose_venue", lambda inputs, rows, instants, evidence, **kwargs: result)
     store = tmp_path / "store"
     (store / ".git").mkdir(parents=True, exist_ok=True)

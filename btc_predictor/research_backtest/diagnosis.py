@@ -13,8 +13,8 @@ For every RBT-007 evaluation-window decision on every venue it:
 
 1. **Replays the frozen composer's own steps** at the decision instant, as
    RBT-006's completeness pass does: the trend, flow, volatility, geometry and
-   structure steps, and the positioning step only where the ledger marks
-   positioning incomplete (its owner results cost almost all of an instant).
+   structure steps, and the positioning step at every instant, once for all
+   venues, in worker processes (it costs almost all of an instant; review F4).
    The composer's own cause attribution (``_component_causes``) of the
    replayed components must equal the ledger's, decision by decision;
    otherwise nothing is published.
@@ -511,6 +511,96 @@ def _trace_component(
     return {"codes": list(codes), "roots": roots, "derived": sorted(derived), "untraced": untraced}
 
 
+# --- positioning at every instant (review F4) ---------------------------------------------------------
+#
+# The positioning step reads only the funding rates, the open interest, the futures basis and the market caps
+# (``_DecisionRun._positioning``), the same on every venue, and costs almost all of an instant. It is replayed once
+# per instant, after checking that those four inputs are equal on every venue, and its causes are checked against
+# every venue's ledger at every decision with a decision bar, so a positioning gap a ledger omits disagrees.
+
+_POOL: dict[str, Any] = {}  # set in the parent before the pool forks; the workers inherit it
+
+
+def _positioning_inputs(inputs: ec.EntryComposerInputs) -> tuple[tuple[Any, ...], ...]:
+    shared = inputs.dataset.shared_snapshot
+    return tuple(shared.funding_rates), tuple(shared.open_interest), tuple(inputs.futures_basis), tuple(inputs.market_caps)
+
+
+def require_shared_positioning_inputs(inputs_by_venue: Mapping[str, ec.EntryComposerInputs]) -> ec.EntryComposerInputs:
+    """One venue's inputs, after checking the positioning step's four inputs are equal on every venue."""
+
+    venues = sorted(inputs_by_venue)
+    first = _positioning_inputs(inputs_by_venue[venues[0]])
+    for venue in venues[1:]:
+        if _positioning_inputs(inputs_by_venue[venue]) != first:
+            raise DiagnosisRefused("POSITIONING_REFUSED", f"{venue}'s positioning inputs differ from {venues[0]}'s")
+    return inputs_by_venue[venues[0]]
+
+
+def _repository_modules() -> set[str]:
+    import sys
+
+    return {name for name in sys.modules if name == "btc_predictor" or name.startswith("btc_predictor.")}
+
+
+def _positioning_at(instant: datetime) -> tuple[str, dict[str, Any]]:
+    """The positioning step's causes at one instant and, when incomplete, their trace (a worker's task)."""
+
+    run = _DiagnosisRun(_POOL["composer"], instant, position_open=False)
+    causes = run.replay_positioning()
+    traced = None if causes is None else _trace_component("positioning", causes, run, _POOL["evidence"], 0)
+    result = {"causes": None if causes is None else list(causes), "traced": traced, "modules": sorted(_repository_modules())}
+    return instant.isoformat(), result
+
+
+def replay_positioning_everywhere(
+    inputs: ec.EntryComposerInputs,
+    instants: Sequence[datetime],
+    evidence: SourceEvidence,
+    *,
+    strategy_config: Any,
+    workers: int = 1,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Each instant's positioning causes and trace, each replayed once, in ``workers`` forked processes.
+
+    A worker may load no repository module the parent had not loaded before it forked, so the parent's frozen-code
+    check covers every module the workers ran.
+    """
+
+    import multiprocessing
+
+    if workers < 1:
+        raise DiagnosisRefused("POSITIONING_REFUSED", "at least one worker is needed")
+    for instant in instants:
+        if not DATA_WINDOW_FIRST <= instant < HOLDOUT_FIRST:
+            raise DiagnosisRefused("WINDOW_REFUSED", f"{instant.isoformat()} is outside the data window (holdout NOT COLLECTED)")
+    ordered = sorted(set(instants), reverse=True)  # the latest instants cost the most: they start first
+    _POOL.clear()
+    _POOL.update(composer=ec.EntryComposer(inputs, strategy_config=strategy_config), evidence=evidence)
+    loaded = _repository_modules()
+    results: dict[str, dict[str, Any]] = {}
+
+    def collect(found: Any) -> None:
+        for count, (key, result) in enumerate(found, 1):
+            extra = sorted(set(result.pop("modules")) - loaded)
+            if extra:
+                raise DiagnosisRefused("FROZEN_CODE_REFUSED", f"a positioning worker loaded unchecked modules: {extra[:5]}")
+            results[key] = result
+            if progress is not None and count % 50 == 0:
+                progress(f"positioning: {count}/{len(ordered)}")
+
+    try:
+        if workers == 1:
+            collect(map(_positioning_at, ordered))
+        else:
+            with multiprocessing.get_context("fork").Pool(workers) as pool:
+                collect(pool.imap_unordered(_positioning_at, ordered))
+    finally:
+        _POOL.clear()
+    return {key: results[key] for key in sorted(results)}
+
+
 # --- one venue ------------------------------------------------------------------------------------
 
 
@@ -777,9 +867,14 @@ def diagnose_venue(
     evidence: SourceEvidence,
     *,
     strategy_config: Any,
+    positioning: Mapping[str, Mapping[str, Any]] | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """One venue's diagnosis: each decision replayed, checked against its ledger row and traced."""
+    """One venue's diagnosis: each decision replayed, checked against its ledger row and traced.
+
+    ``positioning`` is :func:`replay_positioning_everywhere`'s result for these instants, shared by the venues;
+    without it the positioning step is replayed here, in this process.
+    """
 
     for instant in instants:
         if not DATA_WINDOW_FIRST <= instant < HOLDOUT_FIRST:
@@ -787,6 +882,8 @@ def diagnose_venue(
     rows = {row["decision_at"]: row for row in ledger_rows}
     if sorted(rows) != [instant.isoformat() for instant in instants] or len(rows) != len(ledger_rows):
         raise DiagnosisRefused("LEDGER_REFUSED", "the ledger's decisions are not exactly the evaluation window's instants")
+    if positioning is None:
+        positioning = replay_positioning_everywhere(inputs, instants, evidence, strategy_config=strategy_config)
     composer = ec.EntryComposer(inputs, strategy_config=strategy_config)
     atr_bars = int(strategy_config.stop_buffers.atr_period) + 1
     states = {datetime.fromisoformat(row["decision_at"]): row.get("capitulation_flag_state") for row in ledger_rows}
@@ -803,20 +900,21 @@ def diagnose_venue(
                 disagreements.append("the ledger's no-valid-stop NO_TRADE is not a geometry-only structure gap in the replay")
         elif replayed != expected:
             disagreements.append(f"replayed {sorted(replayed.items())} != ledger {sorted(expected.items())}")
-        incomplete = dict(replayed)
         ledger = _ledger_incomplete(row)
-        if "positioning" in ledger:
-            positioning_run = _DiagnosisRun(composer, instant, position_open=False)
-            causes = positioning_run.replay_positioning()
-            if causes != ledger["positioning"]:
-                disagreements.append(f"replayed positioning {causes} != ledger {ledger['positioning']}")
-            incomplete["positioning"] = ledger["positioning"]
+        traced = {component: _trace_component(component, codes, run, evidence, atr_bars) for component, codes in sorted(replayed.items())}
+        if "decision_instant" in replayed:  # the composer stops before positioning without its decision bar
+            if "positioning" in ledger:
+                disagreements.append("the ledger has a positioning gap at an instant without its decision bar")
         else:
-            positioning_run = None
-        traced = {}
-        for component, codes in sorted(incomplete.items()):
-            source_run = positioning_run if component == "positioning" and positioning_run is not None else run
-            traced[component] = _trace_component(component, codes, source_run, evidence, atr_bars)
+            shared = positioning.get(instant.isoformat())
+            if shared is None:
+                raise DiagnosisRefused("POSITIONING_REFUSED", f"no positioning replay for {instant.isoformat()}")
+            causes = None if shared["causes"] is None else tuple(shared["causes"])
+            if causes != ledger.get("positioning"):
+                disagreements.append(f"replayed positioning {causes} != ledger {ledger.get('positioning')}")
+            if shared["traced"] is not None:
+                traced["positioning"] = shared["traced"]
+        traced = dict(sorted(traced.items()))
         setups = None
         if row["outcome"] == ec.OUTCOME_NO_TRADE and list(row["reasons"]) == [REASON_NO_SETUP]:
             setups, problems = _setups(row, states=states, ledger_start=ledger_start, requirements=strategy_config.setup_requirements)
@@ -958,7 +1056,7 @@ def build_report(identity: Mapping[str, Any], venues: Mapping[str, Mapping[str, 
         "origins": dict(sorted(ORIGIN_CLASS.items())),
         "rules": dict(sorted(RULES.items())),
         "derived": {component: dict(sorted(codes.items())) for component, codes in sorted(DERIVED.items())},
-        "positioning_replayed": "only on the decisions the ledger marks positioning incomplete",
+        "positioning_replayed": "at every decision with its decision bar, once per instant for every venue (review F4)",
         "venues": {venue: dict(venues[venue]) for venue in sorted(venues)},
     }
 
@@ -989,7 +1087,7 @@ def report_markdown(report: Mapping[str, Any]) -> str:
         *[f"- {use}" for use in report["prohibited_uses"]],
         "",
         "Every decision was replayed through the frozen composer and agreed with its RBT-007 ledger row; "
-        "positioning was replayed only where the ledger marks it incomplete.",
+        "positioning was replayed at every decision with its decision bar, once per instant for every venue.",
         "",
         "## Definitions",
         *[f"- **{rule}**: {text}" for rule, text in report["rules"].items()],
@@ -1286,6 +1384,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     parser = argparse.ArgumentParser(prog="diagnosis", description=__doc__.splitlines()[0])
     parser.add_argument("--store", required=True, help="a clone of the private repository at the dataset's commit, with RBT-007's files")
     parser.add_argument("--out", required=True, help="the private directory the diagnosis's files are written to")
+    parser.add_argument("--workers", type=int, default=1, help="processes replaying the positioning step, once per instant for every venue")
     args = parser.parse_args(argv)
     REFUSALS = _refusals()
     try:
@@ -1304,14 +1403,24 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         if bound.get("private_dataset_commit") != frozen.private_commit or bound.get("dataset_index_sha256") != frozen.index_sha256:
             raise DiagnosisRefused("LEDGER_REFUSED", "RBT-007's ledgers were not run on the loaded dataset")
         evidence = load_source_evidence(store, venues)
-        checked = require_code(repository, preregistration["code_commit"], bound["run_code_commit"])  # every module loaded
+        require_code(repository, preregistration["code_commit"], bound["run_code_commit"])  # every module loaded so far
         windows = runner.evaluation_windows(preregistration)
+        schedule = prereg.decision_schedule()
+        instants_by_venue = {venue: [instant for instant in schedule if windows[venue][0] <= instant <= windows[venue][1]] for venue in venues}
+        shared_inputs = require_shared_positioning_inputs({venue: frozen.inputs[venue] for venue in venues})
+        every_instant = sorted({instant for instants in instants_by_venue.values() for instant in instants})
+        out(f"positioning: {len(every_instant)} instants, {args.workers} worker(s)")
+        positioning = replay_positioning_everywhere(
+            shared_inputs, every_instant, evidence, strategy_config=champion, workers=args.workers, progress=out
+        )
         results = {}
         for venue in venues:
-            start, last = windows[venue]
-            instants = [instant for instant in prereg.decision_schedule() if start <= instant <= last]
+            instants = instants_by_venue[venue]
             out(f"{venue}: {len(instants)} decisions")
-            results[venue] = diagnose_venue(frozen.inputs[venue], ledgers[venue], instants, evidence, strategy_config=champion, progress=out)
+            results[venue] = diagnose_venue(
+                frozen.inputs[venue], ledgers[venue], instants, evidence, strategy_config=champion, positioning=positioning, progress=out
+            )
+        checked = require_code(repository, preregistration["code_commit"], bound["run_code_commit"])  # every module loaded by now
         identity = {
             "code_commit": code,
             "frozen_code_commit": preregistration["code_commit"],
