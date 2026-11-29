@@ -65,12 +65,14 @@ from btc_predictor.research_backtest import entry_composer as ec
 from btc_predictor.research_backtest import preregistration as prereg
 from btc_predictor.research_backtest.replay_inputs import canonical_json_bytes
 
-DIAGNOSIS_VERSION = "RBT007A_DIAGNOSIS_V1"
+# V2 after the review's fixes (owner choice 2026-11-27): new files, so the V1 files stay untouched as history
+DIAGNOSIS_VERSION = "RBT007A_DIAGNOSIS_V2"
 TICKET = "RBT-007A"
-REPORT_FILE = "rbt007a_diagnosis_v1.json"
-REPORT_MARKDOWN_FILE = "rbt007a_diagnosis_v1.md"
-INDEX_FILE = "rbt007a_diagnosis_index_v1.json"
-INDEX_VERSION = "RBT007A_DIAGNOSIS_INDEX_V1"
+REPORT_FILE = "rbt007a_diagnosis_v2.json"
+REPORT_MARKDOWN_FILE = "rbt007a_diagnosis_v2.md"
+INDEX_FILE = "rbt007a_diagnosis_index_v2.json"
+INDEX_VERSION = "RBT007A_DIAGNOSIS_INDEX_V2"
+SUPERSEDED_INDEX_FILE = "rbt007a_diagnosis_index_v1.json"  # V1's public index, kept as history
 EVIDENCE_CLASS = "RESEARCH_BACKTEST_NON_CERTIFYING"
 PROHIBITED_USES = (
     "certify Phase 1.5 or any champion",
