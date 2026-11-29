@@ -426,8 +426,8 @@ def test_the_report_reads_the_hold_thresholds_only_for_its_band_count() -> None:
 
 
 _RUNNER_MODULES = frozenset(f"btc_predictor.research_backtest.{name}" for name in ("runner", "runner_report", "runner_metrics", "runner_shared"))
-# RBT-007A's read-only diagnosis uses the runner's reviewed checks, so it may import the runner; like the runner it
-# is a leaf, which nothing outside the runner, the diagnosis and the tests may import or name (owner choice 2026-11-27).
+# RBT-007A's read-only diagnosis uses the runner's reviewed checks, so it may import the runner (owner choice
+# 2026-11-27); it is a leaf that only the tests may import or name, the runner included (RBT-007A review F8).
 _DIAGNOSIS_MODULE = "btc_predictor.research_backtest.diagnosis"
 _RUNNER_REACHING = _RUNNER_MODULES | {_DIAGNOSIS_MODULE}
 
@@ -455,7 +455,12 @@ def _imported_names(tree, module: str, is_package: bool) -> set[str]:
 
 
 def _runner_importers(sources: dict[str, str] | None = None) -> list[str]:
-    """Modules outside the runner, the diagnosis and the tests that import, or name, a runner module or the diagnosis."""
+    """Modules outside the tests that import, or name, what they may not reach.
+
+    Outside the runner and the diagnosis: a runner module or the diagnosis. In
+    the runner: the diagnosis, a leaf that only the tests may import (RBT-007A
+    review F8). The diagnosis itself may import the runner.
+    """
 
     package = REPO / "btc_predictor"
     if sources is None:
@@ -465,16 +470,19 @@ def _runner_importers(sources: dict[str, str] | None = None) -> list[str]:
         parts = Path(relative).with_suffix("").parts
         is_package = parts[-1] == "__init__"
         module = ".".join(parts[:-1] if is_package else parts)
-        if module.startswith("btc_predictor.tests") or module in _RUNNER_REACHING:
+        if module.startswith("btc_predictor.tests") or module == _DIAGNOSIS_MODULE:
             continue
+        in_runner = module in _RUNNER_MODULES
+        forbidden = {_DIAGNOSIS_MODULE} if in_runner else _RUNNER_REACHING
         tree = ast.parse(text)
         strings = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
-        if _imported_names(tree, module, is_package) & _RUNNER_REACHING or any(
-            "research_backtest.runner" in value
-            or re.search(r"\brunner_(report|metrics|shared)\b", value)
-            or re.search(r"(^|\.)diagnosis$|research_backtest\.diagnosis\b", value)
-            for value in strings
-        ):
+
+        def names_forbidden(value: str) -> bool:
+            if re.search(r"(^|\.)diagnosis$|research_backtest\.diagnosis\b", value):
+                return True
+            return not in_runner and bool("research_backtest.runner" in value or re.search(r"\brunner_(report|metrics|shared)\b", value))
+
+        if _imported_names(tree, module, is_package) & forbidden or any(names_forbidden(value) for value in strings):
             found.append(relative)
     return found
 
@@ -502,6 +510,17 @@ def test_no_decision_module_can_reach_the_runner() -> None:
         assert _runner_importers(sources) == ["btc_predictor/signals/trim.py"], injected
     assert _runner_importers({"btc_predictor/research_backtest/runner_report.py": "from btc_predictor.research_backtest import runner\n"}) == []
     assert _runner_importers({"btc_predictor/research_backtest/diagnosis.py": "from btc_predictor.research_backtest import runner\n"}) == []
+    # the diagnosis is a leaf: no runner module imports or names it either (RBT-007A review F8)
+    for name in ("runner", "runner_report", "runner_metrics", "runner_shared"):
+        relative = f"btc_predictor/research_backtest/{name}.py"
+        real_text = (REPO / relative).read_text()
+        for injected in (
+            "from btc_predictor.research_backtest import diagnosis\n",
+            "from . import diagnosis\n",
+            "import importlib\ndg = importlib.import_module('.diagnosis', 'btc_predictor.research_backtest')\n",
+        ):
+            assert _runner_importers({relative: real_text + injected}) == [relative], (name, injected)
+        assert _runner_importers({relative: real_text}) == [], name
     # at run time, importing the composers and every signal and feature owner loads no runner module and no diagnosis
     probe = (
         "import importlib, pkgutil, sys\n"
