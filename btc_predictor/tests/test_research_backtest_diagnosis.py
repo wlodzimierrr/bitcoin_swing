@@ -797,6 +797,31 @@ def test_main_publishes_the_private_files_and_the_index_once(flow_result, tmp_pa
     assert {path.name: path.read_bytes() for path in (tmp_path / "out").iterdir()} == written
 
 
+def test_main_checks_the_frozen_code_with_the_launchers_cache_before_and_after_computing(flow_result, tmp_path, monkeypatch):
+    """Reviews F3 and F4: once before the replay, once after every module ran, each with the launcher's cache."""
+
+    public, store = stub_pipeline(monkeypatch, tmp_path, flow_result)
+    order = []
+    monkeypatch.setattr(dg, "require_code", lambda repository, frozen_commit, run_commit, pycache_prefix=None: order.append(("code", pycache_prefix)) or {"frozen_code_files_checked": 1, "runner_files_checked": 4})
+    monkeypatch.setattr(dg, "replay_positioning_everywhere", lambda inputs, instants, evidence, **kwargs: order.append(("positioning", kwargs["workers"])) or {})
+    monkeypatch.setattr(dg, "diagnose_venue", lambda inputs, rows, instants, evidence, **kwargs: order.append(("venue", None)) or flow_result)
+    lines = []
+    assert dg.main(["--store", str(store), "--out", str(tmp_path / "out"), "--workers", "3"], out=lines.append) == 0, lines
+    assert order == [("code", "/launcher-cache"), ("positioning", 3), ("venue", None), ("code", "/launcher-cache")]
+
+
+def test_main_refuses_when_the_launchers_process_checks_fail(tmp_path, monkeypatch):
+    launched(monkeypatch)
+
+    def refused():
+        raise runner.RunnerRefused("FROZEN_CODE_REFUSED", "the fresh bytecode cache is not an empty directory")
+
+    monkeypatch.setattr(runner, "require_fresh_bytecode", refused)
+    lines = []
+    assert dg.main(["--store", str(tmp_path / "store"), "--out", str(tmp_path / "out")], out=lines.append) == 2
+    assert lines == ["refused: FROZEN_CODE_REFUSED: the fresh bytecode cache is not an empty directory"] and not (tmp_path / "out").exists()
+
+
 def test_an_existing_public_index_refuses_before_any_private_file_is_written(flow_result, tmp_path, monkeypatch):
     """Review F7: a fresh private directory with the public index already present publishes nothing."""
 
