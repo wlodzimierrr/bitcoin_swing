@@ -633,11 +633,12 @@ def test_rbt007s_ledgers_must_be_the_files_its_public_index_binds(tmp_path):
 
 
 def test_the_code_check_exempts_only_the_diagnosis_and_binds_the_runner_to_rbt007s_run(monkeypatch):
-    calls = []
+    calls, prefixes = [], []
     mine = "btc_predictor/research_backtest/diagnosis.py"
-    monkeypatch.setattr(runner, "frozen_code_paths", lambda repository, modules: [mine, "btc_predictor/features/flow.py"])
+    monkeypatch.setattr(runner, "frozen_code_paths", lambda repository, modules, pycache_prefix=None: prefixes.append(pycache_prefix) or [mine, "btc_predictor/features/flow.py"])
     monkeypatch.setattr(runner, "frozen_code_mismatches", lambda repository, commit, paths: calls.append((commit, list(paths))) or [])
-    assert dg.require_code(REPOSITORY, "f" * 40, "r" * 40) == {"frozen_code_files_checked": 1, "runner_files_checked": 4}
+    assert dg.require_code(REPOSITORY, "f" * 40, "r" * 40, pycache_prefix="/cache") == {"frozen_code_files_checked": 1, "runner_files_checked": 4}
+    assert prefixes == ["/cache"]  # review F3: every module compiled into the launcher's fresh cache
     assert calls == [
         ("f" * 40, ["btc_predictor/features/flow.py"]),
         ("r" * 40, [f"btc_predictor/research_backtest/{name}" for name in runner.RUNNER_MODULES]),
@@ -650,11 +651,72 @@ def test_the_code_check_exempts_only_the_diagnosis_and_binds_the_runner_to_rbt00
         dg.require_code(REPOSITORY, "f" * 40, "r" * 40)
 
 
+DIAGNOSIS_LAUNCHER = REPOSITORY / dg.LAUNCHER
+
+
+def _launched(args, tmp_path, shell=()):
+    """The committed diagnosis launcher, started as the owner starts it (by its first line), with this interpreter."""
+
+    temporary = tmp_path / "launcher-tmp"
+    temporary.mkdir(exist_ok=True)
+    variables = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "TMPDIR": str(temporary), "RBT007_PYTHON": sys.executable}
+    return subprocess.run([*shell, str(DIAGNOSIS_LAUNCHER), *args], env=variables, capture_output=True, text=True, check=False)
+
+
+def test_the_launcher_is_the_runners_reviewed_launcher_with_its_entry_changed():
+    """Review F3: everything but the header comment and the entry's last two lines is runner_launch.sh's."""
+
+    mine, runners = DIAGNOSIS_LAUNCHER.read_text(), (REPOSITORY / runner.LAUNCHER).read_text()
+    assert os.access(DIAGNOSIS_LAUNCHER, os.X_OK) and mine.splitlines()[0] == "#!/bin/bash -p"
+    body, runner_body = mine[mine.index("case $- in") :], runners[runners.index("case $- in") :]
+    assert mine[: mine.index("case $- in")].splitlines()[1:] == [line for line in mine[: mine.index("case $- in")].splitlines()[1:] if line.startswith("#")]
+    swapped = runner_body.replace(
+        "from btc_predictor.research_backtest import runner\nraise SystemExit(runner.main(sys.argv[1:]))\n",
+        "from btc_predictor.research_backtest import diagnosis\nraise SystemExit(diagnosis.main(sys.argv[1:]))\n",
+    )
+    assert swapped != runner_body and body == swapped
+
+
+def test_the_diagnosis_runs_only_in_the_launchers_fresh_process(tmp_path):
+    """Review F3: started by the launcher it passes the runner's process checks; any other start refuses."""
+
+    lines = []
+    assert dg.main(["--store", str(tmp_path / "store"), "--out", str(tmp_path / "out")], out=lines.append) == 2
+    assert lines == [f"refused: FROZEN_CODE_REFUSED: start the diagnosis with {dg.LAUNCHER}, which starts Python isolated, without site and with an empty bytecode cache"]
+    assert not (tmp_path / "out").exists()
+    shown = _launched(["--help"], tmp_path)
+    assert shown.returncode == 0 and shown.stdout.startswith("usage: diagnosis"), shown.stdout + shown.stderr
+    # launched, the process checks pass and it refuses only later, at the missing store (or an uncommitted change)
+    refused = _launched(["--store", str(tmp_path / "store"), "--out", str(tmp_path / "out")], tmp_path)
+    assert refused.returncode == 2 and refused.stdout.startswith("refused: ") and "start the diagnosis with" not in refused.stdout, refused.stdout + refused.stderr
+    assert "fresh-bytecode" not in refused.stdout and "environment is not the launcher's" not in refused.stdout
+    assert not (tmp_path / "out").exists() and not any((tmp_path / "launcher-tmp").iterdir())
+    # without -I or -S, the launcher's entry is not the diagnosis's process
+    entry = DIAGNOSIS_LAUNCHER.read_text().split("entry='", 1)[1].split("'\n", 1)[0]
+    prefix = tmp_path / "fresh"
+    prefix.mkdir()
+    environment = {"PATH": os.confstr("CS_PATH"), **runner.LAUNCH_GIT_ENVIRONMENT, runner.FRESH_BYTECODE_ENV: str(prefix)}
+    for flag in ("-I", "-S"):
+        command = [part for part in (sys.executable, "-I", "-S", "-B", "-X", f"pycache_prefix={prefix}", "-c", entry, str(REPOSITORY), "--help") if part != flag]
+        other = subprocess.run(command, cwd=REPOSITORY, env=environment, capture_output=True, text=True, check=False)
+        assert other.returncode == 2 and f"start the diagnosis with {dg.LAUNCHER}" in other.stdout, flag
+    # started unprivileged, the shell refuses before anything runs
+    plain = _launched(["--help"], tmp_path, shell=("bash",))
+    assert plain.returncode == 2 and "so bash runs privileged" in plain.stderr
+
+
 def test_the_loaded_owners_are_the_frozen_commits():
     record = runner.read_preregistration(REPOSITORY)
     index = json.loads((REPOSITORY / prereg.ARTIFACT_DIRECTORY / rr.INDEX_FILE).read_bytes())
     checked = dg.require_code(REPOSITORY, record["code_commit"], index["identity"]["run_code_commit"])
     assert checked["frozen_code_files_checked"] > 100 and checked["runner_files_checked"] == 4
+
+
+def launched(monkeypatch):
+    """``main`` in this process as if the launcher had started it (its process checks are tested below, launched)."""
+
+    monkeypatch.setattr(runner, "fresh_bytecode_process", lambda: True)
+    monkeypatch.setattr(runner, "require_fresh_bytecode", lambda: "/launcher-cache")
 
 
 def test_main_publishes_nothing_on_a_refusal(tmp_path, monkeypatch):
@@ -665,6 +727,7 @@ def test_main_publishes_nothing_on_a_refusal(tmp_path, monkeypatch):
     for path in (runner.PREREGISTRATION_PATH, runner.PREREGISTRATION_DIGEST_PATH):
         shutil.copyfile(REPOSITORY / path, public / path)
     before = {path: path.read_bytes() for path in public.rglob("*") if path.is_file()}
+    launched(monkeypatch)
     monkeypatch.setattr(build, "PUBLIC_REPOSITORY", public)
     monkeypatch.setattr(build, "code_commit", lambda repository=None: "0" * 40)
     empty = tmp_path / "store"
@@ -687,6 +750,7 @@ def stub_pipeline(monkeypatch, tmp_path, result, *, dataset_commit="d" * 40):
     (public / prereg.ARTIFACT_DIRECTORY).mkdir(parents=True, exist_ok=True)
     for path in (runner.PREREGISTRATION_PATH, runner.PREREGISTRATION_DIGEST_PATH):
         shutil.copyfile(REPOSITORY / path, public / path)
+    launched(monkeypatch)
     monkeypatch.setattr(build, "PUBLIC_REPOSITORY", public)
     monkeypatch.setattr(build, "code_commit", lambda repository=None: "0" * 40)
     frozen = SimpleNamespace(inputs={VENUE: object()}, private_commit=dataset_commit, index_sha256="e" * 64)
@@ -695,7 +759,7 @@ def stub_pipeline(monkeypatch, tmp_path, result, *, dataset_commit="d" * 40):
     monkeypatch.setattr(runner, "verify_preregistration", lambda *args, **kwargs: None)
     monkeypatch.setattr(dg, "rbt007_ledgers", lambda root, repository, venues: ({VENUE: []}, {"index_sha256": "1" * 64, "identity": identity}))
     monkeypatch.setattr(dg, "load_source_evidence", lambda store, venues: EVIDENCE)
-    monkeypatch.setattr(dg, "require_code", lambda repository, frozen_commit, run_commit: {"frozen_code_files_checked": 1, "runner_files_checked": 4})
+    monkeypatch.setattr(dg, "require_code", lambda repository, frozen_commit, run_commit, pycache_prefix=None: {"frozen_code_files_checked": 1, "runner_files_checked": 4})
     monkeypatch.setattr(dg, "require_shared_positioning_inputs", lambda inputs_by_venue: next(iter(inputs_by_venue.values())))
     monkeypatch.setattr(dg, "replay_positioning_everywhere", lambda inputs, instants, evidence, **kwargs: {})
     monkeypatch.setattr(dg, "diagnose_venue", lambda inputs, rows, instants, evidence, **kwargs: result)

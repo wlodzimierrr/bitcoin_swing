@@ -82,6 +82,8 @@ PROHIBITED_USES = (
 HOLDOUT_STATUS = "NOT COLLECTED"
 DATA_WINDOW_FIRST = datetime(2020, 1, 1, tzinfo=UTC)
 HOLDOUT_FIRST = datetime(2026, 1, 1, tzinfo=UTC)
+# review F3: the only supported launch, a copy of RBT-007's reviewed launcher with its entry changed
+LAUNCHER = Path("btc_predictor") / "research_backtest" / "diagnosis_launch.sh"
 
 # --- the classes and origins of a traced observation ----------------------------------------------
 
@@ -1313,14 +1315,18 @@ def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[
 # --- the command ---------------------------------------------------------------------------------------
 
 
-def require_code(repository: Path, frozen_commit: str, run_commit: str) -> dict[str, Any]:
-    """The loaded owners and composers are the frozen commit's, and the runner's helpers RBT-007's run commit's."""
+def require_code(repository: Path, frozen_commit: str, run_commit: str, *, pycache_prefix: str | None = None) -> dict[str, Any]:
+    """The loaded owners and composers are the frozen commit's, and the runner's helpers RBT-007's run commit's.
+
+    In the launcher's process ``pycache_prefix`` is its empty private cache: every repository module must have been
+    compiled from its source into it (review F3).
+    """
 
     import sys
 
     from btc_predictor.research_backtest import runner
 
-    paths = runner.frozen_code_paths(repository, list(sys.modules.items()))
+    paths = runner.frozen_code_paths(repository, list(sys.modules.items()), pycache_prefix=pycache_prefix)
     mine = (Path("btc_predictor") / "research_backtest" / "diagnosis.py").as_posix()
     frozen_paths = [path for path in paths if path != mine]
     mismatches = runner.frozen_code_mismatches(repository, frozen_commit, frozen_paths)
@@ -1376,10 +1382,16 @@ def _refusals() -> tuple[type[Exception], ...]:
 def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = print) -> int:
     import argparse
 
+    from btc_predictor.research_backtest import runner
+
+    if not runner.fresh_bytecode_process():
+        # review F3: as the runner, never from an ordinary process, whose startup has already run
+        out(f"refused: FROZEN_CODE_REFUSED: start the diagnosis with {LAUNCHER}, which starts Python isolated, without site and with an empty bytecode cache")
+        return 2
+
     from btc_predictor.config.strategy import load_strategy_config
     from btc_predictor.research_backtest import backfill_run as run
     from btc_predictor.research_backtest import dataset_build as build
-    from btc_predictor.research_backtest import runner
 
     parser = argparse.ArgumentParser(prog="diagnosis", description=__doc__.splitlines()[0])
     parser.add_argument("--store", required=True, help="a clone of the private repository at the dataset's commit, with RBT-007's files")
@@ -1388,6 +1400,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     args = parser.parse_args(argv)
     REFUSALS = _refusals()
     try:
+        prefix = runner.require_fresh_bytecode()  # review F3: the launcher's cache and environment, before any git runs
         repository = build.PUBLIC_REPOSITORY
         private_out = private_output_directory(Path(args.out), repository)
         code = build.code_commit(repository)  # refuses uncommitted tracked changes
@@ -1403,7 +1416,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         if bound.get("private_dataset_commit") != frozen.private_commit or bound.get("dataset_index_sha256") != frozen.index_sha256:
             raise DiagnosisRefused("LEDGER_REFUSED", "RBT-007's ledgers were not run on the loaded dataset")
         evidence = load_source_evidence(store, venues)
-        require_code(repository, preregistration["code_commit"], bound["run_code_commit"])  # every module loaded so far
+        require_code(repository, preregistration["code_commit"], bound["run_code_commit"], pycache_prefix=prefix)  # every module so far
         windows = runner.evaluation_windows(preregistration)
         schedule = prereg.decision_schedule()
         instants_by_venue = {venue: [instant for instant in schedule if windows[venue][0] <= instant <= windows[venue][1]] for venue in venues}
@@ -1420,7 +1433,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             results[venue] = diagnose_venue(
                 frozen.inputs[venue], ledgers[venue], instants, evidence, strategy_config=champion, positioning=positioning, progress=out
             )
-        checked = require_code(repository, preregistration["code_commit"], bound["run_code_commit"])  # every module loaded by now
+        checked = require_code(repository, preregistration["code_commit"], bound["run_code_commit"], pycache_prefix=prefix)  # all of them
         identity = {
             "code_commit": code,
             "frozen_code_commit": preregistration["code_commit"],
