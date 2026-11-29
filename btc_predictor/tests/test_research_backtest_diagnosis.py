@@ -1010,3 +1010,27 @@ def test_the_evidence_loader_refuses_evidence_the_frozen_dataset_was_not_built_f
             patch.setattr(build, "load_build_evidence", lambda store, *, units=None: real_load(store, units=units))
             state["build_loaded"] = True  # replaced before the build reads it: the record check refuses first
             dg.load_source_evidence(store, venues, units=dt.units_of)
+
+
+def test_a_kraken_day_re_read_for_its_origins_must_be_the_one_the_build_read(world_store, monkeypatch):
+    """Review F1: the hour files re-read for an unobserved hour's origin are bound to the checked build evidence."""
+
+    from btc_predictor.research_backtest import dataset_build as build
+
+    dt.built(world_store)
+    store = dt.git_store(world_store)
+    real_load = build.load_build_evidence
+    first = datetime(dt.LIQUIDATION_DAY.year, dt.LIQUIDATION_DAY.month, dt.LIQUIDATION_DAY.day, tzinfo=UTC)
+
+    def build_read_another_day(store, *, units=None):  # the record still matches; the day's hours read differently
+        evidence = real_load(store, units=units)
+        hours = tuple(
+            replace(hour, feed_status="SOURCE_UNAVAILABLE", corroboration="NOT_APPLICABLE") if hour.hour_start == first else hour
+            for hour in evidence.liquidation_hours
+        )
+        assert hours != evidence.liquidation_hours
+        return replace(evidence, liquidation_hours=hours)
+
+    monkeypatch.setattr(build, "load_build_evidence", build_read_another_day)
+    with pytest.raises(dg.DiagnosisRefused, match=f"EVIDENCE_REFUSED: kraken-liquidations {dt.LIQUIDATION_DAY}: its hour evidence is not the one"):
+        dg.load_source_evidence(store, ("BITFINEX", "BITSTAMP", "COINBASE"), units=dt.units_of)

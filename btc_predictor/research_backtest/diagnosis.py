@@ -1281,6 +1281,9 @@ def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[
     unavailable_days = sorted(
         {hour.hour_start.date() for hour in evidence.liquidation_hours if hour.feed_status not in LIQUIDATION_OBSERVED_FEED_STATUSES}
     )
+    built_hours: dict[date, list[Any]] = {}
+    for hour in evidence.liquidation_hours:
+        built_hours.setdefault(hour.hour_start.date(), []).append(hour)
     for day in unavailable_days:
         unit = store.completed("kraken-liquidations", day.isoformat())
         if unit is None:
@@ -1291,7 +1294,11 @@ def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[
         data = None if size is None else build._gunzip(files[build.HOUR_EVIDENCE_FILE], size)
         if data is None:
             raise DiagnosisRefused("EVIDENCE_REFUSED", f"kraken-liquidations {day}: its hour evidence does not verify")
-        kraken.parse_liquidation_hour_evidence(data, expected_sha256=summary.get("evidence_sha256"))  # proves the bytes
+        day_hours = kraken.parse_liquidation_hour_evidence(data, expected_sha256=summary.get("evidence_sha256"))  # proves the bytes
+        if day_hours != tuple(built_hours.get(day, ())):
+            # Review F1: re-read for its origins, the day must be the one the checked build evidence read; each hour's
+            # evidence digest covers its whole record, so the incident and execution count read below are the build's.
+            raise DiagnosisRefused("EVIDENCE_REFUSED", f"kraken-liquidations {day}: its hour evidence is not the one the frozen dataset was built from")
         for start, origin in unobserved_hour_origins(json.loads(data)["hours"]).items():
             hours.setdefault(start, origin)  # a withheld hour keeps its ruling
     all_days = sorted({hour.hour_start.date() for hour in evidence.liquidation_hours})
