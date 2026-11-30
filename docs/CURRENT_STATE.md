@@ -1531,8 +1531,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   three, re-review the code, then run V3; the fixes `4847ce9`..`c46d07e`
   committed and validated on 2026-11-30; their code re-review FAILED on
   2026-11-30, CR1 P1 and CR2 P2; owner: fix both, re-review the code;
-  the fixes `3b4ee5a`..`0ce459a` committed and validated on 2026-11-30,
-  awaiting the code re-review).
+  the fixes `3b4ee5a`..`0ce459a` committed and validated on 2026-11-30;
+  their code re-review FAILED on 2026-11-30, CR3 P1; owner: erase on
+  refusal, re-review the code).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1849,8 +1850,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   P2: a failed close escapes the rollback, against the record's promise);
   the owner chose to check both locations again before the first write
   and after the final check, and to adopt RBT-006's freeze-writer rule
-  for a failed close. The fixes `3b4ee5a`..`0ce459a` (9,236 passed, 3 skipped, 1 xfailed, 0 failed) are
-  committed, awaiting Codex's code re-review. **RBT-007**
+  for a failed close. The fixes `3b4ee5a`..`0ce459a` (9,236 passed, 3
+  skipped, 1 xfailed, 0 failed) are committed. Codex's re-review of them
+  FAILED on 2026-11-30 (CR3 P1: a published file renamed elsewhere by
+  another writer before the final checks escaped the rollback with its
+  bytes, and an extra hard link passed the ownership check); the owner
+  chose one link per file at the final check and, on any refusal, every
+  file written emptied through its held descriptor. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2537,10 +2543,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
-  independent xHigh code re-review of its CR1-CR2 fixes, committed as
-  `3b4ee5a`..`0ce459a` (full suite 9,236 passed, 3 skipped, 1 xfailed, 0 failed in 6,318.77s).
-  The code re-review FAILED on 2026-11-30 (owner choice of 2026-11-30: check both directories' locations again
+- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s CR3
+  fix (the code re-review of the CR1-CR2 fixes FAILED on 2026-11-30;
+  owner choice of 2026-11-30: each file must have exactly one link at the
+  final check, and on any refusal or error before success every file
+  written is emptied through its held descriptor once the rollback has
+  run; validate; Codex re-reviews the code; then the V3 run, its
+  reproduction and Codex's check of it). That re-review covered the
+  CR1-CR2 fixes, committed as `3b4ee5a`..`0ce459a` (full suite 9,236
+  passed, 3 skipped, 1 xfailed, 0 failed in 6,318.77s).
+  The first code re-review FAILED on 2026-11-30 with CR1-CR2 (owner
+  choice of 2026-11-30: check both directories' locations again
   before the first write and after the final ownership check, rolling
   back on any change; adopt the freeze writer's rule that a failed close
   after a complete publication is raised with the files in place;
