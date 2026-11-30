@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-11-29
+- **Last updated:** 2026-11-30
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1525,7 +1525,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   frozen dataset on 2026-11-27 traced every decision and reproduced
   byte-for-byte; its independent xHigh review FAILED on 2026-11-27,
   two P1, five P2 and one P3; owner: fix all eight, rerun as V2 and
-  re-review).
+  re-review; the fixes `2f058cf`..`e02ce03` and the V2 run, traced,
+  done on 2026-11-29, reproduced byte-for-byte on 2026-11-30, awaiting
+  the re-review).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1826,7 +1828,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   independent xHigh review FAILED on 2026-11-27 (F1-F2 P1: the
   collection evidence not bound to the build, the private output not
   kept out of the public repository; F3-F7 P2; F8 P3), and the owner
-  chose to fix all eight, rerun as V2 files and re-review. **RBT-007**
+  chose to fix all eight, rerun as V2 files and re-review. The fixes
+  `2f058cf`..`e02ce03` (9,227 passed, 3 skipped, 1 xfailed, 0 failed) and the V2 run on the frozen
+  dataset are done (0 untraced, 0 ledger disagreements on each venue,
+  positioning compared at every decision; reproduced byte-for-byte;
+  private commit `a177316`, V2 public index committed), awaiting
+  Codex's re-review. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2513,11 +2520,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s review
-  fixes F1-F8 (owner choice of 2026-11-27: all eight; a diagnosis
-  launcher; positioning replayed at every instant, in parallel; the
-  rerun as new V2 files, V1 kept as history), their validation, the V2
-  run and reproduction, and the re-review. RBT-007A
+- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
+  independent xHigh re-review of its review fixes F1-F8 (owner choice of
+  2026-11-27: all eight; a diagnosis launcher; positioning replayed at
+  every instant, in parallel; the rerun as new V2 files, V1 kept as
+  history), committed as `2f058cf`..`e02ce03` (full suite 9,227 passed, 3 skipped, 1 xfailed, 0 failed in 6,419.27s),
+  and of the V2 run on the frozen dataset (2026-11-29: on
+  each venue, all 662 decisions examined, 0 untraced and 0
+  disagreements with RBT-007's ledgers; a second run in a fresh process
+  gave all three files byte-identical; private commit `a177316`,
+  V2 public index
+  `backtest_evidence/research_backtest_v1/rbt007a_diagnosis_index_v2.json`
+  committed as the diagnosis wrote it). RBT-007A
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` (IN PROGRESS; owner choice of
   2026-11-26) explains, changing nothing, why RBT-007's decisions were
   structurally unevaluable or found no setup, from the frozen dataset
@@ -2526,7 +2540,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   diagnosis imports the runner, and is new since the frozen commit.
   The owner chose to extend both guards exactly; the tests-only fix
   `514330c` (full suite 9,208 passed, 3 skipped, 1 xfailed, 0 failed in 6,343.29s) leaves the diagnosis
-  unchanged. The diagnosis ran on the frozen dataset on 2026-11-27:
+  unchanged. Its V1 run, superseded after the review, ran on the
+  frozen dataset on 2026-11-27:
   on each venue, all 662 decisions examined, 0 untraced
   and 0 disagreements with RBT-007's ledgers. A second run in a fresh
   process gave all three files byte-identical. Its two value-bearing
