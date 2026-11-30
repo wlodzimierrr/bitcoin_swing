@@ -1240,8 +1240,12 @@ def unit_binding(items: Sequence[tuple[str, Mapping[str, Any]]]) -> dict[str, An
     }
 
 
-def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[str], Sequence[str]] | None = None) -> SourceEvidence:
-    """The frozen evidence the traces classify against, each file proven as the build proves it."""
+def load_source_evidence(store: Any, venues: Sequence[str], *, frozen: Any, units: Callable[[str], Sequence[str]] | None = None) -> SourceEvidence:
+    """The frozen evidence the traces classify against, each file proven as the build proves it.
+
+    ``frozen`` is the runner's loaded dataset (``runner.load_frozen_inputs``): the dataset read here must be that
+    very one, so the evidence classifies the inputs the replay reads (re-review RR2).
+    """
 
     from btc_predictor.research.prospective_integration_corpus import (
         LIQUIDATION_OBSERVED_FEED_STATUSES,
@@ -1258,6 +1262,10 @@ def load_source_evidence(store: Any, venues: Sequence[str], *, units: Callable[[
     # with the one BUILD.json stores, as verify_dataset's evidence_unchanged does.
     evidence = build.load_build_evidence(store, units=units)
     stored = build.load_dataset(store)
+    # Re-review RR2: this second read of the dataset must give the public index the runner checked its own read
+    # against; that index holds BUILD.json's digest and its evidence record, so both reads are of one build.
+    if hashlib.sha256(build.dataset_index_bytes(stored, private_commit=frozen.private_commit)).hexdigest() != frozen.index_sha256:
+        raise DiagnosisRefused("EVIDENCE_REFUSED", "the dataset read again is not the frozen dataset the runner loaded")
     frozen_evidence = stored.record["evidence"]
     if canonical_json_bytes(dict(evidence.record)) != canonical_json_bytes(frozen_evidence):
         raise DiagnosisRefused("EVIDENCE_REFUSED", "the collection evidence is not the evidence the frozen dataset was built from")
@@ -1424,7 +1432,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         bound = rbt007["identity"]
         if bound.get("private_dataset_commit") != frozen.private_commit or bound.get("dataset_index_sha256") != frozen.index_sha256:
             raise DiagnosisRefused("LEDGER_REFUSED", "RBT-007's ledgers were not run on the loaded dataset")
-        evidence = load_source_evidence(store, venues)
+        evidence = load_source_evidence(store, venues, frozen=frozen)
         require_code(repository, preregistration["code_commit"], bound["run_code_commit"], pycache_prefix=prefix)  # every module so far
         windows = runner.evaluation_windows(preregistration)
         schedule = prereg.decision_schedule()

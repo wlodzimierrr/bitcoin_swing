@@ -826,7 +826,12 @@ def stub_pipeline(monkeypatch, tmp_path, result, *, dataset_commit="d" * 40):
     monkeypatch.setattr(runner, "load_frozen_inputs", lambda store: frozen)
     monkeypatch.setattr(runner, "verify_preregistration", lambda *args, **kwargs: None)
     monkeypatch.setattr(dg, "rbt007_ledgers", lambda root, repository, venues: ({VENUE: []}, {"index_sha256": "1" * 64, "identity": identity}))
-    monkeypatch.setattr(dg, "load_source_evidence", lambda store, venues: EVIDENCE)
+    def evidence_of(store, venues, *, frozen):
+        assert frozen is frozen_inputs  # re-review RR2: bound to the dataset the runner loaded
+        return EVIDENCE
+
+    frozen_inputs = frozen
+    monkeypatch.setattr(dg, "load_source_evidence", evidence_of)
     monkeypatch.setattr(dg, "require_code", lambda repository, frozen_commit, run_commit, pycache_prefix=None: {"frozen_code_files_checked": 1, "runner_files_checked": 4})
     monkeypatch.setattr(dg, "require_shared_positioning_inputs", lambda inputs_by_venue: next(iter(inputs_by_venue.values())))
     monkeypatch.setattr(dg, "replay_positioning_everywhere", lambda inputs, instants, evidence, **kwargs: {})
@@ -950,10 +955,22 @@ collected = dt.collected
 world_store = dt.world  # the dataset tests' private copy of the collected store
 
 
+def frozen_of(store):
+    """The runner's binding of the dataset it loaded: the private commit and the public index's digest."""
+
+    from types import SimpleNamespace
+
+    from btc_predictor.research_backtest import dataset_build as build
+
+    stored = build.load_dataset(store)
+    private = build.private_commit(store, stored)
+    return SimpleNamespace(private_commit=private, index_sha256=hashlib.sha256(build.dataset_index_bytes(stored, private_commit=private)).hexdigest())
+
+
 def test_the_evidence_loader_reads_the_stored_collection(world_store):
     dt.built(world_store)
     store = dt.git_store(world_store)
-    evidence = dg.load_source_evidence(store, ("BITFINEX", "BITSTAMP", "COINBASE"), units=dt.units_of)
+    evidence = dg.load_source_evidence(store, ("BITFINEX", "BITSTAMP", "COINBASE"), frozen=frozen_of(store), units=dt.units_of)
     assert evidence.etf_days == {date(2024, 1, 11): {"IBIT": True, "GBTC": True}, date(2024, 2, 1): {"IBIT": True}}
     assert evidence.etf_origin("GBTC", date(2024, 2, 1)) == "FUND_NOT_LISTED"
     assert evidence.liquidation_hours == {dt.DISAGREEING_HOUR: "WITHHELD_RULING_16"}  # ruling 16; every other hour observed
@@ -975,6 +992,7 @@ def test_the_evidence_loader_refuses_evidence_the_frozen_dataset_was_not_built_f
 
     dt.built(world_store)
     store = dt.git_store(world_store)
+    frozen = frozen_of(store)
     venues = ("BITFINEX", "BITSTAMP", "COINBASE")
     real_load = build.load_build_evidence
 
@@ -987,7 +1005,7 @@ def test_the_evidence_loader_refuses_evidence_the_frozen_dataset_was_not_built_f
     with monkeypatch.context() as patch:
         patch.setattr(build, "load_build_evidence", replaced_unit)
         with pytest.raises(dg.DiagnosisRefused, match="EVIDENCE_REFUSED: the collection evidence is not the evidence"):
-            dg.load_source_evidence(store, venues, units=dt.units_of)
+            dg.load_source_evidence(store, venues, frozen=frozen, units=dt.units_of)
     real_completed = store.completed
     state = {"build_loaded": False}
 
@@ -1004,12 +1022,12 @@ def test_the_evidence_loader_refuses_evidence_the_frozen_dataset_was_not_built_f
         patch.setattr(build, "load_build_evidence", loaded_then_replaced)
         patch.setattr(store, "completed", other_coinglass)
         with pytest.raises(dg.DiagnosisRefused, match="the CoinGlass unit read is not the one"):
-            dg.load_source_evidence(store, venues, units=dt.units_of)
+            dg.load_source_evidence(store, venues, frozen=frozen, units=dt.units_of)
         state["build_loaded"] = False
         with pytest.raises(dg.DiagnosisRefused, match="the collection evidence is not the evidence"):
             patch.setattr(build, "load_build_evidence", lambda store, *, units=None: real_load(store, units=units))
             state["build_loaded"] = True  # replaced before the build reads it: the record check refuses first
-            dg.load_source_evidence(store, venues, units=dt.units_of)
+            dg.load_source_evidence(store, venues, frozen=frozen, units=dt.units_of)
 
 
 def test_a_kraken_day_re_read_for_its_origins_must_be_the_one_the_build_read(world_store, monkeypatch):
@@ -1019,6 +1037,7 @@ def test_a_kraken_day_re_read_for_its_origins_must_be_the_one_the_build_read(wor
 
     dt.built(world_store)
     store = dt.git_store(world_store)
+    frozen = frozen_of(store)
     real_load = build.load_build_evidence
     first = datetime(dt.LIQUIDATION_DAY.year, dt.LIQUIDATION_DAY.month, dt.LIQUIDATION_DAY.day, tzinfo=UTC)
 
@@ -1033,4 +1052,33 @@ def test_a_kraken_day_re_read_for_its_origins_must_be_the_one_the_build_read(wor
 
     monkeypatch.setattr(build, "load_build_evidence", build_read_another_day)
     with pytest.raises(dg.DiagnosisRefused, match=f"EVIDENCE_REFUSED: kraken-liquidations {dt.LIQUIDATION_DAY}: its hour evidence is not the one"):
-        dg.load_source_evidence(store, ("BITFINEX", "BITSTAMP", "COINBASE"), units=dt.units_of)
+        dg.load_source_evidence(store, ("BITFINEX", "BITSTAMP", "COINBASE"), frozen=frozen, units=dt.units_of)
+
+
+def test_the_evidence_loader_reads_only_the_dataset_the_runner_loaded(world_store, monkeypatch):
+    """Re-review RR2: the dataset read again for the evidence must be the one the runner bound to the public index."""
+
+    from types import SimpleNamespace
+
+    from btc_predictor.research_backtest import dataset_build as build
+
+    dt.built(world_store)
+    store = dt.git_store(world_store)
+    frozen = frozen_of(store)
+    venues = ("BITFINEX", "BITSTAMP", "COINBASE")
+    assert dg.load_source_evidence(store, venues, frozen=frozen, units=dt.units_of).etf_days
+    for other in (
+        SimpleNamespace(private_commit=frozen.private_commit, index_sha256="0" * 64),  # another dataset's index
+        SimpleNamespace(private_commit="0" * 40, index_sha256=frozen.index_sha256),  # another private commit
+    ):
+        with pytest.raises(dg.DiagnosisRefused, match="EVIDENCE_REFUSED: the dataset read again is not the frozen dataset"):
+            dg.load_source_evidence(store, venues, frozen=other, units=dt.units_of)
+    real_load = build.load_dataset
+
+    def rebuilt(store):  # BUILD.json replaced after the runner's read: its record is the same, its bytes are not
+        stored = real_load(store)
+        return replace(stored, record_bytes=stored.record_bytes + b"\n")
+
+    monkeypatch.setattr(build, "load_dataset", rebuilt)
+    with pytest.raises(dg.DiagnosisRefused, match="EVIDENCE_REFUSED: the dataset read again is not the frozen dataset"):
+        dg.load_source_evidence(store, venues, frozen=frozen, units=dt.units_of)
