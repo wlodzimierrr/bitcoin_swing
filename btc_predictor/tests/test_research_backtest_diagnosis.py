@@ -969,10 +969,86 @@ def test_publication_never_writes_through_a_link_placed_after_the_check(tmp_path
         return real_write(directory, data)
 
     monkeypatch.setattr(prereg, "_write_unnamed", link_appears)
-    with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: publication refused: .*{re.escape(dg.REPORT_FILE)} is a symbolic link"):
+    with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: nothing published: .*{re.escape(dg.REPORT_FILE)} is a symbolic link"):
         dg.publish(files, index, private=private, repository=repository)
     assert not leaked.exists() and sorted((repository / "data").iterdir()) == []
     assert not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+
+
+def test_a_refusal_after_the_check_leaves_nothing_published(tmp_path, monkeypatch):
+    """Re-review RR3: a destination taken by another writer once the check passed rolls back every file placed."""
+
+    repository, files, index = publication_world(tmp_path)
+    public_index = repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE
+    private = tmp_path / "private"
+    real_link = prereg._link
+
+    def index_taken_first(directory, descriptor, name):
+        if name == dg.INDEX_FILE:  # both private reports are linked by now
+            assert sorted(path.name for path in private.iterdir()) == sorted(files)
+            public_index.write_bytes(b"another writer's index\n")
+        return real_link(directory, descriptor, name)
+
+    monkeypatch.setattr(prereg, "_link", index_taken_first)
+    with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: nothing published: .*{re.escape(dg.INDEX_FILE)} exists"):
+        dg.publish(files, index, private=private, repository=repository)
+    assert list(private.iterdir()) == [] and public_index.read_bytes() == b"another writer's index\n"
+
+
+def test_a_file_changed_during_publication_is_kept_and_every_own_file_removed(tmp_path, monkeypatch):
+    """Re-review RR3: only files still this publication's own are removed; another writer's file is never touched."""
+
+    repository, files, index = publication_world(tmp_path)
+    public_index = repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE
+    private = tmp_path / "private"
+    real_link = prereg._link
+
+    def report_replaced(directory, descriptor, name):
+        result = real_link(directory, descriptor, name)
+        if name == dg.INDEX_FILE:  # another writer replaced the first report once it was linked
+            (private / dg.REPORT_FILE).unlink()
+            (private / dg.REPORT_FILE).write_bytes(b"another writer's report\n")
+        return result
+
+    monkeypatch.setattr(prereg, "_link", report_replaced)
+    with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: nothing published: {re.escape(dg.REPORT_FILE)} changed during the publication"):
+        dg.publish(files, index, private=private, repository=repository)
+    assert sorted(path.name for path in private.iterdir()) == [dg.REPORT_FILE] and not public_index.exists()
+    assert (private / dg.REPORT_FILE).read_bytes() == b"another writer's report\n"
+
+
+def test_an_error_during_publication_removes_every_file_placed(tmp_path, monkeypatch):
+    """Re-review RR3: a fault, not only a refusal, leaves no private report and no index behind."""
+
+    repository, files, index = publication_world(tmp_path)
+    private = tmp_path / "private"
+    real_write = prereg._write_unnamed
+
+    def full_disk_at_the_index(directory, data):
+        if data == index:
+            raise OSError(28, "No space left on device")
+        return real_write(directory, data)
+
+    monkeypatch.setattr(prereg, "_write_unnamed", full_disk_at_the_index)
+    with pytest.raises(OSError, match="No space left"):
+        dg.publish(files, index, private=private, repository=repository)
+    assert list(private.iterdir()) == [] and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+    monkeypatch.setattr(prereg, "_write_unnamed", real_write)
+    real_link = prereg._link
+
+    def interrupted_once_linked(directory, descriptor, name):
+        real_link(directory, descriptor, name)
+        if name == dg.INDEX_FILE:  # the index is named, then the run is interrupted
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(prereg, "_link", interrupted_once_linked)
+    with pytest.raises(KeyboardInterrupt):
+        dg.publish(files, index, private=private, repository=repository)
+    assert list(private.iterdir()) == [] and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+    monkeypatch.setattr(prereg, "_link", real_link)
+    dg.publish(files, index, private=private, repository=repository)  # nothing was left to refuse a later publication
+    assert {path.name: path.read_bytes() for path in private.iterdir()} == files
+    assert (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).read_bytes() == index
 
 
 def test_publish_checks_the_private_directory_it_opened(tmp_path, monkeypatch):

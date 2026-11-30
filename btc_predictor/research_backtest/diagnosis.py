@@ -1404,30 +1404,46 @@ def _open_private_directory(private: Path, repository: Path) -> int:
 
 
 def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, repository: Path) -> None:
-    """Write the private files, then the public index into the repository's artifact directory (review F7).
+    """Write the private files, then the public index into the repository's artifact directory, all or nothing.
 
-    Every destination is checked, through the very directory written into, before anything is written. Each
-    file is then written unnamed and linked to its name, as RBT-006's reviewed freeze writer does: a link never
-    replaces or follows anything, and no partial file is ever named (re-review RR1).
+    Every destination is checked, through the very directory written into, before anything is written (review
+    F7). Each file is then written unnamed and linked to its name, as RBT-006's reviewed freeze writer does: a
+    link never replaces or follows anything, and no partial file is ever named (re-review RR1). Success needs
+    every name to be still this publication's file with its bytes; on any refusal or error, every file it placed
+    that is still its own is removed, in both directories (re-review RR3). A writer that swaps one of those very
+    names between that check and the removal loses its file: the residual the owner accepted for RBT-006.
     """
 
     import os
     from contextlib import ExitStack
 
     try:
-        with ExitStack() as held:  # every descriptor is closed
+        with ExitStack() as held:  # every descriptor is closed, after any rollback
             public = prereg._open_artifact_directory(repository)
             held.callback(os.close, public)
             _require_fresh(public, [INDEX_FILE])
             directory = _open_private_directory(private, repository)
             held.callback(os.close, directory)
             _require_fresh(directory, sorted(files))
-            for where, name, data in [(directory, name, files[name]) for name in sorted(files)] + [(public, INDEX_FILE, index)]:
-                descriptor = prereg._write_unnamed(where, data)
-                held.callback(os.close, descriptor)
-                prereg._link(where, descriptor, name)
+            placed: list[tuple[int, str, int]] = []
+            try:
+                for where, name, data in [(directory, name, files[name]) for name in sorted(files)] + [(public, INDEX_FILE, index)]:
+                    descriptor = prereg._write_unnamed(where, data)
+                    held.callback(os.close, descriptor)
+                    placed.append((where, name, descriptor))  # before its link: a fault at any point after is rolled back
+                    prereg._link(where, descriptor, name)
+                contents = {**files, INDEX_FILE: index}
+                for where, name, descriptor in placed:
+                    if not prereg._is_own(where, name, descriptor, contents[name]):
+                        raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {name} changed during the publication")
+            except BaseException:
+                try:
+                    prereg._roll_back(public, [(name, descriptor) for where, name, descriptor in placed if where == public], {INDEX_FILE: index})
+                finally:  # the private files are removed even past a failed public rollback
+                    prereg._roll_back(directory, [(name, descriptor) for where, name, descriptor in placed if where == directory], files)
+                raise
     except prereg.PreregistrationRefused as refusal:
-        raise DiagnosisRefused("OUTPUT_REFUSED", f"publication refused: {refusal}") from None
+        raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {refusal}") from None
 
 
 def _refusals() -> tuple[type[Exception], ...]:
