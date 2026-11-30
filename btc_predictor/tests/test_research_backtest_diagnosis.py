@@ -650,13 +650,17 @@ def test_the_public_index_is_value_free(flow_result):
     assert GAP_FUND not in text and not re.search(r"20\d\d-\d\d-\d\d", text)  # no fund and no date reaches it
 
 
-def test_the_outputs_are_v2_files_beside_the_untouched_v1_history():
-    """Owner choice 2026-11-27: the rerun writes new V2 files; V1's committed index stays as history."""
+def test_the_outputs_are_v3_files_beside_the_untouched_v1_and_v2_history():
+    """Owner choices 2026-11-27 and 2026-11-30: each rerun writes new files; V1's and V2's committed indexes stay as history."""
 
-    assert dg.DIAGNOSIS_VERSION.endswith("_V2") and dg.INDEX_VERSION.endswith("_V2")
-    assert {dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE, dg.INDEX_FILE} == {"rbt007a_diagnosis_v2.json", "rbt007a_diagnosis_v2.md", "rbt007a_diagnosis_index_v2.json"}
-    assert (REPOSITORY / prereg.ARTIFACT_DIRECTORY / dg.SUPERSEDED_INDEX_FILE).is_file()
-    assert dg.SUPERSEDED_INDEX_FILE not in {dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE, dg.INDEX_FILE}
+    assert dg.DIAGNOSIS_VERSION.endswith("_V3") and dg.INDEX_VERSION.endswith("_V3")
+    assert {dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE, dg.INDEX_FILE} == {"rbt007a_diagnosis_v3.json", "rbt007a_diagnosis_v3.md", "rbt007a_diagnosis_index_v3.json"}
+    assert dg.SUPERSEDED_INDEX_FILES == ("rbt007a_diagnosis_index_v1.json", "rbt007a_diagnosis_index_v2.json")
+    for superseded in dg.SUPERSEDED_INDEX_FILES:
+        assert (REPOSITORY / prereg.ARTIFACT_DIRECTORY / superseded).is_file()
+        assert superseded not in {dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE, dg.INDEX_FILE}
+    v2 = (REPOSITORY / prereg.ARTIFACT_DIRECTORY / "rbt007a_diagnosis_index_v2.json").read_bytes()
+    assert hashlib.sha256(v2).hexdigest() == "e11d72fd9c9bcc84cdd88b5595c6ae2ac87cb709e85778f3229b492bf66e6db5"  # as the V2 run wrote it
 
 
 def test_the_markdown_states_the_evidence_class_and_every_venue(flow_result):
