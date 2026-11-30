@@ -1188,6 +1188,74 @@ def test_a_failed_close_after_a_complete_publication_is_raised_with_every_file_i
     assert (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).read_bytes() == index
 
 
+def test_a_file_moved_or_linked_elsewhere_keeps_no_bytes(tmp_path, monkeypatch):
+    """Code re-review CR3: a published file another writer renames or links into the public tree before the final
+    checks refuses publication; every requested name is removed and the copy elsewhere is left empty."""
+
+    real_link = prereg._link
+    names = [dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE, dg.INDEX_FILE]
+    cases = [(name, how, when) for name in names for how in ("renamed", "linked") for when in ("its own link", "the last link")]
+    cases.append((dg.REPORT_FILE, "renamed then interrupted", "the last link"))
+    for number, (target, how, when) in enumerate(cases):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, elsewhere = root / "private", repository / "data" / target
+        requested = (repository / prereg.ARTIFACT_DIRECTORY if target == dg.INDEX_FILE else private) / target
+
+        def link(directory, descriptor, name, target=target, how=how, when=when, requested=requested, elsewhere=elsewhere):
+            real_link(directory, descriptor, name)
+            if name == (target if when == "its own link" else dg.INDEX_FILE):
+                if how == "linked":
+                    os.link(requested, elsewhere)
+                else:
+                    requested.rename(elsewhere)
+                    if how == "renamed then interrupted":
+                        raise KeyboardInterrupt
+
+        with monkeypatch.context() as patched:
+            patched.setattr(prereg, "_link", link)
+            expected = {
+                "renamed": (dg.DiagnosisRefused, f"OUTPUT_REFUSED: nothing published: {re.escape(target)} changed during the publication"),
+                "linked": (dg.DiagnosisRefused, f"OUTPUT_REFUSED: nothing published: {re.escape(target)} was linked elsewhere during the publication"),
+                "renamed then interrupted": (KeyboardInterrupt, None),
+            }[how]
+            with pytest.raises(expected[0], match=expected[1]):
+                dg.publish(files, index, private=private, repository=repository)
+        assert written(root) == [f"public/data/{target}"], (target, how, when)  # every requested name removed
+        assert elsewhere.read_bytes() == b"", (target, how, when)  # the copy elsewhere keeps no bytes
+
+
+def test_emptying_carries_on_past_an_error(tmp_path, monkeypatch):
+    """Code re-review CR3: a file that cannot be emptied does not stop the others being emptied; its error is raised."""
+
+    import errno
+
+    repository, files, index = publication_world(tmp_path)
+    private, data = tmp_path / "private", repository / "data"
+    real_link, real_truncate, emptied = prereg._link, os.ftruncate, []
+
+    def both_reports_moved(directory, descriptor, name):
+        real_link(directory, descriptor, name)
+        if name == dg.INDEX_FILE:
+            for report in sorted(files):
+                (private / report).rename(data / report)
+
+    def truncate(descriptor, length):
+        emptied.append(descriptor)
+        if len(emptied) == 1:
+            raise OSError(errno.EIO, "Input/output error")
+        real_truncate(descriptor, length)
+
+    monkeypatch.setattr(prereg, "_link", both_reports_moved)
+    monkeypatch.setattr(os, "ftruncate", truncate)
+    with pytest.raises(OSError, match="Input/output error"):
+        dg.publish(files, index, private=private, repository=repository)
+    monkeypatch.undo()
+    assert len(emptied) == 3 and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+    first, second = sorted(files)
+    assert (data / first).read_bytes() == files[first] and (data / second).read_bytes() == b""
+
+
 def test_main_publishes_nothing_when_a_replay_disagrees_or_the_ledgers_bind_another_dataset(flow_world, flow_rows, tmp_path, monkeypatch):
     tampered = json.loads(json.dumps(flow_rows))
     tampered[0]["unevaluable"] = []

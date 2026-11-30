@@ -1431,6 +1431,27 @@ def _require_in_place(public: int, directory: int, *, private: Path, repository:
     private_output_directory(Path(os.readlink(f"/proc/self/fd/{directory}")), repository)
 
 
+def _empty(descriptors: Sequence[int]) -> None:
+    """Empty every file this publication wrote, through the descriptor it holds (code re-review CR3).
+
+    Wherever another writer moved or linked one of them, the file keeps no bytes; an empty file may remain where
+    it was put. Each is tried, carrying on past an error, and the first error is then raised.
+    """
+
+    import os
+
+    errors: list[BaseException] = []
+    for descriptor in descriptors:
+        try:
+            os.ftruncate(descriptor, 0)
+        except BaseException as error:  # the rest is still emptied; the error is raised after
+            errors.append(error)
+    if errors:
+        for other in errors[1:]:
+            errors[0].add_note(f"emptying also failed: {other!r}")
+        raise errors[0]
+
+
 def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, repository: Path) -> None:
     """Write the private files, then the public index into the repository's artifact directory, all or nothing.
 
@@ -1441,7 +1462,10 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
     were asked for, checked before the first write and after the last file's check (code re-review CR1); on any
     refusal or error until then, every file it placed that is still its own is removed, in both directories
     (re-review RR3). A writer that swaps one of those very names between that check and the removal loses its
-    file: the residual the owner accepted for RBT-006.
+    file: the residual the owner accepted for RBT-006. Each file must also have no other link at the end, and
+    once that rollback has run, every file this publication wrote is emptied through the descriptor it holds,
+    so one moved or linked elsewhere by another writer keeps no bytes (code re-review CR3). A writer reading the
+    bytes while the publication runs, or changing anything after the last check, is beyond any writer's reach.
 
     Each file is held open until the end, so its identity cannot pass to another file, and every descriptor is
     then closed, past a failed close. A failed close after a complete publication is raised with every file at
@@ -1471,12 +1495,17 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
                 for where, name, descriptor in placed:
                     if not prereg._is_own(where, name, descriptor, contents[name]):
                         raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {name} changed during the publication")
+                    if os.fstat(descriptor).st_nlink != 1:
+                        raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {name} was linked elsewhere during the publication")
                 _require_in_place(public, directory, private=private, repository=repository)
             except BaseException:
                 try:
-                    prereg._roll_back(public, [(name, descriptor) for where, name, descriptor in placed if where == public], {INDEX_FILE: index})
-                finally:  # the private files are removed even past a failed public rollback
-                    prereg._roll_back(directory, [(name, descriptor) for where, name, descriptor in placed if where == directory], files)
+                    try:
+                        prereg._roll_back(public, [(name, descriptor) for where, name, descriptor in placed if where == public], {INDEX_FILE: index})
+                    finally:  # the private files are removed even past a failed public rollback
+                        prereg._roll_back(directory, [(name, descriptor) for where, name, descriptor in placed if where == directory], files)
+                finally:  # after the rollback, which tells its own files by their bytes; even past a failed one
+                    _empty([descriptor for _, _, descriptor in placed])
                 raise
     except prereg.PreregistrationRefused as refusal:
         raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {refusal}") from None
