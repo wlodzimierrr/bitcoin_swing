@@ -1370,21 +1370,64 @@ def private_output_directory(out: Path, repository: Path) -> Path:
     return directory
 
 
-def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, public: Path) -> None:
-    """Write the private files, then the public index, only if none of them exists yet (review F7).
+def _require_fresh(directory: int, names: Sequence[str]) -> None:
+    """Nothing at any destination in the open ``directory``: no file, no link (a dangling one included) and no
+    left partial file, each looked at without following it (review F7, re-review RR1)."""
 
-    Every destination is checked before anything is written, so a refusal at
-    the public index never leaves new private files behind.
+    for name in names:
+        for entry in (name, f"{name}.partial"):
+            if prereg._status(directory, entry) is not None:
+                raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {entry} already exists, as a file or a link")
+
+
+def _open_private_directory(private: Path, repository: Path) -> int:
+    """The private directory, made if absent and opened without following a link at its name (re-review RR1).
+
+    The public repository check (review F2) is made again on the very directory opened, as the kernel names it,
+    so the reports are written where that check looked, whatever ``private`` named.
     """
 
-    from btc_predictor.research_backtest import runner
+    import os
 
-    destinations = [private / name for name in sorted(files)] + [public / INDEX_FILE]
-    existing = [str(path) for path in destinations if path.exists() or path.is_symlink()]
-    if existing:
-        raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published, these already exist: {existing}")
-    runner._write_fresh(private, files)
-    runner._write_fresh(public, {INDEX_FILE: index})
+    private_output_directory(private, repository)
+    private.mkdir(parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(private, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise DiagnosisRefused("OUTPUT_REFUSED", f"{private} is not a real directory") from None
+    try:
+        private_output_directory(Path(os.readlink(f"/proc/self/fd/{descriptor}")), repository)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, repository: Path) -> None:
+    """Write the private files, then the public index into the repository's artifact directory (review F7).
+
+    Every destination is checked, through the very directory written into, before anything is written. Each
+    file is then written unnamed and linked to its name, as RBT-006's reviewed freeze writer does: a link never
+    replaces or follows anything, and no partial file is ever named (re-review RR1).
+    """
+
+    import os
+    from contextlib import ExitStack
+
+    try:
+        with ExitStack() as held:  # every descriptor is closed
+            public = prereg._open_artifact_directory(repository)
+            held.callback(os.close, public)
+            _require_fresh(public, [INDEX_FILE])
+            directory = _open_private_directory(private, repository)
+            held.callback(os.close, directory)
+            _require_fresh(directory, sorted(files))
+            for where, name, data in [(directory, name, files[name]) for name in sorted(files)] + [(public, INDEX_FILE, index)]:
+                descriptor = prereg._write_unnamed(where, data)
+                held.callback(os.close, descriptor)
+                prereg._link(where, descriptor, name)
+    except prereg.PreregistrationRefused as refusal:
+        raise DiagnosisRefused("OUTPUT_REFUSED", f"publication refused: {refusal}") from None
 
 
 def _refusals() -> tuple[type[Exception], ...]:
@@ -1465,7 +1508,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         if refusals:
             raise DiagnosisRefused("PUBLICATION_REFUSED", f"nothing published: {refusals}")
         files = report_files(report)
-        publish(files, canonical_json_bytes(public_index(report, files)), private=private_out, public=repository / prereg.ARTIFACT_DIRECTORY)
+        publish(files, canonical_json_bytes(public_index(report, files)), private=private_out, repository=repository)
     except REFUSALS as refused:
         out(f"refused: {refused}")
         return 2

@@ -919,6 +919,92 @@ def test_the_private_output_must_lie_outside_the_public_repository(flow_result, 
     assert sorted(path.name for path in outside.iterdir()) == [dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE]
 
 
+def publication_world(tmp_path):
+    """A synthetic public repository with its artifact directory and a public ``data/``, and what would be published."""
+
+    repository = tmp_path / "public"
+    (repository / prereg.ARTIFACT_DIRECTORY).mkdir(parents=True)
+    (repository / "data").mkdir()
+    files = {dg.REPORT_FILE: b'{"private": 1}\n', dg.REPORT_MARKDOWN_FILE: b"# private\n"}
+    return repository, files, b'{"index": 1}\n'
+
+
+def written(root):
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.name.startswith("rbt007a_diagnosis"))
+
+
+def test_a_left_partial_file_or_link_refuses_publication(tmp_path):
+    """Re-review RR1: a partial name left at any destination, a link into the public tree included, is never written."""
+
+    repository, files, index = publication_world(tmp_path)
+    leaked = repository / "data" / "leaked.json"
+    for name in (*sorted(files), dg.INDEX_FILE):
+        for kind in ("link", "dangling", "file"):
+            private = tmp_path / f"private-{kind}-{name}"
+            private.mkdir()
+            partial = (repository / prereg.ARTIFACT_DIRECTORY if name == dg.INDEX_FILE else private) / f"{name}.partial"
+            if kind == "file":
+                partial.write_bytes(b"left by an earlier write\n")
+            else:
+                partial.symlink_to(leaked if kind == "link" else tmp_path / "nowhere" / "x")
+            with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: nothing published: {re.escape(name)}.partial already exists"):
+                dg.publish(files, index, private=private, repository=repository)
+            assert not leaked.exists() and not leaked.is_symlink()
+            assert written(tmp_path) == [partial.relative_to(tmp_path).as_posix()], (name, kind)
+            partial.unlink()
+    assert sorted((repository / "data").iterdir()) == []
+
+
+def test_publication_never_writes_through_a_link_placed_after_the_check(tmp_path, monkeypatch):
+    """Re-review RR1: a link appearing at a destination once the check passed is refused at the link, never followed."""
+
+    repository, files, index = publication_world(tmp_path)
+    leaked = repository / "data" / "leaked.json"
+    private = tmp_path / "private"
+    real_write = prereg._write_unnamed
+
+    def link_appears(directory, data):
+        if not (private / dg.REPORT_FILE).is_symlink():
+            (private / dg.REPORT_FILE).symlink_to(leaked)
+        return real_write(directory, data)
+
+    monkeypatch.setattr(prereg, "_write_unnamed", link_appears)
+    with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: publication refused: .*{re.escape(dg.REPORT_FILE)} is a symbolic link"):
+        dg.publish(files, index, private=private, repository=repository)
+    assert not leaked.exists() and sorted((repository / "data").iterdir()) == []
+    assert not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+
+
+def test_publish_checks_the_private_directory_it_opened(tmp_path, monkeypatch):
+    """Re-review RR1: called directly, publish keeps the reports out of the public repository, by the directory opened."""
+
+    repository, files, index = publication_world(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(repository / "data", target_is_directory=True)
+    for private in (repository / "data" / "private", link, link / "x", repository, repository / prereg.ARTIFACT_DIRECTORY):
+        with pytest.raises(dg.DiagnosisRefused, match="OUTPUT_REFUSED: the private output directory must lie outside"):
+            dg.publish(files, index, private=private, repository=repository)
+    assert written(tmp_path) == [] and sorted((repository / "data").iterdir()) == []
+    # a path swapped once its own check passed: the directory opened is checked again, as the kernel names it
+    (tmp_path / "mid").mkdir()
+    (repository / "data" / "out").mkdir()
+    real_check, checked = dg.private_output_directory, []
+
+    def swapped_after_its_check(out, public):
+        checked.append(Path(out))
+        result = real_check(out, public)
+        if len(checked) == 1:
+            (tmp_path / "mid").rmdir()
+            (tmp_path / "mid").symlink_to(repository / "data", target_is_directory=True)
+        return result
+
+    monkeypatch.setattr(dg, "private_output_directory", swapped_after_its_check)
+    with pytest.raises(dg.DiagnosisRefused, match="OUTPUT_REFUSED: the private output directory must lie outside"):
+        dg.publish(files, index, private=tmp_path / "mid" / "out", repository=repository)
+    assert checked == [tmp_path / "mid" / "out", (repository / "data" / "out").resolve()]
+    assert written(tmp_path) == [] and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+
+
 def test_main_publishes_nothing_when_a_replay_disagrees_or_the_ledgers_bind_another_dataset(flow_world, flow_rows, tmp_path, monkeypatch):
     tampered = json.loads(json.dumps(flow_rows))
     tampered[0]["unevaluable"] = []
