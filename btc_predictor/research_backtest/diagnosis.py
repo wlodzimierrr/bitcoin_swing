@@ -1483,9 +1483,10 @@ def _empty(files: Sequence[tuple[str, int, tuple[int, int]]]) -> None:
     Wherever another writer moved or linked one of them, the file keeps no bytes; an empty file may remain where
     it was put. Each is tried up to ``EMPTYING_ATTEMPTS`` times, carrying on past an error or an interrupt, and
     every file is tried (code re-review CR4); the first error is then raised. A file the operating system refused
-    to empty on every attempt still holds its bytes: the error names each such file with its device and inode,
-    read before its first byte was written (code re-review CR6), so it can be found and removed, the residual the
-    owner accepted.
+    to empty on every attempt, and whose size shows it is not empty, still holds its bytes: the error names each
+    such file with its device and inode, read before its first byte was written (code re-review CR6), so it can
+    be found and removed, the residual the owner accepted. One whose size cannot be read is named as one that may
+    still hold its bytes; one found empty is not named (code re-review CR7).
     """
 
     import os
@@ -1499,8 +1500,15 @@ def _empty(files: Sequence[tuple[str, int, tuple[int, int]]]) -> None:
                 break
             except BaseException as error:  # tried again, and the rest still emptied; the error is raised after
                 errors.append(error)
-        else:
-            kept.append(f"{name} still holds its bytes: device {device}, inode {inode}")
+        else:  # code re-review CR7: named only if it is not verified empty
+            try:
+                holding = os.fstat(descriptor).st_size != 0
+            except BaseException as error:  # its size unread: named as one that may still hold its bytes
+                errors.append(error)
+                kept.append(f"{name} may still hold its bytes: device {device}, inode {inode}")
+            else:
+                if holding:
+                    kept.append(f"{name} still holds its bytes: device {device}, inode {inode}")
     if errors:
         for note in kept:
             errors[0].add_note(note)
@@ -1524,7 +1532,8 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
     once that rollback has run, every file this publication wrote is emptied through the descriptor it holds,
     so one moved or linked elsewhere by another writer keeps no bytes (code re-review CR3). Each is tried up to
     three times; a file the operating system refuses to empty on every attempt is named, with its device and
-    inode, in the error raised (code re-review CR4), read before its first byte (code re-review CR6). A writer reading the bytes while the publication runs,
+    inode, in the error raised (code re-review CR4), read before its first byte (code re-review CR6), unless its
+    size shows it empty (code re-review CR7). A writer reading the bytes while the publication runs,
     changing anything after the last check, or a file the operating system will not empty, is beyond any
     writer's reach.
 

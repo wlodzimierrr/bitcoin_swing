@@ -1360,6 +1360,76 @@ def test_a_file_left_unemptied_is_named_by_the_identity_read_before_its_first_by
         assert (data / first).read_bytes() == files[first], how_often  # the residual the owner accepted, named
 
 
+def test_only_a_file_not_verified_empty_is_named(tmp_path, monkeypatch):
+    """Code re-review CR7: once its attempts have failed, a file is named only if its size shows it is not empty;
+    one whose size cannot be read is named as one that may still hold its bytes."""
+
+    import errno
+
+    real_open, real_write, real_link = dg._open_unnamed, dg._write_all, prereg._link
+    real_truncate, real_fstat = os.ftruncate, os.fstat
+    cases = ("the index's write fails before its first byte", "each emptying done, then interrupted", "a moved report's size unread")
+    for number, case in enumerate(cases):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, data = root / "private", repository / "data"
+        first, second = sorted(files)
+        opened, state = [], {"cleaning": False}
+
+        def track(directory, opened=opened):
+            opened.append(real_open(directory))
+            return opened[-1]
+
+        def write(descriptor, payload, case=case, index=index):
+            if case == "the index's write fails before its first byte" and payload == index:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real_write(descriptor, payload)
+
+        def both_reports_moved(directory, descriptor, name, private=private, data=data, files=files):
+            real_link(directory, descriptor, name)
+            if name == dg.INDEX_FILE:  # another writer moves both reports into the public tree before the final checks
+                for report in sorted(files):
+                    (private / report).rename(data / report)
+
+        def truncate(descriptor, length, case=case, opened=opened, state=state, data=data, first=first):
+            state["cleaning"] = True
+            if case == "the index's write fails before its first byte":
+                if descriptor == opened[-1]:
+                    raise OSError(errno.EIO, "Input/output error")
+            elif case == "each emptying done, then interrupted":
+                real_truncate(descriptor, length)
+                raise KeyboardInterrupt
+            elif real_fstat(descriptor).st_ino == os.stat(data / first).st_ino:
+                raise OSError(errno.EIO, "Input/output error")
+            real_truncate(descriptor, length)
+
+        def fstat(descriptor, case=case, state=state):
+            if state["cleaning"] and case == "a moved report's size unread":
+                raise OSError(errno.EIO, "Input/output error")
+            return real_fstat(descriptor)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(dg, "_open_unnamed", track)
+            patched.setattr(dg, "_write_all", write)
+            if case != "the index's write fails before its first byte":
+                patched.setattr(prereg, "_link", both_reports_moved)
+            patched.setattr(os, "ftruncate", truncate)
+            patched.setattr(os, "fstat", fstat)
+            expected = (KeyboardInterrupt, None) if case == "each emptying done, then interrupted" else (OSError, "Input/output error")
+            with pytest.raises(expected[0], match=expected[1]) as raised:
+                dg.publish(files, index, private=private, repository=repository)
+        named = [note for note in getattr(raised.value, "__notes__", []) if "hold" in note]
+        if case == "the index's write fails before its first byte":
+            assert named == [] and written(root) == [], case  # the empty index is not named
+        elif case == "each emptying done, then interrupted":
+            assert named == [], case
+            assert (data / first).read_bytes() == b"" and (data / second).read_bytes() == b"", case
+        else:
+            status = os.stat(data / first)
+            assert named == [f"{first} may still hold its bytes: device {status.st_dev}, inode {status.st_ino}"], case
+            assert (data / second).read_bytes() == b"", case
+
+
 def test_publication_refuses_before_any_byte_when_a_files_identity_cannot_be_read(tmp_path, monkeypatch):
     """Code re-review CR6: a file whose device and inode cannot be read once it is opened refuses publication
     before its first byte is written; every file placed before it is removed."""
