@@ -1431,6 +1431,34 @@ def _require_in_place(public: int, directory: int, *, private: Path, repository:
     private_output_directory(Path(os.readlink(f"/proc/self/fd/{directory}")), repository)
 
 
+def _open_unnamed(directory: int) -> int:
+    """A new unnamed file in the open ``directory``, opened as RBT-006's freeze writer opens it, with its refusal.
+
+    Publication registers it before its first byte is written (code re-review CR5); that writer's own helper,
+    which writes before returning, closes a file whose write failed without emptying it.
+    """
+
+    import errno
+    import os
+
+    try:
+        return os.open(".", os.O_TMPFILE | os.O_RDWR, 0o644, dir_fd=directory)
+    except OSError as error:
+        if error.errno in (errno.EOPNOTSUPP, errno.EISDIR):
+            raise prereg._refuse("FREEZE_DESTINATION_REFUSED", "the artifact directory's filesystem has no unnamed temporary files") from None
+        raise
+
+
+def _write_all(descriptor: int, data: bytes) -> None:
+    """Every byte of ``data`` into the open file, as RBT-006's freeze writer writes it."""
+
+    import os
+
+    view = memoryview(data)
+    while view:
+        view = view[os.write(descriptor, view) :]
+
+
 def _empty(descriptors: Sequence[int]) -> None:
     """Empty every file this publication wrote, through the descriptor it holds (code re-review CR3).
 
@@ -1457,7 +1485,8 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
 
     Every destination is checked, through the very directory written into, before anything is written (review
     F7). Each file is then written unnamed and linked to its name, as RBT-006's reviewed freeze writer does: a
-    link never replaces or follows anything, and no partial file is ever named (re-review RR1). Success needs
+    link never replaces or follows anything, and no partial file is ever named (re-review RR1). Each is held, and
+    registered for the cleanup below, before its first byte is written (code re-review CR5). Success needs
     every name to be still this publication's file with its bytes, and both directories to be still where they
     were asked for, checked before the first write and after the last file's check (code re-review CR1); on any
     refusal or error until then, every file it placed that is still its own is removed, in both directories
@@ -1487,9 +1516,10 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
             try:
                 _require_in_place(public, directory, private=private, repository=repository)
                 for where, name, data in [(directory, name, files[name]) for name in sorted(files)] + [(public, INDEX_FILE, index)]:
-                    descriptor = prereg._write_unnamed(where, data)
+                    descriptor = _open_unnamed(where)
                     held.callback(os.close, descriptor)
-                    placed.append((where, name, descriptor))  # before its link: a fault at any point after is rolled back
+                    placed.append((where, name, descriptor))  # before its first byte (CR5): a fault at any point after is rolled back and emptied
+                    _write_all(descriptor, data)
                     prereg._link(where, descriptor, name)
                 contents = {**files, INDEX_FILE: index}
                 for where, name, descriptor in placed:

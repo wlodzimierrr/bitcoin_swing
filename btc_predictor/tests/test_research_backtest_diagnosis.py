@@ -965,14 +965,14 @@ def test_publication_never_writes_through_a_link_placed_after_the_check(tmp_path
     repository, files, index = publication_world(tmp_path)
     leaked = repository / "data" / "leaked.json"
     private = tmp_path / "private"
-    real_write = prereg._write_unnamed
+    real_open = dg._open_unnamed
 
-    def link_appears(directory, data):
+    def link_appears(directory):
         if not (private / dg.REPORT_FILE).is_symlink():
             (private / dg.REPORT_FILE).symlink_to(leaked)
-        return real_write(directory, data)
+        return real_open(directory)
 
-    monkeypatch.setattr(prereg, "_write_unnamed", link_appears)
+    monkeypatch.setattr(dg, "_open_unnamed", link_appears)
     with pytest.raises(dg.DiagnosisRefused, match=f"OUTPUT_REFUSED: nothing published: .*{re.escape(dg.REPORT_FILE)} is a symbolic link"):
         dg.publish(files, index, private=private, repository=repository)
     assert not leaked.exists() and sorted((repository / "data").iterdir()) == []
@@ -1026,18 +1026,18 @@ def test_an_error_during_publication_removes_every_file_placed(tmp_path, monkeyp
 
     repository, files, index = publication_world(tmp_path)
     private = tmp_path / "private"
-    real_write = prereg._write_unnamed
+    real_write = dg._write_all
 
-    def full_disk_at_the_index(directory, data):
+    def full_disk_at_the_index(descriptor, data):
         if data == index:
             raise OSError(28, "No space left on device")
-        return real_write(directory, data)
+        return real_write(descriptor, data)
 
-    monkeypatch.setattr(prereg, "_write_unnamed", full_disk_at_the_index)
+    monkeypatch.setattr(dg, "_write_all", full_disk_at_the_index)
     with pytest.raises(OSError, match="No space left"):
         dg.publish(files, index, private=private, repository=repository)
     assert list(private.iterdir()) == [] and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
-    monkeypatch.setattr(prereg, "_write_unnamed", real_write)
+    monkeypatch.setattr(dg, "_write_all", real_write)
     real_link = prereg._link
 
     def interrupted_once_linked(directory, descriptor, name):
@@ -1123,7 +1123,7 @@ def test_a_directory_moved_once_opened_leaves_nothing_published(tmp_path, monkey
         (artifact_directory_elsewhere, "opened", moved_public),
         (artifact_directory_elsewhere, "last link", moved_public),
     ]
-    real_require, real_write, real_link = dg._require_fresh, prereg._write_unnamed, prereg._link
+    real_require, real_open, real_link = dg._require_fresh, dg._open_unnamed, prereg._link
     for number, (move, when, message) in enumerate(cases):
         root = tmp_path / f"case-{number}"
         repository, files, index = publication_world(root)
@@ -1134,9 +1134,9 @@ def test_a_directory_moved_once_opened_leaves_nothing_published(tmp_path, monkey
             if when == "opened" and names != [dg.INDEX_FILE]:  # both directories opened and checked
                 move(root, repository, private)
 
-        def write(directory, data):
-            writes.append(data)
-            return real_write(directory, data)
+        def opened(directory):  # each file's unnamed file is opened before its first byte is written
+            writes.append(directory)
+            return real_open(directory)
 
         def link(directory, descriptor, name, move=move, when=when):
             real_link(directory, descriptor, name)
@@ -1145,7 +1145,7 @@ def test_a_directory_moved_once_opened_leaves_nothing_published(tmp_path, monkey
 
         with monkeypatch.context() as patched:
             patched.setattr(dg, "_require_fresh", require)
-            patched.setattr(prereg, "_write_unnamed", write)
+            patched.setattr(dg, "_open_unnamed", opened)
             patched.setattr(prereg, "_link", link)
             with pytest.raises(dg.DiagnosisRefused, match=re.escape(message)):
                 dg.publish(files, index, private=private, repository=repository)
@@ -1162,13 +1162,12 @@ def test_a_failed_close_after_a_complete_publication_is_raised_with_every_file_i
 
     repository, files, index = publication_world(tmp_path)
     private = tmp_path / "private"
-    real_write, real_close, failing = prereg._write_unnamed, os.close, []
+    real_write, real_close, failing = dg._write_all, os.close, []
 
-    def write(directory, data):
-        descriptor = real_write(directory, data)
+    def write(descriptor, data):
+        real_write(descriptor, data)
         if data == index:
             failing.append(descriptor)
-        return descriptor
 
     def close(descriptor):
         real_close(descriptor)  # the descriptor is released, then its close reports an error, as Linux does
@@ -1177,7 +1176,7 @@ def test_a_failed_close_after_a_complete_publication_is_raised_with_every_file_i
             raise OSError(errno.EIO, "Input/output error")
 
     before = set(os.listdir("/proc/self/fd"))
-    monkeypatch.setattr(prereg, "_write_unnamed", write)
+    monkeypatch.setattr(dg, "_write_all", write)
     monkeypatch.setattr(os, "close", close)
     with pytest.raises(OSError, match="Input/output error") as raised:
         dg.publish(files, index, private=private, repository=repository)
@@ -1254,6 +1253,65 @@ def test_emptying_carries_on_past_an_error(tmp_path, monkeypatch):
     assert len(emptied) == 3 and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
     first, second = sorted(files)
     assert (data / first).read_bytes() == files[first] and (data / second).read_bytes() == b""
+
+
+def test_a_file_linked_elsewhere_while_written_keeps_no_bytes_when_its_write_fails(tmp_path, monkeypatch):
+    """Code re-review CR5: each file is held and registered before its first byte is written, so one another writer
+    links elsewhere through /proc while it is written is emptied when its write then fails or is interrupted."""
+
+    import errno
+
+    real_write = os.write
+    cases = [(name, fault) for name in (dg.REPORT_FILE, dg.REPORT_MARKDOWN_FILE, dg.INDEX_FILE) for fault in ("failed partway", "interrupted once written")]
+    for number, (target, fault) in enumerate(cases):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, alias = root / "private", repository / "data" / target
+        data = {**files, dg.INDEX_FILE: index}[target]
+
+        def write(descriptor, view, data=data, fault=fault, alias=alias):
+            if bytes(view) != data:
+                return real_write(descriptor, view)
+            real_write(descriptor, view[:4] if fault == "failed partway" else view)
+            elsewhere = os.open(alias.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:  # another writer links the unnamed file into the public tree, through /proc
+                os.link(f"/proc/self/fd/{descriptor}", alias.name, dst_dir_fd=elsewhere, follow_symlinks=True)
+            finally:
+                os.close(elsewhere)
+            if fault == "failed partway":
+                raise OSError(errno.EIO, "Input/output error")
+            raise KeyboardInterrupt
+
+        before = set(os.listdir("/proc/self/fd"))
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "write", write)
+            expected = (OSError, "Input/output error") if fault == "failed partway" else (KeyboardInterrupt, None)
+            with pytest.raises(expected[0], match=expected[1]):
+                dg.publish(files, index, private=private, repository=repository)
+        assert set(os.listdir("/proc/self/fd")) == before, (target, fault)
+        assert written(root) == [f"public/data/{target}"], (target, fault)  # every requested name removed
+        assert alias.read_bytes() == b"", (target, fault)  # the alias keeps no bytes
+
+
+def test_a_filesystem_without_unnamed_files_refuses_before_any_write(tmp_path, monkeypatch):
+    """Code re-review CR5: the unnamed file is opened as RBT-006's freeze writer opens it, with the same refusal."""
+
+    import errno
+
+    repository, files, index = publication_world(tmp_path)
+    real_open = os.open
+
+    def no_unnamed_files(path, flags, *args, **kwargs):
+        if flags & os.O_TMPFILE == os.O_TMPFILE:
+            raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", no_unnamed_files)
+    message = "OUTPUT_REFUSED: nothing published: FREEZE_DESTINATION_REFUSED: the artifact directory's filesystem has no unnamed temporary files"
+    with pytest.raises(dg.DiagnosisRefused, match=re.escape(message)):
+        dg.publish(files, index, private=tmp_path / "private", repository=repository)
+    monkeypatch.undo()
+    assert written(tmp_path) == [] and list((tmp_path / "private").iterdir()) == []
 
 
 def test_main_publishes_nothing_when_a_replay_disagrees_or_the_ledgers_bind_another_dataset(flow_world, flow_rows, tmp_path, monkeypatch):
