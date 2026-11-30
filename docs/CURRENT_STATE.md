@@ -1537,7 +1537,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   on 2026-11-30; its code re-review FAILED on 2026-11-30, CR4-CR5 P1;
   owner: retry each emptying and register each file before writing it,
   re-review the code; the fixes `f9dc8ce`..`360f5e0` committed and
-  validated on 2026-11-30, awaiting the code re-review).
+  validated on 2026-11-30; their code re-review FAILED on 2026-11-30,
+  CR6 P2 and CR7 P3; owner: fix both, re-review the code).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1868,10 +1869,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   closed before it is registered for emptying); the owner chose to retry
   each emptying up to three times and name any file still holding bytes,
   and to register each file before its first byte is written. The
-  fixes `f9dc8ce`..`360f5e0` (9,241 passed, 3 skipped, 1 xfailed, 0 failed) are
-  committed, awaiting Codex's code re-review; the owner accepted a killed
-  process and an interrupt between the cleanup's own steps as residuals.
-  **RBT-007**
+  fixes `f9dc8ce`..`360f5e0` (9,241 passed, 3 skipped, 1 xfailed, 0
+  failed) are committed; the owner accepted a killed process and an
+  interrupt between the cleanup's own steps as residuals. Codex's
+  re-review of them FAILED on 2026-11-30 (CR6 P2: a file left unemptied
+  could be named without its device and inode, read only after the
+  failures; CR7 P3: an empty file could be named as still holding its
+  bytes); the owner chose to read each file's device and inode before its
+  first byte and to name only a file not verified empty. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2558,9 +2563,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
-  independent xHigh code re-review of its CR4-CR5 fixes, committed as
-  `f9dc8ce`..`360f5e0` (full suite 9,241 passed, 3 skipped, 1 xfailed, 0 failed in 6,341.93s).
+- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s CR6-CR7
+  fixes (the code re-review of the CR4-CR5 fixes FAILED on 2026-11-30;
+  owner choice of 2026-11-30: each file's device and inode read right
+  after it is opened, before its first byte, refusing before any write if
+  that fails, and kept for naming it; after the failed attempts, a file
+  is named only if it is not verified empty, one whose size cannot be
+  read as one that may still hold its bytes; validate; Codex re-reviews
+  the code; then the V3 run, its reproduction and Codex's check of it).
+  That re-review covered the CR4-CR5 fixes, committed as
+  `f9dc8ce`..`360f5e0` (full suite 9,241 passed, 3 skipped, 1 xfailed, 0
+  failed in 6,341.93s).
   The code re-review of the CR3 fix FAILED on 2026-11-30 (CR4-CR5; owner
   choice of 2026-11-30: each failed emptying is tried again, up to three
   attempts per file, carrying on past interrupts, and if the operating
