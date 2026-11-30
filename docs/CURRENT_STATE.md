@@ -1533,7 +1533,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   2026-11-30, CR1 P1 and CR2 P2; owner: fix both, re-review the code;
   the fixes `3b4ee5a`..`0ce459a` committed and validated on 2026-11-30;
   their code re-review FAILED on 2026-11-30, CR3 P1; owner: erase on
-  refusal, re-review the code).
+  refusal, re-review the code; the fix `b7ad9ce` committed and validated
+  on 2026-11-30, awaiting the code re-review).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1856,7 +1857,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   another writer before the final checks escaped the rollback with its
   bytes, and an extra hard link passed the ownership check); the owner
   chose one link per file at the final check and, on any refusal, every
-  file written emptied through its held descriptor. **RBT-007**
+  file written emptied through its held descriptor. The fix `b7ad9ce`
+  (9,238 passed, 3 skipped, 1 xfailed, 0 failed) is committed, awaiting Codex's code
+  re-review. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2543,8 +2546,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s CR3
-  fix (the code re-review of the CR1-CR2 fixes FAILED on 2026-11-30;
+- **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
+  independent xHigh code re-review of its CR3 fix, committed as
+  `b7ad9ce` (full suite 9,238 passed, 3 skipped, 1 xfailed, 0 failed in 6,347.72s).
+  The code re-review of the CR1-CR2 fixes FAILED on 2026-11-30 (CR3;
   owner choice of 2026-11-30: each file must have exactly one link at the
   final check, and on any refusal or error before success every file
   written is emptied through its held descriptor once the rollback has
