@@ -1316,6 +1316,93 @@ def test_a_file_the_system_will_not_empty_is_tried_again_then_named(tmp_path, mo
             assert (data / first).read_bytes() == b"" and (data / second).read_bytes() == b"", case
 
 
+def test_a_file_left_unemptied_is_named_by_the_identity_read_before_its_first_byte(tmp_path, monkeypatch):
+    """Code re-review CR6: a file the operating system will not empty is named with its device and inode, read
+    when it was opened, even when the descriptor can no longer be read once the cleanup has begun."""
+
+    import errno
+
+    real_link, real_truncate, real_fstat = prereg._link, os.ftruncate, os.fstat
+    for number, how_often in enumerate(("once", "every time")):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, data = root / "private", repository / "data"
+        first, _ = sorted(files)
+        state = {"cleaning": False, "unread": 0}
+
+        def both_reports_moved(directory, descriptor, name, private=private, data=data, files=files):
+            real_link(directory, descriptor, name)
+            if name == dg.INDEX_FILE:  # another writer moves both reports into the public tree before the final checks
+                for report in sorted(files):
+                    (private / report).rename(data / report)
+
+        def truncate(descriptor, length, data=data, first=first, state=state):
+            state["cleaning"] = True  # the rollback has run; the emptying begins
+            if real_fstat(descriptor).st_ino == os.stat(data / first).st_ino:
+                raise OSError(errno.EIO, "Input/output error")
+            real_truncate(descriptor, length)
+
+        def fstat(descriptor, how_often=how_often, state=state):
+            if state["cleaning"] and (how_often == "every time" or state["unread"] == 0):
+                state["unread"] += 1
+                raise OSError(errno.EIO, "Input/output error")
+            return real_fstat(descriptor)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(prereg, "_link", both_reports_moved)
+            patched.setattr(os, "ftruncate", truncate)
+            patched.setattr(os, "fstat", fstat)
+            with pytest.raises(OSError, match="Input/output error") as raised:
+                dg.publish(files, index, private=private, repository=repository)
+        status = os.stat(data / first)
+        named = [note for note in raised.value.__notes__ if note.startswith(f"{first} ") and "hold" in note]
+        assert len(named) == 1 and named[0].endswith(f"its bytes: device {status.st_dev}, inode {status.st_ino}"), (how_often, named)
+        assert (data / first).read_bytes() == files[first], how_often  # the residual the owner accepted, named
+
+
+def test_publication_refuses_before_any_byte_when_a_files_identity_cannot_be_read(tmp_path, monkeypatch):
+    """Code re-review CR6: a file whose device and inode cannot be read once it is opened refuses publication
+    before its first byte is written; every file placed before it is removed."""
+
+    import errno
+
+    real_open, real_write, real_fstat = dg._open_unnamed, dg._write_all, os.fstat
+    for number, target in enumerate((dg.REPORT_FILE, dg.INDEX_FILE)):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, failing, writes = root / "private", [], []
+        data = {**files, dg.INDEX_FILE: index}[target]
+        order = [*sorted(files), dg.INDEX_FILE]
+
+        def opened(directory, order=order, target=target, failing=failing, writes=writes):
+            descriptor = real_open(directory)
+            if order[len(writes)] == target:  # the next read of this file's descriptor fails
+                failing.append(descriptor)
+            return descriptor
+
+        def write(descriptor, payload, writes=writes):
+            writes.append(payload)
+            real_write(descriptor, payload)
+
+        def fstat(descriptor, failing=failing):
+            if failing and descriptor == failing[0]:
+                failing.clear()
+                raise OSError(errno.EIO, "Input/output error")
+            return real_fstat(descriptor)
+
+        before = set(os.listdir("/proc/self/fd"))
+        with monkeypatch.context() as patched:
+            patched.setattr(dg, "_open_unnamed", opened)
+            patched.setattr(dg, "_write_all", write)
+            patched.setattr(os, "fstat", fstat)
+            message = f"OUTPUT_REFUSED: nothing published: the device and inode of {target} could not be read"
+            with pytest.raises(dg.DiagnosisRefused, match=re.escape(message)):
+                dg.publish(files, index, private=private, repository=repository)
+        assert set(os.listdir("/proc/self/fd")) == before, target
+        assert data not in writes and len(writes) == order.index(target), target  # nothing of it written
+        assert written(root) == [], target
+
+
 def test_a_file_linked_elsewhere_while_written_keeps_no_bytes_when_its_write_fails(tmp_path, monkeypatch):
     """Code re-review CR5: each file is held and registered before its first byte is written, so one another writer
     links elsewhere through /proc while it is written is emptied when its write then fails or is interrupted."""

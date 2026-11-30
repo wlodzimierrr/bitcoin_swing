@@ -1459,24 +1459,40 @@ def _write_all(descriptor: int, data: bytes) -> None:
         view = view[os.write(descriptor, view) :]
 
 
+def _identity_before_writing(descriptor: int, name: str) -> tuple[int, int]:
+    """The device and inode of a file just opened, read before its first byte is written (code re-review CR6).
+
+    Kept, they name the file if it cannot be emptied, wherever another writer put it; unreadable, publication
+    refuses before writing anything.
+    """
+
+    import os
+
+    try:
+        return prereg._identity(os.fstat(descriptor))
+    except OSError as error:
+        raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: the device and inode of {name} could not be read: {error}") from None
+
+
 EMPTYING_ATTEMPTS = 3  # code re-review CR4: per file, before it is named as still holding its bytes
 
 
-def _empty(files: Sequence[tuple[str, int]]) -> None:
+def _empty(files: Sequence[tuple[str, int, tuple[int, int]]]) -> None:
     """Empty every file this publication wrote, through the descriptor it holds (code re-review CR3).
 
     Wherever another writer moved or linked one of them, the file keeps no bytes; an empty file may remain where
     it was put. Each is tried up to ``EMPTYING_ATTEMPTS`` times, carrying on past an error or an interrupt, and
     every file is tried (code re-review CR4); the first error is then raised. A file the operating system refused
     to empty on every attempt still holds its bytes: the error names each such file with its device and inode,
-    so it can be found and removed, the residual the owner accepted.
+    read before its first byte was written (code re-review CR6), so it can be found and removed, the residual the
+    owner accepted.
     """
 
     import os
 
     errors: list[BaseException] = []
     kept: list[str] = []
-    for name, descriptor in files:
+    for name, descriptor, (device, inode) in files:
         for _attempt in range(EMPTYING_ATTEMPTS):
             try:
                 os.ftruncate(descriptor, 0)
@@ -1484,12 +1500,7 @@ def _empty(files: Sequence[tuple[str, int]]) -> None:
             except BaseException as error:  # tried again, and the rest still emptied; the error is raised after
                 errors.append(error)
         else:
-            try:
-                status = os.fstat(descriptor)
-                kept.append(f"{name} still holds its bytes: device {status.st_dev}, inode {status.st_ino}")
-            except BaseException as error:
-                errors.append(error)
-                kept.append(f"{name} still holds its bytes; its device and inode could not be read: {error!r}")
+            kept.append(f"{name} still holds its bytes: device {device}, inode {inode}")
     if errors:
         for note in kept:
             errors[0].add_note(note)
@@ -1513,7 +1524,7 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
     once that rollback has run, every file this publication wrote is emptied through the descriptor it holds,
     so one moved or linked elsewhere by another writer keeps no bytes (code re-review CR3). Each is tried up to
     three times; a file the operating system refuses to empty on every attempt is named, with its device and
-    inode, in the error raised (code re-review CR4). A writer reading the bytes while the publication runs,
+    inode, in the error raised (code re-review CR4), read before its first byte (code re-review CR6). A writer reading the bytes while the publication runs,
     changing anything after the last check, or a file the operating system will not empty, is beyond any
     writer's reach.
 
@@ -1533,17 +1544,18 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
             directory = _open_private_directory(private, repository)
             held.callback(os.close, directory)
             _require_fresh(directory, sorted(files))
-            placed: list[tuple[int, str, int]] = []
+            placed: list[tuple[int, str, int, tuple[int, int]]] = []
             try:
                 _require_in_place(public, directory, private=private, repository=repository)
                 for where, name, data in [(directory, name, files[name]) for name in sorted(files)] + [(public, INDEX_FILE, index)]:
                     descriptor = _open_unnamed(where)
                     held.callback(os.close, descriptor)
-                    placed.append((where, name, descriptor))  # before its first byte (CR5): a fault at any point after is rolled back and emptied
+                    identity = _identity_before_writing(descriptor, name)  # CR6: unreadable, nothing is written
+                    placed.append((where, name, descriptor, identity))  # before its first byte (CR5): a fault at any point after is rolled back and emptied
                     _write_all(descriptor, data)
                     prereg._link(where, descriptor, name)
                 contents = {**files, INDEX_FILE: index}
-                for where, name, descriptor in placed:
+                for where, name, descriptor, _ in placed:
                     if not prereg._is_own(where, name, descriptor, contents[name]):
                         raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {name} changed during the publication")
                     if os.fstat(descriptor).st_nlink != 1:
@@ -1552,11 +1564,11 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
             except BaseException:
                 try:
                     try:
-                        prereg._roll_back(public, [(name, descriptor) for where, name, descriptor in placed if where == public], {INDEX_FILE: index})
+                        prereg._roll_back(public, [(name, descriptor) for where, name, descriptor, _ in placed if where == public], {INDEX_FILE: index})
                     finally:  # the private files are removed even past a failed public rollback
-                        prereg._roll_back(directory, [(name, descriptor) for where, name, descriptor in placed if where == directory], files)
+                        prereg._roll_back(directory, [(name, descriptor) for where, name, descriptor, _ in placed if where == directory], files)
                 finally:  # after the rollback, which tells its own files by their bytes; even past a failed one
-                    _empty([(name, descriptor) for _, name, descriptor in placed])
+                    _empty([(name, descriptor, identity) for _, name, descriptor, identity in placed])
                 raise
     except prereg.PreregistrationRefused as refusal:
         raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {refusal}") from None
