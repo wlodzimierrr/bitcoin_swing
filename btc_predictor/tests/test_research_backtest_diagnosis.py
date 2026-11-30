@@ -1153,6 +1153,41 @@ def test_a_directory_moved_once_opened_leaves_nothing_published(tmp_path, monkey
         assert (writes == []) == (when == "opened"), (move.__name__, when)  # refused before the first write
 
 
+def test_a_failed_close_after_a_complete_publication_is_raised_with_every_file_in_place(tmp_path, monkeypatch):
+    """Code re-review CR2, the freeze writer's rule (RBT-006's N7): once every file is published and checked, a
+    failed close is raised, every file stays at its requested name with its bytes, and every descriptor is closed."""
+
+    import errno
+    import os
+
+    repository, files, index = publication_world(tmp_path)
+    private = tmp_path / "private"
+    real_write, real_close, failing = prereg._write_unnamed, os.close, []
+
+    def write(directory, data):
+        descriptor = real_write(directory, data)
+        if data == index:
+            failing.append(descriptor)
+        return descriptor
+
+    def close(descriptor):
+        real_close(descriptor)  # the descriptor is released, then its close reports an error, as Linux does
+        if failing and descriptor == failing[0]:
+            failing.clear()
+            raise OSError(errno.EIO, "Input/output error")
+
+    before = set(os.listdir("/proc/self/fd"))
+    monkeypatch.setattr(prereg, "_write_unnamed", write)
+    monkeypatch.setattr(os, "close", close)
+    with pytest.raises(OSError, match="Input/output error") as raised:
+        dg.publish(files, index, private=private, repository=repository)
+    monkeypatch.undo()
+    assert not isinstance(raised.value, dg.DiagnosisRefused) and failing == []
+    assert set(os.listdir("/proc/self/fd")) == before
+    assert {path.name: path.read_bytes() for path in private.iterdir()} == files
+    assert (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).read_bytes() == index
+
+
 def test_main_publishes_nothing_when_a_replay_disagrees_or_the_ledgers_bind_another_dataset(flow_world, flow_rows, tmp_path, monkeypatch):
     tampered = json.loads(json.dumps(flow_rows))
     tampered[0]["unevaluable"] = []

@@ -1439,16 +1439,20 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
     link never replaces or follows anything, and no partial file is ever named (re-review RR1). Success needs
     every name to be still this publication's file with its bytes, and both directories to be still where they
     were asked for, checked before the first write and after the last file's check (code re-review CR1); on any
-    refusal or error, every file it placed that is still its own is removed, in both directories (re-review RR3).
-    A writer that swaps one of those very names between that check and the removal loses its file: the residual
-    the owner accepted for RBT-006.
+    refusal or error until then, every file it placed that is still its own is removed, in both directories
+    (re-review RR3). A writer that swaps one of those very names between that check and the removal loses its
+    file: the residual the owner accepted for RBT-006.
+
+    Each file is held open until the end, so its identity cannot pass to another file, and every descriptor is
+    then closed, past a failed close. A failed close after a complete publication is raised with every file at
+    its requested name, the freeze writer's rule (RBT-006's N7, adopted for code re-review CR2).
     """
 
     import os
     from contextlib import ExitStack
 
     try:
-        with ExitStack() as held:  # every descriptor is closed, after any rollback
+        with ExitStack() as held:  # every descriptor is closed, after any rollback; a failed close is raised after
             public = prereg._open_artifact_directory(repository)
             held.callback(os.close, public)
             _require_fresh(public, [INDEX_FILE])
