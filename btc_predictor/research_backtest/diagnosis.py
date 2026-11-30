@@ -1459,22 +1459,40 @@ def _write_all(descriptor: int, data: bytes) -> None:
         view = view[os.write(descriptor, view) :]
 
 
-def _empty(descriptors: Sequence[int]) -> None:
+EMPTYING_ATTEMPTS = 3  # code re-review CR4: per file, before it is named as still holding its bytes
+
+
+def _empty(files: Sequence[tuple[str, int]]) -> None:
     """Empty every file this publication wrote, through the descriptor it holds (code re-review CR3).
 
     Wherever another writer moved or linked one of them, the file keeps no bytes; an empty file may remain where
-    it was put. Each is tried, carrying on past an error, and the first error is then raised.
+    it was put. Each is tried up to ``EMPTYING_ATTEMPTS`` times, carrying on past an error or an interrupt, and
+    every file is tried (code re-review CR4); the first error is then raised. A file the operating system refused
+    to empty on every attempt still holds its bytes: the error names each such file with its device and inode,
+    so it can be found and removed, the residual the owner accepted.
     """
 
     import os
 
     errors: list[BaseException] = []
-    for descriptor in descriptors:
-        try:
-            os.ftruncate(descriptor, 0)
-        except BaseException as error:  # the rest is still emptied; the error is raised after
-            errors.append(error)
+    kept: list[str] = []
+    for name, descriptor in files:
+        for _attempt in range(EMPTYING_ATTEMPTS):
+            try:
+                os.ftruncate(descriptor, 0)
+                break
+            except BaseException as error:  # tried again, and the rest still emptied; the error is raised after
+                errors.append(error)
+        else:
+            try:
+                status = os.fstat(descriptor)
+                kept.append(f"{name} still holds its bytes: device {status.st_dev}, inode {status.st_ino}")
+            except BaseException as error:
+                errors.append(error)
+                kept.append(f"{name} still holds its bytes; its device and inode could not be read: {error!r}")
     if errors:
+        for note in kept:
+            errors[0].add_note(note)
         for other in errors[1:]:
             errors[0].add_note(f"emptying also failed: {other!r}")
         raise errors[0]
@@ -1493,8 +1511,11 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
     (re-review RR3). A writer that swaps one of those very names between that check and the removal loses its
     file: the residual the owner accepted for RBT-006. Each file must also have no other link at the end, and
     once that rollback has run, every file this publication wrote is emptied through the descriptor it holds,
-    so one moved or linked elsewhere by another writer keeps no bytes (code re-review CR3). A writer reading the
-    bytes while the publication runs, or changing anything after the last check, is beyond any writer's reach.
+    so one moved or linked elsewhere by another writer keeps no bytes (code re-review CR3). Each is tried up to
+    three times; a file the operating system refuses to empty on every attempt is named, with its device and
+    inode, in the error raised (code re-review CR4). A writer reading the bytes while the publication runs,
+    changing anything after the last check, or a file the operating system will not empty, is beyond any
+    writer's reach.
 
     Each file is held open until the end, so its identity cannot pass to another file, and every descriptor is
     then closed, past a failed close. A failed close after a complete publication is raised with every file at
@@ -1535,7 +1556,7 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
                     finally:  # the private files are removed even past a failed public rollback
                         prereg._roll_back(directory, [(name, descriptor) for where, name, descriptor in placed if where == directory], files)
                 finally:  # after the rollback, which tells its own files by their bytes; even past a failed one
-                    _empty([descriptor for _, _, descriptor in placed])
+                    _empty([(name, descriptor) for _, name, descriptor in placed])
                 raise
     except prereg.PreregistrationRefused as refusal:
         raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {refusal}") from None

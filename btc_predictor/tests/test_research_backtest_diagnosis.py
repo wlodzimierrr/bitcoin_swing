@@ -1225,7 +1225,8 @@ def test_a_file_moved_or_linked_elsewhere_keeps_no_bytes(tmp_path, monkeypatch):
 
 
 def test_emptying_carries_on_past_an_error(tmp_path, monkeypatch):
-    """Code re-review CR3: a file that cannot be emptied does not stop the others being emptied; its error is raised."""
+    """Code re-review CR3: a file that cannot be emptied does not stop the others being emptied; its error is raised.
+    Code re-review CR4: a one-off error is tried again, so that file is emptied too."""
 
     import errno
 
@@ -1250,9 +1251,69 @@ def test_emptying_carries_on_past_an_error(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="Input/output error"):
         dg.publish(files, index, private=private, repository=repository)
     monkeypatch.undo()
-    assert len(emptied) == 3 and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
+    assert len(emptied) == 4 and emptied[0] == emptied[1] and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
     first, second = sorted(files)
-    assert (data / first).read_bytes() == files[first] and (data / second).read_bytes() == b""
+    assert (data / first).read_bytes() == b"" and (data / second).read_bytes() == b""
+
+
+def test_a_file_the_system_will_not_empty_is_tried_again_then_named(tmp_path, monkeypatch):
+    """Code re-review CR4: each emptying is tried up to three times, past an error or an interrupt, and every file
+    is tried; a file the operating system refuses to empty on every attempt is named, with its device and inode,
+    in the error raised: the residual the owner accepted."""
+
+    import errno
+
+    real_link, real_truncate = prereg._link, os.ftruncate
+    cases = ("the first report refuses every attempt", "every file refuses every attempt", "an interrupt at each file's first attempt")
+    for number, case in enumerate(cases):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, data = root / "private", repository / "data"
+        first, second = sorted(files)
+        attempts: dict[int, int] = {}
+
+        def both_reports_moved(directory, descriptor, name, private=private, data=data, files=files):
+            real_link(directory, descriptor, name)
+            if name == dg.INDEX_FILE:  # another writer moves both reports into the public tree before the final checks
+                for report in sorted(files):
+                    (private / report).rename(data / report)
+
+        def truncate(descriptor, length, case=case, data=data, first=first, attempts=attempts):
+            attempts[descriptor] = attempts.get(descriptor, 0) + 1
+            if case == "an interrupt at each file's first attempt":
+                if attempts[descriptor] == 1:
+                    raise KeyboardInterrupt
+            elif case == "every file refuses every attempt" or os.fstat(descriptor).st_ino == os.stat(data / first).st_ino:
+                raise OSError(errno.EIO, "Input/output error")
+            real_truncate(descriptor, length)
+
+        before = set(os.listdir("/proc/self/fd"))
+        with monkeypatch.context() as patched:
+            patched.setattr(prereg, "_link", both_reports_moved)
+            patched.setattr(os, "ftruncate", truncate)
+            expected = (KeyboardInterrupt, None) if case.startswith("an interrupt") else (OSError, "Input/output error")
+            with pytest.raises(expected[0], match=expected[1]) as raised:
+                dg.publish(files, index, private=private, repository=repository)
+        assert set(os.listdir("/proc/self/fd")) == before, case
+        assert written(root) == [f"public/data/{first}", f"public/data/{second}"], case  # every requested name removed
+        named = [note for note in getattr(raised.value, "__notes__", []) if "still holds its bytes" in note]
+
+        def holding(report, data=data):
+            status = os.stat(data / report)
+            return f"{report} still holds its bytes: device {status.st_dev}, inode {status.st_ino}"
+
+        if case == "the first report refuses every attempt":
+            assert sorted(attempts.values()) == [1, 1, 3], case
+            assert named == [holding(first)], case
+            assert (data / first).read_bytes() == files[first] and (data / second).read_bytes() == b"", case
+        elif case == "every file refuses every attempt":
+            assert sorted(attempts.values()) == [3, 3, 3], case
+            assert named[:2] == [holding(first), holding(second)] and len(named) == 3, case
+            assert named[2].startswith(f"{dg.INDEX_FILE} still holds its bytes: device "), case
+            assert (data / first).read_bytes() == files[first] and (data / second).read_bytes() == files[second], case
+        else:
+            assert sorted(attempts.values()) == [2, 2, 2] and named == [], case
+            assert (data / first).read_bytes() == b"" and (data / second).read_bytes() == b"", case
 
 
 def test_a_file_linked_elsewhere_while_written_keeps_no_bytes_when_its_write_fails(tmp_path, monkeypatch):
