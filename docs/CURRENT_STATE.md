@@ -1526,8 +1526,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   byte-for-byte; its independent xHigh review FAILED on 2026-11-27,
   two P1, five P2 and one P3; owner: fix all eight, rerun as V2 and
   re-review; the fixes `2f058cf`..`e02ce03` and the V2 run, traced,
-  done on 2026-11-29, reproduced byte-for-byte on 2026-11-30, awaiting
-  the re-review).
+  done on 2026-11-29, reproduced byte-for-byte on 2026-11-30; the
+  re-review FAILED on 2026-11-30, RR1-RR2 P1 and RR3 P2; owner: fix all
+  three, re-review the code, then run V3).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1832,8 +1833,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `2f058cf`..`e02ce03` (9,227 passed, 3 skipped, 1 xfailed, 0 failed) and the V2 run on the frozen
   dataset are done (0 untraced, 0 ledger disagreements on each venue,
   positioning compared at every decision; reproduced byte-for-byte;
-  private commit `a177316`, V2 public index committed), awaiting
-  Codex's re-review. **RBT-007**
+  private commit `a177316`, V2 public index committed). Codex's
+  re-review FAILED on 2026-11-30 (RR1 P1: a left `.partial` link could
+  carry a private report out; RR2 P1: the dataset read again not bound
+  to the one the runner loaded; RR3 P2: no rollback after a late
+  refusal); the owner chose to fix all three, have the code re-reviewed,
+  then run V3. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2521,11 +2526,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
-  independent xHigh re-review of its review fixes F1-F8 (owner choice of
+  re-review fixes RR1-RR3 (re-review FAILED on 2026-11-30; owner choice
+  of 2026-11-30: fix all three, through an all-or-nothing publisher
+  modelled on RBT-006's freeze writer and a dataset read bound to the
+  runner's; validate; Codex re-reviews the code; only then a V3 run, its
+  reproduction and Codex's check of it). The re-review covered its
+  review fixes F1-F8 (owner choice of
   2026-11-27: all eight; a diagnosis launcher; positioning replayed at
   every instant, in parallel; the rerun as new V2 files, V1 kept as
   history), committed as `2f058cf`..`e02ce03` (full suite 9,227 passed, 3 skipped, 1 xfailed, 0 failed in 6,419.27s),
-  and of the V2 run on the frozen dataset (2026-11-29: on
+  and the V2 run on the frozen dataset (2026-11-29: on
   each venue, all 662 decisions examined, 0 untraced and 0
   disagreements with RBT-007's ledgers; a second run in a fresh process
   gave all three files byte-identical; private commit `a177316`,
