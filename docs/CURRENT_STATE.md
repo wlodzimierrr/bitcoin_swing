@@ -1529,7 +1529,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   done on 2026-11-29, reproduced byte-for-byte on 2026-11-30; the
   re-review FAILED on 2026-11-30, RR1-RR2 P1 and RR3 P2; owner: fix all
   three, re-review the code, then run V3; the fixes `4847ce9`..`c46d07e`
-  committed and validated on 2026-11-30, awaiting the code re-review).
+  committed and validated on 2026-11-30; their code re-review FAILED on
+  2026-11-30, CR1 P1 and CR2 P2; owner: fix both, re-review the code).
   **RBT-008 is READY** but waits: it spends the holdout once and for
   good, so it starts only after the owner's decision, after RBT-007A.
   RBT-003's history (Part A, offline
@@ -1839,8 +1840,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   carry a private report out; RR2 P1: the dataset read again not bound
   to the one the runner loaded; RR3 P2: no rollback after a late
   refusal); the owner chose to fix all three, have the code re-reviewed,
-  then run V3. The fixes `4847ce9`..`c46d07e` (9,234 passed, 3 skipped, 1 xfailed, 0 failed) are
-  committed, awaiting Codex's code re-review. **RBT-007**
+  then run V3. The fixes `4847ce9`..`c46d07e` (9,234 passed, 3 skipped,
+  1 xfailed, 0 failed) are committed. Codex's code re-review FAILED on
+  2026-11-30 (CR1 P1: a directory renamed after it was opened takes the
+  files with it, a private one into the public repository included; CR2
+  P2: a failed close escapes the rollback, against the record's promise);
+  the owner chose to check both locations again before the first write
+  and after the final check, and to adopt RBT-006's freeze-writer rule
+  for a failed close. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
   on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
   holdout decision. RBT-007's
@@ -2528,9 +2535,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next dependency-satisfied EPIC Y action:** **RBT-007A**'s
-  independent xHigh code re-review of its re-review fixes RR1-RR3,
-  committed as `4847ce9`..`c46d07e` (full suite 9,234 passed, 3 skipped,
-  1 xfailed, 0 failed in 6,337.33s). The re-review FAILED on 2026-11-30;
+  code re-review fixes CR1-CR2 (the code re-review FAILED on 2026-11-30;
+  owner choice of 2026-11-30: check both directories' locations again
+  before the first write and after the final ownership check, rolling
+  back on any change; adopt the freeze writer's rule that a failed close
+  after a complete publication is raised with the files in place;
+  validate; Codex re-reviews the code; then the V3 run, its reproduction
+  and Codex's check of it). That review covered the re-review fixes
+  RR1-RR3, committed as `4847ce9`..`c46d07e` (full suite 9,234 passed, 3
+  skipped, 1 xfailed, 0 failed in 6,337.33s). The re-review FAILED on 2026-11-30;
   owner choice of 2026-11-30: fix all three, through an all-or-nothing publisher
   modelled on RBT-006's freeze writer and a dataset read bound to the
   runner's; validate; Codex re-reviews the code; only then a V3 run, its
