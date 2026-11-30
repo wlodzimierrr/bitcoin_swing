@@ -1404,15 +1404,44 @@ def _open_private_directory(private: Path, repository: Path) -> int:
     return descriptor
 
 
+def _require_in_place(public: int, directory: int, *, private: Path, repository: Path) -> None:
+    """Both directories held are still where publication was asked to write (code re-review CR1).
+
+    A directory renamed once opened takes every file written through it along. So the public artifact directory,
+    opened once more from the root, must be the very directory held; and the private directory held must still
+    be the directory at ``private``, looked at without following a link at its name, and still lie outside the
+    public repository, as the kernel names it. A rename after the last check is the check-then-act residual.
+    """
+
+    import os
+
+    again = prereg._open_artifact_directory(repository)
+    try:
+        moved = prereg._identity(os.fstat(again)) != prereg._identity(os.fstat(public))
+    finally:
+        os.close(again)
+    if moved:
+        raise DiagnosisRefused("OUTPUT_REFUSED", "nothing published: the public artifact directory moved during the publication")
+    try:
+        requested = prereg._identity(os.stat(private, follow_symlinks=False))
+    except OSError:
+        requested = None
+    if requested != prereg._identity(os.fstat(directory)):
+        raise DiagnosisRefused("OUTPUT_REFUSED", "nothing published: the private output directory moved during the publication")
+    private_output_directory(Path(os.readlink(f"/proc/self/fd/{directory}")), repository)
+
+
 def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, repository: Path) -> None:
     """Write the private files, then the public index into the repository's artifact directory, all or nothing.
 
     Every destination is checked, through the very directory written into, before anything is written (review
     F7). Each file is then written unnamed and linked to its name, as RBT-006's reviewed freeze writer does: a
     link never replaces or follows anything, and no partial file is ever named (re-review RR1). Success needs
-    every name to be still this publication's file with its bytes; on any refusal or error, every file it placed
-    that is still its own is removed, in both directories (re-review RR3). A writer that swaps one of those very
-    names between that check and the removal loses its file: the residual the owner accepted for RBT-006.
+    every name to be still this publication's file with its bytes, and both directories to be still where they
+    were asked for, checked before the first write and after the last file's check (code re-review CR1); on any
+    refusal or error, every file it placed that is still its own is removed, in both directories (re-review RR3).
+    A writer that swaps one of those very names between that check and the removal loses its file: the residual
+    the owner accepted for RBT-006.
     """
 
     import os
@@ -1428,6 +1457,7 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
             _require_fresh(directory, sorted(files))
             placed: list[tuple[int, str, int]] = []
             try:
+                _require_in_place(public, directory, private=private, repository=repository)
                 for where, name, data in [(directory, name, files[name]) for name in sorted(files)] + [(public, INDEX_FILE, index)]:
                     descriptor = prereg._write_unnamed(where, data)
                     held.callback(os.close, descriptor)
@@ -1437,6 +1467,7 @@ def publish(files: Mapping[str, bytes], index: bytes, *, private: Path, reposito
                 for where, name, descriptor in placed:
                     if not prereg._is_own(where, name, descriptor, contents[name]):
                         raise DiagnosisRefused("OUTPUT_REFUSED", f"nothing published: {name} changed during the publication")
+                _require_in_place(public, directory, private=private, repository=repository)
             except BaseException:
                 try:
                     prereg._roll_back(public, [(name, descriptor) for where, name, descriptor in placed if where == public], {INDEX_FILE: index})

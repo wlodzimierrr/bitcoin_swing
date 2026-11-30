@@ -1085,6 +1085,74 @@ def test_publish_checks_the_private_directory_it_opened(tmp_path, monkeypatch):
     assert written(tmp_path) == [] and not (repository / prereg.ARTIFACT_DIRECTORY / dg.INDEX_FILE).exists()
 
 
+def test_a_directory_moved_once_opened_leaves_nothing_published(tmp_path, monkeypatch):
+    """Code re-review CR1: a directory renamed after it was opened, its requested path made again or not, takes no
+    file anywhere: refused before the first write, or at the end with every file placed removed where it went."""
+
+    def private_into_the_public_tree(root, repository, private):
+        private.rename(repository / "data" / "moved")
+        private.mkdir()
+
+    def private_elsewhere(root, repository, private):
+        private.rename(root / "elsewhere")
+        private.mkdir()
+
+    def private_for_a_link_to_where_it_went(root, repository, private):
+        private.rename(root / "elsewhere")
+        private.symlink_to(root / "elsewhere", target_is_directory=True)
+
+    def private_parent_for_a_link_into_the_public_tree(root, repository, private):
+        (root / "mid").rename(repository / "data" / "mid")
+        (root / "mid").symlink_to(repository / "data" / "mid", target_is_directory=True)
+
+    def artifact_directory_elsewhere(root, repository, private):
+        (repository / prereg.ARTIFACT_DIRECTORY).rename(root / "moved-artifacts")
+        (repository / prereg.ARTIFACT_DIRECTORY).mkdir()
+
+    moved_private = "OUTPUT_REFUSED: nothing published: the private output directory moved during the publication"
+    outside = "OUTPUT_REFUSED: the private output directory must lie outside the public repository"
+    moved_public = "OUTPUT_REFUSED: nothing published: the public artifact directory moved during the publication"
+    cases = [
+        (private_into_the_public_tree, "opened", moved_private),
+        (private_into_the_public_tree, "first link", moved_private),
+        (private_into_the_public_tree, "last link", moved_private),
+        (private_elsewhere, "last link", moved_private),
+        (private_for_a_link_to_where_it_went, "last link", moved_private),
+        (private_parent_for_a_link_into_the_public_tree, "opened", outside),
+        (private_parent_for_a_link_into_the_public_tree, "last link", outside),
+        (artifact_directory_elsewhere, "opened", moved_public),
+        (artifact_directory_elsewhere, "last link", moved_public),
+    ]
+    real_require, real_write, real_link = dg._require_fresh, prereg._write_unnamed, prereg._link
+    for number, (move, when, message) in enumerate(cases):
+        root = tmp_path / f"case-{number}"
+        repository, files, index = publication_world(root)
+        private, writes = root / "mid" / "out", []
+
+        def require(directory, names, move=move, when=when):
+            real_require(directory, names)
+            if when == "opened" and names != [dg.INDEX_FILE]:  # both directories opened and checked
+                move(root, repository, private)
+
+        def write(directory, data):
+            writes.append(data)
+            return real_write(directory, data)
+
+        def link(directory, descriptor, name, move=move, when=when):
+            real_link(directory, descriptor, name)
+            if (when, name) in (("first link", sorted(files)[0]), ("last link", dg.INDEX_FILE)):
+                move(root, repository, private)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(dg, "_require_fresh", require)
+            patched.setattr(prereg, "_write_unnamed", write)
+            patched.setattr(prereg, "_link", link)
+            with pytest.raises(dg.DiagnosisRefused, match=re.escape(message)):
+                dg.publish(files, index, private=private, repository=repository)
+        assert written(root) == [], (move.__name__, when)
+        assert (writes == []) == (when == "opened"), (move.__name__, when)  # refused before the first write
+
+
 def test_main_publishes_nothing_when_a_replay_disagrees_or_the_ledgers_bind_another_dataset(flow_world, flow_rows, tmp_path, monkeypatch):
     tampered = json.loads(json.dumps(flow_rows))
     tampered[0]["unevaluable"] = []
