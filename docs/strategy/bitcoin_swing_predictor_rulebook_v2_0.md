@@ -432,7 +432,7 @@ starts trading at the same trading start.
 | --- | --- |
 | B1 buy-and-hold | `w* = 1`, ordered at the trading start's decision and at each later decision until a fill; then no further orders |
 | B2 volatility-scaled buy-and-hold | `w* = v` (§8) at every decision |
-| B3 constant exposure | `w* = ē` at every decision |
+| B3 constant exposure | `w* = min(ē, 1)` at every decision |
 
 B2 and B3 issue their first order at the trading start's decision, and at
 each later decision until a fill, whatever the band. After that they are
@@ -441,9 +441,18 @@ rebalanced by trigger 2 of §9 only.
 `ē` is the mean day-end exposure of the strategy being compared, over the
 same span on the same venue and rung. It is known only after that
 strategy's run. B3 is a benchmark, never a strategy.
+- **Day-end exposure** is `q` times the day's last hourly close, divided by
+  day-end NAV (§11). It is undefined when day-end NAV is zero or below.
+- **The cap** (owner ruling on RBT-101's re-review, N1). Carry can push
+  exposure above 1, so `ē` can exceed 1. B3's target is then capped at 1,
+  and the report says that the cap applied.
+- **When `ē` is undefined,** because a day-end exposure in the span is
+  undefined, B3 is not run for that venue and rung. It is reported as
+  `NOT_RUN_UNDEFINED_MEAN_EXPOSURE`.
 
 **B3's match** (owner ruling on RBT-101's review, F8):
-- B3 is matched by its target, which equals `ē`.
+- B3 is matched by its target, which equals `ē`, or 1 when the cap
+  applies.
 - Its band lets its realized exposure drift from `ē`. B3's own realized
   mean day-end exposure is therefore reported beside `ē`.
 
