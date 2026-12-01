@@ -75,7 +75,7 @@ RBT-106 the 2026-H1 holdout, once
 
 ## RBT-101 — `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`
 
-**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings 2026-12-01; fixes 87d10fc..fd7f775 committed 2026-12-01; independent re-review next`
+**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings 2026-12-01; fixes 87d10fc..fd7f775 committed 2026-12-01; re-review FAIL 2026-12-01 (three P2, N1-N3; one P3, N4); owner rulings and fixes next, then re-review`
 **Dependencies:** RBT-007A DONE (2026-12-01); the owner's RBT-008 decision
 (2026-12-01)
 **Implementation effort:** high
@@ -315,6 +315,43 @@ Each finding is fixed in its own commit, as the owner ruled:
 
 **Next:** an independent xHigh re-review of the fixes.
 
+### RBT-101 re-review outcome (2026-12-01)
+
+**Result: FAIL.** Codex CLI (`gpt-6.1-sol`, reasoning xhigh) re-reviewed
+`c41f209..474be7e` and the whole ticket range `1257d13..474be7e`
+independently.
+
+**What passed:**
+- F1-F4 and F6-F11 are fixed as ruled;
+- only documents changed in either range;
+- Rulebook v1.2 and V7 are byte-identical, and the V1 track holds only its
+  one pointer hunk;
+- the documents are value-free;
+- the window-end rule reads nothing from 2026, and it is compatible with
+  the BTC-040 cutoff and the RBT-001 guard;
+- there is no look-ahead;
+- the holdout, the prohibited window and the reserve are preserved.
+
+**F5 is partly fixed.** The NAV stop works at a core decision, but its
+interaction with the benchmarks and its checking frequency remain open
+(N2, N3).
+
+**New findings:**
+- **N1 (P2):** B3's target `ē` can exceed 1, because carry can push
+  exposure above 1, while every target must stay within `[0, 1]`. `ē` is
+  also undefined when NAV is not positive.
+- **N2 (P2):** The NAV stop's forced sale conflicts with the benchmarks'
+  own rules: B1 places no further orders, and B2/B3 rebalance by the band
+  only.
+- **N3 (P2, plausible):** The owner's wording was "if NAV ever reaches zero
+  or below", but the text checks NAV only at decisions. The checking
+  frequency needs the owner's ruling.
+- **N4 (P3):** The statement that exposure above 1 makes trigger 2 sell
+  down holds only when the excess reaches the 0.10 band.
+
+**Next:** the owner's rulings on N1-N3, the fixes as distinct commits and
+an independent re-review. RBT-102 stays blocked.
+
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-101's independent review PASS`
@@ -489,7 +526,7 @@ Acceptance criteria, as in policy V8 §12:
 
 | ticket | task | status |
 | --- | --- | --- |
-| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings; fixes `87d10fc`..`fd7f775` committed 2026-12-01; independent re-review next |
+| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings; fixes `87d10fc`..`fd7f775` committed 2026-12-01; re-review FAIL 2026-12-01 (N1-N3 P2, N4 P3); owner rulings and fixes next, then re-review |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
