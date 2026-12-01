@@ -438,6 +438,16 @@ B2 and B3 issue their first order at the trading start's decision, and at
 each later decision until a fill, whatever the band. After that they are
 rebalanced by trigger 2 of §9 only.
 
+**The NAV stop (§11) applies to every benchmark and overrides its order
+rule** (owner ruling on RBT-101's re-review, N2). Once a benchmark's NAV
+stop is in force:
+- its target is 0;
+- its whole holding is sold;
+- it never buys again.
+
+This holds even though B1 otherwise places no further orders, and B2 and
+B3 otherwise rebalance by trigger 2 only.
+
 `ē` is the mean day-end exposure of the strategy being compared, over the
 same span on the same venue and rung. It is known only after that
 strategy's run. B3 is a benchmark, never a strategy.
