@@ -1519,7 +1519,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   reproduction on the owner's PC, 2026-11-24 to 2026-11-26, gave all
   six files byte-identical, and its record PASSED Codex's check on
   2026-11-26). **RBT-007A** `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` is
-  **IN PROGRESS** (owner choice of 2026-11-26: a read-only diagnosis of
+  **DONE / independent xHigh review PASS** (2026-12-01; owner choice of
+  2026-11-26: a read-only diagnosis of
   RBT-007's structurally unevaluable and setup-less decisions first;
   implementation `82b6d23` and its guard fix `514330c`; its run on the
   frozen dataset on 2026-11-27 traced every decision and reproduced
@@ -1542,9 +1543,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `aa6eb63`..`c36791a` committed and validated on 2026-11-30; their
   code re-review PASSED on 2026-12-01, closing the code review; the V3
   run at `c36791a`, traced and reproduced byte-for-byte, done on
-  2026-12-01, awaiting Codex's check of it).
+  2026-12-01, and its check PASSED on 2026-12-01 with no finding).
   **RBT-008 is READY** but waits: it spends the holdout once and for
-  good, so it starts only after the owner's decision, after RBT-007A.
+  good, so it starts only after the owner's decision, which RBT-007A's
+  diagnosis now informs.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1836,8 +1838,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y **RBT-007A**
-  `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1`, a read-only diagnosis (owner
+- **Current IN_PROGRESS ticket:** none. EPIC Y **RBT-007A**
+  `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
+  and RBT-008 is READY, after the owner's holdout decision. RBT-007A's
+  history: a read-only diagnosis (owner
   choice of 2026-11-26): its implementation `82b6d23`, its guard fix
   `514330c` and its run on the frozen dataset done on 2026-11-27; its
   independent xHigh review FAILED on 2026-11-27 (F1-F2 P1: the
@@ -1886,10 +1890,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   closing RBT-007A's code review. The V3 run on the frozen dataset at
   `c36791a` is done (0 untraced, 0 ledger disagreements on each venue;
   reproduced byte-for-byte; private commit `7586f19`, V3 public
-  index committed), awaiting Codex's check of it. **RBT-007**
+  index committed), and Codex's check of it PASSED on 2026-12-01 with
+  no finding. **RBT-007**
   `RUN_FIRST_RESEARCH_BACKTEST_V1` closed **DONE**
-  on 2026-11-26; RBT-008 is READY, after RBT-007A and the owner's
-  holdout decision. RBT-007's
+  on 2026-11-26. RBT-007's
   history (started 2026-11-18; Part A `badbe00` and
   `0b32e94`; its independent xHigh review FAILED on 2026-11-18: four P1,
   F1-F4, six P2, F5-F10, and three P3, F11-F13; the fixes' re-review
@@ -2068,7 +2072,19 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y RBT-007 closure review,
+- **Most recent completed review:** EPIC Y RBT-007A's V3 run check,
+  2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
+  `dd74a50`, with no finding:
+  - the code that ran is exactly the reviewed `c36791a`;
+  - the run and its fresh-process reproduction as recorded, all three
+    files byte-identical;
+  - the V3 findings equal V2's;
+  - the index and the record value-free.
+
+  It closed RBT-007A, after the code review closed with the fifth code
+  re-review's PASS at `d3336ee` on 2026-12-01. RBT-007A's earlier
+  reviews (F1-F8, RR1-RR3, CR1-CR7) are recorded in EPIC Y.
+- **Preceding completed review (EPIC Y):** RBT-007 closure review,
   2026-11-24 to 2026-11-26, **independent xHigh PASS / DONE** (Codex,
   report-only), in two steps (owner choice of 2026-11-24):
   - step 1, the code, the Part B record and the public index, FAILED
@@ -2573,15 +2589,20 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** Codex's check of
-  **RBT-007A**'s V3 run on the frozen dataset at `c36791a` (2026-12-01:
+- **Next dependency-satisfied EPIC Y action:** **RBT-008**
+  `EVALUATE_HOLDOUT_ONCE_V1`, READY. It spends the 2026-H1 holdout once
+  and for good, so the owner decides on it before it starts, informed by
+  RBT-007A's diagnosis. Any successor version is a new versioned policy
+  and preregistration, claiming no evidence from the evaluation window
+  (policy V7 §6). RBT-007A closed DONE on 2026-12-01: Codex's check of
+  its V3 run PASSED with no finding. The V3 run on the frozen dataset at
+  `c36791a` (2026-12-01:
   on each venue, all 662 decisions examined, 0 untraced and 0
   disagreements with RBT-007's ledgers; a second run in a fresh process
   gave all three files byte-identical; private commit `7586f19`,
   V3 public index
   `backtest_evidence/research_backtest_v1/rbt007a_diagnosis_index_v3.json`
-  committed as the diagnosis wrote it). After it passes, RBT-007A closes
-  and the owner decides on RBT-008. The code re-review of the CR6-CR7 fixes
+  committed as the diagnosis wrote it). The code re-review of the CR6-CR7 fixes
   PASSED on 2026-12-01 with no finding, closing the code review; it
   covered `aa6eb63`..`c36791a` (full suite 9,244 passed, 3 skipped, 1
   xfailed, 0 failed in 6,352.38s).
