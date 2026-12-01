@@ -363,9 +363,18 @@ that returns it to zero.
   opening fill, minus 1. Both NAVs are marked at the fill prices.
 - **P&L:** the difference between those two NAVs, in USD. Cash earns nothing,
   so this is the holding's result net of fees and carry.
-- **Open episodes:** an episode still open at the end of a span is marked at
-  the span's end and reported as open. It is left out of closed-episode
-  statistics.
+- **Spans** (owner ruling on RBT-101's review, F6). An episode belongs to
+  the span in which its opening fill lies.
+  - **Closed episodes:** a span's closed-episode statistics use the episodes
+    that open and close within it.
+  - **Open episodes:** an episode that opens in a span and is still open at
+    its end is marked at the span's end and reported as open. It is left out
+    of closed-episode statistics.
+  - **Carried-in episodes:** an episode already open at a span's first
+    instant is *carried in*. It is reported separately. Its return runs from
+    the day-end NAV at the span's first instant to NAV just after its
+    closing fill, or to the span's end if it is still open. It is left out
+    of the span's closed-episode statistics.
 
 **Metrics.** Metrics are computed per venue, cost rung and span.
 - A span's NAV series starts with the day-end NAV at its first instant and
@@ -384,7 +393,7 @@ that returns it to zero.
 | Expected shortfall (5%) | mean of the worst `⌈0.05 n⌉` daily returns |
 | Time in market | share of days with `q > 0` at day end |
 | Turnover | total fill notional / mean day-end NAV, per year |
-| Number of trades | closed episodes, with open episodes counted beside them |
+| Number of trades | closed episodes, with open and carried-in episodes counted beside them |
 | Expectancy | mean closed-episode P&L (USD) |
 | Return per trade | mean closed-episode return |
 | Win rate | share of closed episodes with a return above 0 |
