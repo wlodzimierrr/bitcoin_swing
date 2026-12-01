@@ -349,8 +349,24 @@ interaction with the benchmarks and its checking frequency remain open
 - **N4 (P3):** The statement that exposure above 1 makes trigger 2 sell
   down holds only when the excess reaches the 0.10 band.
 
-**Next:** the owner's rulings on N1-N3, the fixes as distinct commits and
-an independent re-review. RBT-102 stays blocked.
+**Next:** the owner's rulings, below. RBT-102 stays blocked.
+
+### RBT-101 owner rulings on the re-review findings (2026-12-01)
+
+The owner chose the recommended option on each question:
+- **N1:** B3 targets `min(ē, 1)`, and the report says when the cap
+  applied. If `ē` cannot be computed, because a day-end NAV was zero or
+  below, B3 is not run for that venue and rung, and that is reported.
+- **N2:** the NAV stop applies to every benchmark and overrides its own
+  order rule. A benchmark whose NAV stop comes into force sells its whole
+  holding and never buys again.
+- **N3:** the NAV stop is checked at each decision only. A day with no
+  decision waits for the next decision.
+- **N4** is a correction of the text to agree with the band rule. It needs
+  no ruling.
+
+Each fix is a distinct commit, followed by validation and an independent
+re-review.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
