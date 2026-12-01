@@ -13052,7 +13052,7 @@ evidence from the evaluation window.
 
 ## RBT-008 — `EVALUATE_HOLDOUT_ONCE_V1`
 
-**Status:** `READY — RBT-007 DONE (2026-11-26); it spends the holdout once and for good, so it starts only after the owner's decision, which follows RBT-007A's diagnosis (owner choice 2026-11-26)`
+**Status:** `SUPERSEDED — NOT RUN FOR THIS CHAMPION (owner choice 2026-12-01: the 2026-H1 holdout stays NOT COLLECTED and is kept for a successor version under a new policy V8); RBT-007 DONE (2026-11-26); RBT-007A DONE (2026-12-01)`
 **Dependencies:** RBT-007 independent review PASS
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -13066,6 +13066,33 @@ Lift the RBT-001 holdout guard in this ticket's own commit, then:
 
 This closes EPIC Y V1. The holdout can never again evaluate this strategy
 version or any version derived from inspecting its result.
+
+### RBT-008 owner decision (2026-12-01): not run for this champion
+
+**Asked** after RBT-007A closed DONE, with the private findings of
+RBT-007's report and RBT-007A's diagnosis told to the owner in chat,
+never committed (ruling 1). **Owner's choice** (2026-12-01; the
+recommended option): keep the holdout for a successor version.
+
+- **RBT-008 is not run** for the frozen champion
+  `swing_v1.2+completion_v1`. The champion's EPIC Y result is its
+  evaluation-window result alone, without a holdout result.
+- **The 2026-H1 holdout stays NOT COLLECTED.** `HOLDOUT_OPENING_AUTHORIZED`
+  stays `False`, and nothing from 2026 is collected, read or used.
+- **It is kept for one successor version**, evaluated on it exactly
+  once. Giving it to the successor changes policy V7 §3, which names
+  RBT-008. Under §11 that needs `RESEARCH_BACKTEST_POLICY_V8`, recorded
+  before any affected run. V8 keeps the holdout single-use and
+  untouched until the successor's one evaluation; it relaxes nothing.
+- **The successor** is a new strategy version under V8:
+  - designed from RBT-007A's diagnosis;
+  - frozen and preregistered before any 2026 observation is collected;
+  - claiming no evidence from the evaluation window (§6).
+- **The reserve** (2026-07-01 onward) stays untouched, for a later
+  version.
+
+Next: plan the successor version. Its scope needs the owner's rulings
+before V8 is written.
 
 ## Next EPIC Y tasks
 
@@ -13081,7 +13108,7 @@ version or any version derived from inspecting its result.
 | RBT-006 | `FREEZE_RESEARCH_CHAMPION_AND_PREREGISTER_V1` | DONE (2026-11-18) — independent xHigh Part B review PASS WITH NON-BLOCKING FINDINGS (B1-B2 corrected in the docs); owner rulings 1-4 (2026-11-11: ETF launch dates from the frozen CoinGlass history, cross-checked; 182-period folds from each venue's evaluation start; a uniform ±10/±20% sweep grid on all ten BTC-185 parameters; frozen metric definitions); clarifications 3a-3c and 4a; Part A review fixes `00f832a`..`51f3d81` committed 2026-11-11 (full suite 9,058 passed, 3 skipped, 1 xfailed, 0 failed in 81 min); re-review FAIL 2026-11-12 (one P2, N1: a filesystem change after the destination checks; owner: fix); N1 fix `b1171d4` committed 2026-11-12 (full suite 9,069 passed, 3 skipped, 1 xfailed, 0 failed in 81 min); second re-review FAIL 2026-11-12 (four P2, N2-N5, and two P3, N6-N7: a swapped partial file, faults after a link, the repository directory's link, cleanup stopping at an error; owner: fix all six, the rollback race accepted); N2-N7 fix `d062eb5` committed 2026-11-12 (full suite 9,088 passed, 3 skipped, 1 xfailed, 0 failed in 81 min); third re-review PASS 2026-11-13 (no finding; Part A code review closed); Part B freeze committed 2026-11-17 (evaluation start 2024-03-10 on every venue, 3 folds each, 0 unaccounted; 192-211 of 662 evaluation days complete; owner: commit as is); Part A review FAIL 2026-11-11 (four P2, F1-F4, and two P3, F5-F6; owner ruling 3d: sweep the Hold Score thresholds the champion reads; owner: fix all, then re-review); Part A `b167d90` committed 2026-11-11 (full suite 9,039 passed, 3 skipped, 1 xfailed, 0 failed in 80 min); RBT-003 DONE (2026-11-11); RBT-005 DONE; POSTP1-002V2A-T1 PASS / table dependency SATISFIED |
 | RBT-007 | `RUN_FIRST_RESEARCH_BACKTEST_V1` | DONE (2026-11-26) — independent xHigh closure review PASS (step 1 after the C1-C2 fixes; step 2's full reproduction 6 of 6 files byte-identical, its record's check PASS); Part A review FAIL 2026-11-18 (four P1, six P2, three P3); owner review ruling 3a (the whole-chain audit) and fix all; fixes `5ca17ca`..`68e1055` committed 2026-11-19 (9,156 passed, 3 skipped, 1 xfailed, 0 failed in 5,547.37s); their re-review FAIL 2026-11-19 (two P1, two P2); owner: fix all four; fixes `5685a49`..`be33733` committed 2026-11-19 (9,163 passed, 3 skipped, 1 xfailed, 0 failed in 5,808.06s); their re-review FAIL 2026-11-19 (one P1, two P2); owner: fix all three; fixes `29368db`..`69765f0` committed 2026-11-20 (9,165 passed, 3 skipped, 1 xfailed, 0 failed in 5,850.45s); their re-review FAIL 2026-11-20 (two P2); owner: fix both; fixes `0375ce0`..`8fa396b` committed 2026-11-20 (9,167 passed, 3 skipped, 1 xfailed, 0 failed in 6,156.21s); their re-review FAIL 2026-11-20 (one P2); owner: fix Q1; fix `1cf27ce` committed 2026-11-20 (9,169 passed, 3 skipped, 1 xfailed, 0 failed in 6,140.07s); its re-review PASS WITH NON-BLOCKING FINDINGS 2026-11-21 (one P3, D1, corrected in `fd6a223`; Part A's code review closed); Part B's first run 2026-11-21 stopped at the engine's exact fee check (rounding in the order of addition); owner ruling 8; its fix `091ac73` committed 2026-11-21 (9,174 passed, 3 skipped, 1 xfailed, 0 failed in 6,181.93s); its review PASS 2026-11-21 (no finding); Part B's second run 2026-11-21 stopped at the BTC-184 setup-costs check (the same rounding); owner ruling 9; its fix `6e2334f` committed 2026-11-21 (9,179 passed, 3 skipped, 1 xfailed, 0 failed in 6,215.01s); its review PASS WITH NON-BLOCKING FINDINGS 2026-11-22 (one P3, R9-1, owner-accepted); Part B completed 2026-11-23 at `05bda40` (243 of 243 runs, the look-ahead audit passed; private commit `c62d9e8`, public index committed); the closure review in two steps, the review then a full reproduction on the owner's PC (owner choice 2026-11-24); step 1 FAIL 2026-11-24 (one P2, C1, a test the committed index broke; one P3, C2, in the record), owner: fix both and re-review; fixes C1 `f6b0082` and C2 `1475140` committed 2026-11-24 (9,180 passed, 3 skipped, 1 xfailed, 0 failed in 6,200.25s), their re-review PASS 2026-11-24 (no finding; step 1 closed); step 2's reproduction completed 2026-11-26 at 05bda40 (6 of 6 files byte-identical); its record's check PASS 2026-11-26 (no finding); Part A `badbe00` and `0b32e94`; owner rulings 1-7 and the runtime ruling |
 | RBT-007A | `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` | DONE (2026-12-01) — independent xHigh review PASS (the fifth code re-review; the V3 run's check, its reproduction byte-identical); implementation `82b6d23` committed 2026-11-27 (9,206 passed, 2 failed: two RBT-007 guards); owner: extend both guards exactly; guard fix `514330c` committed 2026-11-27 (9,208 passed, 3 skipped, 1 xfailed, 0 failed in 6,343.29s); its run on the frozen dataset completed 2026-11-27 (0 untraced, 0 ledger disagreements; reproduced byte-for-byte); private commit `c5224b2`, public index committed; review FAIL 2026-11-27 (F1-F2 P1, F3-F7 P2, F8 P3); owner: fix all eight, rerun as V2 and re-review; fixes `2f058cf`..`e02ce03` committed 2026-11-29 (9,227 passed, 3 skipped, 1 xfailed, 0 failed in 6,419.27s); the V2 run completed 2026-11-29 (0 untraced, 0 ledger disagreements; reproduced byte-for-byte); private commit `a177316`, V2 public index committed; re-review FAIL 2026-11-30 (RR1-RR2 P1, RR3 P2); owner: fix all three, re-review the code, then run V3; fixes `4847ce9`..`c46d07e` committed 2026-11-30 (9,234 passed, 3 skipped, 1 xfailed, 0 failed in 6,337.33s); code re-review FAIL 2026-11-30 (CR1 P1, CR2 P2); owner: check both directories' locations again, adopt the freeze writer's close rule, re-review the code, then run V3; fixes `3b4ee5a`..`0ce459a` committed 2026-11-30 (9,236 passed, 3 skipped, 1 xfailed, 0 failed in 6,318.77s); second code re-review FAIL 2026-11-30 (CR3 P1); owner: one link per file and every file written emptied on a refusal, re-review the code, then run V3; fix `b7ad9ce` committed 2026-11-30 (9,238 passed, 3 skipped, 1 xfailed, 0 failed in 6,347.72s); third code re-review FAIL 2026-11-30 (CR4-CR5 P1); owner: retry each emptying and name any file still holding bytes, register each file before writing it, re-review the code, then run V3; fixes `f9dc8ce`..`360f5e0` committed 2026-11-30 (9,241 passed, 3 skipped, 1 xfailed, 0 failed in 6,341.93s); fourth code re-review FAIL 2026-11-30 (CR6 P2, CR7 P3); owner: read each file's device and inode before its first byte and name only a file not verified empty, re-review the code, then run V3; fixes `aa6eb63`..`c36791a` committed 2026-11-30 (9,244 passed, 3 skipped, 1 xfailed, 0 failed in 6,352.38s); fifth code re-review PASS 2026-12-01 (no finding; code review closed); the V3 run completed 2026-12-01 at `c36791a` (0 untraced, 0 ledger disagreements; reproduced byte-for-byte); private commit `7586f19`, V3 public index committed; its check PASS 2026-12-01 (no finding); owner choice 2026-11-26: a read-only diagnosis before the holdout decision |
-| RBT-008 | `EVALUATE_HOLDOUT_ONCE_V1` | READY — RBT-007 DONE (2026-11-26); RBT-007A DONE (2026-12-01); the owner's holdout decision before it starts |
+| RBT-008 | `EVALUATE_HOLDOUT_ONCE_V1` | SUPERSEDED — NOT RUN FOR THIS CHAMPION (owner choice 2026-12-01): the 2026-H1 holdout stays NOT COLLECTED, kept for a successor version under a new policy V8; RBT-007 DONE (2026-11-26); RBT-007A DONE (2026-12-01) |
 
 **Pre-review findings recorded by RBT-002 (2026-10-01).** The section 5A
 enumeration finds that four Entry Conviction components (trend, flow,
@@ -13120,9 +13147,10 @@ neither an availability rule, so as specified every Entry Conviction would be
 structurally incomplete. Policy V3 answered this before any run: RBT-002
 enumerates the full input surface and RBT-001A extends the reviewed builder.
 See the RBT-001 Implementation Notes and review outcome. Next
-dependency-satisfied EPIC Y work is **RBT-008**, READY: it spends the
-holdout once and for good, so it starts only after the owner's decision.
-RBT-007A closed DONE on 2026-12-01.
+EPIC Y work is planning a successor version (owner choice 2026-12-01:
+RBT-008 is not run for this champion, and the 2026-H1 holdout stays NOT
+COLLECTED, kept for the successor under a new policy V8). Its scope needs
+the owner's rulings first. RBT-007A closed DONE on 2026-12-01.
 RBT-002A closed after independent xHigh review PASS and the separate V7
 owner-ruled conformance update (2026-10-03).
 EPIC X's next ticket remains **POSTP1-001V2R1**.

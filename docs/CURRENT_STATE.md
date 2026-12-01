@@ -1544,9 +1544,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   code re-review PASSED on 2026-12-01, closing the code review; the V3
   run at `c36791a`, traced and reproduced byte-for-byte, done on
   2026-12-01, and its check PASSED on 2026-12-01 with no finding).
-  **RBT-008 is READY** but waits: it spends the holdout once and for
-  good, so it starts only after the owner's decision, which RBT-007A's
-  diagnosis now informs.
+  **RBT-008 is SUPERSEDED / NOT RUN FOR THIS CHAMPION** (owner choice
+  of 2026-12-01): the 2026-H1 holdout stays NOT COLLECTED, kept for one
+  successor version under a new policy V8.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1840,7 +1840,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   EPIC E and EPIC E2 were audited on 2026-09-03
 - **Current IN_PROGRESS ticket:** none. EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
-  and RBT-008 is READY, after the owner's holdout decision. RBT-007A's
+  and RBT-008 is not run for this champion (owner choice of
+  2026-12-01: the holdout is kept for a successor version). RBT-007A's
   history: a read-only diagnosis (owner
   choice of 2026-11-26): its implementation `82b6d23`, its guard fix
   `514330c` and its run on the frozen dataset done on 2026-11-27; its
@@ -2589,12 +2590,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next dependency-satisfied EPIC Y action:** **RBT-008**
-  `EVALUATE_HOLDOUT_ONCE_V1`, READY. It spends the 2026-H1 holdout once
-  and for good, so the owner decides on it before it starts, informed by
-  RBT-007A's diagnosis. Any successor version is a new versioned policy
-  and preregistration, claiming no evidence from the evaluation window
-  (policy V7 §6). RBT-007A closed DONE on 2026-12-01: Codex's check of
+- **Next EPIC Y action:** planning a successor version, whose scope
+  needs the owner's rulings first. Owner choice of 2026-12-01: RBT-008
+  is not run for the frozen champion. The 2026-H1 holdout stays NOT
+  COLLECTED, kept for the successor's single evaluation. That needs a
+  new `RESEARCH_BACKTEST_POLICY_V8` recorded before any affected run
+  (policy V7 §11), with the successor frozen and preregistered before
+  any 2026 observation is collected and claiming no evidence from the
+  evaluation window (§6). The reserve stays untouched. RBT-007A closed
+  DONE on 2026-12-01: Codex's check of
   its V3 run PASSED with no finding. The V3 run on the frozen dataset at
   `c36791a` (2026-12-01:
   on each venue, all 662 decisions examined, 0 untraced and 0
