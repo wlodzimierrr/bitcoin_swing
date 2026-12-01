@@ -171,6 +171,9 @@ documents:
   v1.2's gapped-series limitation does not recur.
 - **The zero-target trigger** (Rulebook v2.0 §9, trigger 3) adds to the
   brief's two triggers. The owner approved it on the review (F2).
+- **A new publisher.** RBT-007A's `diagnosis.publish` has a fixed V1
+  destination, so RBT-102 adds a parameterized V2 publisher that carries
+  over its reviewed safety rules. The owner chose this on the review (F3).
 - **A named limitation:** the holdout lies in the past, so the people
   involved may know its broad path (V8 §15).
 - **Data coverage checked, availability facts only.**
@@ -330,10 +333,23 @@ Acceptance criteria:
   recorded here, with no zero-fill.
 - **Determinism.** Outputs are byte-identical under `PYTHONHASHSEED`
   0/1/8675309, input reordering and an alternate cwd.
-- **Safe outputs.** Outputs are written only through the all-or-nothing
-  publisher that RBT-007A's code review passed (`diagnosis.publish`),
-  reused by import. They never go through `runner._write_fresh`. Private
-  outputs can never land in the public repository.
+- **Safe outputs.** Outputs are written only through a new EPIC Y V2
+  publisher module (owner ruling on RBT-101's review, F3).
+  `diagnosis.publish` cannot be reused as it is, because its directory
+  (`research_backtest_v1`) and its index name are fixed.
+  - The new module is parameterized by destination: the public index
+    directory `backtest_evidence/research_backtest_v2/`, the private
+    directory and each output's name.
+  - It carries over every publication safety rule that RBT-007A's code
+    review passed (RR1, RR3 and CR1-CR7), with their regression tests:
+    - all-or-nothing publication with rollback;
+    - the destination checks;
+    - registration before writing;
+    - identity before the first byte;
+    - emptying on refusal.
+  - `diagnosis.py` is not edited, and nothing goes through
+    `runner._write_fresh`.
+  - Private outputs can never land in the public repository.
 - **Window guard.** The RBT-001 holdout guard stays shut, and any 2026
   instant is refused.
 - **Mutation testing** of the decision owner and the engine. Every
