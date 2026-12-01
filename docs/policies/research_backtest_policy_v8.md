@@ -192,15 +192,27 @@ UTC.
   SR0 = √V × ( (1 − γ) × Φ⁻¹(1 − 1/N) + γ × Φ⁻¹(1 − 1/(N × e)) )
   ```
 
-  - `SR` is the configuration's daily (non-annualized) Sharpe ratio.
+  - `SR` is the configuration's daily (non-annualized) Sharpe ratio: the
+    mean of its simple daily NAV returns (Rulebook v2.0 §18) divided by
+    their sample standard deviation (divisor `T − 1`).
   - `T` is the number of daily returns.
   - `γ3` and `γ4` are the skewness and (non-excess) kurtosis of those
-    returns.
-  - `V` is the variance of the daily Sharpe ratios of the `N` trials on that
-    venue at `base`.
+    returns, as moment ratios: `γ3 = m3 / m2^(3/2)` and `γ4 = m4 / m2²`,
+    where `m_k` is the `k`-th central moment with divisor `T`.
+  - `V` is the sample variance (divisor `N − 1`) of the daily Sharpe ratios
+    of the `N` trials on that venue at `base`.
   - `γ` is the Euler-Mascheroni constant.
+  - **Undefined trials.** A trial whose daily Sharpe ratio is undefined on
+    that venue at `base` is left out of `N` and `V` for that venue. The
+    number left out is reported.
   - When `N = 1`, `SR0 = 0` (the probabilistic Sharpe ratio).
+  - The DSR is undefined, with its reason, when:
+    - `N = 0`;
+    - the configuration's own `SR` is undefined;
+    - the expression under the square root is not positive.
   - The DSR is reported, never used as a gate.
+  - These estimator conventions are the owner's ruling on RBT-101's review
+    (F11).
 
 ## 8. Development runs, sensitivity and report (RBT-103)
 
