@@ -210,6 +210,11 @@ add its own state change to trigger 1 (§14).
   - it is deducted from cash;
   - it is zero on `optimistic` and `base`, and on `stress` it prices
     perpetual-style carry.
+- **Order within an hour.** On an hourly bar that also carries a fill, the
+  bar's carry is deducted first and the fill is made after it. This is the
+  BTC-180 engine's order, funding before pending orders, and the owner
+  adopted it on RBT-101's review (F4). A buy's cash limit therefore uses
+  cash after that bar's carry.
 
   Carry may take cash below zero. That is an accrued cost, not borrowing,
   and no buy is made while cash is not positive.
