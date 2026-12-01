@@ -165,7 +165,8 @@ same price.
 At each decision from the trading start (§13), current exposure is
 `w = q × c_k / (cash + q × c_k)`, where `q` is the bitcoin quantity held.
 - When carry has taken cash below zero, `w` can exceed 1. The target never
-  does, so trigger 2 sells down.
+  does, so trigger 2 sells down once `w − w*` reaches 0.10. A smaller
+  excess stays until another trigger holds.
 - When NAV is zero or below, `w` is not computed, and §11's NAV stop
   applies.
 
