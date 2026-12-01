@@ -32,13 +32,18 @@ These are the owner's decisions of 2026-12-01:
    - non-selecting sensitivity checks and benchmarks;
    - the add-on keep criterion;
    - a go/no-go before the freeze.
-4. **The design brief's five open questions are answered "as proposed".**
-   - Risk budget `σ* = 0.50`.
-   - Lookback ladder `{20, 40, 80, 160}`.
-   - Breakout sub-rules, not moving-average sub-rules.
-   - The keep criterion and the go/no-go are both Calmar comparisons on all
-     three venues at the `base` rung (§9, §10).
-   - The name is `swing_v2.0`.
+4. **The design brief's five open questions.** Four are answered by the
+   brief's own proposals ("go with the proposals as written"):
+   - risk budget `σ* = 0.50`;
+   - lookback ladder `{20, 40, 80, 160}`;
+   - breakout sub-rules, not moving-average sub-rules;
+   - the name `swing_v2.0`.
+
+   The brief left the fifth question to V8: the add-on keep criterion and
+   the go/no-go. The owner ruled on it after RBT-101's review (2026-12-01).
+   - Both are Calmar comparisons on all three venues at the `base` rung.
+   - The keep criterion compares with the current baseline (§9).
+   - The go/no-go applies to the core, then to the candidate (§10).
 
 **What V7 carries over, and what no longer applies.**
 
@@ -225,10 +230,11 @@ UTC.
   - incomplete-day and lapsed-order counts;
   - cross-venue dispersion: the range of each metric across the three
     venues;
-  - the go/no-go comparison (§10), for information.
+  - the core's go/no-go (§10).
 
 ## 9. Add-on protocol (RBT-104)
 
+- **Start.** Add-ons are tested only after the core's go (§10).
 - **Order and baseline.** Add-ons are tested one at a time, in the order
   A1-A5 (Rulebook v2.0 §14). Each is compared with the current baseline:
   the frozen core plus the add-ons already kept. The baseline is never
@@ -243,7 +249,8 @@ UTC.
 - **No retries.** A failed add-on is not re-specified and retested under the
   same id. A revision is a new ledger entry with a new id. It counts as a
   trial and needs the owner's decision.
-- **Keep criterion (owner ruling 2026-12-01).** An add-on is kept only if
+- **Keep criterion (owner ruling on RBT-101's review, 2026-12-01).** An
+  add-on is kept only if
   the baseline plus the add-on has a **higher Calmar** (Rulebook v2.0 §18)
   than the baseline:
   - on **all three venues**,
@@ -259,19 +266,19 @@ UTC.
   before the next add-on's spec is written. The owner may stop the sequence
   early. Untested add-ons are then recorded as not tested.
 
-## 10. Go/no-go before the freeze (owner ruling 2026-12-01)
+## 10. Go/no-go (owner ruling on RBT-101's review, 2026-12-01)
 
-- **The criterion.** The candidate RBT-105 would freeze is the core plus the
-  kept add-ons. It is a **go** only if it has a **higher Calmar** than B2,
-  volatility-scaled buy-and-hold:
+- **The criterion.** A strategy is a **go** only if it has a **higher
+  Calmar** than B2, volatility-scaled buy-and-hold:
   - on **all three venues**,
   - at the **`base` rung**,
-  - over the candidate's span on the development window, from its trading
-    start to `2026-01-01 00:00`.
-
-  RBT-103 reports where the core alone stands against this criterion, for
-  information only.
-- **On a no-go:**
+  - over its span on the development window, from its trading start to
+    `2026-01-01 00:00`.
+- **It is applied twice:**
+  1. **to the core**, in RBT-103. On a no-go, no add-on is tested;
+  2. **to the candidate RBT-105 would freeze**, the core plus the kept
+     add-ons, before the freeze.
+- **On a no-go at either step:**
   - nothing is frozen;
   - the holdout stays NOT COLLECTED;
   - the owner decides the next step.

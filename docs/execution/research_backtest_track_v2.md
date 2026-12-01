@@ -65,7 +65,7 @@ RBT-101 Rulebook v2.0 + policy V8 + this track
 RBT-102 implement the core, its replay engine and its runner
    ▼
 RBT-103 development backtest of the core (2020-2025)
-   ▼
+   ▼  (the core's go only)
 RBT-104 add-ons A1..A5, one at a time
    ▼
 RBT-105 go/no-go, freeze and preregistration
@@ -109,8 +109,10 @@ Acceptance criteria:
   - sensitivity, benchmarks and the report;
   - the add-on keep criterion and the go/no-go;
   - the freeze, the holdout run, privacy, isolation and limitations.
-- **Owner rulings are recorded:** the five open questions answered "as
-  proposed".
+- **Owner rulings are recorded** for the five open questions. Four are
+  answered by the brief's proposals. The fifth, the keep criterion and the
+  go/no-go, which the brief left to V8, is answered by the owner's ruling
+  on the review.
 - **Nothing else changes.**
   - Rulebook v1.2, policy V7 and the V1 track's ticket records are not
     edited, apart from one pointer paragraph in the V1 track.
@@ -132,8 +134,8 @@ to the decision package.
   1. `σ* = 0.50`;
   2. the ladder `{20, 40, 80, 160}`;
   3. breakout sub-rules, not moving-average sub-rules;
-  4. the keep criterion and the go/no-go as Calmar comparisons on all three
-     venues at the `base` rung (V8 §9, §10);
+  4. the keep criterion and the go/no-go: the brief left them to V8, and
+     the owner ruled on them after the review (below; V8 §9, §10);
   5. the name `swing_v2.0`.
 
 ### RBT-101 Implementation Notes
@@ -156,10 +158,9 @@ documents:
   §10), and V8 §15 names this as a limitation.
 - **"Drawdown-adjusted return" is Calmar.** Calmar is a Rulebook v1.2 §28
   primary metric, defined in Rulebook v2.0 §18.
-- **The add-on keep criterion mirrors the go/no-go,** against the current
-  baseline (core plus kept add-ons) in the fixed order (V8 §9).
-- **The go/no-go applies to the candidate RBT-105 would freeze.** RBT-103
-  reports the core's own standing for information only (V8 §10).
+- **The add-on keep criterion and the go/no-go's subject** were first read
+  from the brief here. The review found that the brief does not contain
+  them (F1), and the owner ruled on them (below; V8 §9, §10).
 - **"The core at matched average exposure" is benchmark B3,** a constant
   exposure equal to the compared strategy's mean exposure (Rulebook v2.0
   §19).
@@ -359,7 +360,9 @@ Acceptance criteria:
   - stability through time;
   - decision-record counts;
   - cross-venue dispersion;
-  - the go/no-go comparison, for information.
+  - the core's go/no-go (V8 §10).
+- **The core's go/no-go** is recorded. On a no-go, RBT-104 does not start,
+  and the owner decides the next step.
 - **The public index** is value-free.
 - **Reproduction:** every output reproduced byte for byte in a fresh process.
 - **Development evidence only.** No value is selected from the sensitivity
@@ -367,8 +370,8 @@ Acceptance criteria:
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `BLOCKED — waits for RBT-103`
-**Dependencies:** RBT-103 DONE
+**Status:** `BLOCKED — waits for RBT-103 (the core's go only)`
+**Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
 then a check of its run
@@ -441,6 +444,6 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings and fixes next, then re-review |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
