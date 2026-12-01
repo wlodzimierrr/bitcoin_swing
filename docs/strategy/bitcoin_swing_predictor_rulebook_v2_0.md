@@ -153,12 +153,17 @@ same price.
   risk budget is `σ* = 0.50`.
 - **Target:** `w* = s × v × Q`. `Q` is the product of the kept add-ons'
   multipliers (§14). For the core alone, `Q = 1`.
+- **NAV stop:** while the NAV stop of §11 is in force, `w* = 0`.
 - **Bounds:** `0 ≤ w* ≤ 1` always. There is no leverage and no short.
 
 ## 9. Rebalancing (turnover control)
 
 At each decision from the trading start (§13), current exposure is
 `w = q × c_k / (cash + q × c_k)`, where `q` is the bitcoin quantity held.
+- When carry has taken cash below zero, `w` can exceed 1. The target never
+  does, so trigger 2 sells down.
+- When NAV is zero or below, `w` is not computed, and §11's NAV stop
+  applies.
 
 An order to move to `w*` is issued when any of these holds:
 
@@ -224,6 +229,12 @@ add its own state change to trigger 1 (§14).
 - **Starting state:** NAV of 100,000 USD in cash and no bitcoin, at the start
   of the data window. Results do not depend on this number. It is a
   convention.
+- **NAV stop** (owner ruling on RBT-101's review, F5). If NAV at a
+  decision (`cash + q × c_k`) is zero or below, the NAV stop comes into
+  force and stays in force for the rest of the run:
+  - the target is 0 from that decision on (§8);
+  - the whole holding is sold (trigger 3 of §9);
+  - nothing is ever bought again.
 - **Day-end NAV** for calendar day `D` is cash plus `q` times the close of the
   venue's last hourly bar that closes at or before `D+1 00:00`. Every metric
   (§18) is computed from it.
@@ -338,6 +349,7 @@ Each record carries:
 - the instant and the latest bar's date;
 - every sub-rule's channels and state;
 - `s`, `σ̂`, `v`, `Q`, `w` and `w*`;
+- whether the NAV stop (§11) is in force;
 - the triggers and the order `Δ`;
 - for a fill: the fill bar, fill price, fee and the carry since the last
   record.
