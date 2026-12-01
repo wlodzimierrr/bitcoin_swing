@@ -169,6 +169,8 @@ documents:
   defines R.
 - **Returns across an incomplete day are not formed** (Rulebook v2.0 §7), so
   v1.2's gapped-series limitation does not recur.
+- **The zero-target trigger** (Rulebook v2.0 §9, trigger 3) adds to the
+  brief's two triggers. The owner approved it on the review (F2).
 - **A named limitation:** the holdout lies in the past, so the people
   involved may know its broad path (V8 §15).
 - **Data coverage checked, availability facts only.**

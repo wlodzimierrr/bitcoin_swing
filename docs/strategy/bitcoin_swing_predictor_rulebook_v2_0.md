@@ -165,6 +165,10 @@ An order to move to `w*` is issued when any of these holds:
 1. at least one sub-rule changed state at this decision;
 2. `|w* − w| ≥ 0.10`;
 3. `w* = 0` and `q > 0`, so a zero target always sells the whole holding.
+   This trigger is an addition to the brief's two, approved by the owner on
+   RBT-101's review (2026-12-01). It matters when a small holding remains
+   after a lapsed or reduced sell, or when an add-on alone sets the target
+   to zero.
 
 Otherwise no order is issued (`HOLD_WITHIN_BAND`, §17). An add-on's spec may
 add its own state change to trigger 1 (§14).
