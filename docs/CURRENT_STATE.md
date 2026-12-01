@@ -1547,6 +1547,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   **RBT-008 is SUPERSEDED / NOT RUN FOR THIS CHAMPION** (owner choice
   of 2026-12-01): the 2026-H1 holdout stays NOT COLLECTED, kept for one
   successor version under a new policy V8.
+  **EPIC Y continues as [EPIC Y V2](execution/research_backtest_track_v2.md)**
+  (owner decisions of 2026-12-01): the research strategy `swing_v2.0`, a
+  long-or-cash bitcoin trend core on daily prices only, defined by
+  [Rulebook v2.0](strategy/bitcoin_swing_predictor_rulebook_v2_0.md) and
+  governed by [RESEARCH_BACKTEST_POLICY_V8](policies/research_backtest_policy_v8.md),
+  which gives it the 2026-H1 holdout for one evaluation. RBT-101 wrote
+  those documents and awaits its independent review.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1838,7 +1845,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none. EPIC Y **RBT-007A**
+- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-101**
+  `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`, IMPLEMENTED and awaiting its
+  independent xHigh review (2026-12-01): Rulebook v2.0, policy V8 and the
+  EPIC Y V2 track, from the owner-approved design brief (owner: "go with
+  the proposals as written"). Earlier, EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
   and RBT-008 is not run for this champion (owner choice of
   2026-12-01: the holdout is kept for a successor version). RBT-007A's
@@ -2590,9 +2601,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** planning a successor version, whose scope
-  needs the owner's rulings first. Owner choice of 2026-12-01: RBT-008
-  is not run for the frozen champion. The 2026-H1 holdout stays NOT
+- **Next EPIC Y action:** RBT-101's independent xHigh review (documents
+  only), then RBT-102 `IMPLEMENT_TREND_CORE_V1` in the
+  [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
+  approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
+  20/40/80/160, breakout sub-rules, Calmar for the add-on keep criterion
+  and the go/no-go, the name `swing_v2.0`); RBT-101 recorded it as
+  Rulebook v2.0 and `RESEARCH_BACKTEST_POLICY_V8`. Earlier, owner choice
+  of 2026-12-01: RBT-008 is not run for the frozen champion. The 2026-H1 holdout stays NOT
   COLLECTED, kept for the successor's single evaluation. That needs a
   new `RESEARCH_BACKTEST_POLICY_V8` recorded before any affected run
   (policy V7 §11), with the successor frozen and preregistered before

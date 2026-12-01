@@ -13146,11 +13146,12 @@ positioning score needs futures basis and BTC market cap. Policy V2 gives
 neither an availability rule, so as specified every Entry Conviction would be
 structurally incomplete. Policy V3 answered this before any run: RBT-002
 enumerates the full input surface and RBT-001A extends the reviewed builder.
-See the RBT-001 Implementation Notes and review outcome. Next
-EPIC Y work is planning a successor version (owner choice 2026-12-01:
-RBT-008 is not run for this champion, and the 2026-H1 holdout stays NOT
-COLLECTED, kept for the successor under a new policy V8). Its scope needs
-the owner's rulings first. RBT-007A closed DONE on 2026-12-01.
+See the RBT-001 Implementation Notes and review outcome. EPIC Y
+continues in the [EPIC Y V2 track](research_backtest_track_v2.md) (RBT-101
+onward, under `RESEARCH_BACKTEST_POLICY_V8`), with the successor strategy
+`swing_v2.0` (owner decisions 2026-12-01: RBT-008 is not run for this
+champion, and the 2026-H1 holdout stays NOT COLLECTED, kept for that
+successor). RBT-007A closed DONE on 2026-12-01.
 RBT-002A closed after independent xHigh review PASS and the separate V7
 owner-ruled conformance update (2026-10-03).
 EPIC X's next ticket remains **POSTP1-001V2R1**.

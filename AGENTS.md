@@ -15,6 +15,11 @@ Fresh sessions must recover context from the repository, not from prior chats.
 A newer narrow versioned policy may supersede an older provisional Rulebook
 statement only for that policy's explicitly defined scope.
 
+For the EPIC Y V2 research strategy `swing_v2.0` only,
+[Rulebook v2.0](docs/strategy/bitcoin_swing_predictor_rulebook_v2_0.md) takes
+the place of Rulebook v1.2 in item 2. It never applies to `swing_v1.2`,
+Phase 1, EPIC X or BTC-019.
+
 ### Phase-1 Ticket Execution
 
 1. [Structured Tickets v2.6](docs/execution/bitcoin_swing_predictor_structured_tickets_v2_6.md)
@@ -38,12 +43,16 @@ terminal and its sealed sample remains unopened.
 
 ### Research Backtest Track (Non-Certifying)
 
-[EPIC Y](docs/execution/research_backtest_track_v1.md) controls RBT-xxx status,
-dependencies and acceptance criteria, under
-[RESEARCH_BACKTEST_POLICY_V7](docs/policies/research_backtest_policy_v7.md). Its
-output is non-certifying research evidence only. It is not Phase-1, EPIC X or
-BTC-019 authority, and it never edits a file bound by an EPIC X frozen candidate
-or under `data/` or `research_artifacts/`.
+[EPIC Y](docs/execution/research_backtest_track_v1.md) controls the status,
+dependencies and acceptance criteria of RBT-001..RBT-008, under
+[RESEARCH_BACKTEST_POLICY_V7](docs/policies/research_backtest_policy_v7.md).
+[EPIC Y V2](docs/execution/research_backtest_track_v2.md) controls RBT-101
+onward, under
+[RESEARCH_BACKTEST_POLICY_V8](docs/policies/research_backtest_policy_v8.md),
+for the research strategy `swing_v2.0`. Their output is non-certifying
+research evidence only. They are not Phase-1, EPIC X or BTC-019 authority, and
+they never edit a file bound by an EPIC X frozen candidate or under `data/` or
+`research_artifacts/`.
 
 ### Future Development
 

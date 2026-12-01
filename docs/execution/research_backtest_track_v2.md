@@ -1,0 +1,341 @@
+# EPIC Y V2 — Trend Core Research Backtest (Non-Certifying)
+
+Workstream authority for EPIC Y V2. This document controls the status,
+dependencies and acceptance criteria of tickets RBT-101 onward.
+- It is **not** Phase-1, EPIC X or BTC-019 authority.
+- EPIC Y V1 (RBT-001..RBT-008) stays in
+  [`research_backtest_track_v1.md`](research_backtest_track_v1.md) under
+  policy V7.
+
+**Governing policy:**
+[`RESEARCH_BACKTEST_POLICY_V8`](../policies/research_backtest_policy_v8.md).
+
+**Strategy:** `swing_v2.0`, the trend core, defined by
+[Rulebook v2.0](../strategy/bitcoin_swing_predictor_rulebook_v2_0.md).
+
+Every rule in V8 and Rulebook v2.0 binds every ticket below.
+
+## Why this workstream exists
+
+EPIC Y V1 ran the frozen Phase-1 champion `swing_v1.2+completion_v1` on real
+data (RBT-007), and RBT-007A diagnosed why so few of its decisions could be
+evaluated.
+
+The owner's decisions of 2026-12-01:
+- **RBT-008 is not run** for that champion. The 2026-H1 holdout stays NOT
+  COLLECTED and is kept for one successor.
+- **The strategy is rethought rather than patched:** start simple, and
+  expand only when something proves useful.
+- **A long-or-cash trend core** reads price only, after seven research
+  reports on published evidence.
+
+The design brief and the research reports are working notes outside the
+repository. Rulebook v2.0 and policy V8 are the authority.
+
+## Boundaries
+
+- **Nothing outside EPIC Y V2 changes.**
+  - EPIC X, BTC-019 and EPIC T are untouched, and the sealed sample stays
+    unopened.
+  - Nothing before 2020-01-01 is read.
+  - EPIC Y V1's records stand as they are.
+- **Additive-only (policy V8 §14, from V7 §9).**
+  - Code lives in new modules in `btc_predictor/research_backtest/` and new
+    `btc_predictor/tests/test_research_backtest_*.py` modules.
+  - Frozen EPIC Y V1 modules are reused by import, not edited.
+  - A need that can only be met by editing a bound module stops the ticket
+    for an owner decision.
+- **Validation.** Every implementation ticket's validation includes:
+  - its focused suite;
+  - the BTC-180..185 and BTC-220..224 regressions;
+  - the EPIC Y V1 suites;
+  - the V5 recomputation regression (`95e43ee1...775a89` unchanged);
+  - the current EPIC X candidate's focused suite, unchanged;
+  - `compileall` and `git diff --check`.
+- **Reviews.** Every ticket gets an independent xHigh ticket review under
+  [`prompts/review_ticket.md`](../../prompts/review_ticket.md).
+- **Privacy.** Value-bearing results are private, with value-free public
+  indexes only (policy V8 §13).
+
+## Critical path
+
+```text
+RBT-101 Rulebook v2.0 + policy V8 + this track
+   ▼
+RBT-102 implement the core, its replay engine and its runner
+   ▼
+RBT-103 development backtest of the core (2020-2025)
+   ▼
+RBT-104 add-ons A1..A5, one at a time
+   ▼
+RBT-105 go/no-go, freeze and preregistration
+   ▼  (go only)
+RBT-106 the 2026-H1 holdout, once
+```
+
+## RBT-101 — `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`
+
+**Status:** `IMPLEMENTED — awaiting independent xHigh review`
+**Dependencies:** RBT-007A DONE (2026-12-01); the owner's RBT-008 decision
+(2026-12-01)
+**Implementation effort:** high
+**Review:** independent xHigh ticket review (documents)
+
+Write the successor's authority documents from the owner-approved design
+brief:
+- **Rulebook v2.0** (`swing_v2.0`, the trend core);
+- **policy V8**;
+- **this track**;
+- **pointers** in `AGENTS.md`, `docs/INDEX.md`, `CURRENT_STATE.md` and the V1
+  track.
+
+Acceptance criteria:
+
+- **Rulebook v2.0 defines the core completely**, so RBT-102 can implement it
+  without inventing semantics. It covers:
+  - data and the decision clock;
+  - the sub-rules, the signal and volatility;
+  - target exposure and rebalancing;
+  - orders, fills, costs and carry;
+  - accounting and missing data;
+  - warm-up and the decision record;
+  - episodes, metrics and benchmarks.
+- **Its free choices** are exactly the three `OWNER_FIXED` values, and every
+  other value is labelled.
+- **Policy V8 is recorded before any affected run.** It states:
+  - the holdout's reassignment, relaxing nothing;
+  - the development window's status;
+  - the ledger and the deflated Sharpe ratio;
+  - sensitivity, benchmarks and the report;
+  - the add-on keep criterion and the go/no-go;
+  - the freeze, the holdout run, privacy, isolation and limitations.
+- **Owner rulings are recorded:** the five open questions answered "as
+  proposed".
+- **Nothing else changes.**
+  - Rulebook v1.2, policy V7 and the V1 track's ticket records are not
+    edited, apart from one pointer paragraph in the V1 track.
+  - No code, configuration or data changes.
+- **Value-free.** No evaluation-window result appears in any document.
+
+### RBT-101 owner rulings (2026-12-01)
+
+These rulings came after seven research reports and the owner's agreement
+to the decision package.
+- **The decision package:**
+  - a long-or-cash trend ensemble core on daily prices only;
+  - add-ons one at a time, basis first;
+  - a ledger, stability through time and benchmarks;
+  - freeze, then the holdout once, then shadow trading;
+  - a new Rulebook version and policy V8.
+- **The design brief:** approved with "go with the proposals as written".
+  That answers its five open questions:
+  1. `σ* = 0.50`;
+  2. the ladder `{20, 40, 80, 160}`;
+  3. breakout sub-rules, not moving-average sub-rules;
+  4. the keep criterion and the go/no-go as Calmar comparisons on all three
+     venues at the `base` rung (V8 §9, §10);
+  5. the name `swing_v2.0`.
+
+### RBT-101 Implementation Notes
+
+Implementing the brief needed these readings, all recorded in the
+documents:
+
+- **A new replay engine, not BTC-180's.**
+  - The BTC-180 engine (`run_backtest`) sizes an entry only from a
+    structural stop and a risk budget (`ARM_ENTRY` needs an
+    `InitialStopResult` and an entry conviction).
+  - Its ADD and TRIM need BTC-154 and BTC-157 results.
+  - A target-exposure strategy cannot use it without fabricating those
+    inputs.
+  - RBT-102 therefore adds a small target-exposure replay engine. It reuses
+    the BTC-040 bar owner, the BTC-181 ladder and `ExecutionCosts`' fill and
+    fee arithmetic.
+- **Costs are the BTC-181 ladder unchanged,** carry included. The `stress`
+  rung's perpetual-style carry applies to the held notional (Rulebook v2.0
+  §10), and V8 §15 names this as a limitation.
+- **"Drawdown-adjusted return" is Calmar.** Calmar is a Rulebook v1.2 §28
+  primary metric, defined in Rulebook v2.0 §18.
+- **The add-on keep criterion mirrors the go/no-go,** against the current
+  baseline (core plus kept add-ons) in the fixed order (V8 §9).
+- **The go/no-go applies to the candidate RBT-105 would freeze.** RBT-103
+  reports the core's own standing for information only (V8 §10).
+- **"The core at matched average exposure" is benchmark B3,** a constant
+  exposure equal to the compared strategy's mean exposure (Rulebook v2.0
+  §19).
+- **A "trade" is an exposure episode,** from zero to zero (Rulebook v2.0
+  §18). Average R per trade is `NOT_APPLICABLE`, since no initial stop
+  defines R.
+- **Returns across an incomplete day are not formed** (Rulebook v2.0 §7), so
+  v1.2's gapped-series limitation does not recur.
+- **A named limitation:** the holdout lies in the past, so the people
+  involved may know its broad path (V8 §15).
+- **Data coverage checked, availability facts only.**
+  - The RBT-003 frozen dataset has all three venues' `1h` series from
+    2020-01-01: Bitstamp with no gap, Coinbase with 5 gaps (11 hours),
+    Bitfinex with 7 gaps (16 hours).
+  - Funding from 2020-01-01; futures basis from 2020-06-11, with one gap.
+  - ETF flows from 2024-01-11.
+  - So A1 and A2 need no new collection.
+
+## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
+
+**Status:** `BLOCKED — waits for RBT-101's independent review PASS`
+**Dependencies:** RBT-101 DONE
+**Implementation effort:** xHigh
+**Review:** independent xHigh ticket review
+
+Implement Rulebook v2.0 §3-§19 as new modules:
+
+- **a decision owner:** sub-rules, signal, volatility, target, rebalance
+  triggers, decision record;
+- **a target-exposure replay engine:** fills, costs, carry, accounting,
+  day-end NAV, episodes;
+- **the metrics and benchmarks B1-B3;**
+- **a runner** that reads the RBT-003 frozen dataset through the existing
+  reader, writes the ledger entry and publishes its outputs.
+
+Acceptance criteria:
+
+- **Point in time.** A decision at `D+1 00:00` reads only bars closed by
+  that instant. A property test shows no input is visible before its
+  modelled availability.
+- **Hand-computed fixtures** cover every Rulebook v2.0 rule:
+  - strict channel comparisons;
+  - sub-rule start and state persistence;
+  - incomplete days, with no decision and no return across the gap;
+  - the volatility estimate and scale;
+  - all three triggers and `Δ = 0`;
+  - fills at the next bar, lapses, cash limits, carry and negative cash;
+  - trading start;
+  - day-end NAV;
+  - episodes and every §18 metric, with its undefined cases;
+  - B1-B3.
+- **Reuse, not copies.**
+  - Daily bars come from `build_canonical_market_bars`.
+  - Rung costs come from the BTC-181 owner.
+  - Fill price and fee come from `ExecutionCosts`.
+  - No formula is duplicated from an owner.
+- **Declared input surface (V8 §5).** A test fails if the decision owner
+  reads anything but the venue's bars.
+- **Numbers.** Arithmetic uses one fixed numeric context, chosen and
+  recorded here, with no zero-fill.
+- **Determinism.** Outputs are byte-identical under `PYTHONHASHSEED`
+  0/1/8675309, input reordering and an alternate cwd.
+- **Safe outputs.** Outputs are written only through the all-or-nothing
+  publisher that RBT-007A's code review passed (`diagnosis.publish`),
+  reused by import. They never go through `runner._write_fresh`. Private
+  outputs can never land in the public repository.
+- **Window guard.** The RBT-001 holdout guard stays shut, and any 2026
+  instant is refused.
+- **Mutation testing** of the decision owner and the engine. Every
+  surviving mutant is either killed or argued equivalent.
+- **No run on real data** in this ticket. RBT-103 runs it.
+
+## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
+
+**Status:** `BLOCKED — waits for RBT-102`
+**Dependencies:** RBT-102 DONE
+**Implementation effort:** high
+**Review:** independent xHigh ticket review (code), then a check of the run
+
+Run the development protocol of policy V8 §8 on the RBT-003 frozen dataset,
+on the owner's PC.
+
+Acceptance criteria:
+
+- **The run plan is fixed before the run.** The ledger entries for the core,
+  B1-B3 and the sensitivity variants are written before any result exists.
+- **The runs:** the core and B1-B3 on three venues × three rungs, plus the
+  sensitivity variants at `base`.
+- **The private report** carries:
+  - every Rulebook v2.0 §18 metric, with counts;
+  - the DSR with the trial count;
+  - stability through time;
+  - decision-record counts;
+  - cross-venue dispersion;
+  - the go/no-go comparison, for information.
+- **The public index** is value-free.
+- **Reproduction:** every output reproduced byte for byte in a fresh process.
+- **Development evidence only.** No value is selected from the sensitivity
+  runs.
+
+## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
+
+**Status:** `BLOCKED — waits for RBT-103`
+**Dependencies:** RBT-103 DONE
+**Implementation effort:** high, per add-on
+**Review:** independent xHigh ticket review for each add-on's spec and code,
+then a check of its run
+
+Test the add-ons A1-A5 one at a time, in order, under policy V8 §9. Each
+add-on is a sub-step: `RBT-104-A1` through `RBT-104-A5`.
+
+Acceptance criteria, for each add-on:
+
+- **Spec first.** The spec is written, hashed, entered in the ledger and
+  approved by the owner before the add-on's first run.
+- **Drop-out on missing input.** The implementation shows `q_i = 1` when the
+  input is missing, stale or undefined. It never blocks a decision.
+- **The comparison** is against the current baseline on three venues ×
+  three rungs, over the comparison span.
+- **The keep decision** applies the V8 §9 criterion mechanically and is
+  recorded before the next add-on's spec.
+- **Privacy.** A private report and a value-free public index, reproduced
+  byte for byte.
+
+## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
+
+**Status:** `BLOCKED — waits for RBT-104`
+**Dependencies:** RBT-104 DONE, or stopped early by the owner
+**Implementation effort:** high
+**Review:** independent xHigh ticket review
+
+Acceptance criteria:
+
+- **The go/no-go (V8 §10)** is evaluated on the candidate (core plus kept
+  add-ons) and recorded. On a no-go, the ticket stops and nothing is
+  frozen.
+- **The holdout classification rule** is an owner ruling, recorded before
+  the freeze.
+- **The CR1 property** of RBT-006's freeze writer is accepted or fixed, by
+  an owner ruling, before the freeze.
+- **The freeze** is made before any 2026 observation is collected (V8 §11):
+  - code commit;
+  - Rulebook v2.0 digest;
+  - add-on specs;
+  - dataset identity;
+  - holdout procedure;
+  - classification rule;
+  - ledger state.
+
+## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
+
+**Status:** `BLOCKED — waits for RBT-105 (go only)`
+**Dependencies:** RBT-105 DONE with a go
+**Implementation effort:** high
+**Review:** independent xHigh ticket review
+
+Acceptance criteria, as in policy V8 §12:
+
+- **The guard** is lifted in this ticket's own reviewed commit.
+- **Collection** covers only the inputs the frozen candidate reads, for
+  `2026-01-01 00:00` .. `2026-06-30 23:00`, through the RBT-003 path.
+- **One run,** continuous from the development window, on three venues ×
+  three rungs.
+- **The record** holds the result, whatever it is, classified by the
+  preregistered rule, with V8 §15's limitations beside it.
+- **Privacy.** A private report and a value-free public index, reproduced
+  byte for byte.
+- **The holdout is then spent.**
+
+## Next EPIC Y V2 tasks
+
+| ticket | task | status |
+| --- | --- | --- |
+| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED — awaiting independent xHigh review |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
+| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
+| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
