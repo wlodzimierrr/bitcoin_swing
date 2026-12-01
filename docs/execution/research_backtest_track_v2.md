@@ -236,9 +236,52 @@ The reviewer also judged these readings faithful or sound:
 - **F11 (P3):** The DSR's estimator conventions are not fixed: trial-Sharpe
   variance, the skewness and kurtosis estimators, and undefined trials.
 
-**Next:** the owner's rulings on F1, F2 and F8 and on the proposed fixes,
-then distinct fix commits and an independent re-review. RBT-102 stays
-blocked.
+**Next:** the owner's rulings, below. RBT-102 stays blocked.
+
+### RBT-101 owner rulings on the review findings (2026-12-01)
+
+The owner chose the recommended option on each question:
+
+- **F1, add-on keep criterion.** An add-on is kept only if the core plus
+  the add-ons already kept, plus this add-on, has a higher Calmar than the
+  core plus the add-ons already kept, on all three venues at the `base`
+  rung. Every combination that ends up in the candidate has therefore been
+  tested.
+- **F1, the go/no-go's subject: the core first, then the final
+  candidate.**
+  - The core must pass after RBT-103's development backtest, before any
+    add-on is tested. On a no-go, no add-on is tested and the owner
+    decides.
+  - The candidate (core plus kept add-ons) must pass again before RBT-105's
+    freeze.
+
+  This fits "start simple, expand when something proves useful".
+- **F8, B3.** B3 holds a constant target equal to the compared strategy's
+  mean day-end exposure, rebalanced with the core's 0.10 band. Its own
+  realized mean exposure is reported beside that target.
+- **The other fixes, approved as proposed:**
+  - **F2:** a zero target always sells the whole holding (the third
+    trigger stays, now owner-approved).
+  - **F3:** a new EPIC Y V2 publisher module, parameterized by destination,
+    carries over the safety rules RBT-007A's code review passed, with their
+    regression tests. `diagnosis.py` stays untouched.
+  - **F4:** within each hour, carry is charged first, then the fill is
+    made (BTC-180's order).
+  - **F5:** if NAV ever reaches zero or below, the whole holding is sold and
+    nothing is ever bought again.
+  - **F6:** an episode belongs to the span it opens in. One carried in from
+    before a span is reported separately, measured from the span's start.
+  - **F7:** daily returns are simple NAV returns.
+  - **F9:** 2025-12-31 is decided and valued at `2026-01-01 00:00` from
+    2025 bars only. Its order never fills, and no 2026 bar is read.
+  - **F10:** the trading-start sentence is corrected.
+  - **F11:** the deflated Sharpe uses:
+    - the sample variance of the trial Sharpes;
+    - the standard moment skewness and kurtosis;
+    - undefined trials excluded and counted.
+
+Each fix is a distinct commit, followed by validation and an independent
+re-review.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
