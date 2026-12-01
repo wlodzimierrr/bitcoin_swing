@@ -75,7 +75,7 @@ RBT-106 the 2026-H1 holdout, once
 
 ## RBT-101 — `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`
 
-**Status:** `IMPLEMENTED — awaiting independent xHigh review`
+**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings and fixes next, then re-review`
 **Dependencies:** RBT-007A DONE (2026-12-01); the owner's RBT-008 decision
 (2026-12-01)
 **Implementation effort:** high
@@ -177,6 +177,68 @@ documents:
   - Funding from 2020-01-01; futures basis from 2020-06-11, with one gap.
   - ETF flows from 2024-01-11.
   - So A1 and A2 need no new collection.
+
+### RBT-101 review outcome (2026-12-01)
+
+**Result: FAIL.** Codex CLI (`gpt-6.1-sol`, reasoning xhigh) reviewed
+`1257d13..c41f209` independently. It found one P1 finding (F1), eight P2
+(F2-F9) and two P3 (F10-F11).
+
+**What passed:**
+- only the seven documents changed;
+- Rulebook v1.2 and policy V7 are byte-unchanged;
+- the V1 track has exactly one pointer hunk;
+- the documents are value-free;
+- the coverage facts match the public dataset index;
+- the clock and the next-hour fill introduce no look-ahead;
+- the holdout, the prohibited window and the reserve are preserved, and
+  nothing is relaxed;
+- `AGENTS.md` and `docs/INDEX.md` give the new authorities a narrow V2
+  scope;
+- no test reads a changed document.
+
+The reviewer also judged these readings faithful or sound:
+- the new engine;
+- the BTC-181 rates, carry included;
+- Calmar as "drawdown-adjusted return";
+- episodes as trades;
+- the DSR's algebra.
+
+**Findings:**
+- **F1 (P1): owner rulings recorded that the brief does not contain.**
+  - The brief compares each add-on with the same frozen core. V8 §9 uses
+    the core plus the add-ons already kept.
+  - The brief leaves the keep criterion to V8 without proposing one.
+  - The brief's go/no-go example is about the core, while V8 §10 applies it
+    to the final candidate.
+
+  These need explicit owner rulings.
+- **F2 (P2):** Rulebook v2.0 §9's third trigger, selling the whole holding
+  on a zero target, is not in the brief's "trade only" rule. It needs
+  owner approval.
+- **F3 (P2):** `diagnosis.publish` cannot be reused by import. Its
+  directory (`research_backtest_v1`) and its index name are fixed, so the
+  RBT-102 criterion cannot be met.
+- **F4 (P2):** Carry and a fill on the same hourly bar have no stated
+  order, and the two orders give different holdings.
+- **F5 (P2):** Negative cash is allowed, but NAV at or below zero has no
+  rule. Exposure and order sizing then become undefined.
+- **F6 (P2):** It is not said which span an episode belongs to when it
+  crosses a span boundary: years, half-years, the holdout.
+- **F7 (P2):** Daily NAV returns are not defined as arithmetic or
+  logarithmic.
+- **F8 (P2):** B3's target is matched, but its band lets realized exposure
+  drift. B3 itself also needs a ruling.
+- **F9 (P2):** RBT-102's guard refuses "any 2026 instant", yet day
+  2025-12-31 is decided and valued at `2026-01-01 00:00`.
+- **F10 (P3):** The "161st complete bar" trading-start statement ignores
+  the volatility estimate's own requirement when days are missing.
+- **F11 (P3):** The DSR's estimator conventions are not fixed: trial-Sharpe
+  variance, the skewness and kurtosis estimators, and undefined trials.
+
+**Next:** the owner's rulings on F1, F2 and F8 and on the proposed fixes,
+then distinct fix commits and an independent re-review. RBT-102 stays
+blocked.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
@@ -333,7 +395,7 @@ Acceptance criteria, as in policy V8 §12:
 
 | ticket | task | status |
 | --- | --- | --- |
-| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED — awaiting independent xHigh review |
+| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings and fixes next, then re-review |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 |

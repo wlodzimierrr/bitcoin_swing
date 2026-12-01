@@ -1846,10 +1846,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-101**
-  `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`, IMPLEMENTED and awaiting its
-  independent xHigh review (2026-12-01): Rulebook v2.0, policy V8 and the
-  EPIC Y V2 track, from the owner-approved design brief (owner: "go with
-  the proposals as written"). Earlier, EPIC Y **RBT-007A**
+  `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`, IMPLEMENTED (`c41f209`):
+  Rulebook v2.0, policy V8 and the EPIC Y V2 track, from the
+  owner-approved design brief (owner: "go with the proposals as
+  written"). Its independent xHigh review FAILED on 2026-12-01: F1 P1,
+  owner rulings recorded that the brief does not contain (the add-on
+  baseline and keep criterion, the go/no-go's subject); F2-F9 P2 (the
+  zero-target trigger, the publisher's fixed V1 destination, carry
+  versus fill order, non-positive NAV, episodes across spans, the NAV
+  return formula, B3, the window-end guard); F10-F11 P3. The owner's
+  rulings and the fixes come next, then a re-review. Earlier, EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
   and RBT-008 is not run for this champion (owner choice of
   2026-12-01: the holdout is kept for a successor version). RBT-007A's
@@ -2601,8 +2607,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-101's independent xHigh review (documents
-  only), then RBT-102 `IMPLEMENT_TREND_CORE_V1` in the
+- **Next EPIC Y action:** the owner's rulings on RBT-101's review
+  findings (F1, F2, F8 and the proposed fixes), the fixes as distinct
+  commits and an independent re-review; then RBT-102
+  `IMPLEMENT_TREND_CORE_V1` in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, Calmar for the add-on keep criterion
