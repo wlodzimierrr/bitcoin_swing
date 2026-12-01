@@ -243,6 +243,11 @@ add its own state change to trigger 1 (§14).
   - the target is 0 from that decision on (§8);
   - the whole holding is sold (trigger 3 of §9);
   - nothing is ever bought again.
+
+  The stop is checked at decisions only (owner ruling on RBT-101's
+  re-review, N3). An incomplete day has no decision, so the check waits
+  for the next decision. A day-end NAV at or below zero on a day without a
+  decision does not by itself bring the stop into force.
 - **Day-end NAV** for calendar day `D` is cash plus `q` times the close of the
   venue's last hourly bar that closes at or before `D+1 00:00`. Every metric
   (§18) is computed from it.
