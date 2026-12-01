@@ -31,7 +31,8 @@ These are the owner's decisions of 2026-12-01:
    - a research ledger;
    - non-selecting sensitivity checks and benchmarks;
    - the add-on keep criterion;
-   - a go/no-go before the freeze.
+   - a go/no-go for the core, and again for the candidate before the
+     freeze.
 4. **The design brief's five open questions.** Four are answered by the
    brief's own proposals ("go with the proposals as written"):
    - risk budget `σ* = 0.50`;
