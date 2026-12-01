@@ -269,8 +269,10 @@ add its own state change to trigger 1 (§14).
 - **Trading start** is the first decision at which all four sub-rules (§5)
   and `σ̂` (§7) are defined.
   - It is computed mechanically on each venue, never chosen.
-  - With the longest lookback at 160, it is the decision after the 161st
-    complete daily bar.
+  - With no missing days, it is the decision after the 161st complete
+    daily bar, set by the longest lookback, 160. Missing days can delay it
+    further: `σ̂` needs 60 formed returns, and no return spans an
+    incomplete day (§7).
 - **Before the trading start**, no order is issued (`WARM_UP`, §17).
   Shorter sub-rules evolve from their own first evaluation, so at the
   trading start their states reflect real history.
