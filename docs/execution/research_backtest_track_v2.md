@@ -75,7 +75,7 @@ RBT-106 the 2026-H1 holdout, once
 
 ## RBT-101 — `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`
 
-**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings and fixes next, then re-review`
+**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings 2026-12-01; fixes 87d10fc..fd7f775 committed 2026-12-01; independent re-review next`
 **Dependencies:** RBT-007A DONE (2026-12-01); the owner's RBT-008 decision
 (2026-12-01)
 **Implementation effort:** high
@@ -290,6 +290,31 @@ The owner chose the recommended option on each question:
 Each fix is a distinct commit, followed by validation and an independent
 re-review.
 
+### RBT-101 review fixes (2026-12-01)
+
+Each finding is fixed in its own commit, as the owner ruled:
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| F1 | `87d10fc`, `fd7f775` | V8 §9 and §10 and the track: the keep criterion against the current baseline; the go/no-go for the core in RBT-103, where a no-go means no add-on is tested, and again for the candidate before the freeze; the record no longer attributes either to the brief |
+| F2 | `5f842ae` | Rulebook v2.0 §9: the zero-target trigger, recorded as owner-approved |
+| F3 | `cad7153` | RBT-102: a new parameterized V2 publisher that carries over the reviewed safety rules (RR1, RR3, CR1-CR7) and their tests; `diagnosis.py` untouched |
+| F4 | `2577b96` | Rulebook v2.0 §10: carry before the fill on the same hourly bar |
+| F5 | `179ba75` | Rulebook v2.0 §8, §9, §11, §17: the NAV stop |
+| F6 | `40ccb56` | Rulebook v2.0 §18: episodes belong to the span they open in; carried-in episodes are reported apart |
+| F7 | `75981ae` | Rulebook v2.0 §18: simple daily NAV returns |
+| F8 | `6b1597b` | Rulebook v2.0 §19: B3 matched by its target, with its realized mean reported beside it |
+| F9 | `8f1f6a7` | Rulebook v2.0 §4, §10, §17 and RBT-102's guard: the window-end decision from 2025 bars only, never filled; no 2026 bar read |
+| F10 | `98e8945` | Rulebook v2.0 §13: the trading-start example qualified for missing days |
+| F11 | `687f498` | V8 §7: the deflated Sharpe's estimator conventions and undefined cases |
+
+**Validation** (documents only):
+- the relative links of every changed document resolve;
+- `git diff --check c41f209..fd7f775` is clean;
+- only files under `docs/` changed.
+
+**Next:** an independent xHigh re-review of the fixes.
+
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-101's independent review PASS`
@@ -464,7 +489,7 @@ Acceptance criteria, as in policy V8 §12:
 
 | ticket | task | status |
 | --- | --- | --- |
-| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings and fixes next, then re-review |
+| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings; fixes `87d10fc`..`fd7f775` committed 2026-12-01; independent re-review next |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |

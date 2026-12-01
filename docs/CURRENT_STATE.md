@@ -1854,8 +1854,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   baseline and keep criterion, the go/no-go's subject); F2-F9 P2 (the
   zero-target trigger, the publisher's fixed V1 destination, carry
   versus fill order, non-positive NAV, episodes across spans, the NAV
-  return formula, B3, the window-end guard); F10-F11 P3. The owner's
-  rulings and the fixes come next, then a re-review. Earlier, EPIC Y **RBT-007A**
+  return formula, B3, the window-end guard); F10-F11 P3. The owner chose
+  the recommended option on each (add-ons judged against the core plus
+  the add-ons already kept; the go/no-go for the core, then for the
+  candidate; B3 a constant target with the band; the other fixes as
+  proposed). The fixes `87d10fc`..`fd7f775` are committed, one per
+  finding; an independent re-review is next. Earlier, EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
   and RBT-008 is not run for this champion (owner choice of
   2026-12-01: the holdout is kept for a successor version). RBT-007A's
@@ -2607,14 +2611,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's rulings on RBT-101's review
-  findings (F1, F2, F8 and the proposed fixes), the fixes as distinct
-  commits and an independent re-review; then RBT-102
+- **Next EPIC Y action:** the independent re-review of RBT-101's fixes
+  `87d10fc`..`fd7f775`; then RBT-102
   `IMPLEMENT_TREND_CORE_V1` in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
-  20/40/80/160, breakout sub-rules, Calmar for the add-on keep criterion
-  and the go/no-go, the name `swing_v2.0`); RBT-101 recorded it as
+  20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
+  review, Calmar comparisons for the add-on keep criterion and for the
+  go/no-go of the core and then the candidate); RBT-101 recorded it as
   Rulebook v2.0 and `RESEARCH_BACKTEST_POLICY_V8`. Earlier, owner choice
   of 2026-12-01: RBT-008 is not run for the frozen champion. The 2026-H1 holdout stays NOT
   COLLECTED, kept for the successor's single evaluation. That needs a
