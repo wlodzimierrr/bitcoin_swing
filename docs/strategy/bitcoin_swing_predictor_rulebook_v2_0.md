@@ -380,7 +380,9 @@ that returns it to zero.
 - A span's NAV series starts with the day-end NAV at its first instant and
   ends with the day-end NAV at its last instant.
 - `days` is the number of calendar days between those two instants.
-- Daily returns come from consecutive day-end NAVs (§11).
+- A daily return is the simple return `NAV_t / NAV_{t-1} − 1` of
+  consecutive day-end NAVs (§11), undefined when `NAV_{t-1} ≤ 0`. It is not
+  the log price return of §7 (owner ruling on RBT-101's review, F7).
 
 | Metric | Definition |
 | --- | --- |
