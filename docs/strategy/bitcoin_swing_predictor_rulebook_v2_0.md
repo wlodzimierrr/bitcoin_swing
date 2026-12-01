@@ -94,6 +94,10 @@ series, and nothing is put in their place.
   - otherwise no decision is made (§12).
 - A decision sees only inputs available at its instant (§3), never anything
   later.
+- **A run's last decision instant is its window's end instant.** For the
+  development window that is `2026-01-01 00:00`, which decides day
+  2025-12-31 from 2025 bars only. For the holdout run it is
+  `2026-07-01 00:00`.
 
 ## 5. Breakout sub-rules
 
@@ -194,6 +198,10 @@ add its own state change to trigger 1 (§14).
     decision decides afresh.
 - **At most one order is pending.** An order fills or lapses before the next
   decision instant, so a decision never meets an unfilled order.
+- **Window end** (owner ruling on RBT-101's review, F9). An order issued at
+  a run's last decision instant is never filled (`NOT_FILLED_WINDOW_END`,
+  §17). No bar that starts at or after the window's end instant is read,
+  so a development run reads nothing from 2026.
 - **Costs.** Costs follow the BTC-181 ladder `REALISTIC_COST_MODEL_V1`
   unchanged, with rungs `optimistic`, `base` and `stress`. `base` is the
   headline. For each fill:
@@ -343,7 +351,7 @@ exactly one outcome, checked in this order:
 | `HOLD_WITHIN_BAND` | no trigger held |
 
 Each `ORDER` gets one fill outcome: `FILLED`, `BUY_REDUCED_BY_CASH`,
-`BUY_SKIPPED_NO_CASH` or `LAPSED_NO_BAR`.
+`BUY_SKIPPED_NO_CASH`, `LAPSED_NO_BAR` or `NOT_FILLED_WINDOW_END`.
 
 Each record carries:
 - the instant and the latest bar's date;

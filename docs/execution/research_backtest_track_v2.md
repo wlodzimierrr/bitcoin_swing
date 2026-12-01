@@ -351,8 +351,12 @@ Acceptance criteria:
   - `diagnosis.py` is not edited, and nothing goes through
     `runner._write_fresh`.
   - Private outputs can never land in the public repository.
-- **Window guard.** The RBT-001 holdout guard stays shut, and any 2026
-  instant is refused.
+- **Window guard.** The RBT-001 holdout guard stays shut. No observation at
+  or after `2026-01-01 00:00` is read: no bar that starts at or after that
+  instant, and no fill on one. The decision and day-end NAV at
+  `2026-01-01 00:00`, for day 2025-12-31, use 2025 bars only. That
+  decision's order is recorded `NOT_FILLED_WINDOW_END` (Rulebook v2.0 §4,
+  §10; owner ruling on the review, F9).
 - **Mutation testing** of the decision owner and the engine. Every
   surviving mutant is either killed or argued equivalent.
 - **No run on real data** in this ticket. RBT-103 runs it.
