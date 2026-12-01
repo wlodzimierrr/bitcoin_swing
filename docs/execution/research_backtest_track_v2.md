@@ -162,8 +162,9 @@ documents:
   from the brief here. The review found that the brief does not contain
   them (F1), and the owner ruled on them (below; V8 §9, §10).
 - **"The core at matched average exposure" is benchmark B3,** a constant
-  exposure equal to the compared strategy's mean exposure (Rulebook v2.0
-  §19).
+  target equal to the compared strategy's mean exposure, rebalanced with
+  the 0.10 band, with its own realized mean reported beside the target
+  (Rulebook v2.0 §19). The owner ruled on this after the review (F8).
 - **A "trade" is an exposure episode,** from zero to zero (Rulebook v2.0
   §18). Average R per trade is `NOT_APPLICABLE`, since no initial stop
   defines R.

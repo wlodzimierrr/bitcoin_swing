@@ -432,6 +432,11 @@ rebalanced by trigger 2 of §9 only.
 same span on the same venue and rung. It is known only after that
 strategy's run. B3 is a benchmark, never a strategy.
 
+**B3's match** (owner ruling on RBT-101's review, F8):
+- B3 is matched by its target, which equals `ē`.
+- Its band lets its realized exposure drift from `ē`. B3's own realized
+  mean day-end exposure is therefore reported beside `ē`.
+
 ## 20. Version control
 
 - **Before any result exists**, a correction to this Rulebook is a recorded
