@@ -1867,8 +1867,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   publication leaves a result uncounted; the reader accepts `COMPLETED`
   without a result; `verify` runs an interrupted plan's unfinished
   configurations. N4 P3: `Φ⁻¹` is inaccurate in the far tail, which the
-  DSR never asks for. The owner's rulings and the fixes come next, then
-  another re-review.
+  DSR never asks for. The owner chose the recommended fix for each
+  (2026-12-02): count a result without its completion from the result;
+  check each completion's status, digest and result; `verify` refuses an
+  unfinished plan; restrict `Φ⁻¹`'s domain to `[1e-15, 1 − 1e-15]`. The
+  fixes come next, then another re-review.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2663,9 +2666,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's rulings on RBT-102's re-review
-  findings (N1-N3 P2, N4 P3), their fixes as distinct commits and another
-  independent re-review of `IMPLEMENT_TREND_CORE_V1`, in the
+- **Next EPIC Y action:** the fixes of RBT-102's re-review findings
+  (N1-N3 P2, N4 P3; owner rulings 2026-12-02) as distinct commits and
+  another independent re-review of `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder

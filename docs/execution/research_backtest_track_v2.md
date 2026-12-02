@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); awaiting the owner's rulings and the fixes`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes next`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -940,6 +940,31 @@ synthetic probe.
 **Next:** the owner's rulings, the fixes as distinct commits, and an
 independent re-review. RBT-102 stays IN_PROGRESS, and RBT-103 stays blocked.
 
+### RBT-102 owner rulings on the re-review findings (2026-12-02)
+
+The owner chose the recommended option on each question:
+- **N1, a result without its completion is counted from the result.** The
+  reader completes such an entry as `COMPLETED`, marked recovered, from the
+  result file itself. The result must name its plan and its planned entry,
+  and its digest becomes the entry's. The trial count never misses a
+  produced result. A malformed or emptied leftover refuses the ledger.
+  Regressions end a subprocess abruptly after the result's link and after
+  both links.
+- **N2, the reader checks the status, the digest and the result.**
+  `COMPLETED` needs a digest and a result file with exactly that digest.
+  `FAILED` and `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` need a reason, a null
+  digest and no result file. Anything else refuses the ledger. Regressions
+  cover a null digest, a missing result and a mismatched one.
+- **N3, `verify` refuses an unfinished plan.** Before loading the dataset or
+  running anything, it refuses a plan without its closing summary, or one
+  whose ledger the reader refuses. An interrupted plan's finished runs stay
+  counted, but cannot be verified. A regression shows the refusal runs
+  nothing.
+- **N4, `Φ⁻¹`'s domain is restricted.** It refuses `p` outside
+  `[1e-15, 1 − 1e-15]`, where its error stays below 1e-12. The notes state
+  each function's accuracy, and regressions cover the bounds. The DSR never
+  reaches them.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1044,7 +1069,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); awaiting the owner's rulings and the fixes |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); owner rulings recorded; fixes next |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
