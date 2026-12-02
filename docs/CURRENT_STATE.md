@@ -1554,8 +1554,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   governed by [RESEARCH_BACKTEST_POLICY_V8](policies/research_backtest_policy_v8.md),
   which gives it the 2026-H1 holdout for one evaluation. RBT-101 wrote
   those documents and closed DONE on 2026-12-01. RBT-102, the core's
-  implementation, was implemented on 2026-12-02 and awaits its independent
-  review; it ran nothing on real data.
+  implementation, was implemented on 2026-12-02; its independent review
+  FAILED the same day (F1-F4 P2, F5 P3), and the fixes come next. It ran
+  nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1848,8 +1849,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-102**
-  `IMPLEMENT_TREND_CORE_V1`, implemented on 2026-12-02 and awaiting its
-  independent xHigh review.
+  `IMPLEMENT_TREND_CORE_V1`, implemented on 2026-12-02. Its independent
+  xHigh review FAILED on 2026-12-02: F1-F4 P2 (completed runs lost from the
+  ledger on an interruption; a refused core aborting the plan at its B3;
+  serialization outside the fixed numeric context; incomplete-day records
+  dropping the persisting state) and F5 P3 (the DSR able to leave
+  `[0, 1]` by rounding). The owner's rulings and the fixes come next, then
+  a re-review.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2640,8 +2646,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh review of RBT-102
-  `IMPLEMENT_TREND_CORE_V1` (implemented 2026-12-02), in the
+- **Next EPIC Y action:** the owner's rulings on RBT-102's review findings
+  (F1-F5), the fixes as distinct commits and an independent re-review of
+  `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
