@@ -71,7 +71,8 @@ PROHIBITED_USES = (  # policy V8 §1, V7 §1's prohibited uses unchanged
 DEVELOPMENT_EVIDENCE = "development evidence only (policy V8 section 6): never validation, never out-of-sample evidence"
 PRIVATE_LAYOUT = Path("research_backtest_v2") / "plans"
 PLANNED_FILE = "ledger_planned.json"
-COMPLETED_FILE = "ledger_completed.json"
+COMPLETED_FILE = "ledger_completed.json"  # the plan's closing summary, agreeing with every per-run completion
+COMPLETION_PREFIX = "completion_"  # review F1: one per run, written when its run ends
 MANIFEST_FILE = "plan_manifest.json"
 
 CORE_PURPOSE = "CORE"
@@ -172,6 +173,10 @@ class PlannedRun:
     def result_file(self) -> str:
         return f"{self.entry_id}.result.json"
 
+    @property
+    def completion_file(self) -> str:
+        return completion_file(self.entry_id)
+
     def as_record(self) -> dict[str, Any]:
         configuration = self.configuration
         return {
@@ -185,6 +190,12 @@ class PlannedRun:
             "rung": self.rung,
             "result_file": self.result_file,
         }
+
+
+def completion_file(entry_id: str) -> str:
+    """The file completing one ledger entry when its run ends (V8 §7, review F1)."""
+
+    return f"{COMPLETION_PREFIX}{entry_id}.json"
 
 
 def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
@@ -337,16 +348,33 @@ def execute_plan(
     ticket: str,
     code_commit: str,
     progress: Callable[[str], None] = lambda line: None,
+    persist: Callable[[Mapping[str, bytes]], None] = lambda written: None,
 ) -> tuple[bytes, dict[str, bytes], dict[str, Any]]:
     """Every planned run, in order: the planned ledger's bytes, the private files and the completions.
+
+    When each run ends, ``persist`` receives its completion file, with its result file when it produced one, before
+    the next run starts: V8 §7 completes an entry when its run ends, so an interrupted plan keeps every finished
+    run (review F1, owner ruling 2026-12-02). The closing summary, ``ledger_completed.json``, comes after the last.
 
     B3 takes ``min(ē, 1)``, ``ē`` the mean day-end exposure of the core's run on the same venue and rung over the
     core's span (§19), and is not run when ``ē`` is undefined, as when that core was refused (review F2).
     """
 
     manifest, planned_bytes = planned_ledger(plan, frozen.identity(), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
+    planned_sha256 = sha256_hex(planned_bytes)
     files: dict[str, bytes] = {}
     completions: list[dict[str, Any]] = []
+
+    def complete(planned: PlannedRun, status: str, reason: str | None, result: bytes | None = None) -> None:
+        entry = {"entry_id": planned.entry_id, "status": status, "result_sha256": None if result is None else sha256_hex(result), "reason": reason}
+        written = {} if result is None else {planned.result_file: result}
+        written[planned.completion_file] = canonical_json_bytes(
+            {"ledger_version": LEDGER_VERSION, "plan_id": plan_id, "planned_sha256": planned_sha256, **entry}
+        )
+        persist(written)
+        files.update(written)
+        completions.append(entry)
+
     core_runs: dict[tuple[str, str, str], engine.EngineRun | None] = {}  # None: that core was refused
     for planned in plan:
         configuration = planned.configuration
@@ -366,7 +394,7 @@ def execute_plan(
             else:
                 ebar = metrics.mean_exposure(compared, compared.trading_start, compared.last_instant)
             if ebar.value is None:
-                completions.append({"entry_id": planned.entry_id, "status": NOT_RUN_UNDEFINED_MEAN_EXPOSURE, "result_sha256": None, "reason": ebar.reason})
+                complete(planned, NOT_RUN_UNDEFINED_MEAN_EXPOSURE, ebar.reason)
                 continue
             with localcontext(core.NUMERIC_CONTEXT):
                 target = min(ebar.value, core.MAXIMUM_EXPOSURE)
@@ -388,7 +416,7 @@ def execute_plan(
                 window=DATA_WINDOW,
             )
         except (engine.TrendEngineRefused, core.TrendCoreRefused) as error:
-            completions.append({"entry_id": planned.entry_id, "status": FAILED, "result_sha256": None, "reason": error.code})
+            complete(planned, FAILED, error.code)
             if configuration.kind == core.CORE:
                 core_runs[(configuration.config_id, planned.venue, planned.rung)] = None
             continue
@@ -399,17 +427,15 @@ def execute_plan(
             result["matched_exposure"]["realized_mean_exposure"] = (
                 metrics.mean_exposure(run, run.trading_start, run.last_instant).as_record() if run.trading_start else None
             )
-        data = canonical_json_bytes(result)
-        files[planned.result_file] = data
-        completions.append({"entry_id": planned.entry_id, "status": COMPLETED, "result_sha256": sha256_hex(data), "reason": None})
+        complete(planned, COMPLETED, None, canonical_json_bytes(result))
     completed = {
         "ledger_version": LEDGER_VERSION,
         "plan_id": plan_id,
-        "planned_sha256": sha256_hex(planned_bytes),
+        "planned_sha256": planned_sha256,
         "entries": completions,
     }
     files[COMPLETED_FILE] = canonical_json_bytes(completed)
-    files[MANIFEST_FILE] = canonical_json_bytes({"plan_id": plan_id, **manifest, "planned_sha256": sha256_hex(planned_bytes)})
+    files[MANIFEST_FILE] = canonical_json_bytes({"plan_id": plan_id, **manifest, "planned_sha256": planned_sha256})
     return planned_bytes, files, completed
 
 
@@ -466,8 +492,19 @@ def plan_directory(store_root: Path, plan_id: str) -> Path:
 # --- the ledger -------------------------------------------------------------------------------------------------
 
 
+def _ledger_file(path: Path, plan_id: str, what: str) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{plan_id}'s {what} is not a real file")
+    return json.loads(path.read_bytes())
+
+
 def read_ledger(store_root: Path) -> list[dict[str, Any]]:
-    """Every ledger entry of every plan, with its status: a completion must bind its plan's planned file."""
+    """Every ledger entry of every plan, with its status.
+
+    An entry is completed by its own completion file, written when its run ended (review F1), which must bind its
+    plan's planned file. A plan's closing summary, when present, must agree with them and complete every entry. A
+    completion naming no planned entry refuses.
+    """
 
     root = Path(store_root) / PRIVATE_LAYOUT
     entries: list[dict[str, Any]] = []
@@ -483,16 +520,36 @@ def read_ledger(store_root: Path) -> list[dict[str, Any]]:
         planned = json.loads(planned_bytes)
         if planned.get("ledger_version") != LEDGER_VERSION or planned.get("plan_id") != directory.name:
             raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s planned file is not this ledger's")
+        planned_sha256 = sha256_hex(planned_bytes)
+        identifiers = [entry["entry_id"] for entry in planned["entries"]]
         done: dict[str, dict[str, Any]] = {}
+        for identifier in identifiers:
+            path = directory / completion_file(identifier)
+            if not (path.exists() or path.is_symlink()):
+                continue  # not completed: its run never ended
+            record = _ledger_file(path, directory.name, f"completion of {identifier}")
+            if (
+                record.get("ledger_version") != LEDGER_VERSION
+                or record.get("plan_id") != directory.name
+                or record.get("planned_sha256") != planned_sha256
+                or record.get("entry_id") != identifier
+            ):
+                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not bind its planned file")
+            if record.get("status") not in STATUSES:
+                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} has no ledger status")
+            done[identifier] = {key: record.get(key) for key in ("entry_id", "status", "result_sha256", "reason")}
         if completed_path.exists() or completed_path.is_symlink():
-            if completed_path.is_symlink() or not completed_path.is_file():
-                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion is not a real file")
-            completed = json.loads(completed_path.read_bytes())
-            if completed.get("planned_sha256") != sha256_hex(planned_bytes) or completed.get("plan_id") != directory.name:
+            completed = _ledger_file(completed_path, directory.name, "completion")
+            if completed.get("planned_sha256") != planned_sha256 or completed.get("plan_id") != directory.name:
                 raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not bind its planned file")
-            done = {entry["entry_id"]: entry for entry in completed["entries"]}
-            if set(done) != {entry["entry_id"] for entry in planned["entries"]}:
+            if [entry.get("entry_id") for entry in completed["entries"]] != identifiers:
                 raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not complete exactly its entries")
+            if completed["entries"] != [done.get(identifier) for identifier in identifiers]:
+                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s summary does not agree with its per-run completions")
+        expected = {completion_file(identifier) for identifier in identifiers}
+        stray = sorted(path.name for path in directory.iterdir() if path.name.startswith(COMPLETION_PREFIX) and path.name not in expected)
+        if stray:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} completes no planned entry with {stray[0]}")
         for entry in planned["entries"]:
             completion = done.get(entry["entry_id"])
             entries.append(
@@ -544,12 +601,19 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             # V8 §7: every entry is written before any result exists
             publication.publish({PLANNED_FILE: planned_bytes}, {}, private=directory, repository=repository)
             out(f"plan {args.plan_id}: {len(plan)} entries written to the ledger before any run")
-            again, files, completed = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=args.ticket, code_commit=code, progress=out)
+
+            def persist(written: Mapping[str, bytes]) -> None:  # V8 §7: each entry completed when its run ends
+                publication.publish(dict(written), {}, private=directory, repository=repository)
+
+            again, files, completed = execute_plan(
+                plan, frozen, plan_id=args.plan_id, ticket=args.ticket, code_commit=code, progress=out, persist=persist
+            )
             if again != planned_bytes:  # unreachable: the plan, the dataset and the code are those just written
                 raise TrendRunnerRefused("PLAN_REFUSED", "the executed plan is not the plan written to the ledger")
             manifest = json.loads(files[MANIFEST_FILE])
             index = public_index(args.plan_id, args.ticket, planned_bytes, files, completed, manifest)
-            publication.publish(files, {index_file(args.plan_id): index}, private=directory, repository=repository)
+            closing = {name: files[name] for name in (COMPLETED_FILE, MANIFEST_FILE)}
+            publication.publish(closing, {index_file(args.plan_id): index}, private=directory, repository=repository)
             out(f"plan {args.plan_id}: {len(files)} private files and {index_file(args.plan_id)} (public) written")
             return 0
         planned_bytes = (directory / PLANNED_FILE).read_bytes()

@@ -23,6 +23,7 @@ import pytest
 
 from btc_predictor.research_backtest import dataset_build as build
 from btc_predictor.research_backtest import trend_core as tc
+from btc_predictor.research_backtest import trend_engine as te
 from btc_predictor.research_backtest import trend_metrics as tm
 from btc_predictor.research_backtest import trend_publish as tp
 from btc_predictor.research_backtest import trend_runner as tr
@@ -119,8 +120,26 @@ def test_every_planned_entry_is_written_before_any_result_and_completed_after():
     assert [entry["status"] for entry in completed["entries"]] == [tr.COMPLETED] * 5
     for entry in completed["entries"]:
         assert entry["result_sha256"] == hashlib.sha256(files[f"{entry['entry_id']}.result.json"]).hexdigest()
-    assert sorted(files) == sorted([*(f"{run.entry_id}.result.json" for run in small_plan()), tr.COMPLETED_FILE, tr.MANIFEST_FILE])
+    assert sorted(files) == sorted(
+        [*(f"{run.entry_id}.result.json" for run in small_plan()), *(f"completion_{run.entry_id}.json" for run in small_plan()), tr.COMPLETED_FILE, tr.MANIFEST_FILE]
+    )
     assert json.loads(files[tr.COMPLETED_FILE]) == completed
+    # review F1: each run's own completion binds the planned file and agrees with the closing summary
+    for entry in completed["entries"]:
+        own = json.loads(files[f"completion_{entry['entry_id']}.json"])
+        assert own == {"ledger_version": tr.LEDGER_VERSION, "plan_id": "test_plan_v1", "planned_sha256": completed["planned_sha256"], **entry}
+
+
+def test_each_run_is_completed_durably_when_it_ends_before_the_next_starts():
+    """Review F1: ``persist`` receives each run's completion, with its result, as the run ends."""
+
+    persisted: list[list[str]] = []
+    started: list[str] = []
+    _, files, completed = execute(progress=started.append, persist=lambda written: persisted.append(sorted(written)) or started.append("persisted"))
+    plan = small_plan()
+    assert persisted == [sorted([run.result_file, run.completion_file]) for run in plan]
+    assert started == [line for run in plan for line in (f"run {run.entry_id}", "persisted")]
+    assert all(name in files for names in persisted for name in names)
 
 
 def test_each_result_carries_its_manifests_counts_and_metrics():
@@ -273,6 +292,59 @@ def test_a_completion_must_bind_its_plans_planned_file(tmp_path):
         tr.read_ledger(tmp_path)
 
 
+def test_a_plan_interrupted_between_runs_keeps_its_finished_runs_in_the_ledger(command_world, monkeypatch):
+    """Review F1: the first run's completion is durable before the second starts; an interruption leaves the rest
+    INCOMPLETE, and the finished run counts as a trial."""
+
+    real, calls = te.run_trend_backtest, []
+
+    def interrupted(*args, **kwargs):
+        calls.append(kwargs["strategy"].kind)
+        if len(calls) == 2:
+            raise RuntimeError("interrupted between runs")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(te, "run_trend_backtest", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted between runs"):
+        command(command_world, "run")
+    directory = tr.plan_directory(command_world.store, "plan_v1")
+    first = small_plan()[0]
+    assert {path.name for path in directory.iterdir()} == {tr.PLANNED_FILE, first.result_file, first.completion_file}
+    entries = tr.read_ledger(command_world.store)
+    assert [entry["status"] for entry in entries] == [tr.COMPLETED] + [tr.INCOMPLETE] * 4
+    assert entries[0]["result_sha256"] == hashlib.sha256((directory / first.result_file).read_bytes()).hexdigest()
+    assert tr.trial_count(entries) == 1
+    assert not any((command_world.public / tp.PUBLIC_DIRECTORY).glob("*_index.json"))
+
+
+def test_the_closing_summary_must_agree_with_every_per_run_completion(tmp_path):
+    directory = write_plan(tmp_path, "plan_a", small_plan())
+    last = directory / small_plan()[-1].completion_file
+    saved = last.read_bytes()
+    last.unlink()
+    with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
+        tr.read_ledger(tmp_path)
+    last.write_bytes(saved.replace(b'"COMPLETED"', b'"FAILED"'))
+    with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
+        tr.read_ledger(tmp_path)
+    last.write_bytes(saved.replace(b'"COMPLETED"', b'"DONE"'))
+    with pytest.raises(tr.TrendRunnerRefused, match="has no ledger status"):
+        tr.read_ledger(tmp_path)
+    last.write_bytes(saved)
+    (directory / "completion_B4.BITSTAMP.base.json").write_bytes(saved)
+    with pytest.raises(tr.TrendRunnerRefused, match="completes no planned entry"):
+        tr.read_ledger(tmp_path)
+    (directory / "completion_B4.BITSTAMP.base.json").unlink()
+    assert [entry["status"] for entry in tr.read_ledger(tmp_path)] == [tr.COMPLETED] * 5
+    (directory / tr.COMPLETED_FILE).unlink()  # per-run completions alone: the plan stopped before its summary
+    assert [entry["status"] for entry in tr.read_ledger(tmp_path)] == [tr.COMPLETED] * 5
+    other = write_plan(tmp_path / "other", "plan_a", small_plan()[:1])
+    moved = other / small_plan()[0].completion_file
+    (directory / small_plan()[0].completion_file).write_bytes(moved.read_bytes())  # another plan's completion
+    with pytest.raises(tr.TrendRunnerRefused, match="completion of CORE.BITSTAMP.base does not bind its planned file"):
+        tr.read_ledger(tmp_path)
+
+
 def test_failed_runs_are_not_trials(tmp_path):
     data = frozen(extra=[hourly_bar(utc(2026, 1, 1), D(100), D(100))])
     write_plan(tmp_path, "plan_a", small_plan()[:1], data=data)
@@ -314,7 +386,9 @@ def test_run_writes_the_ledger_first_then_the_results_and_the_public_index(comma
     assert status == 0, lines
     assert seen == [[tr.PLANNED_FILE]]  # every entry written, and nothing else, before the runs
     directory = tr.plan_directory(command_world.store, "plan_v1")
-    assert {path.name for path in directory.iterdir()} == {tr.PLANNED_FILE, tr.COMPLETED_FILE, tr.MANIFEST_FILE, *(run.result_file for run in small_plan())}
+    assert {path.name for path in directory.iterdir()} == {
+        tr.PLANNED_FILE, tr.COMPLETED_FILE, tr.MANIFEST_FILE, *(run.result_file for run in small_plan()), *(run.completion_file for run in small_plan())
+    }
     index = json.loads((command_world.public / tp.PUBLIC_DIRECTORY / "plan_v1_index.json").read_bytes())
     assert index["counts"] == {"entries": 5, tr.COMPLETED: 5}
     assert index["files"][tr.PLANNED_FILE]["sha256"] == hashlib.sha256((directory / tr.PLANNED_FILE).read_bytes()).hexdigest()
@@ -326,7 +400,7 @@ def test_a_plan_is_never_rerun_and_verify_reproduces_it_byte_for_byte(command_wo
     status, lines = command(command_world, "run")
     assert status == 2 and "PLAN_REFUSED: plan plan_v1 exists" in lines[-1]
     status, lines = command(command_world, "verify")
-    assert (status, lines[-1]) == (0, "plan plan_v1: reproduced byte for byte (8 files)")
+    assert (status, lines[-1]) == (0, "plan plan_v1: reproduced byte for byte (13 files)")
     stray = tr.plan_directory(command_world.store, "plan_v1") / "stray.json"
     stray.write_bytes(b"{}")
     status, lines = command(command_world, "verify")
