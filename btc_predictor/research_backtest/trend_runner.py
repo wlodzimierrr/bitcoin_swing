@@ -1,0 +1,568 @@
+"""RBT-102 ``IMPLEMENT_TREND_CORE_V1``: the ``swing_v2.0`` runner, its research ledger and its outputs.
+
+It replays the core and the §19 benchmarks (Rulebook v2.0) on RBT-003's frozen
+replay dataset, under ``RESEARCH_BACKTEST_POLICY_V8``. Its output is
+``RESEARCH_BACKTEST_NON_CERTIFYING`` development evidence only (V8 §6): it never
+validates the strategy. Nothing here touches the holdout (NOT COLLECTED) or
+BTC-019. RBT-102 runs nothing on real data; RBT-103 runs this.
+
+**The dataset** is read through the existing reader with RBT-007's checks: the
+private commit holds the dataset exactly as stored, its index equals the public
+index byte for byte, and its frozen inputs rebuild the stored manifests. The
+core reads only each venue's ``1h`` series (V8 §5).
+
+**The plan** is policy V8 §8's development plan: the core and B1-B3 on each
+venue under each BTC-181 rung, and the six sensitivity variants
+(``SENSITIVITY_ONLY_NOT_SELECTION``) at ``base`` on each venue. Each run is
+measured from its venue's trading start to the window's end instant.
+
+**The research ledger (V8 §7)** is append-only: each plan is a new private
+directory whose files are never rewritten.
+
+1. ``ledger_planned.json`` holds every entry, written and published before any
+   run starts, so before any result exists;
+2. after the runs, ``ledger_completed.json`` completes each entry with its
+   status and result digest, bound to the planned file's digest; a run that
+   fails is recorded ``FAILED``. A plan stopped before step 2 leaves its
+   entries planned and uncompleted, which the ledger reads as ``INCOMPLETE``.
+
+**Outputs (V8 §13).** Every value-bearing file (results, ledger, manifests) is
+private; the public repository gets one value-free index under
+``backtest_evidence/research_backtest_v2/``. Both are written by the V2
+publisher (:mod:`trend_publish`), all or nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from decimal import Decimal, localcontext
+from pathlib import Path
+from typing import Any
+
+from btc_predictor.backtest.costs import BASE_PROFILE, COST_PROFILES, cost_profile
+from btc_predictor.data import OhlcvBar
+from btc_predictor.research_backtest import trend_core as core
+from btc_predictor.research_backtest import trend_engine as engine
+from btc_predictor.research_backtest import trend_metrics as metrics
+from btc_predictor.research_backtest import trend_publish as publication
+from btc_predictor.research_backtest.replay_inputs import DATA_WINDOW, REPLAY_VENUES, canonical_decimal, canonical_json_bytes
+
+RUNNER_VERSION = "SWING_V2_0_RUNNER_V1"
+LEDGER_VERSION = "SWING_V2_RESEARCH_LEDGER_V1"
+RESULT_VERSION = "SWING_V2_0_RUN_RESULT_V1"
+INDEX_VERSION = "SWING_V2_0_PLAN_INDEX_V1"
+EVIDENCE_CLASS = "RESEARCH_BACKTEST_NON_CERTIFYING"
+CANONICAL_REFERENCE = "UNRESOLVED"
+HOLDOUT_STATUS = "NOT COLLECTED"
+SENSITIVITY_LABEL = "SENSITIVITY_ONLY_NOT_SELECTION"
+PROHIBITED_USES = (  # policy V8 §1, V7 §1's prohibited uses unchanged
+    "certify anything",
+    "rank or promote a price reference",
+    "calibrate a production parameter",
+    "serve as BTC-019 or EPIC X evidence",
+    "authorize live shadow or capital deployment",
+)
+DEVELOPMENT_EVIDENCE = "development evidence only (policy V8 section 6): never validation, never out-of-sample evidence"
+PRIVATE_LAYOUT = Path("research_backtest_v2") / "plans"
+PLANNED_FILE = "ledger_planned.json"
+COMPLETED_FILE = "ledger_completed.json"
+MANIFEST_FILE = "plan_manifest.json"
+
+CORE_PURPOSE = "CORE"
+SENSITIVITY_PURPOSE = "SENSITIVITY"
+BENCHMARK_PURPOSE = "BENCHMARK"
+PURPOSES = (CORE_PURPOSE, SENSITIVITY_PURPOSE, BENCHMARK_PURPOSE, *(f"ADDON_A{n}" for n in range(1, 6)), "REVISED_CORE")
+
+COMPLETED = "COMPLETED"
+FAILED = "FAILED"
+NOT_RUN_UNDEFINED_MEAN_EXPOSURE = "NOT_RUN_UNDEFINED_MEAN_EXPOSURE"  # Rulebook v2.0 §19
+INCOMPLETE = "INCOMPLETE"  # planned, never completed: the plan stopped
+STATUSES = (COMPLETED, FAILED, NOT_RUN_UNDEFINED_MEAN_EXPOSURE)
+NO_TRADING_START = "NO_TRADING_START"
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
+
+
+class TrendRunnerRefused(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# --- configurations and the V8 section 8 plan ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Configuration:
+    """A strategy configuration: a trial unless it is a benchmark (V8 §7)."""
+
+    config_id: str
+    purpose: str
+    kind: str
+    parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS
+    compared_to: str | None = None
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        if not _ID.fullmatch(self.config_id) or self.purpose not in PURPOSES or self.kind not in core.STRATEGY_KINDS:
+            raise TrendRunnerRefused("PLAN_REFUSED", f"configuration {self.config_id!r} is malformed")
+        if (self.purpose == BENCHMARK_PURPOSE) != (self.kind in core.BENCHMARK_KINDS):
+            raise TrendRunnerRefused("PLAN_REFUSED", "exactly the benchmarks are B1-B3")
+        if (self.compared_to is None) == (self.purpose == BENCHMARK_PURPOSE):
+            raise TrendRunnerRefused("PLAN_REFUSED", "a benchmark, and only a benchmark, names the strategy it is compared with")
+
+    def spec(self) -> dict[str, Any]:
+        """The configuration's specification: what its spec hash binds."""
+
+        return {
+            "strategy_version": core.STRATEGY_VERSION,
+            "rulebook": core.RULEBOOK_ID,
+            "policy": core.POLICY_ID,
+            "kind": self.kind,
+            "parameters": self.parameters.as_record(),
+            "compared_to": self.compared_to,
+        }
+
+    def spec_sha256(self) -> str:
+        return sha256_hex(canonical_json_bytes(self.spec()))
+
+
+CORE_CONFIGURATION = Configuration("CORE", CORE_PURPOSE, core.CORE)
+BENCHMARK_CONFIGURATIONS = tuple(
+    Configuration(name, BENCHMARK_PURPOSE, kind, compared_to=CORE_CONFIGURATION.config_id)
+    for name, kind in (("B1", core.B1), ("B2", core.B2), ("B3", core.B3))
+)
+_SENSITIVITY_CHANGES = (  # policy V8 §8: one free choice at a time
+    ("SENS_LADDER_X0.5", {"ladder": (10, 20, 40, 80)}),
+    ("SENS_LADDER_X2", {"ladder": (40, 80, 160, 320)}),
+    ("SENS_SIGMA_0.40", {"sigma_star": Decimal("0.40")}),
+    ("SENS_SIGMA_0.60", {"sigma_star": Decimal("0.60")}),
+    ("SENS_WINDOW_30", {"volatility_window": 30}),
+    ("SENS_WINDOW_90", {"volatility_window": 90}),
+)
+SENSITIVITY_CONFIGURATIONS = tuple(
+    Configuration(name, SENSITIVITY_PURPOSE, core.CORE, replace(core.RULEBOOK_PARAMETERS, **change), label=SENSITIVITY_LABEL)
+    for name, change in _SENSITIVITY_CHANGES
+)
+
+
+@dataclass(frozen=True)
+class PlannedRun:
+    configuration: Configuration
+    venue: str
+    rung: str
+
+    @property
+    def entry_id(self) -> str:
+        return f"{self.configuration.config_id}.{self.venue}.{self.rung}"
+
+    @property
+    def result_file(self) -> str:
+        return f"{self.entry_id}.result.json"
+
+    def as_record(self) -> dict[str, Any]:
+        configuration = self.configuration
+        return {
+            "entry_id": self.entry_id,
+            "config_id": configuration.config_id,
+            "purpose": configuration.purpose,
+            "label": configuration.label,
+            "spec": configuration.spec(),
+            "spec_sha256": configuration.spec_sha256(),
+            "venue": self.venue,
+            "rung": self.rung,
+            "result_file": self.result_file,
+        }
+
+
+def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """Policy V8 §8's runs, each venue's core before its benchmarks (B3 needs the core's ``ē``)."""
+
+    if not venues or any(venue not in VENUE_IDS for venue in venues) or len(set(venues)) != len(venues):
+        raise TrendRunnerRefused("PLAN_REFUSED", "the plan's venues are distinct PRICE_SOURCE_POLICY_V1 venues")
+    if not rungs or any(rung not in COST_PROFILES for rung in rungs) or len(set(rungs)) != len(rungs):
+        raise TrendRunnerRefused("PLAN_REFUSED", "the plan's rungs are distinct BTC-181 rungs")
+    runs = []
+    for venue in venues:
+        for rung in rungs:
+            runs.append(PlannedRun(CORE_CONFIGURATION, venue, rung))
+            runs.extend(PlannedRun(benchmark, venue, rung) for benchmark in BENCHMARK_CONFIGURATIONS)
+        if BASE_PROFILE in rungs:
+            runs.extend(PlannedRun(variant, venue, BASE_PROFILE) for variant in SENSITIVITY_CONFIGURATIONS)
+    return tuple(runs)
+
+
+# --- the frozen dataset ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FrozenVenueBars:
+    """Each venue's ``1h`` replay series from RBT-003's frozen dataset, with the dataset's identity."""
+
+    bars: Mapping[str, tuple[OhlcvBar, ...]]
+    venue_manifest_sha256: Mapping[str, str]
+    private_commit: str
+    index_sha256: str
+
+    def identity(self) -> dict[str, Any]:
+        return {
+            "private_dataset_commit": self.private_commit,
+            "dataset_index_sha256": self.index_sha256,
+            "venue_manifest_sha256": dict(sorted(self.venue_manifest_sha256.items())),
+        }
+
+
+def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
+    """RBT-003's frozen dataset through the existing reader, under RBT-007's checks (``runner.load_frozen_inputs``)."""
+
+    from btc_predictor.research_backtest import dataset_build as build
+
+    stored = build.load_dataset(store)
+    private = build.private_commit(store, stored)
+    index_bytes = (build.PUBLIC_REPOSITORY / build.INDEX_PATH).read_bytes()
+    if index_bytes != build.dataset_index_bytes(stored, private_commit=private):
+        raise TrendRunnerRefused("DATASET_REFUSED", "the public index is not the stored dataset's index")
+    datasets = build.build_replay_datasets(build.frozen_rows(stored), build.load_build_evidence(store))
+    if datasets.manifests() != stored.manifests:
+        raise TrendRunnerRefused("DATASET_REFUSED", "the frozen inputs do not rebuild the stored manifests")
+    return FrozenVenueBars(
+        {dataset.venue.venue_id: dataset.price_bars for dataset in datasets.venues},
+        {dataset.venue.venue_id: dataset.manifest_sha256 for dataset in datasets.venues},
+        private,
+        sha256_hex(index_bytes),
+    )
+
+
+# --- one run, and the plan -----------------------------------------------------------------------------------
+
+
+def _counts(values: Sequence[str | None]) -> dict[str, int]:
+    return dict(sorted(Counter(value for value in values if value is not None).items()))
+
+
+def run_result(
+    planned: PlannedRun,
+    run: engine.EngineRun,
+    *,
+    plan_id: str,
+    manifest: Mapping[str, Any],
+    matched: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One run's private result: its manifests, the engine's records, its counts and its §18 metrics."""
+
+    fills = [record["fill"]["outcome"] if record["fill"] else None for record in run.records]
+    return {
+        "result_version": RESULT_VERSION,
+        "plan_id": plan_id,
+        "entry": planned.as_record(),
+        "run_manifest": {
+            **dict(manifest["run"]),
+            "entry_id": planned.entry_id,
+            "strategy": run.strategy.as_record(),
+            "venue": planned.venue,
+            "cost_rung": planned.rung,
+            "window": run.window.as_record(),
+        },
+        "dataset_manifest": {
+            **dict(manifest["dataset"]),
+            "venue": planned.venue,
+            "venue_manifest_sha256": manifest["dataset"]["venue_manifest_sha256"][planned.venue],
+        },
+        "label": planned.configuration.label,
+        "matched_exposure": None if matched is None else dict(matched),
+        "decision_counts": _counts([record["outcome"] for record in run.records]),
+        "fill_counts": _counts(fills),
+        "metrics": None if run.trading_start is None else metrics.span_metrics(run, run.trading_start, run.last_instant),
+        "metrics_reason": NO_TRADING_START if run.trading_start is None else None,
+        "run": run.as_record(),
+    }
+
+
+def planned_ledger(
+    plan: Sequence[PlannedRun], identity: Mapping[str, Any], *, plan_id: str, ticket: str, code_commit: str
+) -> tuple[dict[str, Any], bytes]:
+    """The plan's manifest and its planned ledger file, written before any run (V8 §7)."""
+
+    if not _ID.fullmatch(plan_id) or not _ID.fullmatch(ticket):
+        raise TrendRunnerRefused("PLAN_REFUSED", "the plan id and ticket are plain names")
+    entries = [planned.entry_id for planned in plan]
+    if not plan or len(set(entries)) != len(entries):
+        raise TrendRunnerRefused("PLAN_REFUSED", "a plan has distinct entries")
+    manifest = {
+        "run": {
+            "runner_version": RUNNER_VERSION,
+            "engine_version": engine.ENGINE_VERSION,
+            "decision_owner_version": core.DECISION_OWNER_VERSION,
+            "metrics_version": metrics.METRICS_VERSION,
+            "code_commit": code_commit,
+            "strategy_version": core.STRATEGY_VERSION,
+            "rulebook": core.RULEBOOK_ID,
+            "policy": core.POLICY_ID,
+            "ticket": ticket,
+            "plan_id": plan_id,
+        },
+        "dataset": dict(identity),
+    }
+    planned_bytes = canonical_json_bytes(
+        {
+            "ledger_version": LEDGER_VERSION,
+            "plan_id": plan_id,
+            "ticket": ticket,
+            "evidence_class": EVIDENCE_CLASS,
+            "written_before_any_result": True,
+            "manifest": manifest,
+            "entries": [planned.as_record() for planned in plan],
+        }
+    )
+    return manifest, planned_bytes
+
+
+def execute_plan(
+    plan: Sequence[PlannedRun],
+    frozen: FrozenVenueBars,
+    *,
+    plan_id: str,
+    ticket: str,
+    code_commit: str,
+    progress: Callable[[str], None] = lambda line: None,
+) -> tuple[bytes, dict[str, bytes], dict[str, Any]]:
+    """Every planned run, in order: the planned ledger's bytes, the private files and the completions.
+
+    B3 takes ``min(ē, 1)``, ``ē`` the mean day-end exposure of the core's run on the same venue and rung over the
+    core's span (§19), and is not run when ``ē`` is undefined.
+    """
+
+    manifest, planned_bytes = planned_ledger(plan, frozen.identity(), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
+    files: dict[str, bytes] = {}
+    completions: list[dict[str, Any]] = []
+    core_runs: dict[tuple[str, str, str], engine.EngineRun] = {}
+    for planned in plan:
+        configuration = planned.configuration
+        progress(f"run {planned.entry_id}")
+        matched = None
+        if configuration.kind != core.B3:
+            strategy = core.Strategy(configuration.kind)
+        else:
+            compared = core_runs.get((configuration.compared_to or "", planned.venue, planned.rung))
+            if compared is None:
+                raise TrendRunnerRefused("PLAN_REFUSED", f"{planned.entry_id} comes after the run it is compared with")
+            if compared.trading_start is None:
+                ebar = metrics._undefined(NO_TRADING_START)
+            else:
+                ebar = metrics.mean_exposure(compared, compared.trading_start, compared.last_instant)
+            if ebar.value is None:
+                completions.append({"entry_id": planned.entry_id, "status": NOT_RUN_UNDEFINED_MEAN_EXPOSURE, "result_sha256": None, "reason": ebar.reason})
+                continue
+            with localcontext(core.NUMERIC_CONTEXT):
+                target = min(ebar.value, core.MAXIMUM_EXPOSURE)
+            matched = {
+                "compared_to": configuration.compared_to,
+                "mean_exposure": ebar.as_record(),
+                "target": canonical_decimal(target),
+                "cap_applied": ebar.value > core.MAXIMUM_EXPOSURE,
+            }
+            strategy = core.Strategy(core.B3, target)
+        if planned.venue not in frozen.bars:
+            raise TrendRunnerRefused("DATASET_REFUSED", f"the dataset has no {planned.venue} series")
+        try:
+            run = engine.run_trend_backtest(
+                frozen.bars[planned.venue],
+                strategy=strategy,
+                cost_profile=cost_profile(planned.rung),
+                parameters=configuration.parameters,
+                window=DATA_WINDOW,
+            )
+        except (engine.TrendEngineRefused, core.TrendCoreRefused) as error:
+            completions.append({"entry_id": planned.entry_id, "status": FAILED, "result_sha256": None, "reason": error.code})
+            continue
+        if configuration.kind == core.CORE:
+            core_runs[(configuration.config_id, planned.venue, planned.rung)] = run
+        result = run_result(planned, run, plan_id=plan_id, manifest=manifest, matched=matched)
+        if matched is not None:
+            result["matched_exposure"]["realized_mean_exposure"] = (
+                metrics.mean_exposure(run, run.trading_start, run.last_instant).as_record() if run.trading_start else None
+            )
+        data = canonical_json_bytes(result)
+        files[planned.result_file] = data
+        completions.append({"entry_id": planned.entry_id, "status": COMPLETED, "result_sha256": sha256_hex(data), "reason": None})
+    completed = {
+        "ledger_version": LEDGER_VERSION,
+        "plan_id": plan_id,
+        "planned_sha256": sha256_hex(planned_bytes),
+        "entries": completions,
+    }
+    files[COMPLETED_FILE] = canonical_json_bytes(completed)
+    files[MANIFEST_FILE] = canonical_json_bytes({"plan_id": plan_id, **manifest, "planned_sha256": sha256_hex(planned_bytes)})
+    return planned_bytes, files, completed
+
+
+def public_index(plan_id: str, ticket: str, planned_bytes: bytes, files: Mapping[str, bytes], completed: Mapping[str, Any], manifest: Mapping[str, Any]) -> bytes:
+    """The value-free public index (V8 §7, §13): ids, purposes, statuses, digests, sizes and counts only."""
+
+    planned = json.loads(planned_bytes)
+    statuses = {entry["entry_id"]: entry for entry in completed["entries"]}
+    entries = []
+    for entry in planned["entries"]:
+        done = statuses.get(entry["entry_id"])
+        entries.append(
+            {
+                "entry_id": entry["entry_id"],
+                "purpose": entry["purpose"],
+                "label": entry["label"],
+                "spec_sha256": entry["spec_sha256"],
+                "status": INCOMPLETE if done is None else done["status"],
+                "result_sha256": None if done is None else done["result_sha256"],
+            }
+        )
+    every = {PLANNED_FILE: planned_bytes, **files}
+    return canonical_json_bytes(
+        {
+            "index_version": INDEX_VERSION,
+            "ticket": ticket,
+            "plan_id": plan_id,
+            "evidence_class": EVIDENCE_CLASS,
+            "canonical_reference": CANONICAL_REFERENCE,
+            "policy": core.POLICY_ID,
+            "strategy_version": core.STRATEGY_VERSION,
+            "evidence_status": DEVELOPMENT_EVIDENCE,
+            "prohibited_uses": list(PROHIBITED_USES),
+            "holdout": HOLDOUT_STATUS,
+            "identity": {**dict(manifest["run"]), **dict(manifest["dataset"])},
+            "entries": entries,
+            "counts": {"entries": len(entries), **_counts([entry["status"] for entry in entries])},
+            "files": {name: {"sha256": sha256_hex(data), "size": len(data)} for name, data in sorted(every.items())},
+            "private_repository_commit": None,
+        }
+    )
+
+
+def index_file(plan_id: str) -> str:
+    return f"{plan_id}_index.json"
+
+
+def plan_directory(store_root: Path, plan_id: str) -> Path:
+    if not _ID.fullmatch(plan_id):
+        raise TrendRunnerRefused("PLAN_REFUSED", "the plan id is a plain name")
+    return Path(store_root) / PRIVATE_LAYOUT / plan_id
+
+
+# --- the ledger -------------------------------------------------------------------------------------------------
+
+
+def read_ledger(store_root: Path) -> list[dict[str, Any]]:
+    """Every ledger entry of every plan, with its status: a completion must bind its plan's planned file."""
+
+    root = Path(store_root) / PRIVATE_LAYOUT
+    entries: list[dict[str, Any]] = []
+    if not root.exists():
+        return entries
+    for directory in sorted(path for path in root.iterdir()):
+        if directory.is_symlink() or not directory.is_dir():
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} is not a real plan directory")
+        planned_path, completed_path = directory / PLANNED_FILE, directory / COMPLETED_FILE
+        if planned_path.is_symlink() or not planned_path.is_file():
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} has no planned ledger file")
+        planned_bytes = planned_path.read_bytes()
+        planned = json.loads(planned_bytes)
+        if planned.get("ledger_version") != LEDGER_VERSION or planned.get("plan_id") != directory.name:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s planned file is not this ledger's")
+        done: dict[str, dict[str, Any]] = {}
+        if completed_path.exists() or completed_path.is_symlink():
+            if completed_path.is_symlink() or not completed_path.is_file():
+                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion is not a real file")
+            completed = json.loads(completed_path.read_bytes())
+            if completed.get("planned_sha256") != sha256_hex(planned_bytes) or completed.get("plan_id") != directory.name:
+                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not bind its planned file")
+            done = {entry["entry_id"]: entry for entry in completed["entries"]}
+            if set(done) != {entry["entry_id"] for entry in planned["entries"]}:
+                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not complete exactly its entries")
+        for entry in planned["entries"]:
+            completion = done.get(entry["entry_id"])
+            entries.append(
+                {
+                    **entry,
+                    "plan_id": directory.name,
+                    "ledger_id": f"{directory.name}/{entry['entry_id']}",
+                    "status": INCOMPLETE if completion is None else completion["status"],
+                    "result_sha256": None if completion is None else completion["result_sha256"],
+                }
+            )
+    return entries
+
+
+def trial_count(entries: Sequence[Mapping[str, Any]]) -> int:
+    """V8 §7's ``N``: distinct configurations with a produced result; benchmarks are not trials, and one
+    configuration on several venues and rungs counts once."""
+
+    return len({entry["spec_sha256"] for entry in entries if entry["purpose"] != BENCHMARK_PURPOSE and entry["status"] == COMPLETED})
+
+
+# --- the command line (RBT-103 runs it) ---------------------------------------------------------------------------
+
+
+def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = print) -> int:
+    from btc_predictor.research_backtest import dataset_build as build
+    from btc_predictor.research_backtest.backfill_run import EvidenceStore
+    from btc_predictor.research_backtest.backfill_sources import BackfillRefused
+    from btc_predictor.research_backtest.dataset_reader import DatasetBuildRefused
+    from btc_predictor.research_backtest.replay_inputs import ReplayInputRefused
+
+    parser = argparse.ArgumentParser(prog="python -m btc_predictor.research_backtest.trend_runner")
+    parser.add_argument("command", choices=("run", "verify"))
+    parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root")
+    parser.add_argument("--plan-id", required=True)
+    parser.add_argument("--ticket", default="RBT-103")
+    args = parser.parse_args(argv)
+    repository = build.PUBLIC_REPOSITORY
+    try:
+        code = build.code_commit(repository)
+        store = EvidenceStore(args.store, public_repository=repository)
+        directory = plan_directory(store.root, args.plan_id)
+        plan = development_plan()
+        if args.command == "run":
+            if directory.exists() or directory.is_symlink():
+                raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} exists; a plan is never rerun or rewritten")
+            frozen = load_frozen_venue_bars(store)
+            _, planned_bytes = planned_ledger(plan, frozen.identity(), plan_id=args.plan_id, ticket=args.ticket, code_commit=code)
+            # V8 §7: every entry is written before any result exists
+            publication.publish({PLANNED_FILE: planned_bytes}, {}, private=directory, repository=repository)
+            out(f"plan {args.plan_id}: {len(plan)} entries written to the ledger before any run")
+            again, files, completed = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=args.ticket, code_commit=code, progress=out)
+            if again != planned_bytes:  # unreachable: the plan, the dataset and the code are those just written
+                raise TrendRunnerRefused("PLAN_REFUSED", "the executed plan is not the plan written to the ledger")
+            manifest = json.loads(files[MANIFEST_FILE])
+            index = public_index(args.plan_id, args.ticket, planned_bytes, files, completed, manifest)
+            publication.publish(files, {index_file(args.plan_id): index}, private=directory, repository=repository)
+            out(f"plan {args.plan_id}: {len(files)} private files and {index_file(args.plan_id)} (public) written")
+            return 0
+        planned_bytes = (directory / PLANNED_FILE).read_bytes()
+        frozen = load_frozen_venue_bars(store)
+        again, files, _ = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=json.loads(planned_bytes)["ticket"], code_commit=code)
+        stored = sorted(path.name for path in directory.iterdir())
+        same = (
+            again == planned_bytes
+            and stored == sorted([PLANNED_FILE, *files])
+            and all((directory / name).read_bytes() == data for name, data in files.items())
+        )
+        out(f"plan {args.plan_id}: {'reproduced byte for byte' if same else 'NOT reproduced'} ({len(files) + 1} files)")
+        return 0 if same else 1
+    except (TrendRunnerRefused, publication.PublicationRefused, DatasetBuildRefused, BackfillRefused, ReplayInputRefused) as error:
+        out(f"refused: {error}")
+        return 2
+
+
+if __name__ == "__main__":
+    from btc_predictor.research_backtest import trend_runner as _runner
+
+    raise SystemExit(_runner.main())

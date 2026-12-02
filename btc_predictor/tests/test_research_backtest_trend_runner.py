@@ -1,0 +1,403 @@
+"""RBT-102: the ``swing_v2.0`` runner, its research ledger (policy V8 §7) and its outputs (V8 §13).
+
+Every test is synthetic: hand-built hourly bars, a throwaway store and a
+throwaway public tree. No real-data value is read or computed, no database or
+network is touched, and the holdout stays NOT COLLECTED.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import subprocess
+import sys
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from btc_predictor.research_backtest import dataset_build as build
+from btc_predictor.research_backtest import trend_core as tc
+from btc_predictor.research_backtest import trend_metrics as tm
+from btc_predictor.research_backtest import trend_publish as tp
+from btc_predictor.research_backtest import trend_runner as tr
+from btc_predictor.tests.rbt102_trend_fixtures import COINBASE, D, costs_profile, hourly_bar, hourly_series, utc
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+SMALL = tc.TrendCoreParameters(ladder=(2, 4), sigma_star=D("0.50"), volatility_window=2)
+CODE = "c" * 40
+
+
+def closes(days):
+    return [D(round(100 * (1 + 0.3 * math.sin(index / 9)) + index * 0.2, 2)) for index in range(days)]
+
+
+def frozen(days=40, extra=()):
+    return tr.FrozenVenueBars(
+        {"BITSTAMP": tuple(hourly_series(closes(days))) + tuple(extra), "COINBASE": tuple(hourly_series(closes(days), venue=COINBASE))},
+        {"BITSTAMP": "a" * 64, "COINBASE": "b" * 64},
+        "p" * 40,
+        "i" * 64,
+    )
+
+
+SMALL_CORE = tr.Configuration("CORE", tr.CORE_PURPOSE, tc.CORE, SMALL)
+SMALL_BENCHMARKS = tuple(tr.Configuration(name, tr.BENCHMARK_PURPOSE, kind, SMALL, compared_to="CORE") for name, kind in (("B1", tc.B1), ("B2", tc.B2), ("B3", tc.B3)))
+SMALL_SENSITIVITY = tr.Configuration("SENS_SIGMA_0.40", tr.SENSITIVITY_PURPOSE, tc.CORE, replace(SMALL, sigma_star=D("0.40")), label=tr.SENSITIVITY_LABEL)
+
+
+def small_plan(venues=("BITSTAMP",), rungs=("base",)):
+    runs = []
+    for venue in venues:
+        for rung in rungs:
+            runs.append(tr.PlannedRun(SMALL_CORE, venue, rung))
+            runs.extend(tr.PlannedRun(benchmark, venue, rung) for benchmark in SMALL_BENCHMARKS)
+        runs.append(tr.PlannedRun(SMALL_SENSITIVITY, venue, "base"))
+    return tuple(runs)
+
+
+def execute(plan=None, data=None, **kwargs):
+    return tr.execute_plan(plan or small_plan(), data or frozen(), plan_id="test_plan_v1", ticket="RBT-102", code_commit=CODE, **kwargs)
+
+
+# --- the V8 section 8 plan -----------------------------------------------------------------------------------
+
+
+def test_the_development_plan_is_policy_v8_section_8():
+    plan = tr.development_plan()
+    assert len(plan) == 3 * (3 * 4 + 6) == 54 and len({run.entry_id for run in plan}) == 54
+    bitstamp = [run.entry_id for run in plan if run.venue == "BITSTAMP"]
+    assert bitstamp[:4] == ["CORE.BITSTAMP.optimistic", "B1.BITSTAMP.optimistic", "B2.BITSTAMP.optimistic", "B3.BITSTAMP.optimistic"]
+    sensitivity = [run for run in plan if run.configuration.purpose == tr.SENSITIVITY_PURPOSE]
+    assert {run.rung for run in sensitivity} == {"base"} and {run.configuration.label for run in sensitivity} == {tr.SENSITIVITY_LABEL}
+    changes = {run.configuration.config_id: run.configuration.parameters for run in sensitivity}
+    base = tc.RULEBOOK_PARAMETERS
+    assert changes == {
+        "SENS_LADDER_X0.5": replace(base, ladder=(10, 20, 40, 80)),
+        "SENS_LADDER_X2": replace(base, ladder=(40, 80, 160, 320)),
+        "SENS_SIGMA_0.40": replace(base, sigma_star=D("0.40")),
+        "SENS_SIGMA_0.60": replace(base, sigma_star=D("0.60")),
+        "SENS_WINDOW_30": replace(base, volatility_window=30),
+        "SENS_WINDOW_90": replace(base, volatility_window=90),
+    }
+    assert tr.CORE_CONFIGURATION.parameters == base and all(config.parameters == base for config in tr.BENCHMARK_CONFIGURATIONS)
+    specs = {run.configuration.config_id: run.configuration.spec_sha256() for run in plan}
+    assert len(set(specs.values())) == 10  # the core, three benchmarks and six variants are distinct configurations
+    for venues, rungs in (((), ("base",)), (("KRAKEN",), ("base",)), (("BITSTAMP", "BITSTAMP"), ("base",)), (("BITSTAMP",), ("cheap",))):
+        with pytest.raises(tr.TrendRunnerRefused, match="PLAN_REFUSED"):
+            tr.development_plan(venues, rungs)
+
+
+def test_a_configuration_is_a_trial_or_a_benchmark_never_both():
+    for bad in (
+        dict(config_id="X", purpose=tr.BENCHMARK_PURPOSE, kind=tc.CORE, compared_to="CORE"),
+        dict(config_id="X", purpose=tr.CORE_PURPOSE, kind=tc.B1),
+        dict(config_id="X", purpose=tr.BENCHMARK_PURPOSE, kind=tc.B1),
+        dict(config_id="X", purpose=tr.CORE_PURPOSE, kind=tc.CORE, compared_to="CORE"),
+        dict(config_id="a/b", purpose=tr.CORE_PURPOSE, kind=tc.CORE),
+        dict(config_id="X", purpose="TUNING", kind=tc.CORE),
+    ):
+        with pytest.raises(tr.TrendRunnerRefused, match="PLAN_REFUSED"):
+            tr.Configuration(**bad)
+
+
+# --- one plan's runs and outputs --------------------------------------------------------------------------------
+
+
+def test_every_planned_entry_is_written_before_any_result_and_completed_after():
+    planned_bytes, files, completed = execute()
+    planned = json.loads(planned_bytes)
+    assert planned["written_before_any_result"] is True and planned["ledger_version"] == tr.LEDGER_VERSION
+    assert [entry["entry_id"] for entry in planned["entries"]] == [run.entry_id for run in small_plan()]
+    assert all(set(entry) == {"entry_id", "config_id", "purpose", "label", "spec", "spec_sha256", "venue", "rung", "result_file"} for entry in planned["entries"])
+    assert completed["planned_sha256"] == hashlib.sha256(planned_bytes).hexdigest()
+    assert [entry["status"] for entry in completed["entries"]] == [tr.COMPLETED] * 5
+    for entry in completed["entries"]:
+        assert entry["result_sha256"] == hashlib.sha256(files[f"{entry['entry_id']}.result.json"]).hexdigest()
+    assert sorted(files) == sorted([*(f"{run.entry_id}.result.json" for run in small_plan()), tr.COMPLETED_FILE, tr.MANIFEST_FILE])
+    assert json.loads(files[tr.COMPLETED_FILE]) == completed
+
+
+def test_each_result_carries_its_manifests_counts_and_metrics():
+    _, files, _ = execute()
+    result = json.loads(files["CORE.BITSTAMP.base.result.json"])
+    assert result["run_manifest"]["code_commit"] == CODE and result["run_manifest"]["entry_id"] == "CORE.BITSTAMP.base"
+    assert result["run_manifest"]["policy"] == "RESEARCH_BACKTEST_POLICY_V8" and result["run_manifest"]["cost_rung"] == "base"
+    assert result["run_manifest"]["window"]["end_exclusive"] == "2026-01-01T00:00:00+00:00"
+    assert result["dataset_manifest"]["venue_manifest_sha256"] == "a" * 64 and result["dataset_manifest"]["private_dataset_commit"] == "p" * 40
+    assert sum(result["decision_counts"].values()) == 2192 and result["decision_counts"]["NO_DECISION_INCOMPLETE_DAY"] == 2192 - 40
+    assert result["metrics"]["first_instant"] == result["run"]["trading_start"] and result["metrics"]["last_instant"] == "2026-01-01T00:00:00+00:00"
+    sensitivity = json.loads(files["SENS_SIGMA_0.40.BITSTAMP.base.result.json"])
+    assert sensitivity["label"] == tr.SENSITIVITY_LABEL and sensitivity["entry"]["purpose"] == tr.SENSITIVITY_PURPOSE
+
+
+def test_b3_matches_the_cores_mean_exposure_and_reports_its_own():
+    _, files, _ = execute()
+    core = json.loads(files["CORE.BITSTAMP.base.result.json"])
+    b3 = json.loads(files["B3.BITSTAMP.base.result.json"])
+    ebar = core["metrics"]["metrics"]["mean_exposure"]
+    assert b3["matched_exposure"]["mean_exposure"] == ebar and b3["matched_exposure"]["target"] == ebar["value"]
+    assert b3["matched_exposure"]["cap_applied"] is False and b3["run"]["strategy"] == {"kind": tc.B3, "constant_target": ebar["value"]}
+    assert b3["matched_exposure"]["realized_mean_exposure"] == b3["metrics"]["metrics"]["mean_exposure"]
+    assert b3["run"]["trading_start"] == core["run"]["trading_start"]
+
+
+def test_b3_is_capped_at_one_and_not_run_when_the_mean_exposure_is_undefined(monkeypatch):
+    real = tm.mean_exposure
+
+    def above_one(run, first, last):
+        found = real(run, first, last)
+        return tm.Metric(D("1.25"), count=found.count) if run.strategy.kind == tc.CORE else found
+
+    monkeypatch.setattr(tm, "mean_exposure", above_one)
+    _, files, _ = execute()
+    matched = json.loads(files["B3.BITSTAMP.base.result.json"])["matched_exposure"]
+    assert (matched["target"], matched["cap_applied"]) == ("1", True)
+    monkeypatch.setattr(tm, "mean_exposure", lambda run, first, last: tm._undefined(tm.UNDEFINED_EXPOSURE, 3) if run.strategy.kind == tc.CORE else real(run, first, last))
+    _, files, completed = execute()
+    b3 = next(entry for entry in completed["entries"] if entry["entry_id"] == "B3.BITSTAMP.base")
+    assert b3 == {"entry_id": "B3.BITSTAMP.base", "status": tr.NOT_RUN_UNDEFINED_MEAN_EXPOSURE, "result_sha256": None, "reason": tm.UNDEFINED_EXPOSURE}
+    assert "B3.BITSTAMP.base.result.json" not in files
+
+
+def test_a_refused_run_is_recorded_failed_and_never_reads_a_2026_bar():
+    data = frozen(extra=[hourly_bar(utc(2026, 1, 1), D(100), D(100))])
+    _, files, completed = execute(tr.development_plan(("BITSTAMP", "COINBASE"), ("base",))[:1] + small_plan(("COINBASE",)), data)
+    statuses = {entry["entry_id"]: (entry["status"], entry["reason"]) for entry in completed["entries"]}
+    assert statuses["CORE.BITSTAMP.base"] == (tr.FAILED, "WINDOW_REFUSED") and "CORE.BITSTAMP.base.result.json" not in files
+    assert statuses["CORE.COINBASE.base"] == (tr.COMPLETED, None)
+
+
+def test_a_benchmark_must_follow_the_run_it_is_compared_with():
+    with pytest.raises(tr.TrendRunnerRefused, match="comes after the run it is compared with"):
+        execute(small_plan()[3:4])
+    with pytest.raises(tr.TrendRunnerRefused, match="distinct entries"):
+        execute(small_plan()[:1] * 2)
+
+
+def test_the_development_plan_runs_end_to_end_on_a_long_synthetic_series():
+    data = tr.FrozenVenueBars({"BITSTAMP": tuple(hourly_series(closes(400)))}, {"BITSTAMP": "a" * 64}, "p" * 40, "i" * 64)
+    plan = tr.development_plan(("BITSTAMP",), ("base",))
+    _, files, completed = tr.execute_plan(plan, data, plan_id="full_v1", ticket="RBT-102", code_commit=CODE)
+    assert [entry["status"] for entry in completed["entries"]] == [tr.COMPLETED] * 10
+    starts = {name: json.loads(data_)["run"]["trading_start"] for name, data_ in files.items() if name.endswith(".result.json")}
+    assert starts["CORE.BITSTAMP.base.result.json"] == "2020-06-10T00:00:00+00:00"  # the decision after the 161st bar
+    assert starts["SENS_LADDER_X2.BITSTAMP.base.result.json"] == "2020-11-17T00:00:00+00:00"  # its own, later start
+    assert starts["SENS_LADDER_X0.5.BITSTAMP.base.result.json"] == "2020-03-22T00:00:00+00:00"  # the decision after the 81st bar
+    assert {starts[f"{name}.BITSTAMP.base.result.json"] for name in ("B1", "B2", "B3")} == {starts["CORE.BITSTAMP.base.result.json"]}
+
+
+# --- the value-free public index ---------------------------------------------------------------------------------
+
+
+INDEX_KEYS = {
+    "index_version", "ticket", "plan_id", "evidence_class", "canonical_reference", "policy", "strategy_version", "evidence_status",
+    "prohibited_uses", "holdout", "identity", "entries", "counts", "files", "private_repository_commit",
+}
+IDENTITY_KEYS = {
+    "runner_version", "engine_version", "decision_owner_version", "metrics_version", "code_commit", "strategy_version", "rulebook",
+    "policy", "ticket", "plan_id", "private_dataset_commit", "dataset_index_sha256", "venue_manifest_sha256",
+}
+
+
+def test_the_public_index_is_value_free():
+    planned_bytes, files, completed = execute()
+    index = json.loads(tr.public_index("test_plan_v1", "RBT-102", planned_bytes, files, completed, json.loads(files[tr.MANIFEST_FILE])))
+    assert set(index) == INDEX_KEYS and set(index["identity"]) == IDENTITY_KEYS
+    assert index["holdout"] == "NOT COLLECTED" and index["evidence_class"] == "RESEARCH_BACKTEST_NON_CERTIFYING"
+    assert all(set(entry) == {"entry_id", "purpose", "label", "spec_sha256", "status", "result_sha256"} for entry in index["entries"])
+    assert all(set(entry) == {"sha256", "size"} for entry in index["files"].values())
+    assert set(index["files"]) == {tr.PLANNED_FILE, *files}
+    assert index["counts"] == {"entries": 5, tr.COMPLETED: 5}
+    text = json.dumps(index)
+    core = json.loads(files["CORE.BITSTAMP.base.result.json"])
+    for entry in core["metrics"]["metrics"].values():
+        if entry["value"] not in (None, "0", "1") and len(entry["value"]) > 3:
+            assert entry["value"] not in text
+    assert core["metrics"]["end_nav"] not in text and "trading_start" not in text
+
+
+# --- the ledger ---------------------------------------------------------------------------------------------------
+
+
+def write_plan(store, plan_id, plan, *, complete=True, data=None):
+    planned_bytes, files, completed = tr.execute_plan(plan, data or frozen(), plan_id=plan_id, ticket="RBT-102", code_commit=CODE)
+    directory = tr.plan_directory(store, plan_id)
+    directory.mkdir(parents=True)
+    (directory / tr.PLANNED_FILE).write_bytes(planned_bytes)
+    if complete:
+        for name, data_ in files.items():
+            (directory / name).write_bytes(data_)
+    return directory
+
+
+def test_the_ledger_reads_every_plans_entries_with_their_statuses(tmp_path):
+    write_plan(tmp_path, "plan_a", small_plan(("BITSTAMP", "COINBASE")))
+    write_plan(tmp_path, "plan_b", small_plan()[:1], complete=False)
+    entries = tr.read_ledger(tmp_path)
+    assert [entry["ledger_id"] for entry in entries][:2] == ["plan_a/CORE.BITSTAMP.base", "plan_a/B1.BITSTAMP.base"]
+    assert {entry["status"] for entry in entries if entry["plan_id"] == "plan_a"} == {tr.COMPLETED}
+    assert [entry["status"] for entry in entries if entry["plan_id"] == "plan_b"] == [tr.INCOMPLETE]
+    # N: the core and the sensitivity variant, once each across venues; benchmarks are not trials
+    assert tr.trial_count(entries) == 2
+    assert tr.trial_count([entry for entry in entries if entry["purpose"] == tr.BENCHMARK_PURPOSE]) == 0
+    assert tr.read_ledger(tmp_path / "nowhere") == []
+
+
+def test_a_completion_must_bind_its_plans_planned_file(tmp_path):
+    directory = write_plan(tmp_path, "plan_a", small_plan())
+    planned = json.loads((directory / tr.PLANNED_FILE).read_bytes())
+    planned["entries"] = planned["entries"][:1]
+    (directory / tr.PLANNED_FILE).write_bytes(tr.canonical_json_bytes(planned))
+    with pytest.raises(tr.TrendRunnerRefused, match="does not bind its planned file"):
+        tr.read_ledger(tmp_path)
+
+
+def test_failed_runs_are_not_trials(tmp_path):
+    data = frozen(extra=[hourly_bar(utc(2026, 1, 1), D(100), D(100))])
+    write_plan(tmp_path, "plan_a", small_plan()[:1], data=data)
+    entries = tr.read_ledger(tmp_path)
+    assert [entry["status"] for entry in entries] == [tr.FAILED] and tr.trial_count(entries) == 0
+
+
+# --- the command line --------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def command_world(tmp_path, monkeypatch):
+    public, store = tmp_path / "public", tmp_path / "store"
+    (public / tp.PUBLIC_DIRECTORY).mkdir(parents=True)
+    (store / ".git").mkdir(parents=True)
+    monkeypatch.setattr(build, "PUBLIC_REPOSITORY", public)
+    monkeypatch.setattr(build, "code_commit", lambda repository: CODE)
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store_: frozen())
+    monkeypatch.setattr(tr, "development_plan", lambda: small_plan())
+    return SimpleNamespace(public=public, store=store)
+
+
+def command(world, *args):
+    lines: list[str] = []
+    status = tr.main([*args, "--store", str(world.store), "--plan-id", "plan_v1", "--ticket", "RBT-102"], out=lines.append)
+    return status, lines
+
+
+def test_run_writes_the_ledger_first_then_the_results_and_the_public_index(command_world, monkeypatch):
+    real, seen = tr.execute_plan, []
+
+    def watched(plan, data, **kwargs):
+        directory = tr.plan_directory(command_world.store.resolve(), "plan_v1")
+        seen.append(sorted(path.name for path in directory.iterdir()))
+        return real(plan, data, **kwargs)
+
+    monkeypatch.setattr(tr, "execute_plan", watched)
+    status, lines = command(command_world, "run")
+    assert status == 0, lines
+    assert seen == [[tr.PLANNED_FILE]]  # every entry written, and nothing else, before the runs
+    directory = tr.plan_directory(command_world.store, "plan_v1")
+    assert {path.name for path in directory.iterdir()} == {tr.PLANNED_FILE, tr.COMPLETED_FILE, tr.MANIFEST_FILE, *(run.result_file for run in small_plan())}
+    index = json.loads((command_world.public / tp.PUBLIC_DIRECTORY / "plan_v1_index.json").read_bytes())
+    assert index["counts"] == {"entries": 5, tr.COMPLETED: 5}
+    assert index["files"][tr.PLANNED_FILE]["sha256"] == hashlib.sha256((directory / tr.PLANNED_FILE).read_bytes()).hexdigest()
+    assert [path.name for path in (command_world.public / tp.PUBLIC_DIRECTORY).iterdir()] == ["plan_v1_index.json"]
+
+
+def test_a_plan_is_never_rerun_and_verify_reproduces_it_byte_for_byte(command_world):
+    assert command(command_world, "run")[0] == 0
+    status, lines = command(command_world, "run")
+    assert status == 2 and "PLAN_REFUSED: plan plan_v1 exists" in lines[-1]
+    status, lines = command(command_world, "verify")
+    assert (status, lines[-1]) == (0, "plan plan_v1: reproduced byte for byte (8 files)")
+    stray = tr.plan_directory(command_world.store, "plan_v1") / "stray.json"
+    stray.write_bytes(b"{}")
+    status, lines = command(command_world, "verify")
+    assert status == 1 and "NOT reproduced" in lines[-1]
+    stray.unlink()
+    result = tr.plan_directory(command_world.store, "plan_v1") / "B2.BITSTAMP.base.result.json"
+    result.write_bytes(result.read_bytes().replace(b'"B2', b'"B9', 1))
+    status, lines = command(command_world, "verify")
+    assert status == 1 and "NOT reproduced" in lines[-1]
+
+
+def test_the_store_must_lie_outside_the_public_repository(command_world):
+    inside = command_world.public / "store"
+    (inside / ".git").mkdir(parents=True)
+    lines: list[str] = []
+    status = tr.main(["run", "--store", str(inside), "--plan-id", "plan_v1"], out=lines.append)
+    assert status == 2 and "outside the public repository" in lines[-1]
+    assert not (inside / "research_backtest_v2").exists()
+
+
+def test_a_dirty_public_repository_refuses_before_anything_is_written(command_world, monkeypatch):
+    def dirty(repository):
+        raise build.DatasetBuildRefused("CODE_COMMIT_REFUSED", "the public repository has uncommitted changes")
+
+    monkeypatch.setattr(build, "code_commit", dirty)
+    status, lines = command(command_world, "run")
+    assert status == 2 and "CODE_COMMIT_REFUSED" in lines[-1] and not (command_world.store / "research_backtest_v2").exists()
+
+
+# --- the frozen dataset, through RBT-007's checks -----------------------------------------------------------------
+
+
+def test_the_frozen_dataset_is_loaded_through_the_existing_reader_under_rbt007s_checks(tmp_path, monkeypatch):
+    venues = tuple(SimpleNamespace(venue=SimpleNamespace(venue_id=name), price_bars=(name,), manifest_sha256=name.lower()) for name in tr.VENUE_IDS)
+    stored = SimpleNamespace(manifests={"m": b"1"})
+    index = tmp_path / build.INDEX_PATH
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b"the index")
+    monkeypatch.setattr(build, "PUBLIC_REPOSITORY", tmp_path)
+    monkeypatch.setattr(build, "load_dataset", lambda store: stored)
+    monkeypatch.setattr(build, "private_commit", lambda store, stored_: "p" * 40)
+    monkeypatch.setattr(build, "dataset_index_bytes", lambda stored_, private_commit: b"the index")
+    monkeypatch.setattr(build, "frozen_rows", lambda stored_: "rows")
+    monkeypatch.setattr(build, "load_build_evidence", lambda store: "evidence")
+    monkeypatch.setattr(build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"1"}, venues=venues))
+    loaded = tr.load_frozen_venue_bars("store")
+    assert loaded.bars == {"BITSTAMP": ("BITSTAMP",), "COINBASE": ("COINBASE",), "BITFINEX": ("BITFINEX",)}
+    assert loaded.identity() == {
+        "private_dataset_commit": "p" * 40,
+        "dataset_index_sha256": hashlib.sha256(b"the index").hexdigest(),
+        "venue_manifest_sha256": {"BITFINEX": "bitfinex", "BITSTAMP": "bitstamp", "COINBASE": "coinbase"},
+    }
+    monkeypatch.setattr(build, "dataset_index_bytes", lambda stored_, private_commit: b"another index")
+    with pytest.raises(tr.TrendRunnerRefused, match="the public index is not the stored dataset's index"):
+        tr.load_frozen_venue_bars("store")
+    monkeypatch.setattr(build, "dataset_index_bytes", lambda stored_, private_commit: b"the index")
+    monkeypatch.setattr(build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"2"}, venues=venues))
+    with pytest.raises(tr.TrendRunnerRefused, match="do not rebuild the stored manifests"):
+        tr.load_frozen_venue_bars("store")
+
+
+# --- determinism ---------------------------------------------------------------------------------------------------
+
+
+DETERMINISM_SCRIPT = """
+import hashlib
+from btc_predictor.tests import test_research_backtest_trend_runner as t
+planned, files, _ = t.execute()
+digest = hashlib.sha256(planned)
+for name in sorted(files):
+    digest.update(name.encode() + b"\\0" + files[name])
+print(digest.hexdigest())
+"""
+
+
+def test_outputs_are_byte_identical_across_hash_seeds_and_working_directories(tmp_path):
+    planned, files, _ = execute()
+    digest = hashlib.sha256(planned)
+    for name in sorted(files):
+        digest.update(name.encode() + b"\0" + files[name])
+    found = set()
+    for seed, cwd in (("0", REPOSITORY), ("1", tmp_path), ("8675309", Path("/"))):
+        environment = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(REPOSITORY)}
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", DETERMINISM_SCRIPT], cwd=cwd, env=environment, capture_output=True, text=True, check=True
+        )
+        found.add(completed.stdout.strip())
+    assert found == {digest.hexdigest()}
+    assert date(2020, 1, 1) < date(2026, 1, 1) and isinstance(Decimal(0), Decimal)
