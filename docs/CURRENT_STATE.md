@@ -1878,8 +1878,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   second independent re-review FAILED on 2026-12-02. N2 and N4 are fixed,
   and N1 and N3 for their original cases, but two P2 gaps remain: R1,
   recovery accepts a fabricated or foreign result; R2, `verify` runs the
-  current plan before checking it is the stored one. The owner's rulings
-  and the fixes come next, then another re-review.
+  current plan before checking it is the stored one. The owner chose the
+  recommended fix for each (2026-12-02): bind a recovered result to the
+  planned manifest and entry; `verify` checks the stored plan against the
+  current one before loading, and its planned file byte for byte before
+  running. The fixes come next, then another re-review.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2676,8 +2679,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's rulings on RBT-102's second
-  re-review findings (R1-R2 P2), their fixes as distinct commits and
+- **Next EPIC Y action:** the fixes of RBT-102's second re-review
+  findings (R1-R2 P2; owner rulings 2026-12-02) as distinct commits and
   another independent re-review of `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
