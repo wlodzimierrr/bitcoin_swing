@@ -462,6 +462,7 @@ PI = Decimal("3.141592653589793238462643383279502884197")
 EULER_GAMMA = Decimal("0.5772156649015328606065120900824024310422")
 CDF_BOUND = Decimal(40)  # Φ(40) is 1 to far beyond 28 digits
 QUANTILE_TOLERANCE = Decimal("1e-26")
+QUANTILE_DOMAIN = Decimal("1e-15")  # Φ⁻¹ is computed for p in [1e-15, 1 - 1e-15] only (review N4)
 
 DSR_NO_TRIALS = "NO_DEFINED_TRIAL"
 DSR_UNDEFINED_SHARPE = "THE_CONFIGURATIONS_SHARPE_IS_UNDEFINED"
@@ -493,11 +494,16 @@ def normal_cdf(x: Decimal) -> Decimal:
 
 @_fixed
 def normal_quantile(p: Decimal) -> Decimal:
-    """Φ⁻¹, by bisection on :func:`normal_cdf` over ``[-40, 40]``."""
+    """Φ⁻¹, by bisection on :func:`normal_cdf` over ``[-40, 40]``, for ``p`` in ``[1e-15, 1 - 1e-15]`` only.
+
+    Φ's absolute error, about 1e-27, moves the quantile by about 1e-27 / φ(x): below 1e-12 within that domain
+    (about 2e-13 at its bounds), but about 1 at ``p = 1e-28``. Outside it the quantile refuses (review N4, owner
+    ruling 2026-12-02). The DSR asks only for ``p = 1 - 1/N`` and ``1 - 1/(N e)``, at least 1/2.
+    """
 
     with localcontext(core.NUMERIC_CONTEXT):
-        if not 0 < p < 1:
-            raise TrendEngineRefused("DSR_REFUSED", "a normal quantile needs 0 < p < 1")
+        if not QUANTILE_DOMAIN <= p <= 1 - QUANTILE_DOMAIN:
+            raise TrendEngineRefused("DSR_REFUSED", "a normal quantile needs 1e-15 <= p <= 1 - 1e-15")
         low, high = -CDF_BOUND, CDF_BOUND
         while high - low > QUANTILE_TOLERANCE:
             middle = (low + high) / 2

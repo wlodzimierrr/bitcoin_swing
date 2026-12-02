@@ -243,6 +243,23 @@ def test_the_normal_functions_agree_with_the_standard_library():
             tm.normal_quantile(p)
 
 
+def test_the_normal_quantile_refuses_outside_the_domain_where_it_is_accurate():
+    """Review N4: Φ⁻¹ is accurate to 1e-12 within [1e-15, 1 - 1e-15] and refuses outside it."""
+
+    bound = NormalDist().inv_cdf(1e-15)  # about -7.9413453261710
+    assert abs(float(tm.normal_quantile(D("1e-15"))) - bound) < 1e-12
+    assert abs(float(tm.normal_quantile(1 - D("1e-15"))) + bound) < 1e-12
+    for p in ("1e-14", "1e-12", "1e-9"):
+        assert abs(float(tm.normal_quantile(D(p))) - NormalDist().inv_cdf(float(p))) < 1e-12, p
+        assert abs(tm.normal_quantile(1 - D(p)) + tm.normal_quantile(D(p))) < D("1e-12"), p
+    for p in (D("9.99e-16"), D("1e-20"), D("1e-28"), 1 - D("9.99e-16"), 1 - D("1e-28"), D(-1), D(2)):
+        with pytest.raises(te.TrendEngineRefused, match="DSR_REFUSED"):
+            tm.normal_quantile(p)
+    for trials in (2, 54, 10**9):  # the DSR's quantiles stay far inside
+        for p in (1 - D(1) / trials, 1 - D(1) / (trials * D(1).exp())):
+            assert D("0.5") <= p <= 1 - tm.QUANTILE_DOMAIN
+
+
 RETURNS = [D(value) for value in ("0.01", "-0.02", "0.015", "0.005", "-0.01", "0.03", "0.0", "0.012", "-0.004", "0.02")]
 
 
