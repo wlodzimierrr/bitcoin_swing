@@ -319,16 +319,25 @@ def test_the_frozen_code_check_finds_a_changed_or_missing_file(tmp_path):
     assert rn.frozen_code_mismatches(tmp_path, commit, ["a.py", "b.py", "c.py"]) == ["b.py", "c.py"]
 
 
-# RBT-007A's read-only diagnosis, added after the freeze: the one repository module absent from the frozen commit
-# (owner choice 2026-11-27). Its tests load it into a shared process; every other loaded module is still checked.
-_POST_FREEZE_MODULES = ("btc_predictor/research_backtest/diagnosis.py",)
+# RBT-007A's read-only diagnosis, added after the freeze (owner choice 2026-11-27), and EPIC Y V2's RBT-102 modules
+# (owner ruling 2026-12-02): the repository modules absent from the frozen commit. Their tests load them into a shared
+# process; every other loaded module is still checked.
+_POST_FREEZE_MODULES = (
+    "btc_predictor/research_backtest/diagnosis.py",
+    "btc_predictor/research_backtest/trend_core.py",
+    "btc_predictor/research_backtest/trend_engine.py",
+    "btc_predictor/research_backtest/trend_metrics.py",
+    "btc_predictor/research_backtest/trend_publish.py",
+    "btc_predictor/research_backtest/trend_runner.py",
+)
 
 
 def test_the_loaded_repository_code_is_the_frozen_commit(preregistration):
     import importlib
     import sys
 
-    importlib.import_module("btc_predictor.research_backtest.diagnosis")  # as in a full run, whatever the test order
+    for path in _POST_FREEZE_MODULES:  # as in a full run, whatever the test order
+        importlib.import_module(path.removesuffix(".py").replace("/", "."))
     paths = rn.frozen_code_paths(REPOSITORY, list(sys.modules.items()))
     assert "btc_predictor/research_backtest/entry_composer.py" in paths
     assert "btc_predictor/research_backtest/management_composer.py" in paths
