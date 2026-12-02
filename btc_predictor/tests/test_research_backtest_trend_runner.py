@@ -552,9 +552,55 @@ def test_a_plan_is_never_rerun_and_verify_reproduces_it_byte_for_byte(command_wo
     assert status == 1 and "NOT reproduced" in lines[-1]
     stray.unlink()
     result = tr.plan_directory(command_world.store, "plan_v1") / "B2.BITSTAMP.base.result.json"
-    result.write_bytes(result.read_bytes().replace(b'"B2', b'"B9', 1))
+    saved = result.read_bytes()
+    result.write_bytes(saved.replace(b'"B2', b'"B9', 1))  # the ledger reader catches it first (review N3)
+    status, lines = command(command_world, "verify")
+    assert status == 2 and "result of B2.BITSTAMP.base is not the one its completion names" in lines[-1]
+    result.write_bytes(saved)
+    manifest = tr.plan_directory(command_world.store, "plan_v1") / tr.MANIFEST_FILE
+    manifest.write_bytes(manifest.read_bytes().replace(b'"plan_v1"', b'"plan_v9"', 1))
     status, lines = command(command_world, "verify")
     assert status == 1 and "NOT reproduced" in lines[-1]
+
+
+def test_verify_refuses_an_unfinished_plan_before_loading_or_running_anything(command_world, monkeypatch):
+    """Review N3: verify recomputes only a finished plan whose ledger the reader accepts; an interrupted, tampered
+    or missing plan refuses before the dataset is loaded or any configuration runs."""
+
+    real, calls = te.run_trend_backtest, []
+
+    def interrupted(*args, **kwargs):
+        calls.append(kwargs["strategy"].kind)
+        if len(calls) == 2:
+            raise RuntimeError("interrupted between runs")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(te, "run_trend_backtest", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted between runs"):
+        command(command_world, "run")
+    directory = tr.plan_directory(command_world.store, "plan_v1")
+    before = {path.name: path.read_bytes() for path in directory.iterdir()}
+    loads, runs = [], []
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store_: loads.append(store_) or frozen())
+    monkeypatch.setattr(te, "run_trend_backtest", lambda *args, **kwargs: runs.append(kwargs) or real(*args, **kwargs))
+    status, lines = command(command_world, "verify")
+    assert status == 2 and "PLAN_REFUSED: plan plan_v1 is unfinished" in lines[-1]
+    assert (loads, runs) == ([], [])
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == before
+    assert tr.trial_count(tr.read_ledger(command_world.store)) == 1
+    shutil.rmtree(directory)
+    assert command(command_world, "run")[0] == 0
+    loads.clear(), runs.clear()
+    completion = directory / small_plan()[1].completion_file
+    saved = completion.read_bytes()
+    completion.write_bytes(saved.replace(b'"result_sha256":"', b'"result_sha256":"0', 1))
+    status, lines = command(command_world, "verify")
+    assert status == 2 and "LEDGER_REFUSED" in lines[-1] and (loads, runs) == ([], [])
+    completion.write_bytes(saved)
+    assert command(command_world, "verify") == (0, ["plan plan_v1: reproduced byte for byte (13 files)"]) and loads and runs
+    loads.clear(), runs.clear()
+    status, lines = tr.main(["verify", "--store", str(command_world.store), "--plan-id", "plan_v2"], out=(found := []).append), found
+    assert status == 2 and "is not a real plan directory" in lines[-1] and (loads, runs) == ([], [])
 
 
 def test_the_store_must_lie_outside_the_public_repository(command_world):

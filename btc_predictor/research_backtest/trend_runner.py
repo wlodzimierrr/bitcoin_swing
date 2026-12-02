@@ -561,8 +561,8 @@ def _recovered(directory: Path, entry: Mapping[str, Any], path: Path) -> dict[st
     return {"entry_id": identifier, "status": COMPLETED, "result_sha256": sha256_hex(data), "reason": None}
 
 
-def read_ledger(store_root: Path) -> list[dict[str, Any]]:
-    """Every ledger entry of every plan, with its status.
+def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
+    """One plan's ledger entries, with their statuses, and whether its closing summary was written.
 
     An entry is completed by its own completion file, written when its run ended (review F1), which must bind its
     plan's planned file and agree with its result (review N2). An entry whose result was published without its
@@ -571,71 +571,80 @@ def read_ledger(store_root: Path) -> list[dict[str, Any]]:
     entry refuses.
     """
 
+    entries: list[dict[str, Any]] = []
+    if directory.is_symlink() or not directory.is_dir():
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} is not a real plan directory")
+    planned_path, completed_path = directory / PLANNED_FILE, directory / COMPLETED_FILE
+    if planned_path.is_symlink() or not planned_path.is_file():
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} has no planned ledger file")
+    planned_bytes = planned_path.read_bytes()
+    planned = json.loads(planned_bytes)
+    if planned.get("ledger_version") != LEDGER_VERSION or planned.get("plan_id") != directory.name:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s planned file is not this ledger's")
+    planned_sha256 = sha256_hex(planned_bytes)
+    identifiers = [entry["entry_id"] for entry in planned["entries"]]
+    done: dict[str, dict[str, Any]] = {}
+    recovered: dict[str, dict[str, Any]] = {}
+    for entry in planned["entries"]:
+        identifier = entry["entry_id"]
+        path, result = directory / completion_file(identifier), directory / result_file(identifier)
+        if not (path.exists() or path.is_symlink()):
+            if result.exists() or result.is_symlink():
+                recovered[identifier] = _recovered(directory, entry, result)
+            continue  # otherwise not completed: its run never ended
+        record = _ledger_file(path, directory.name, f"completion of {identifier}")
+        if (
+            record.get("ledger_version") != LEDGER_VERSION
+            or record.get("plan_id") != directory.name
+            or record.get("planned_sha256") != planned_sha256
+            or record.get("entry_id") != identifier
+        ):
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not bind its planned file")
+        if record.get("status") not in STATUSES:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} has no ledger status")
+        _check_completion(directory, identifier, record)
+        done[identifier] = {key: record.get(key) for key in ("entry_id", "status", "result_sha256", "reason")}
+    summarized = completed_path.exists() or completed_path.is_symlink()
+    if summarized:
+        completed = _ledger_file(completed_path, directory.name, "completion")
+        if completed.get("planned_sha256") != planned_sha256 or completed.get("plan_id") != directory.name:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not bind its planned file")
+        if [entry.get("entry_id") for entry in completed["entries"]] != identifiers:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not complete exactly its entries")
+        if completed["entries"] != [done.get(identifier) for identifier in identifiers]:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s summary does not agree with its per-run completions")
+    expected = {completion_file(identifier) for identifier in identifiers}
+    stray = sorted(path.name for path in directory.iterdir() if path.name.startswith(COMPLETION_PREFIX) and path.name not in expected)
+    if stray:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} completes no planned entry with {stray[0]}")
+    results = {result_file(identifier) for identifier in identifiers}
+    stray = sorted(path.name for path in directory.iterdir() if path.name.endswith(result_file("")) and path.name not in results)
+    if stray:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} holds a result of no planned entry, {stray[0]}")
+    for entry in planned["entries"]:
+        completion = done.get(entry["entry_id"]) or recovered.get(entry["entry_id"])
+        entries.append(
+            {
+                **entry,
+                "plan_id": directory.name,
+                "ledger_id": f"{directory.name}/{entry['entry_id']}",
+                "status": INCOMPLETE if completion is None else completion["status"],
+                "result_sha256": None if completion is None else completion["result_sha256"],
+                "recovered": entry["entry_id"] in recovered,
+            }
+        )
+    return entries, summarized
+
+
+def read_ledger(store_root: Path) -> list[dict[str, Any]]:
+    """Every ledger entry of every plan, with its status (see :func:`_plan_entries`)."""
+
     root = Path(store_root) / PRIVATE_LAYOUT
     entries: list[dict[str, Any]] = []
     if not root.exists():
         return entries
     for directory in sorted(path for path in root.iterdir()):
-        if directory.is_symlink() or not directory.is_dir():
-            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} is not a real plan directory")
-        planned_path, completed_path = directory / PLANNED_FILE, directory / COMPLETED_FILE
-        if planned_path.is_symlink() or not planned_path.is_file():
-            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} has no planned ledger file")
-        planned_bytes = planned_path.read_bytes()
-        planned = json.loads(planned_bytes)
-        if planned.get("ledger_version") != LEDGER_VERSION or planned.get("plan_id") != directory.name:
-            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s planned file is not this ledger's")
-        planned_sha256 = sha256_hex(planned_bytes)
-        identifiers = [entry["entry_id"] for entry in planned["entries"]]
-        done: dict[str, dict[str, Any]] = {}
-        recovered: dict[str, dict[str, Any]] = {}
-        for entry in planned["entries"]:
-            identifier = entry["entry_id"]
-            path, result = directory / completion_file(identifier), directory / result_file(identifier)
-            if not (path.exists() or path.is_symlink()):
-                if result.exists() or result.is_symlink():
-                    recovered[identifier] = _recovered(directory, entry, result)
-                continue  # otherwise not completed: its run never ended
-            record = _ledger_file(path, directory.name, f"completion of {identifier}")
-            if (
-                record.get("ledger_version") != LEDGER_VERSION
-                or record.get("plan_id") != directory.name
-                or record.get("planned_sha256") != planned_sha256
-                or record.get("entry_id") != identifier
-            ):
-                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not bind its planned file")
-            if record.get("status") not in STATUSES:
-                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} has no ledger status")
-            _check_completion(directory, identifier, record)
-            done[identifier] = {key: record.get(key) for key in ("entry_id", "status", "result_sha256", "reason")}
-        if completed_path.exists() or completed_path.is_symlink():
-            completed = _ledger_file(completed_path, directory.name, "completion")
-            if completed.get("planned_sha256") != planned_sha256 or completed.get("plan_id") != directory.name:
-                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not bind its planned file")
-            if [entry.get("entry_id") for entry in completed["entries"]] != identifiers:
-                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion does not complete exactly its entries")
-            if completed["entries"] != [done.get(identifier) for identifier in identifiers]:
-                raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s summary does not agree with its per-run completions")
-        expected = {completion_file(identifier) for identifier in identifiers}
-        stray = sorted(path.name for path in directory.iterdir() if path.name.startswith(COMPLETION_PREFIX) and path.name not in expected)
-        if stray:
-            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} completes no planned entry with {stray[0]}")
-        results = {result_file(identifier) for identifier in identifiers}
-        stray = sorted(path.name for path in directory.iterdir() if path.name.endswith(result_file("")) and path.name not in results)
-        if stray:
-            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} holds a result of no planned entry, {stray[0]}")
-        for entry in planned["entries"]:
-            completion = done.get(entry["entry_id"]) or recovered.get(entry["entry_id"])
-            entries.append(
-                {
-                    **entry,
-                    "plan_id": directory.name,
-                    "ledger_id": f"{directory.name}/{entry['entry_id']}",
-                    "status": INCOMPLETE if completion is None else completion["status"],
-                    "result_sha256": None if completion is None else completion["result_sha256"],
-                    "recovered": entry["entry_id"] in recovered,
-                }
-            )
+        entries.extend(_plan_entries(directory)[0])
     return entries
 
 
@@ -691,6 +700,10 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             publication.publish(closing, {index_file(args.plan_id): index}, private=directory, repository=repository)
             out(f"plan {args.plan_id}: {len(files)} private files and {index_file(args.plan_id)} (public) written")
             return 0
+        # review N3: only a finished plan, whose ledger the reader accepts, is verified; an unfinished one refuses
+        # before the dataset is loaded or anything runs, so no entry runs outside the ledger
+        if not _plan_entries(directory)[1]:
+            raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} is unfinished: it has no closing summary, so nothing is verified or run")
         planned_bytes = (directory / PLANNED_FILE).read_bytes()
         frozen = load_frozen_venue_bars(store)
         again, files, _ = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=json.loads(planned_bytes)["ticket"], code_commit=code)
