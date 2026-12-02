@@ -75,7 +75,7 @@ RBT-106 the 2026-H1 holdout, once
 
 ## RBT-101 — `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`
 
-**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings 2026-12-01; fixes 87d10fc..fd7f775 committed 2026-12-01; re-review FAIL 2026-12-01 (three P2, N1-N3; one P3, N4); owner rulings and fixes next, then re-review`
+**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings 2026-12-01; fixes 87d10fc..fd7f775 committed 2026-12-01; re-review FAIL 2026-12-01 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-01; fixes 043d383..b634e5d committed 2026-12-01; independent re-review next`
 **Dependencies:** RBT-007A DONE (2026-12-01); the owner's RBT-008 decision
 (2026-12-01)
 **Implementation effort:** high
@@ -368,6 +368,27 @@ The owner chose the recommended option on each question:
 Each fix is a distinct commit, followed by validation and an independent
 re-review.
 
+### RBT-101 re-review fixes (2026-12-01)
+
+Each finding is fixed in its own commit, as the owner ruled:
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| N1 | `043d383` | Rulebook v2.0 §19: day-end exposure defined; B3 targets `min(ē, 1)` and reports the cap; B3 is not run (`NOT_RUN_UNDEFINED_MEAN_EXPOSURE`) when `ē` is undefined |
+| N2 | `eb6e260` | Rulebook v2.0 §19: the NAV stop applies to every benchmark and overrides its order rule |
+| N3 | `5bdb2c1` | Rulebook v2.0 §11: the NAV stop is checked at decisions only |
+| N4 | `b634e5d` | Rulebook v2.0 §9: exposure above 1 is sold down by trigger 2 only once the excess reaches 0.10 |
+
+These fixes also complete F5: the NAV stop's benchmark interaction (N2) and
+its checking frequency (N3).
+
+**Validation** (documents only):
+- the relative links of every changed document resolve;
+- `git diff --check 0ecde1f..b634e5d` is clean;
+- only files under `docs/` changed.
+
+**Next:** an independent xHigh re-review of the fixes.
+
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-101's independent review PASS`
@@ -542,7 +563,7 @@ Acceptance criteria, as in policy V8 §12:
 
 | ticket | task | status |
 | --- | --- | --- |
-| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings; fixes `87d10fc`..`fd7f775` committed 2026-12-01; re-review FAIL 2026-12-01 (N1-N3 P2, N4 P3); owner rulings and fixes next, then re-review |
+| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings; fixes `87d10fc`..`fd7f775` committed 2026-12-01; re-review FAIL 2026-12-01 (N1-N3 P2, N4 P3); owner rulings; fixes `043d383`..`b634e5d` committed 2026-12-01; independent re-review next |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |

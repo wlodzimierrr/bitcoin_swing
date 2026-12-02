@@ -1862,7 +1862,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   finding. Their re-review FAILED on 2026-12-01: F1-F4 and F6-F11 fixed,
   F5 partly; N1-N3 P2 (B3's target above 1, the NAV stop against the
   benchmarks' order rules, the NAV stop's checking frequency) and N4 P3.
-  The owner's rulings and the fixes come next, then a re-review. Earlier, EPIC Y **RBT-007A**
+  The owner chose the recommended option on each (B3's target capped at
+  1, and B3 not run when its mean is undefined; the NAV stop overriding
+  the benchmarks' order rules; the stop checked at decisions only). The
+  fixes `043d383`..`b634e5d` are committed, one per finding; an
+  independent re-review is next. Earlier, EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
   and RBT-008 is not run for this champion (owner choice of
   2026-12-01: the holdout is kept for a successor version). RBT-007A's
@@ -2614,8 +2618,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's rulings on RBT-101's re-review
-  findings N1-N3, the fixes and another re-review; then RBT-102
+- **Next EPIC Y action:** the independent re-review of RBT-101's fixes
+  `043d383`..`b634e5d`; then RBT-102
   `IMPLEMENT_TREND_CORE_V1` in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
