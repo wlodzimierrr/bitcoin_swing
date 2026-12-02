@@ -808,6 +808,36 @@ Two blank lines at the end of two new test files are whitespace only.
 **Next:** the owner's rulings, the fixes as distinct commits, and an
 independent re-review. RBT-102 stays IN_PROGRESS, and RBT-103 stays blocked.
 
+### RBT-102 owner rulings on the review findings (2026-12-02)
+
+The owner chose the recommended option on each question:
+- **F1, per-run completions and a final summary.** As each run ends, the V2
+  publisher writes its result file and a `completion_<entry id>.json`
+  together, all or nothing. Each completion binds the planned file's
+  digest, and none is ever rewritten. `ledger_completed.json` is still
+  written at the plan's end and must agree with them. The ledger reader and
+  the trial count read the per-run completions, so an interrupted plan
+  keeps every finished run. A regression interrupts a plan between runs.
+- **F2, B3 after a refused core.** B3 is `NOT_RUN_UNDEFINED_MEAN_EXPOSURE`
+  with the reason `CORE_RUN_FAILED`. This is §19's status for an undefined
+  `ē`, as when the core never reaches its trading start. The plan
+  continues. A misordered plan still refuses. A regression refuses one
+  venue's core in the full plan.
+- **F3, the fixed context.** Every public record and property of the trend
+  modules that does arithmetic applies the fixed numeric context. A
+  regression serializes one run under `Context(prec=1)`.
+- **F4, the incomplete-day record.** It carries the state of the last
+  evaluated decision, the one `latest_bar_date` names: each sub-rule's
+  channels and state, `s`, the returns count, `σ̂`, `v` and that bar's close.
+  NAV, `w`, `Q`, `w*`, the triggers and `Δ` stay null, since no decision is
+  made. Before any evaluation, all of them stay null. A persistence
+  regression replaces the old expectation.
+- **F5, `Φ` clamped.** `Φ` and its reflection are clamped into `[0, 1]`,
+  with tail regressions at `±11`.
+
+The two stray blank lines are removed in the commits that touch those
+files.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`

@@ -1854,8 +1854,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   ledger on an interruption; a refused core aborting the plan at its B3;
   serialization outside the fixed numeric context; incomplete-day records
   dropping the persisting state) and F5 P3 (the DSR able to leave
-  `[0, 1]` by rounding). The owner's rulings and the fixes come next, then
-  a re-review.
+  `[0, 1]` by rounding). The owner chose the recommended fix for each
+  (2026-12-02): per-run completion files with a final summary; B3
+  `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` after a refused core; the fixed
+  context on every arithmetic record; the last evaluation's state on an
+  incomplete-day record; `Φ` clamped. The fixes come next, then a
+  re-review.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2646,8 +2650,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's rulings on RBT-102's review findings
-  (F1-F5), the fixes as distinct commits and an independent re-review of
+- **Next EPIC Y action:** the fixes of RBT-102's review findings (F1-F5,
+  owner rulings 2026-12-02) as distinct commits and an independent
+  re-review of
   `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
