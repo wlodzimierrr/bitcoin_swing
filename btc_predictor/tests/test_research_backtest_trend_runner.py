@@ -324,9 +324,13 @@ def test_the_closing_summary_must_agree_with_every_per_run_completion(tmp_path):
     last.unlink()
     with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
         tr.read_ledger(tmp_path)
-    last.write_bytes(saved.replace(b'"COMPLETED"', b'"FAILED"'))
+    result = directory / small_plan()[-1].result_file
+    saved_result = result.read_bytes()
+    result.unlink()  # a consistent FAILED completion, which the summary still says COMPLETED
+    last.write_bytes(tr.canonical_json_bytes({**json.loads(saved), "status": tr.FAILED, "result_sha256": None, "reason": "ENGINE_REFUSED"}))
     with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
         tr.read_ledger(tmp_path)
+    result.write_bytes(saved_result)
     last.write_bytes(saved.replace(b'"COMPLETED"', b'"DONE"'))
     with pytest.raises(tr.TrendRunnerRefused, match="has no ledger status"):
         tr.read_ledger(tmp_path)
@@ -343,6 +347,51 @@ def test_the_closing_summary_must_agree_with_every_per_run_completion(tmp_path):
     (directory / small_plan()[0].completion_file).write_bytes(moved.read_bytes())  # another plan's completion
     with pytest.raises(tr.TrendRunnerRefused, match="completion of CORE.BITSTAMP.base does not bind its planned file"):
         tr.read_ledger(tmp_path)
+
+
+def test_a_completion_must_agree_with_its_status_digest_and_result(tmp_path):
+    """Review N2: COMPLETED names its result's digest and that file holds exactly those bytes; FAILED and
+    NOT_RUN_UNDEFINED_MEAN_EXPOSURE give a reason, no digest and no result file. A run that never executed is
+    never counted as a trial."""
+
+    directory = write_plan(tmp_path, "plan_a", small_plan())
+    (directory / tr.COMPLETED_FILE).unlink()  # the plan stopped before its summary
+    sensitivity = small_plan()[-1]
+    completion, result = directory / sensitivity.completion_file, directory / sensitivity.result_file
+    record, saved_result = json.loads(completion.read_bytes()), result.read_bytes()
+
+    def forged(**fields):
+        completion.write_bytes(tr.canonical_json_bytes({**record, **fields}))
+
+    def refused(match):
+        with pytest.raises(tr.TrendRunnerRefused, match=match):
+            tr.read_ledger(tmp_path)
+
+    result.unlink()
+    forged(result_sha256=None)  # the review's case: COMPLETED with no digest, for a run that never executed
+    refused("completion of SENS_SIGMA_0.40.BITSTAMP.base does not agree with its status COMPLETED")
+    for fields in ({"result_sha256": "0" * 63}, {"result_sha256": record["result_sha256"].upper()}, {"reason": "ENGINE_REFUSED"}):
+        forged(**fields)
+        refused("does not agree with its status COMPLETED")
+    forged()  # its own digest, but no result file
+    refused("names a result that does not exist")
+    result.write_bytes(saved_result.replace(b"SENS", b"SENT", 1))
+    refused("result of SENS_SIGMA_0.40.BITSTAMP.base is not the one its completion names")
+    result.write_bytes(saved_result)
+    for status in (tr.FAILED, tr.NOT_RUN_UNDEFINED_MEAN_EXPOSURE):
+        for fields in ({"reason": "ENGINE_REFUSED"}, {"result_sha256": None, "reason": None}, {"result_sha256": None, "reason": ""}):
+            forged(status=status, **fields)
+            refused(f"does not agree with its status {status}")
+        forged(status=status, result_sha256=None, reason="ENGINE_REFUSED")
+        refused(f"{status} entry SENS_SIGMA_0.40.BITSTAMP.base has a result file")
+    result.unlink()
+    forged(status=tr.FAILED, result_sha256=None, reason="ENGINE_REFUSED")
+    entries = tr.read_ledger(tmp_path)
+    assert entries[-1]["status"] == tr.FAILED and tr.trial_count(entries) == 1
+    result.write_bytes(saved_result)
+    forged()
+    entries = tr.read_ledger(tmp_path)
+    assert [entry["status"] for entry in entries] == [tr.COMPLETED] * 5 and tr.trial_count(entries) == 2
 
 
 def test_failed_runs_are_not_trials(tmp_path):

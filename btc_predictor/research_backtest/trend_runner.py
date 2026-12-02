@@ -89,6 +89,7 @@ NO_TRADING_START = "NO_TRADING_START"
 CORE_RUN_FAILED = "CORE_RUN_FAILED"  # review F2: B3's ē is undefined when the core it is compared with was refused
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
 
 
@@ -171,7 +172,7 @@ class PlannedRun:
 
     @property
     def result_file(self) -> str:
-        return f"{self.entry_id}.result.json"
+        return result_file(self.entry_id)
 
     @property
     def completion_file(self) -> str:
@@ -190,6 +191,12 @@ class PlannedRun:
             "rung": self.rung,
             "result_file": self.result_file,
         }
+
+
+def result_file(entry_id: str) -> str:
+    """One run's private result file."""
+
+    return f"{entry_id}.result.json"
 
 
 def completion_file(entry_id: str) -> str:
@@ -492,18 +499,46 @@ def plan_directory(store_root: Path, plan_id: str) -> Path:
 # --- the ledger -------------------------------------------------------------------------------------------------
 
 
-def _ledger_file(path: Path, plan_id: str, what: str) -> dict[str, Any]:
+def _file_bytes(path: Path, plan_id: str, what: str) -> bytes:
     if path.is_symlink() or not path.is_file():
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{plan_id}'s {what} is not a real file")
-    return json.loads(path.read_bytes())
+    return path.read_bytes()
+
+
+def _ledger_file(path: Path, plan_id: str, what: str) -> dict[str, Any]:
+    return json.loads(_file_bytes(path, plan_id, what))
+
+
+def _check_completion(directory: Path, identifier: str, record: Mapping[str, Any]) -> None:
+    """A completion's status, digest, reason and result agree (review N2, owner ruling 2026-12-02).
+
+    ``COMPLETED`` names its result's digest and no reason, and that result file holds exactly those bytes;
+    ``FAILED`` and ``NOT_RUN_UNDEFINED_MEAN_EXPOSURE`` give a reason, no digest and leave no result file.
+    """
+
+    status, digest, reason = record.get("status"), record.get("result_sha256"), record.get("reason")
+    result = directory / result_file(identifier)
+    present = result.exists() or result.is_symlink()
+    if status == COMPLETED:
+        if not (isinstance(digest, str) and _SHA256.fullmatch(digest)) or reason is not None:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not agree with its status {status}")
+        if not present:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} names a result that does not exist")
+        if sha256_hex(_file_bytes(result, directory.name, f"result of {identifier}")) != digest:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s result of {identifier} is not the one its completion names")
+        return
+    if digest is not None or not (isinstance(reason, str) and reason):
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not agree with its status {status}")
+    if present:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s {status} entry {identifier} has a result file")
 
 
 def read_ledger(store_root: Path) -> list[dict[str, Any]]:
     """Every ledger entry of every plan, with its status.
 
     An entry is completed by its own completion file, written when its run ended (review F1), which must bind its
-    plan's planned file. A plan's closing summary, when present, must agree with them and complete every entry. A
-    completion naming no planned entry refuses.
+    plan's planned file and agree with its result (review N2). A plan's closing summary, when present, must agree
+    with them and complete every entry. A completion naming no planned entry refuses.
     """
 
     root = Path(store_root) / PRIVATE_LAYOUT
@@ -537,6 +572,7 @@ def read_ledger(store_root: Path) -> list[dict[str, Any]]:
                 raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not bind its planned file")
             if record.get("status") not in STATUSES:
                 raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} has no ledger status")
+            _check_completion(directory, identifier, record)
             done[identifier] = {key: record.get(key) for key in ("entry_id", "status", "result_sha256", "reason")}
         if completed_path.exists() or completed_path.is_symlink():
             completed = _ledger_file(completed_path, directory.name, "completion")
