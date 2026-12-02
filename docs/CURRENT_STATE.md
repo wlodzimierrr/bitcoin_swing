@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-01
+- **Last updated:** 2026-12-02
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1553,7 +1553,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   [Rulebook v2.0](strategy/bitcoin_swing_predictor_rulebook_v2_0.md) and
   governed by [RESEARCH_BACKTEST_POLICY_V8](policies/research_backtest_policy_v8.md),
   which gives it the 2026-H1 holdout for one evaluation. RBT-101 wrote
-  those documents and closed DONE on 2026-12-01; RBT-102 is READY.
+  those documents and closed DONE on 2026-12-01. RBT-102, the core's
+  implementation, was implemented on 2026-12-02 and awaits its independent
+  review; it ran nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1845,7 +1847,29 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none. EPIC Y V2 **RBT-101**
+- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-102**
+  `IMPLEMENT_TREND_CORE_V1`, implemented on 2026-12-02 and awaiting its
+  independent xHigh review.
+  - **What it adds:** five new modules, `trend_core.py` (the decision
+    owner), `trend_engine.py` (the target-exposure replay engine),
+    `trend_metrics.py` (episodes, the §18 metrics and the DSR),
+    `trend_publish.py` (the parameterized V2 publisher) and
+    `trend_runner.py` (V8 §8's plan, the ledger, the outputs), with 142
+    synthetic tests (implementation `4f8e3ae`).
+  - **Owner rulings (2026-12-02):** RBT-007's frozen-code guard exempts
+    exactly the five new modules, as it does `diagnosis.py` (tests only,
+    `7979e47`). RBT-007A's loaded-owner check hides exactly those five
+    modules for that check only (tests only, `f3764ea`).
+  - **Validation:** the full suite at `7979e47` gave 9,385 passed, 3
+    skipped, 1 xfailed and 1 failed (6,424.69s): the 9,244 baseline plus
+    the 142 new tests. The one failure was RBT-007A's loaded-owner check,
+    fixed in `f3764ea`. After the fix, the diagnosis, runner and trend test
+    modules together gave 296 passed, 0 failed. The V5 recomputation digest
+    is unchanged.
+  - **Mutation testing:** every surviving mutant killed or argued
+    equivalent, in the ticket's notes.
+  - **Nothing ran on real data,** and the holdout guard stays shut.
+  Earlier, EPIC Y V2 **RBT-101**
   `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` closed **DONE** on 2026-12-01:
   its second independent xHigh re-review PASSED with no finding.
   - **What it wrote:** Rulebook v2.0 (`swing_v2.0`), policy V8 and the
@@ -2616,9 +2640,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-102
-  `IMPLEMENT_TREND_CORE_V1`, READY (RBT-101 DONE 2026-12-01), in the
-  [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
+- **Next EPIC Y action:** the independent xHigh review of RBT-102
+  `IMPLEMENT_TREND_CORE_V1` (implemented 2026-12-02), in the
+  [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
+  the core's development backtest, on the owner's PC. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the

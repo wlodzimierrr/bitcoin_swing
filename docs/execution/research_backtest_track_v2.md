@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `READY — RBT-101 DONE (2026-12-01)`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); awaiting the independent xHigh review`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -495,6 +495,269 @@ Acceptance criteria:
 - **Mutation testing** of the decision owner and the engine. Every
   surviving mutant is either killed or argued equivalent.
 - **No run on real data** in this ticket. RBT-103 runs it.
+
+### RBT-102 Implementation Notes
+
+**What was built.** Five new modules in `btc_predictor/research_backtest/`
+and five new test modules, all additive. No owner, frozen EPIC Y V1 module,
+configuration, `data/` or `research_artifacts/` file changed;
+`diagnosis.py` is untouched.
+
+| Module | Owns |
+| --- | --- |
+| `trend_core.py` | the decision owner: sub-rules, signal, volatility, target, NAV stop, triggers, `Δ`, the benchmarks' order rules |
+| `trend_engine.py` | the target-exposure replay engine: the clock, fills, costs, carry, accounting, day-end NAV, the decision record |
+| `trend_metrics.py` | episodes, every §18 metric with its counts and undefined reasons, and V8 §7's DSR |
+| `trend_publish.py` | the parameterized EPIC Y V2 publisher (owner ruling F3) |
+| `trend_runner.py` | the runner: the frozen dataset, V8 §8's plan, the ledger, the manifests, the public index and the command line |
+
+**Reuse.**
+- **Daily bars.** At each decision instant, day `D`'s hours go through
+  RBT-001's `replay_market_bars_at`: BTC-040's `build_canonical_market_bars`
+  with that instant as the cutoff, behind the RBT-001 window guard. A test
+  shows that the daily series every decision reads equals what BTC-040
+  derives from the whole series at that instant.
+- **Costs.** The rung is a resolved BTC-181 `CostProfile`. Fill price, fee
+  and carry are `ExecutionCosts.fill_price`, `.fee` and `.funding` (carry:
+  `funding(q × open, days = 1/24)` per hourly bar). No cost formula is
+  written in the engine, which a test checks.
+- **The dataset** is read as RBT-007 read it: `dataset_build.load_dataset`,
+  the private commit, the public index byte for byte, and the frozen inputs
+  rebuilding the stored manifests.
+
+**The numeric context (criterion "Numbers").** 28 significant digits,
+`ROUND_HALF_EVEN`, exponent bounds ±999,999, and the traps
+`InvalidOperation`, `DivisionByZero` and `Overflow`. This is Python's
+default arithmetic, which every reused owner has been tested under. It is
+fixed, so a caller's context changes no result: every public function of the
+three computing modules applies it, and tests run them under other contexts.
+`ln`, `exp` and `sqrt` are the `decimal` module's correctly rounded
+functions. No float enters, and nothing missing becomes a zero.
+
+**Readings the Rulebook leaves to the implementation.** None changes a
+decision, an order, a fill or the accounting. They fix how a few reported
+quantities are counted.
+
+1. **The first decision instant** is `2020-01-02 00:00`, which decides the
+   data window's first day. `2020-01-01 00:00` would decide a day of the
+   prohibited window, so it has no record.
+2. **A span's days.** A span's NAV series runs from the day-end NAV at its
+   first instant to the one at its last (§18). The day-end NAV at instant
+   `t` closes day `t − 1`, so the span's days are those that end at the
+   instants after the first. The first instant's NAV is the starting mark.
+   Per-day quantities are taken over those days:
+   - daily returns;
+   - time in market;
+   - mean day-end exposure, which is B3's `ē` (§19);
+   - mean day-end NAV, for turnover;
+   - per-year mean exposure.
+3. **An undefined daily return.** A return-based metric (Sharpe, Sortino,
+   expected shortfall, the DSR's `SR`) is undefined, with its reason, when
+   any daily return in its span is undefined. It is never computed over the
+   defined returns alone.
+4. **Benchmark first orders.** §19's order at the trading start's decision
+   and each later one until a fill is recorded with the trigger
+   `BENCHMARK_FIRST_ORDER`. A fill is `FILLED` or `BUY_REDUCED_BY_CASH`.
+5. **A reduced buy** takes the largest quantity found from the owners' price
+   and fee. The estimate is cash divided by the price plus its fee. It is
+   then stepped down one unit in the last place until the quantity's
+   notional plus its fee fits within cash.
+6. **Carry in the record.**
+   - A fill carries its bar's own carry (`carry_since_record`). That is the
+     carry from its decision to the fill, since an order fills on the first
+     bar from its instant.
+   - Each day-end point carries the day's carry.
+7. **Episode statistics.**
+   - A winner returns above 0 and a loser below 0.
+   - The losing streak runs in episode order.
+   - Concentration is the five largest P&Ls over the total closed P&L. It is
+     undefined when that total is 0.
+   - Profit factor is undefined without a losing episode.
+   - Holding time is the sorted list of closed-episode durations in hours.
+8. **Turnover** is traded fill notional in `[first, last)`, divided by the
+   mean day-end NAV over the span's days, times `365 / days`.
+9. **Longest drawdown** counts days whose NAV is strictly below the peak
+   before them, the first instant's NAV included.
+10. **Episode membership.** An episode belongs to a span when its opening
+    fill's bar starts in `[first, last)`. A fill on the bar at a span's last
+    instant belongs to the next span; none exists at the window's end.
+11. **The DSR's normal functions** are computed in `Decimal`: `Φ` by its
+    everywhere-convergent series, and `Φ⁻¹` by bisection. They agree with
+    the standard library's to better than 1e-10, and their accuracy is about
+    1e-26.
+
+**The ledger (V8 §7).** Each plan is a new private directory,
+`research_backtest_v2/plans/<plan id>/`, whose files are never rewritten.
+1. `ledger_planned.json` holds every entry:
+   - id, purpose and label;
+   - spec and spec hash;
+   - venue and rung;
+   - the plan's code commit and dataset identity.
+
+   The publisher writes it before the first run.
+2. After the runs, `ledger_completed.json` completes each entry:
+   - its status: `COMPLETED`, `FAILED` with the refusal code, or
+     `NOT_RUN_UNDEFINED_MEAN_EXPOSURE`;
+   - its result digest;
+   - the planned file's digest, which it binds.
+
+   A plan stopped before this step leaves its entries `INCOMPLETE`.
+
+`trial_count` gives `N`. It counts distinct spec hashes with a produced
+result, leaving out benchmarks, and counts one configuration across venues
+and rungs once.
+
+**The runner.**
+- **The plan** is V8 §8's:
+  - the core and B1-B3 on every venue under every rung;
+  - the six sensitivity variants (`SENSITIVITY_ONLY_NOT_SELECTION`) at
+    `base` on every venue.
+
+  That is 54 entries, each venue's core before its benchmarks.
+- **Spans.** Each run is measured from its own trading start to the
+  window's end instant, with per-year spans.
+- **B3** takes `min(ē, 1)` from the core's run on the same venue and rung,
+  and reports its own realized mean exposure beside it.
+- **Commands.** `run` refuses an existing plan. `verify` recomputes in a
+  fresh process and compares every stored file byte for byte, refusing any
+  extra file.
+- **No launcher.** There is no frozen-code launcher like RBT-007's, since no
+  preregistration exists before RBT-105. The run records its code commit and
+  refuses uncommitted tracked changes (`dataset_build.code_commit`).
+- **The public directory** `backtest_evidence/research_backtest_v2/` is
+  created with a value-free README, since the publisher never creates a
+  public directory.
+
+**Owner ruling on the V1 frozen-code guard (2026-12-02).** RBT-007's test
+`test_the_loaded_repository_code_is_the_frozen_commit` checks that every
+repository module loaded in a test process is byte-identical to RBT-007's
+frozen commit `2be45add`. The five new modules did not exist then, so a
+full-suite run fails it, as RBT-007A's `diagnosis.py` did. The V2 boundary
+sends an edit of a V1 file to the owner. The owner chose to extend the
+guard's exemption, `_POST_FREEZE_MODULES`, to exactly the five new modules,
+as was done for `diagnosis.py`. The guard still checks that each is absent
+from the frozen commit, and still checks every other loaded module byte for
+byte. It is a tests-only edit in its own commit; no frozen module changes.
+
+**Owner ruling on RBT-007A's loaded-owner check (2026-12-02).** The full
+suite then failed one more V1 guard. RBT-007A's test
+`test_the_loaded_owners_are_the_frozen_commits` calls the frozen
+`diagnosis.require_code`, which requires every repository module loaded in
+the process to match `2be45add`. Pytest loads the five new modules when it
+collects their tests, but the diagnosis's launched process never imports
+them. The test passed alone and failed once any trend test module was
+collected. The owner chose to hide exactly the five modules for that check
+only:
+- the test loads them first, whatever the test order;
+- it checks that each is absent from the frozen commit;
+- it removes them from `sys.modules` with `monkeypatch`, which restores
+  them after the test.
+
+Every other loaded module is checked as before. It is a tests-only edit in
+its own commit (`f3764ea`); `diagnosis.py` and `runner.py` are unchanged.
+
+**Tests.** 142 new tests in five modules, on synthetic fixtures only
+(`rbt102_trend_fixtures.py`: hand-built hourly bars of one venue, each day
+flat at its close after a first hour that opens at its own open).
+
+| Module | Tests | Covers |
+| --- | --- | --- |
+| `test_research_backtest_trend_core.py` | 46 | §5-§9, §11, §19 by hand; the input surface; the numeric context |
+| `test_research_backtest_trend_engine.py` | 35 | the clock, fills, costs, carry, lapses, cash limits, the NAV stop, the window end, day-end NAV, the point-in-time property, determinism, reuse |
+| `test_research_backtest_trend_metrics.py` | 21 | every §18 metric and its undefined cases, episodes and spans, the DSR |
+| `test_research_backtest_trend_publish.py` | 21 | RR1, RR3 and CR1-CR7 ported from RBT-007A's tests, and the parameterized destination |
+| `test_research_backtest_trend_runner.py` | 19 | V8 §8's plan, the ledger, B3's match and cap, the value-free index, the command line, determinism |
+
+The criteria's checks:
+- **Point in time:**
+  - every decision's daily series equals BTC-040's derivation at its
+    instant;
+  - removing every bar at or after any instant changes no earlier record
+    and no earlier day-end;
+  - every fill lies on a bar in `[decision, next decision)`.
+- **Declared input surface:**
+  - the owner refuses anything but one venue's daily `OhlcvBar` records,
+    closed and available by the instant;
+  - a recording test shows it reads only identity, `timestamp`,
+    `ingested_at` and `close`;
+  - its imports are exactly the standard library and
+    `btc_predictor.data.ohlcv`.
+- **Determinism:** the plan's outputs are byte-identical in fresh processes
+  under `PYTHONHASHSEED` 0, 1 and 8675309, from three working directories,
+  and the engine's under shuffled input.
+- **Window guard:**
+  - a bar at `2026-01-01 00:00` or before 2020 refuses;
+  - the order at `2026-01-01 00:00` is `NOT_FILLED_WINDOW_END`, with its
+    day-end NAV marked on 2025 bars;
+  - the holdout, prohibited and reserve windows refuse;
+  - `HOLDOUT_OPENING_AUTHORIZED` stays `False`.
+- **Safe outputs:**
+  - `diagnosis.py`, `runner.py` and `preregistration.py` are pinned to
+    their digests;
+  - no V2 module imports the runner or the diagnosis, or uses
+    `_write_fresh`.
+
+**Mutation testing.** No mutation tool is installed, so a scratch AST
+mutator (not committed) made one change per mutant. The changes were:
+- every comparison's boundary or sense;
+- every arithmetic and augmented-assignment operator;
+- every `and`/`or`;
+- every `not` and unary minus;
+- every boolean, integer and numeral-string constant;
+- the negation of every `if`, conditional expression and `while`.
+
+Annotations, docstrings and refusal messages were not mutated. Each mutant
+ran the decision owner's and the engine's tests after a passing control.
+
+| Round | `trend_core.py` killed | `trend_engine.py` killed |
+| --- | --- | --- |
+| 1, the first tests | 232 of 267 | 147 of 185 |
+| 2, kill tests added | 263 of 267 | 172 of 184 |
+| 3, final | 265 of 267 | 167 of 175 |
+
+The tests added between rounds cover edges the hand fixtures had not
+reached:
+- immutable records;
+- record encodings;
+- non-UTC instants;
+- zero, fractional and sub-unit closes, holdings, cash and NAV;
+- a repeated day inside the channels and beyond them;
+- a sample deviation over three returns;
+- a buy estimate that must step down;
+- exact day-end bounds;
+- unknown venues;
+- a one-bar series.
+
+Engine round 2 also found redundant conditions in the day-end marking. They
+were simplified without any change in behaviour.
+
+**The ten survivors of round 3 are equivalent**, each argued below:
+
+| Module and site | Mutant | Why it is equivalent |
+| --- | --- | --- |
+| `trend_core.py`, the volatility scale | `σ̂ ≤ σ*` becomes `σ̂ < σ*` | At `σ̂ = σ*`, `σ* / σ̂` is exactly 1, the value `v = 1` gives. |
+| `trend_core.py`, the core's target | `s × v × Q` becomes `s × v / Q` | `Q` is 1 for the core alone (§8), and no add-on exists before RBT-104. RBT-104's tests must kill it. |
+| `trend_engine.py`, `AFFORDABLE_STEPS` | 64 becomes 65 | A bound on the step-down loop. The estimate fits within a step or two. |
+| `trend_engine.py`, two window assertions | `and` becomes `or` | The guard admits only the data and holdout windows, both bounded, so both operands are always true. |
+| `trend_engine.py`, the fill window | `< decision + 1 day` becomes `≤` | An order still pending at the next instant lapses before any bar starting then is replayed. |
+| `trend_engine.py`, the order's side | `Δ > 0` becomes `Δ ≥ 0` | `Δ = 0` never becomes an order (`NO_ORDER_ZERO_QUANTITY`). |
+| `trend_engine.py`, three unreachable guards | the holding-without-a-price guard, and the one-daily-bar-per-day guard (two mutants) | Each guards a state the code cannot produce. A held quantity was bought on a bar whose close is then known, and one day's hours derive at most that day's bar. |
+
+**Validation (2026-12-02).**
+- **The full suite** at `7979e47`: 9,385 passed, 3 skipped, 1 xfailed and
+  1 failed in 6,424.69s. That is the 9,244 baseline plus the 142 new tests.
+  The one failure was RBT-007A's loaded-owner check, fixed in `f3764ea`
+  under the second ruling above.
+- **After the fix,** RBT-007A's diagnosis tests, RBT-007's runner tests and
+  the five trend test modules together: 296 passed, 0 failed, in 1,495.07s.
+  The fixed test also passes alone and after the five trend modules, and
+  tests run after it still find them loaded.
+- **The full suite was not rerun** after the fix, which edits one test; the
+  suite's 9,385 other tests passed before it.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
@@ -600,7 +863,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | READY — RBT-101 DONE (2026-12-01) |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); awaiting the independent xHigh review |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
