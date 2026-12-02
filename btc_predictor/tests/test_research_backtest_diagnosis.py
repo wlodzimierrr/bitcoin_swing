@@ -777,9 +777,29 @@ def test_the_diagnosis_runs_only_in_the_launchers_fresh_process(tmp_path):
     assert plain.returncode == 2 and "so bash runs privileged" in plain.stderr
 
 
-def test_the_loaded_owners_are_the_frozen_commits():
+# Owner ruling 2026-12-02 (RBT-102): EPIC Y V2's five modules postdate the frozen commit. The diagnosis's
+# launched process never imports them, but the suite's collection loads them into this process.
+_POST_FREEZE_V2_MODULES = (
+    "btc_predictor/research_backtest/trend_core.py",
+    "btc_predictor/research_backtest/trend_engine.py",
+    "btc_predictor/research_backtest/trend_metrics.py",
+    "btc_predictor/research_backtest/trend_publish.py",
+    "btc_predictor/research_backtest/trend_runner.py",
+)
+
+
+def test_the_loaded_owners_are_the_frozen_commits(monkeypatch):
+    import importlib
+
     record = runner.read_preregistration(REPOSITORY)
     index = json.loads((REPOSITORY / prereg.ARTIFACT_DIRECTORY / rr.INDEX_FILE).read_bytes())
+    names = [path.removesuffix(".py").replace("/", ".") for path in _POST_FREEZE_V2_MODULES]
+    for path, name in zip(_POST_FREEZE_V2_MODULES, names, strict=True):
+        # absent from the frozen commit, never a frozen module set aside
+        assert subprocess.run(["git", "cat-file", "-e", f"{record['code_commit']}:{path}"], cwd=REPOSITORY, capture_output=True).returncode != 0, path
+        importlib.import_module(name)  # as in a full run, whatever the test order
+    for name in names:  # all loaded first, so hiding one never reloads another; restored after the check
+        monkeypatch.delitem(sys.modules, name)
     checked = dg.require_code(REPOSITORY, record["code_commit"], index["identity"]["run_code_commit"])
     assert checked["frozen_code_files_checked"] > 100 and checked["runner_files_checked"] == 4
 
