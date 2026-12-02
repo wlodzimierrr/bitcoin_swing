@@ -1553,7 +1553,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   [Rulebook v2.0](strategy/bitcoin_swing_predictor_rulebook_v2_0.md) and
   governed by [RESEARCH_BACKTEST_POLICY_V8](policies/research_backtest_policy_v8.md),
   which gives it the 2026-H1 holdout for one evaluation. RBT-101 wrote
-  those documents and awaits its independent review.
+  those documents and closed DONE on 2026-12-01; RBT-102 is READY.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1845,28 +1845,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-101**
-  `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`, IMPLEMENTED (`c41f209`):
-  Rulebook v2.0, policy V8 and the EPIC Y V2 track, from the
-  owner-approved design brief (owner: "go with the proposals as
-  written"). Its independent xHigh review FAILED on 2026-12-01: F1 P1,
-  owner rulings recorded that the brief does not contain (the add-on
-  baseline and keep criterion, the go/no-go's subject); F2-F9 P2 (the
-  zero-target trigger, the publisher's fixed V1 destination, carry
-  versus fill order, non-positive NAV, episodes across spans, the NAV
-  return formula, B3, the window-end guard); F10-F11 P3. The owner chose
-  the recommended option on each (add-ons judged against the core plus
-  the add-ons already kept; the go/no-go for the core, then for the
-  candidate; B3 a constant target with the band; the other fixes as
-  proposed). The fixes `87d10fc`..`fd7f775` are committed, one per
-  finding. Their re-review FAILED on 2026-12-01: F1-F4 and F6-F11 fixed,
-  F5 partly; N1-N3 P2 (B3's target above 1, the NAV stop against the
-  benchmarks' order rules, the NAV stop's checking frequency) and N4 P3.
-  The owner chose the recommended option on each (B3's target capped at
-  1, and B3 not run when its mean is undefined; the NAV stop overriding
-  the benchmarks' order rules; the stop checked at decisions only). The
-  fixes `043d383`..`b634e5d` are committed, one per finding; an
-  independent re-review is next. Earlier, EPIC Y **RBT-007A**
+- **Current IN_PROGRESS ticket:** none. EPIC Y V2 **RBT-101**
+  `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` closed **DONE** on 2026-12-01:
+  its second independent xHigh re-review PASSED with no finding.
+  - **What it wrote:** Rulebook v2.0 (`swing_v2.0`), policy V8 and the
+    EPIC Y V2 track, from the owner-approved design brief (implementation
+    `c41f209`).
+  - **First review FAIL:** F1 P1, F2-F9 P2, F10-F11 P3; fixes
+    `87d10fc`..`fd7f775`.
+  - **Re-review FAIL:** N1-N3 P2, N4 P3; fixes `043d383`..`b634e5d`.
+  - **Owner rulings:** the owner chose the recommended option on every
+    question.
+  Earlier, EPIC Y **RBT-007A**
   `DIAGNOSE_STRUCTURAL_INCOMPLETENESS_V1` closed **DONE** on 2026-12-01,
   and RBT-008 is not run for this champion (owner choice of
   2026-12-01: the holdout is kept for a successor version). RBT-007A's
@@ -2101,7 +2091,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y RBT-007A's V3 run check,
+- **Most recent completed review:** EPIC Y V2 RBT-101's second
+  re-review, 2026-12-02 (recorded with the ticket's 2026-12-01 work).
+  - **Result:** independent xHigh PASS / DONE (Codex, report-only) at
+    `4f71c9d`, with no finding.
+  - **Earlier fixes:** N1-N4 fixed as ruled, F5 completed, and F1-F4 and
+    F6-F11 still hold.
+  - **Scope:** documents only, value-free.
+  - **Holdout:** the guard stays shut.
+- **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
   - the code that ran is exactly the reviewed `c36791a`;
@@ -2618,9 +2616,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent re-review of RBT-101's fixes
-  `043d383`..`b634e5d`; then RBT-102
-  `IMPLEMENT_TREND_CORE_V1` in the
+- **Next EPIC Y action:** RBT-102
+  `IMPLEMENT_TREND_CORE_V1`, READY (RBT-101 DONE 2026-12-01), in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the

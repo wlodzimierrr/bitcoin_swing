@@ -75,7 +75,7 @@ RBT-106 the 2026-H1 holdout, once
 
 ## RBT-101 — `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8`
 
-**Status:** `IMPLEMENTED (c41f209) — independent xHigh review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings 2026-12-01; fixes 87d10fc..fd7f775 committed 2026-12-01; re-review FAIL 2026-12-01 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-01; fixes 043d383..b634e5d committed 2026-12-01; independent re-review next`
+**Status:** `DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation c41f209; review FAIL 2026-12-01 (one P1, F1; eight P2, F2-F9; two P3, F10-F11); owner rulings; fixes 87d10fc..fd7f775; re-review FAIL 2026-12-01 (three P2, N1-N3; one P3, N4); owner rulings; fixes 043d383..b634e5d`
 **Dependencies:** RBT-007A DONE (2026-12-01); the owner's RBT-008 decision
 (2026-12-01)
 **Implementation effort:** high
@@ -389,9 +389,45 @@ its checking frequency (N3).
 
 **Next:** an independent xHigh re-review of the fixes.
 
+### RBT-101 second re-review outcome (2026-12-01); RBT-101 DONE
+
+**Result: PASS, with no finding.** Codex CLI (`gpt-6.1-sol`, reasoning
+xhigh) re-reviewed `474be7e..4f71c9d` and the whole ticket range
+`1257d13..4f71c9d` independently. The review ran on 2026-12-02 and is
+recorded with the ticket's 2026-12-01 work.
+
+**N1-N4 and F5:**
+- N1-N4 are fixed as ruled;
+- F5 is completed by N2 and N3;
+- F1-F4 and F6-F11 still hold;
+- the fixes agree with the owner's rulings and add no further strategy
+  choice.
+
+**Every acceptance criterion is met.**
+- No remaining case requires RBT-102 to invent strategy semantics.
+- The three `OWNER_FIXED` choices are labelled.
+- V8 is recorded before any affected run.
+- The owner's questions are recorded, with the brief's choices and the
+  later rulings kept apart.
+- Only the seven documents changed. Rulebook v1.2 and V7 are byte-identical,
+  and the V1 track holds one pointer hunk.
+- The documents are value-free.
+
+**The window boundaries and the guard.**
+- There is no look-ahead.
+- The guard stays shut, and the prohibited, holdout and reserve windows
+  are refused.
+- The window-end rule is compatible with the BTC-040 cutoff and the
+  RBT-001 guard, at `2026-01-01 00:00` and at `2026-07-01 00:00`.
+
+**There are no owner questions for RBT-101.** The holdout classification
+and the freeze writer's CR1 property stay with RBT-105.
+
+**RBT-101 is DONE.** RBT-102 is READY.
+
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `BLOCKED — waits for RBT-101's independent review PASS`
+**Status:** `READY — RBT-101 DONE (2026-12-01)`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -563,8 +599,8 @@ Acceptance criteria, as in policy V8 §12:
 
 | ticket | task | status |
 | --- | --- | --- |
-| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | IMPLEMENTED (`c41f209`) — review FAIL 2026-12-01 (F1 P1, F2-F9 P2, F10-F11 P3); owner rulings; fixes `87d10fc`..`fd7f775` committed 2026-12-01; re-review FAIL 2026-12-01 (N1-N3 P2, N4 P3); owner rulings; fixes `043d383`..`b634e5d` committed 2026-12-01; independent re-review next |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | BLOCKED — waits for RBT-101 |
+| RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | READY — RBT-101 DONE (2026-12-01) |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
