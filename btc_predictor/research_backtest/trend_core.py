@@ -143,15 +143,16 @@ class TrendCoreParameters:
             raise TrendCoreRefused("PARAMETER_REFUSED", "the volatility window is at least 2 returns")
 
     def as_record(self) -> dict[str, Any]:
-        return {
-            "ladder": list(self.ladder),
-            "exit_channels": [lookback // 2 for lookback in self.ladder],
-            "sigma_star": str(self.sigma_star),
-            "volatility_window": self.volatility_window,
-            "annualization_days": ANNUALIZATION_DAYS,
-            "band": str(BAND),
-            "maximum_exposure": str(MAXIMUM_EXPOSURE),
-        }
+        with localcontext(NUMERIC_CONTEXT):  # review F3: a record never depends on the caller's context
+            return {
+                "ladder": list(self.ladder),
+                "exit_channels": [lookback // 2 for lookback in self.ladder],
+                "sigma_star": str(self.sigma_star),
+                "volatility_window": self.volatility_window,
+                "annualization_days": ANNUALIZATION_DAYS,
+                "band": str(BAND),
+                "maximum_exposure": str(MAXIMUM_EXPOSURE),
+            }
 
 
 RULEBOOK_PARAMETERS = TrendCoreParameters()
@@ -169,14 +170,15 @@ class SubRule:
     changed: bool
 
     def as_record(self) -> dict[str, Any]:
-        return {
-            "lookback": self.lookback,
-            "defined": self.defined,
-            "state": self.state,
-            "entry_channel": None if self.entry_channel is None else str(self.entry_channel),
-            "exit_channel": None if self.exit_channel is None else str(self.exit_channel),
-            "changed": self.changed,
-        }
+        with localcontext(NUMERIC_CONTEXT):  # review F3
+            return {
+                "lookback": self.lookback,
+                "defined": self.defined,
+                "state": self.state,
+                "entry_channel": None if self.entry_channel is None else str(self.entry_channel),
+                "exit_channel": None if self.exit_channel is None else str(self.exit_channel),
+                "changed": self.changed,
+            }
 
 
 @dataclass(frozen=True)
@@ -336,7 +338,8 @@ class Strategy:
             raise TrendCoreRefused("STRATEGY_REFUSED", "only B3 has a constant target")
 
     def as_record(self) -> dict[str, Any]:
-        return {"kind": self.kind, "constant_target": None if self.constant_target is None else str(self.constant_target)}
+        with localcontext(NUMERIC_CONTEXT):  # review F3
+            return {"kind": self.kind, "constant_target": None if self.constant_target is None else str(self.constant_target)}
 
 
 CORE_STRATEGY = Strategy(CORE)

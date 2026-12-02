@@ -134,13 +134,15 @@ class Fill:
     def nav_before(self) -> Decimal:
         """NAV just before the fill, marked at the fill price (§18)."""
 
-        return self.cash_before + self.quantity_before * self.price
+        with localcontext(core.NUMERIC_CONTEXT):  # review F3: never the caller's context
+            return self.cash_before + self.quantity_before * self.price
 
     @property
     def nav_after(self) -> Decimal:
         """NAV just after the fill, marked at the fill price (§18)."""
 
-        return self.cash_after + self.quantity_after * self.price
+        with localcontext(core.NUMERIC_CONTEXT):  # review F3
+            return self.cash_after + self.quantity_after * self.price
 
     def as_record(self) -> dict[str, Any]:
         with localcontext(core.NUMERIC_CONTEXT):
@@ -219,23 +221,26 @@ class EngineRun:
         return self.day_ends[index]
 
     def as_record(self) -> dict[str, Any]:
-        return {
-            "engine_version": ENGINE_VERSION,
-            "decision_owner_version": core.DECISION_OWNER_VERSION,
-            "venue": self.venue,
-            "strategy": self.strategy.as_record(),
-            "parameters": self.parameters.as_record(),
-            "cost_profile": self.cost_profile.as_record(),
-            "window": self.window.as_record(),
-            "first_instant": _iso(self.first_instant),
-            "last_instant": _iso(self.last_instant),
-            "trading_start": _iso(self.trading_start),
-            "starting_nav": _number(STARTING_NAV),
-            "records": list(self.records),
-            "fills": [fill.as_record() for fill in self.fills],
-            "day_ends": [point.as_record() for point in self.day_ends],
-            "final": {"cash": _number(self.final_cash), "quantity": _number(self.final_quantity), "nav_stop": self.nav_stop},
-        }
+        # review F3: the BTC-181 profile's record computes its round-trip cost, so the whole record is built under
+        # the fixed context, never the caller's
+        with localcontext(core.NUMERIC_CONTEXT):
+            return {
+                "engine_version": ENGINE_VERSION,
+                "decision_owner_version": core.DECISION_OWNER_VERSION,
+                "venue": self.venue,
+                "strategy": self.strategy.as_record(),
+                "parameters": self.parameters.as_record(),
+                "cost_profile": self.cost_profile.as_record(),
+                "window": self.window.as_record(),
+                "first_instant": _iso(self.first_instant),
+                "last_instant": _iso(self.last_instant),
+                "trading_start": _iso(self.trading_start),
+                "starting_nav": _number(STARTING_NAV),
+                "records": list(self.records),
+                "fills": [fill.as_record() for fill in self.fills],
+                "day_ends": [point.as_record() for point in self.day_ends],
+                "final": {"cash": _number(self.final_cash), "quantity": _number(self.final_quantity), "nav_stop": self.nav_stop},
+            }
 
 
 def _venue_of(bars: Sequence[OhlcvBar]) -> str:

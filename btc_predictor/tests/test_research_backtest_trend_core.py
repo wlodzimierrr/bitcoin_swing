@@ -315,6 +315,13 @@ def test_the_numeric_context_is_fixed_whatever_the_callers():
         again = tc.evaluate_signal(bars, instant=instant_after(bars), previous=None, parameters=SMALL)
         order_again = tc.order_decision(tc.CORE_STRATEGY, again, quantity=D(3), cash=D("777.77"), nav_stop=False, filled=False)
     assert again == expected and order_again == order
+    # review F3: the records render the same under any caller context, its exponent letter included
+    records = [tc.RULEBOOK_PARAMETERS.as_record(), tc.SubRule(2, True, tc.IN, D("1E-7"), D("1E-8"), False).as_record()]
+    target = tc.Strategy(tc.B3, D("1E-7"))
+    assert records[1]["entry_channel"] == "1E-7" and target.as_record()["constant_target"] == "1E-7"
+    with localcontext(Context(prec=1, rounding=ROUND_UP, capitals=0)):
+        assert [tc.RULEBOOK_PARAMETERS.as_record(), tc.SubRule(2, True, tc.IN, D("1E-7"), D("1E-8"), False).as_record()] == records
+        assert target.as_record()["constant_target"] == "1E-7"
     from decimal import DivisionByZero, InvalidOperation, Overflow
 
     context = tc.NUMERIC_CONTEXT  # the context RBT-102 records, pinned field by field
@@ -447,4 +454,3 @@ def test_nav_and_exposure_at_fractional_values():
 def test_a_benchmark_under_the_stop_sells_a_fractional_holding():
     result = decide(tc.Strategy(tc.B1), quantity="0.5", cash=-100, filled=True)  # NAV = -50
     assert (result.triggers, result.delta) == ((tc.ZERO_TARGET,), D("-0.5"))
-

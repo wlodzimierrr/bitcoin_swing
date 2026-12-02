@@ -258,10 +258,12 @@ class SpanEpisode:
     hours: int | None
 
     @property
+    @_fixed  # review F3
     def pnl(self) -> Decimal:
         return self.end_nav - self.start_nav
 
     @property
+    @_fixed
     def return_(self) -> Decimal | None:
         return None if self.start_nav <= 0 else self.end_nav / self.start_nav - 1
 

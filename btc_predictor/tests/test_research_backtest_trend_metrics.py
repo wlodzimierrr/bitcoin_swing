@@ -304,8 +304,10 @@ def test_every_metric_runs_under_the_fixed_numeric_context_whatever_the_callers(
     expected = tm.span_metrics(run, run.first_instant, run.last_instant)
     dsr = tm.deflated_sharpe_ratio(RETURNS, [D("0.05"), D("0.2"), tm.sharpe(RETURNS, annualized=False).value])
     expected_quantile = tm.normal_quantile(D("0.975"))
+    spans = tm.span_episodes(run, run.first_instant, run.last_instant)
+    properties = [(span.pnl, span.return_) for span in spans]
     with localcontext(Context(prec=6, rounding=ROUND_CEILING)):
         assert tm.span_metrics(run, run.first_instant, run.last_instant) == expected
+        assert [(span.pnl, span.return_) for span in spans] == properties  # review F3: the properties too
         assert tm.deflated_sharpe_ratio(RETURNS, [D("0.05"), D("0.2"), tm.sharpe(RETURNS, annualized=False).value]) == dsr
         assert tm.normal_quantile(D("0.975")) == expected_quantile
-

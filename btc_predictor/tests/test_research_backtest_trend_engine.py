@@ -371,6 +371,23 @@ def test_the_engine_runs_under_its_fixed_numeric_context_whatever_the_callers():
     assert midnight(date(2020, 1, 1)) == DATA_WINDOW.start
 
 
+def test_a_finished_runs_record_and_its_fills_navs_never_use_the_callers_context():
+    """Review F3: one run, already computed, serializes to the same bytes under any caller context. The BTC-181
+    profile's record computes its round-trip cost, and a fill's NAVs are sums of products."""
+
+    from decimal import ROUND_DOWN, Context
+
+    profile = costs_profile(fee_bps="10", slippage_bps="5", funding_bps="15")
+    runs = (run(GAPPED, B2, profile), run(hourly_series([100] * 10), tc.Strategy(tc.B3, D("1E-7")), profile))
+    expected = [replay_inputs.canonical_json_bytes(result.as_record()) for result in runs]
+    navs = [(fill.nav_before, fill.nav_after) for result in runs for fill in result.fills]
+    assert navs and runs[1].as_record()["strategy"]["constant_target"] == "1E-7"
+    for narrow in (Context(prec=1, rounding=ROUND_DOWN, capitals=0), Context(prec=3, rounding=ROUND_DOWN)):
+        with localcontext(narrow):
+            assert [replay_inputs.canonical_json_bytes(result.as_record()) for result in runs] == expected
+            assert [(fill.nav_before, fill.nav_after) for result in runs for fill in result.fills] == navs
+
+
 # --- mutation-testing kills (RBT-102 criterion): edges the hand fixtures above did not reach ------------------------
 
 
