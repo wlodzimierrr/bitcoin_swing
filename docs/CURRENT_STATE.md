@@ -1556,7 +1556,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   those documents and closed DONE on 2026-12-01. RBT-102, the core's
   implementation, was implemented on 2026-12-02; its independent review
   FAILED the same day (F1-F4 P2, F5 P3), the fixes followed and passed the
-  full suite, and its re-review comes next. It ran nothing on real data.
+  full suite, and its re-review FAILED the same day (N1-N3 P2, N4 P3); the
+  owner's rulings and their fixes come next. It ran nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1861,7 +1862,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   incomplete-day record; `Φ` clamped. The fixes are one commit per
   finding (`8bc6f91` F3, `47bd3a6` F5, `0dce411` F4, `6e7909a` F2,
   `1db7f53` F1), each with a regression that fails without it. The
-  independent re-review comes next.
+  independent re-review FAILED on 2026-12-02. F2-F5 are fixed as ruled and
+  F1 between runs, but N1-N3 P2 remain: an interruption inside a
+  publication leaves a result uncounted; the reader accepts `COMPLETED`
+  without a result; `verify` runs an interrupted plan's unfinished
+  configurations. N4 P3: `Φ⁻¹` is inaccurate in the far tail, which the
+  DSR never asks for. The owner's rulings and the fixes come next, then
+  another re-review.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2656,9 +2663,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent re-review of RBT-102's review
-  fixes (F1-F5, owner rulings 2026-12-02; fixes `8bc6f91`..`1db7f53`) for
-  `IMPLEMENT_TREND_CORE_V1`, in the
+- **Next EPIC Y action:** the owner's rulings on RBT-102's re-review
+  findings (N1-N3 P2, N4 P3), their fixes as distinct commits and another
+  independent re-review of `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
