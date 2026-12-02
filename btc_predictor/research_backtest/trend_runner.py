@@ -90,6 +90,17 @@ CORE_RUN_FAILED = "CORE_RUN_FAILED"  # review F2: B3's ē is undefined when the 
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+
+# what a run's result holds (run_result), and its engine record (EngineRun.as_record): a recovered result has exactly
+# these fields (review R1)
+RESULT_FIELDS = frozenset(
+    ("result_version", "plan_id", "entry", "run_manifest", "dataset_manifest", "label", "matched_exposure")
+    + ("decision_counts", "fill_counts", "metrics", "metrics_reason", "run")
+)
+RUN_RECORD_FIELDS = frozenset(
+    ("engine_version", "decision_owner_version", "venue", "strategy", "parameters", "cost_profile", "window")
+    + ("first_instant", "last_instant", "trading_start", "starting_nav", "records", "fills", "day_ends", "final")
+)
 VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
 
 
@@ -536,13 +547,61 @@ def _check_completion(directory: Path, identifier: str, record: Mapping[str, Any
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s {status} entry {identifier} has a result file")
 
 
-def _recovered(directory: Path, entry: Mapping[str, Any], path: Path) -> dict[str, Any]:
+def _as_json(value: Any) -> Any:
+    return json.loads(canonical_json_bytes(value))
+
+
+def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[str, Any], plan_id: str) -> bool:
+    """Whether a result is this plan's result of this entry, by its structure and provenance (review R1, owner
+    ruling 2026-12-02): exactly a result's fields; its run manifest the planned run identity with this entry's id,
+    venue, rung, window and strategy kind; its dataset manifest the planned dataset identity on this venue; and its
+    engine record that run's. Its values are not checked: only a rerun can do that (``verify``)."""
+
+    if not isinstance(result, dict) or set(result) != RESULT_FIELDS:
+        return False
+    if result["result_version"] != RESULT_VERSION or result["plan_id"] != plan_id or result["entry"] != entry:
+        return False
+    venue, rung, spec = entry["venue"], entry["rung"], entry["spec"]
+    window = _as_json(DATA_WINDOW.as_record())
+    expected = {**manifest["run"], "entry_id": entry["entry_id"], "venue": venue, "cost_rung": rung, "window": window}
+    run_manifest = result["run_manifest"]
+    if not isinstance(run_manifest, dict) or set(run_manifest) != {*expected, "strategy"}:
+        return False
+    strategy = run_manifest["strategy"]
+    if any(run_manifest[key] != value for key, value in expected.items()) or not isinstance(strategy, dict) or strategy.get("kind") != spec["kind"]:
+        return False
+    dataset = manifest["dataset"]
+    if result["dataset_manifest"] != {**dataset, "venue": venue, "venue_manifest_sha256": dataset["venue_manifest_sha256"].get(venue)}:
+        return False
+    with localcontext(core.NUMERIC_CONTEXT):
+        costs = _as_json(cost_profile(rung).as_record())
+    run = result["run"]
+    if (
+        not isinstance(run, dict)
+        or set(run) != RUN_RECORD_FIELDS
+        or (run["venue"], run["strategy"], run["parameters"], run["cost_profile"], run["window"]) != (venue, strategy, spec["parameters"], costs, window)
+        or not all(isinstance(run[key], list) for key in ("records", "fills", "day_ends"))
+        or not isinstance(run["final"], dict)
+    ):
+        return False
+    matched, metrics_record, reason = result["matched_exposure"], result["metrics"], result["metrics_reason"]
+    return (
+        result["label"] == entry["label"]
+        and (isinstance(matched, dict) if spec["kind"] == core.B3 else matched is None)
+        and isinstance(result["decision_counts"], dict)
+        and isinstance(result["fill_counts"], dict)
+        and ((isinstance(metrics_record, dict) and reason is None) or (metrics_record is None and reason == NO_TRADING_START))
+    )
+
+
+def _recovered(directory: Path, entry: Mapping[str, Any], manifest: Mapping[str, Any], path: Path) -> dict[str, Any]:
     """The completion of a run whose result was published but whose completion never was (review N1, owner ruling
     2026-12-02).
 
     A run's result is linked before its completion, so an abrupt exit between the two links leaves the result
     alone. The run ended and produced it, so the entry is ``COMPLETED`` from that result, which must be this plan's
-    result of this entry, and its digest is the entry's. Anything else left there refuses the ledger.
+    result of this entry by its structure and provenance (review R1), and its digest is the entry's. Anything else
+    left there refuses the ledger.
     """
 
     identifier = entry["entry_id"]
@@ -551,12 +610,7 @@ def _recovered(directory: Path, entry: Mapping[str, Any], path: Path) -> dict[st
         result = json.loads(data)
     except ValueError:  # an emptied or partial file, or not UTF-8
         result = None
-    if (
-        not isinstance(result, dict)
-        or result.get("result_version") != RESULT_VERSION
-        or result.get("plan_id") != directory.name
-        or result.get("entry") != entry
-    ):
+    if not _is_planned_result(result, entry, manifest, directory.name):
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s result of {identifier}, left without its completion, is not that entry's result")
     return {"entry_id": identifier, "status": COMPLETED, "result_sha256": sha256_hex(data), "reason": None}
 
@@ -590,7 +644,7 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
         path, result = directory / completion_file(identifier), directory / result_file(identifier)
         if not (path.exists() or path.is_symlink()):
             if result.exists() or result.is_symlink():
-                recovered[identifier] = _recovered(directory, entry, result)
+                recovered[identifier] = _recovered(directory, entry, planned["manifest"], result)
             continue  # otherwise not completed: its run never ended
         record = _ledger_file(path, directory.name, f"completion of {identifier}")
         if (

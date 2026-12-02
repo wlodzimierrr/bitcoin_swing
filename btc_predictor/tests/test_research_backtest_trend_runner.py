@@ -260,8 +260,8 @@ def test_the_public_index_is_value_free():
 # --- the ledger ---------------------------------------------------------------------------------------------------
 
 
-def write_plan(store, plan_id, plan, *, complete=True, data=None):
-    planned_bytes, files, completed = tr.execute_plan(plan, data or frozen(), plan_id=plan_id, ticket="RBT-102", code_commit=CODE)
+def write_plan(store, plan_id, plan, *, complete=True, data=None, code=CODE):
+    planned_bytes, files, completed = tr.execute_plan(plan, data or frozen(), plan_id=plan_id, ticket="RBT-102", code_commit=code)
     directory = tr.plan_directory(store, plan_id)
     directory.mkdir(parents=True)
     (directory / tr.PLANNED_FILE).write_bytes(planned_bytes)
@@ -400,6 +400,89 @@ def test_a_leftover_result_must_be_its_entrys_result(tmp_path):
     (summarized / core_run.completion_file).unlink()  # a summary is written only after every completion
     with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
         tr.read_ledger(tmp_path / "summarized")
+
+
+DROPPED = object()
+
+
+def test_a_recovered_result_must_be_its_entrys_planned_result(tmp_path):
+    """Review R1: a recovered result has exactly a result's fields, and its manifests and engine record are the
+    planned ones; a header-only result, or another plan's, code commit's or dataset's, refuses the ledger."""
+
+    plan = small_plan()
+    directory = write_plan(tmp_path, "plan_a", plan)
+    (directory / tr.COMPLETED_FILE).unlink()
+    for planned in plan:  # every kind recovers from its own result, B3 with its matched exposure included
+        (directory / planned.completion_file).unlink()
+    entries = tr.read_ledger(tmp_path)
+    assert all(entry["recovered"] and entry["status"] == tr.COMPLETED for entry in entries) and tr.trial_count(entries) == 2
+    core_run = plan[0]
+    path = directory / core_run.result_file
+    saved = path.read_bytes()
+    result = json.loads(saved)
+    assert set(result) == tr.RESULT_FIELDS and set(result["run"]) == tr.RUN_RECORD_FIELDS
+
+    def refused(leftover):
+        path.write_bytes(tr.canonical_json_bytes(leftover))
+        with pytest.raises(tr.TrendRunnerRefused, match="result of CORE.BITSTAMP.base, left without its completion, is not that entry's result"):
+            tr.read_ledger(tmp_path)
+
+    refused({key: result[key] for key in ("result_version", "plan_id", "entry")})  # the review's header-only file
+    other = write_plan(tmp_path / "foreign", "plan_b", plan)
+    refused({**json.loads((other / core_run.result_file).read_bytes()), "plan_id": "plan_a"})  # another plan's
+    other = write_plan(tmp_path / "other_code", "plan_a", plan, code="d" * 40)
+    refused(json.loads((other / core_run.result_file).read_bytes()))
+    data = frozen()
+    other_data = tr.FrozenVenueBars(data.bars, {"BITSTAMP": "c" * 64, "COINBASE": "b" * 64}, "p" * 40, "i" * 64)
+    other = write_plan(tmp_path / "other_dataset", "plan_a", plan, data=other_data)
+    refused(json.loads((other / core_run.result_file).read_bytes()))
+
+    def changed(keys, value):
+        copy = json.loads(saved)
+        node = copy
+        for key in keys[:-1]:
+            node = node[key]
+        if value is DROPPED:
+            del node[keys[-1]]
+        else:
+            node[keys[-1]] = value
+        return copy
+
+    for keys, value in (
+        (("extra",), 1),
+        (("metrics",), DROPPED),
+        (("label",), "another"),
+        (("matched_exposure",), {}),
+        (("decision_counts",), []),
+        (("fill_counts",), None),
+        (("metrics",), None),
+        (("metrics_reason",), tr.NO_TRADING_START),
+        (("run_manifest", "extra"), 1),
+        (("run_manifest", "code_commit"), "d" * 40),
+        (("run_manifest", "plan_id"), "plan_b"),
+        (("run_manifest", "ticket"), "RBT-103"),
+        (("run_manifest", "entry_id"), "B1.BITSTAMP.base"),
+        (("run_manifest", "venue"), "COINBASE"),
+        (("run_manifest", "cost_rung"), "another"),
+        (("run_manifest", "window"), {}),
+        (("run_manifest", "strategy"), {"kind": tc.B1, "constant_target": None}),
+        (("dataset_manifest", "venue_manifest_sha256"), "b" * 64),
+        (("dataset_manifest", "private_dataset_commit"), "q" * 40),
+        (("dataset_manifest", "venue"), "COINBASE"),
+        (("run",), []),
+        (("run", "extra"), 1),
+        (("run", "venue"), "COINBASE"),
+        (("run", "strategy"), {"kind": tc.B1, "constant_target": None}),
+        (("run", "parameters"), {}),
+        (("run", "cost_profile"), {}),
+        (("run", "window"), {}),
+        (("run", "records"), {}),
+        (("run", "fills"), DROPPED),
+        (("run", "final"), []),
+    ):
+        refused(changed(keys, value))
+    path.write_bytes(saved)
+    assert tr.read_ledger(tmp_path)[0]["recovered"]
 
 
 def test_every_runs_result_is_linked_before_its_completion():
