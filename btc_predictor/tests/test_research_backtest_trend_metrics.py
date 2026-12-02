@@ -265,6 +265,20 @@ def float_dsr(returns, trials):
     return NormalDist().cdf((sr - sr0) * math.sqrt(count - 1) / math.sqrt(1 - g3 * sr + (g4 - 1) / 4 * sr**2)), sr0
 
 
+def test_the_normal_function_and_the_dsr_stay_within_probability_bounds():
+    """Review F5: the series' rounding never takes Φ above 1, nor its reflection below 0."""
+
+    assert tm.normal_cdf(D(11)) == 1 and tm.normal_cdf(D(-11)) == 0  # 1 - 1.9e-28 and 1.9e-28, within 1e-27
+    for x in ("8.5", "9.99", "10.5", "11", "12", "20", "39.9"):
+        assert 0 <= tm.normal_cdf(-D(x)) <= tm.normal_cdf(D(x)) <= 1, x
+    # one trial on two returns whose daily Sharpe ratio is 11: the series rounded to 1 + 1e-27 before the clamp
+    returns = [D("0.01455634918610404553681857596"), D("0.01655634918610404553681857596")]
+    own = tm.sharpe(returns, annualized=False).value
+    assert own == 11
+    assert tm.deflated_sharpe_ratio(returns, [own])["value"] == "1"
+    assert tm.deflated_sharpe_ratio([-value for value in returns], [-own])["value"] == "0"
+
+
 def test_the_dsr_with_one_trial_is_the_probabilistic_sharpe_ratio():
     own = tm.sharpe(RETURNS, annualized=False).value
     result = tm.deflated_sharpe_ratio(RETURNS, [own])

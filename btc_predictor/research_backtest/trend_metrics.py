@@ -471,7 +471,11 @@ DSR_NOT_POSITIVE = "THE_EXPRESSION_UNDER_THE_SQUARE_ROOT_IS_NOT_POSITIVE"
 @_fixed
 def normal_cdf(x: Decimal) -> Decimal:
     """Φ, the standard normal distribution function: ``1/2 + φ(x) Σ x^(2n+1) / (2n+1)!!``, every term positive for
-    ``x > 0`` and ``Φ(x) = 1 - Φ(-x)`` below zero; absolute accuracy about 1e-27."""
+    ``x > 0`` and ``Φ(x) = 1 - Φ(-x)`` below zero; absolute accuracy about 1e-27.
+
+    The series' rounding can pass 1 in the far tail, so its value is clamped to 1, and the reflection then stays
+    at 0 or above: a probability never leaves ``[0, 1]`` (review F5, owner ruling 2026-12-02).
+    """
 
     with localcontext(core.NUMERIC_CONTEXT):
         if x < 0:
@@ -484,7 +488,7 @@ def normal_cdf(x: Decimal) -> Decimal:
             n += 1
             term = term * square / (2 * n + 1)
             total += term
-        return Decimal("0.5") + density * total
+        return min(Decimal(1), Decimal("0.5") + density * total)
 
 
 @_fixed
