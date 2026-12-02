@@ -1555,8 +1555,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   which gives it the 2026-H1 holdout for one evaluation. RBT-101 wrote
   those documents and closed DONE on 2026-12-01. RBT-102, the core's
   implementation, was implemented on 2026-12-02; its independent review
-  FAILED the same day (F1-F4 P2, F5 P3), and the fixes come next. It ran
-  nothing on real data.
+  FAILED the same day (F1-F4 P2, F5 P3), the fixes followed and passed the
+  full suite, and its re-review comes next. It ran nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1858,14 +1858,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-12-02): per-run completion files with a final summary; B3
   `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` after a refused core; the fixed
   context on every arithmetic record; the last evaluation's state on an
-  incomplete-day record; `Φ` clamped. The fixes come next, then a
-  re-review.
+  incomplete-day record; `Φ` clamped. The fixes are one commit per
+  finding (`8bc6f91` F3, `47bd3a6` F5, `0dce411` F4, `6e7909a` F2,
+  `1db7f53` F1), each with a regression that fails without it. The
+  independent re-review comes next.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
     `trend_publish.py` (the parameterized V2 publisher) and
     `trend_runner.py` (V8 §8's plan, the ledger, the outputs), with 142
-    synthetic tests (implementation `4f8e3ae`).
+    synthetic tests (implementation `4f8e3ae`), now 148 after the review
+    fixes.
   - **Owner rulings (2026-12-02):** RBT-007's frozen-code guard exempts
     exactly the five new modules, as it does `diagnosis.py` (tests only,
     `7979e47`). RBT-007A's loaded-owner check hides exactly those five
@@ -1874,10 +1877,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     skipped, 1 xfailed and 1 failed (6,424.69s): the 9,244 baseline plus
     the 142 new tests. The one failure was RBT-007A's loaded-owner check,
     fixed in `f3764ea`. After the fix, the diagnosis, runner and trend test
-    modules together gave 296 passed, 0 failed. The V5 recomputation digest
-    is unchanged.
+    modules together gave 296 passed, 0 failed. After the review fixes,
+    the full suite at `1db7f53` gave 9,392 passed, 3 skipped, 1 xfailed and
+    0 failed (6,421.53s): the 9,244 baseline plus the 148 new tests. The V5
+    recomputation digest is unchanged.
   - **Mutation testing:** every surviving mutant killed or argued
-    equivalent, in the ticket's notes.
+    equivalent, in the ticket's notes; a fourth round after the review
+    fixes left the same ten equivalent survivors.
   - **Nothing ran on real data,** and the holdout guard stays shut.
   Earlier, EPIC Y V2 **RBT-101**
   `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` closed **DONE** on 2026-12-01:
@@ -2650,9 +2656,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fixes of RBT-102's review findings (F1-F5,
-  owner rulings 2026-12-02) as distinct commits and an independent
-  re-review of
+- **Next EPIC Y action:** the independent re-review of RBT-102's review
+  fixes (F1-F5, owner rulings 2026-12-02; fixes `8bc6f91`..`1db7f53`) for
   `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
