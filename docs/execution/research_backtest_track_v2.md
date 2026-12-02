@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes next`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; awaiting the second independent re-review`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -584,10 +584,15 @@ quantities are counted.
     fill's bar starts in `[first, last)`. A fill on the bar at a span's last
     instant belongs to the next span; none exists at the window's end.
 11. **The DSR's normal functions** are computed in `Decimal`: `Φ` by its
-    everywhere-convergent series, and `Φ⁻¹` by bisection. They agree with
-    the standard library's to better than 1e-10, and their accuracy is about
-    1e-26. `Φ` is clamped into `[0, 1]`, which rounding in the far tail could
-    otherwise leave by about 1e-27 (owner ruling on the review, F5).
+    everywhere-convergent series, to an absolute accuracy of about 1e-27,
+    and `Φ⁻¹` by bisection on `Φ`. `Φ⁻¹` is defined only for `p` in
+    `[1e-15, 1 − 1e-15]`, where its error stays below 1e-12, and refuses
+    outside it, since in the far tail `Φ`'s rounding moves it by up to about
+    1 (owner ruling on the re-review, N4). The DSR only asks for `p ≥ 1/2`.
+    Both agree with the standard library's to better than 1e-10 at the
+    tested points. `Φ` is clamped into `[0, 1]`, which rounding in the far
+    tail could otherwise leave by about 1e-27 (owner ruling on the review,
+    F5).
 12. **An incomplete day's record** carries the state of the last evaluated
     decision (owner ruling on the review, F4). Its sub-rules' `changed` flags
     are false, since no state changes at that instant.
@@ -611,11 +616,25 @@ quantities are counted.
    - the planned file's digest, which it binds.
 3. After the last run, `ledger_completed.json` summarizes every completion.
 
-An entry whose run never ended stays `INCOMPLETE`, so an interrupted plan
-keeps every finished run. The ledger reader completes entries from the
-per-run files. It refuses a completion that does not bind its planned file,
-a summary that disagrees with them, and a completion naming no planned
-entry.
+The publisher links a run's result before its completion, and a plan
+refuses unless every run's file names sort that way. An abrupt exit between
+the two links leaves the result alone. The run ended and produced it, so
+the reader completes that entry as `COMPLETED` from the result, marked
+recovered (owner ruling on the re-review, N1). An entry whose run never
+ended stays `INCOMPLETE`, so an interrupted plan keeps every finished run.
+
+The ledger reader refuses:
+- a completion that does not bind its planned file;
+- a completion whose status, digest, reason and result disagree (owner
+  ruling on the re-review, N2). `COMPLETED` needs a digest, no reason and
+  a result file with exactly that digest. `FAILED` and
+  `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` need a reason, no digest and no result
+  file;
+- a result left without its completion that is not this plan's result of
+  that entry, such as an emptied or partial file;
+- a summary that disagrees with the completions. A recovered entry has
+  none, so a summary never agrees with one;
+- a completion or a result naming no planned entry.
 
 `trial_count` gives `N`. It counts distinct spec hashes with a produced
 result, leaving out benchmarks, and counts one configuration across venues
@@ -636,7 +655,9 @@ and rungs once.
   and the plan continues (owner ruling on the review, F2).
 - **Commands.** `run` refuses an existing plan. `verify` recomputes in a
   fresh process and compares every stored file byte for byte, refusing any
-  extra file.
+  extra file. It first reads the plan's ledger. A plan the reader refuses,
+  or one without its closing summary, refuses before the dataset is loaded
+  or anything runs (owner ruling on the re-review, N3).
 - **No launcher.** There is no frozen-code launcher like RBT-007's, since no
   preregistration exists before RBT-105. The run records its code commit and
   refuses uncommitted tracked changes (`dataset_build.code_commit`).
@@ -672,8 +693,8 @@ only:
 Every other loaded module is checked as before. It is a tests-only edit in
 its own commit (`f3764ea`); `diagnosis.py` and `runner.py` are unchanged.
 
-**Tests.** 148 new tests in five modules (142, and six more from the review
-fixes), on synthetic fixtures only (`rbt102_trend_fixtures.py`: hand-built
+**Tests.** 154 new tests in five modules (142, six more from the review
+fixes and six from the re-review fixes), on synthetic fixtures only (`rbt102_trend_fixtures.py`: hand-built
 hourly bars of one venue, each day flat at its close after a first hour that
 opens at its own open).
 
@@ -681,9 +702,9 @@ opens at its own open).
 | --- | --- | --- |
 | `test_research_backtest_trend_core.py` | 46 | §5-§9, §11, §19 by hand; the input surface; the numeric context |
 | `test_research_backtest_trend_engine.py` | 36 | the clock, fills, costs, carry, lapses, cash limits, the NAV stop, the window end, day-end NAV, the point-in-time property, determinism, reuse |
-| `test_research_backtest_trend_metrics.py` | 22 | every §18 metric and its undefined cases, episodes and spans, the DSR |
+| `test_research_backtest_trend_metrics.py` | 23 | every §18 metric and its undefined cases, episodes and spans, the DSR and `Φ⁻¹`'s domain |
 | `test_research_backtest_trend_publish.py` | 21 | RR1, RR3 and CR1-CR7 ported from RBT-007A's tests, and the parameterized destination |
-| `test_research_backtest_trend_runner.py` | 23 | V8 §8's plan, the ledger and its per-run completions, B3's match, cap and refused core, the value-free index, the command line, determinism |
+| `test_research_backtest_trend_runner.py` | 28 | V8 §8's plan, the ledger, its per-run completions and the reader's checks, recovery after an abrupt exit, B3's match, cap and refused core, the value-free index, the command line and `verify`'s refusals, determinism |
 
 The criteria's checks:
 - **Point in time:**
@@ -732,6 +753,8 @@ ran the decision owner's and the engine's tests after a passing control.
 | 2, kill tests added | 263 of 267 | 172 of 184 |
 | 3, before the review | 265 of 267 | 167 of 175 |
 | 4, after the review fixes | 265 of 267 | 173 of 181 |
+
+The re-review fixes change neither module, so round 4 stands.
 
 The tests added between rounds cover edges the hand fixtures had not
 reached:
@@ -965,6 +988,39 @@ The owner chose the recommended option on each question:
   each function's accuracy, and regressions cover the bounds. The DSR never
   reaches them.
 
+### RBT-102 re-review fixes (2026-12-02)
+
+Each finding is fixed in its own commit, as the owner ruled. Only
+`trend_metrics.py`, `trend_runner.py` and their two test modules changed.
+The decision owner, the engine, the publisher, every owner and frozen V1
+module, configuration, `data/`, `research_artifacts/` and every EPIC
+X-bound file are unchanged.
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| N4 | `1d4026d` | `Φ⁻¹` refuses `p` outside `[1e-15, 1 − 1e-15]`. A regression checks the bounds, the accuracy inside them (below 1e-12) and the refusals outside. |
+| N2 | `655e804` | The reader checks each completion's status, digest, reason and result file, and refuses any disagreement. The regression forges the review's case, a `COMPLETED` with no digest for a run that never executed, and every other mismatch. The closing-summary test now forges a `FAILED` completion that is valid on its own, so it still reaches the summary's check. |
+| N1 | `1cd64c3` | The reader completes a result left without its completion as `COMPLETED`, marked recovered, from the result. It refuses a leftover that is not its entry's result, and a result of no planned entry. A plan refuses unless each run's result sorts before its completion. Regressions run the plan in a subprocess through the real publisher, ended by `os._exit` after the result's link, after both links and after the last trial's result. |
+| N3 | `0d78c99` | The reader's per-plan body is its own function. `verify` reads the plan's ledger through it first and refuses an unfinished or refused plan before loading or running anything. The byte-for-byte test now expects a tampered result to refuse at the ledger, and a tampered manifest still shows "NOT reproduced". |
+
+Each new regression was run against its module with the fix reverted, and
+failed. With the fix, it passes.
+
+**Validation (2026-12-02).**
+- **The full suite** at `0d78c99`: 9,398 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,459.25s. That is the 9,244 baseline plus the 154 new tests.
+- **The five trend test modules** hold 154 tests: core 46, engine 36,
+  metrics 23, publish 21 and runner 28.
+- **Mutation testing:** the re-review fixes change neither the decision
+  owner nor the engine, so round 4 stands.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** another independent re-review of the fixes. RBT-102 stays
+IN_PROGRESS, and RBT-103 stays blocked.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1069,7 +1125,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); owner rulings recorded; fixes next |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; awaiting the second re-review |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
