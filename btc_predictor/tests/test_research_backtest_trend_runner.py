@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -315,6 +316,101 @@ def test_a_plan_interrupted_between_runs_keeps_its_finished_runs_in_the_ledger(c
     assert entries[0]["result_sha256"] == hashlib.sha256((directory / first.result_file).read_bytes()).hexdigest()
     assert tr.trial_count(entries) == 1
     assert not any((command_world.public / tp.PUBLIC_DIRECTORY).glob("*_index.json"))
+
+
+# A subprocess running the plan through the real publisher, ended abruptly (no rollback, no cleanup) right after one
+# named file is linked: what a killed process or a power cut leaves behind (review N1).
+ABRUPT_RUN = """
+import os, sys
+from pathlib import Path
+from btc_predictor.research_backtest import dataset_build as build, preregistration as prereg, trend_runner as tr
+from btc_predictor.tests import test_research_backtest_trend_runner as t
+public, store, target = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+build.PUBLIC_REPOSITORY = public
+build.code_commit = lambda repository: t.CODE
+tr.load_frozen_venue_bars = lambda store_: t.frozen()
+tr.development_plan = lambda: t.small_plan()
+link = prereg._link
+def linked_then_killed(where, descriptor, name):
+    link(where, descriptor, name)
+    if name == target:
+        os._exit(9)
+prereg._link = linked_then_killed
+sys.exit(tr.main(["run", "--store", str(store), "--plan-id", "plan_v1", "--ticket", "RBT-102"], out=lambda line: None))
+"""
+
+
+def run_killed_after(world, target):
+    finished = subprocess.run(
+        [sys.executable, "-c", ABRUPT_RUN, str(world.public), str(world.store), target],
+        cwd=REPOSITORY, capture_output=True, text=True, timeout=600, check=False,
+    )
+    assert finished.returncode == 9, finished.stderr
+    directory = tr.plan_directory(world.store, "plan_v1")
+    return directory, {path.name for path in directory.iterdir()}, tr.read_ledger(world.store)
+
+
+def test_a_result_published_without_its_completion_is_counted_from_the_result(command_world):
+    """Review N1: a process ended abruptly between a run's result link and its completion link leaves the result
+    alone; the run ended and produced it, so its entry is COMPLETED from the result, marked recovered, and counted."""
+
+    plan = small_plan()
+    core_run, sensitivity = plan[0], plan[-1]
+    directory, names, entries = run_killed_after(command_world, core_run.result_file)
+    assert names == {tr.PLANNED_FILE, core_run.result_file}
+    assert [(entry["status"], entry["recovered"]) for entry in entries] == [(tr.COMPLETED, True)] + [(tr.INCOMPLETE, False)] * 4
+    assert entries[0]["result_sha256"] == hashlib.sha256((directory / core_run.result_file).read_bytes()).hexdigest()
+    assert tr.trial_count(entries) == 1
+    shutil.rmtree(directory)
+    directory, names, entries = run_killed_after(command_world, core_run.completion_file)  # after both links
+    assert names == {tr.PLANNED_FILE, core_run.result_file, core_run.completion_file}
+    assert [(entry["status"], entry["recovered"]) for entry in entries] == [(tr.COMPLETED, False)] + [(tr.INCOMPLETE, False)] * 4
+    assert tr.trial_count(entries) == 1
+    shutil.rmtree(directory)
+    directory, names, entries = run_killed_after(command_world, sensitivity.result_file)  # a second trial, the last run
+    assert tr.COMPLETED_FILE not in names and sensitivity.completion_file not in names
+    assert [entry["recovered"] for entry in entries] == [False] * 4 + [True]
+    assert {entry["status"] for entry in entries} == {tr.COMPLETED} and tr.trial_count(entries) == 2
+    assert not any((command_world.public / tp.PUBLIC_DIRECTORY).glob("*_index.json"))
+
+
+def test_a_leftover_result_must_be_its_entrys_result(tmp_path):
+    """Review N1: an emptied, partial or foreign result left without its completion refuses the ledger, as does a
+    result of no planned entry, and a summary never agrees with a recovered entry."""
+
+    directory = write_plan(tmp_path, "plan_a", small_plan())
+    (directory / tr.COMPLETED_FILE).unlink()
+    core_run, first_benchmark = small_plan()[0], small_plan()[1]
+    (directory / core_run.completion_file).unlink()
+    result = directory / core_run.result_file
+    saved = result.read_bytes()
+    entries = tr.read_ledger(tmp_path)
+    assert entries[0]["status"] == tr.COMPLETED and entries[0]["recovered"] and tr.trial_count(entries) == 2
+    for leftover in (b"", saved[: len(saved) // 2], b"\xff", b"[]", (directory / first_benchmark.result_file).read_bytes(),
+                     saved.replace(b'"plan_a"', b'"plan_b"', 1), saved.replace(b"SWING_V2_0_RUN_RESULT_V1", b"SWING_V2_0_RUN_RESULT_V0", 1)):
+        result.write_bytes(leftover)
+        with pytest.raises(tr.TrendRunnerRefused, match="result of CORE.BITSTAMP.base, left without its completion, is not that entry's result"):
+            tr.read_ledger(tmp_path)
+    result.write_bytes(saved)
+    (directory / "B4.BITSTAMP.base.result.json").write_bytes(saved)
+    with pytest.raises(tr.TrendRunnerRefused, match="holds a result of no planned entry, B4.BITSTAMP.base.result.json"):
+        tr.read_ledger(tmp_path)
+    (directory / "B4.BITSTAMP.base.result.json").unlink()
+    summarized = write_plan(tmp_path / "summarized", "plan_a", small_plan())
+    (summarized / core_run.completion_file).unlink()  # a summary is written only after every completion
+    with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
+        tr.read_ledger(tmp_path / "summarized")
+
+
+def test_every_runs_result_is_linked_before_its_completion():
+    """Review N1: the publisher links names in sorted order, so a plan whose result file would sort after its
+    completion file refuses before anything is written."""
+
+    late = tr.Configuration("zeta", tr.CORE_PURPOSE, tc.CORE, SMALL)
+    assert tr.PlannedRun(late, "BITSTAMP", "base").result_file > tr.PlannedRun(late, "BITSTAMP", "base").completion_file
+    with pytest.raises(tr.TrendRunnerRefused, match="every run's result file is linked before its completion"):
+        execute(plan=(tr.PlannedRun(late, "BITSTAMP", "base"),))
+    assert all(planned.result_file < planned.completion_file for planned in tr.development_plan())
 
 
 def test_the_closing_summary_must_agree_with_every_per_run_completion(tmp_path):

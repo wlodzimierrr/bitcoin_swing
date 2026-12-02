@@ -318,6 +318,9 @@ def planned_ledger(
     entries = [planned.entry_id for planned in plan]
     if not plan or len(set(entries)) != len(entries):
         raise TrendRunnerRefused("PLAN_REFUSED", "a plan has distinct entries")
+    if any(planned.completion_file < planned.result_file for planned in plan):
+        # the publisher links a publication's names in sorted order: a run's result before its completion (review N1)
+        raise TrendRunnerRefused("PLAN_REFUSED", "every run's result file is linked before its completion")
     manifest = {
         "run": {
             "runner_version": RUNNER_VERSION,
@@ -533,12 +536,39 @@ def _check_completion(directory: Path, identifier: str, record: Mapping[str, Any
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s {status} entry {identifier} has a result file")
 
 
+def _recovered(directory: Path, entry: Mapping[str, Any], path: Path) -> dict[str, Any]:
+    """The completion of a run whose result was published but whose completion never was (review N1, owner ruling
+    2026-12-02).
+
+    A run's result is linked before its completion, so an abrupt exit between the two links leaves the result
+    alone. The run ended and produced it, so the entry is ``COMPLETED`` from that result, which must be this plan's
+    result of this entry, and its digest is the entry's. Anything else left there refuses the ledger.
+    """
+
+    identifier = entry["entry_id"]
+    data = _file_bytes(path, directory.name, f"result of {identifier}")
+    try:
+        result = json.loads(data)
+    except ValueError:  # an emptied or partial file, or not UTF-8
+        result = None
+    if (
+        not isinstance(result, dict)
+        or result.get("result_version") != RESULT_VERSION
+        or result.get("plan_id") != directory.name
+        or result.get("entry") != entry
+    ):
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s result of {identifier}, left without its completion, is not that entry's result")
+    return {"entry_id": identifier, "status": COMPLETED, "result_sha256": sha256_hex(data), "reason": None}
+
+
 def read_ledger(store_root: Path) -> list[dict[str, Any]]:
     """Every ledger entry of every plan, with its status.
 
     An entry is completed by its own completion file, written when its run ended (review F1), which must bind its
-    plan's planned file and agree with its result (review N2). A plan's closing summary, when present, must agree
-    with them and complete every entry. A completion naming no planned entry refuses.
+    plan's planned file and agree with its result (review N2). An entry whose result was published without its
+    completion is completed from that result and marked ``recovered`` (review N1). A plan's closing summary, when
+    present, must agree with the completions and complete every entry. A completion or a result naming no planned
+    entry refuses.
     """
 
     root = Path(store_root) / PRIVATE_LAYOUT
@@ -558,10 +588,14 @@ def read_ledger(store_root: Path) -> list[dict[str, Any]]:
         planned_sha256 = sha256_hex(planned_bytes)
         identifiers = [entry["entry_id"] for entry in planned["entries"]]
         done: dict[str, dict[str, Any]] = {}
-        for identifier in identifiers:
-            path = directory / completion_file(identifier)
+        recovered: dict[str, dict[str, Any]] = {}
+        for entry in planned["entries"]:
+            identifier = entry["entry_id"]
+            path, result = directory / completion_file(identifier), directory / result_file(identifier)
             if not (path.exists() or path.is_symlink()):
-                continue  # not completed: its run never ended
+                if result.exists() or result.is_symlink():
+                    recovered[identifier] = _recovered(directory, entry, result)
+                continue  # otherwise not completed: its run never ended
             record = _ledger_file(path, directory.name, f"completion of {identifier}")
             if (
                 record.get("ledger_version") != LEDGER_VERSION
@@ -586,8 +620,12 @@ def read_ledger(store_root: Path) -> list[dict[str, Any]]:
         stray = sorted(path.name for path in directory.iterdir() if path.name.startswith(COMPLETION_PREFIX) and path.name not in expected)
         if stray:
             raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} completes no planned entry with {stray[0]}")
+        results = {result_file(identifier) for identifier in identifiers}
+        stray = sorted(path.name for path in directory.iterdir() if path.name.endswith(result_file("")) and path.name not in results)
+        if stray:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} holds a result of no planned entry, {stray[0]}")
         for entry in planned["entries"]:
-            completion = done.get(entry["entry_id"])
+            completion = done.get(entry["entry_id"]) or recovered.get(entry["entry_id"])
             entries.append(
                 {
                     **entry,
@@ -595,6 +633,7 @@ def read_ledger(store_root: Path) -> list[dict[str, Any]]:
                     "ledger_id": f"{directory.name}/{entry['entry_id']}",
                     "status": INCOMPLETE if completion is None else completion["status"],
                     "result_sha256": None if completion is None else completion["result_sha256"],
+                    "recovered": entry["entry_id"] in recovered,
                 }
             )
     return entries
