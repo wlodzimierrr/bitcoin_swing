@@ -759,8 +759,18 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         if not _plan_entries(directory)[1]:
             raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} is unfinished: it has no closing summary, so nothing is verified or run")
         planned_bytes = (directory / PLANNED_FILE).read_bytes()
+        stored = json.loads(planned_bytes)
+        # review R2: the stored plan must be the one that would run, before the dataset is loaded ...
+        if stored["entries"] != _as_json([planned.as_record() for planned in plan]):
+            raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} is not the current development plan, so nothing is verified or run")
         frozen = load_frozen_venue_bars(store)
-        again, files, _ = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=json.loads(planned_bytes)["ticket"], code_commit=code)
+        # ... and its planned file, with its code commit, dataset identity and ticket, byte for byte before any run
+        _, expected = planned_ledger(plan, frozen.identity(), plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code)
+        if expected != planned_bytes:
+            raise TrendRunnerRefused(
+                "PLAN_REFUSED", f"plan {args.plan_id} was planned under another code commit, dataset or ticket, so nothing is verified or run"
+            )
+        again, files, _ = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code)
         stored = sorted(path.name for path in directory.iterdir())
         same = (
             again == planned_bytes

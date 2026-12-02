@@ -686,6 +686,40 @@ def test_verify_refuses_an_unfinished_plan_before_loading_or_running_anything(co
     assert status == 2 and "is not a real plan directory" in lines[-1] and (loads, runs) == ([], [])
 
 
+def test_verify_refuses_a_finished_plan_that_is_not_the_one_it_would_run(command_world, monkeypatch):
+    """Review R2: verify compares the stored plan's entries with the current plan's before loading the dataset, and
+    the planned file it would write (code commit, dataset identity, ticket) byte for byte before running anything."""
+
+    monkeypatch.setattr(tr, "development_plan", lambda: small_plan()[:4])  # finished without the sensitivity variant
+    assert command(command_world, "run")[0] == 0
+    monkeypatch.setattr(tr, "development_plan", lambda: small_plan())
+    loads, runs = [], []
+    real = te.run_trend_backtest
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store_: loads.append(store_) or frozen())
+    monkeypatch.setattr(te, "run_trend_backtest", lambda *args, **kwargs: runs.append(kwargs) or real(*args, **kwargs))
+    status, lines = command(command_world, "verify")
+    assert status == 2 and "PLAN_REFUSED: plan plan_v1 is not the current development plan" in lines[-1]
+    assert (loads, runs) == ([], [])  # the review's case ran the omitted variant on every venue
+    shutil.rmtree(tr.plan_directory(command_world.store, "plan_v1"))
+    (command_world.public / tp.PUBLIC_DIRECTORY / tr.index_file("plan_v1")).unlink()
+    assert command(command_world, "run")[0] == 0
+    loads.clear(), runs.clear()
+    data = frozen()
+    for name, value in (
+        ("code", lambda repository: "d" * 40),
+        ("dataset", lambda store_: loads.append(store_) or tr.FrozenVenueBars(data.bars, {"BITSTAMP": "c" * 64, "COINBASE": "b" * 64}, "p" * 40, "i" * 64)),
+    ):
+        with monkeypatch.context() as changed:
+            if name == "code":
+                changed.setattr(build, "code_commit", value)
+            else:
+                changed.setattr(tr, "load_frozen_venue_bars", value)
+            status, lines = command(command_world, "verify")
+        assert status == 2 and "was planned under another code commit, dataset or ticket" in lines[-1], name
+        assert runs == [], name
+    assert command(command_world, "verify") == (0, ["plan plan_v1: reproduced byte for byte (13 files)"]) and runs
+
+
 def test_the_store_must_lie_outside_the_public_repository(command_world):
     inside = command_world.public / "store"
     (inside / ".git").mkdir(parents=True)
