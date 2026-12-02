@@ -85,6 +85,7 @@ NOT_RUN_UNDEFINED_MEAN_EXPOSURE = "NOT_RUN_UNDEFINED_MEAN_EXPOSURE"  # Rulebook 
 INCOMPLETE = "INCOMPLETE"  # planned, never completed: the plan stopped
 STATUSES = (COMPLETED, FAILED, NOT_RUN_UNDEFINED_MEAN_EXPOSURE)
 NO_TRADING_START = "NO_TRADING_START"
+CORE_RUN_FAILED = "CORE_RUN_FAILED"  # review F2: B3's ē is undefined when the core it is compared with was refused
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
@@ -340,13 +341,13 @@ def execute_plan(
     """Every planned run, in order: the planned ledger's bytes, the private files and the completions.
 
     B3 takes ``min(ē, 1)``, ``ē`` the mean day-end exposure of the core's run on the same venue and rung over the
-    core's span (§19), and is not run when ``ē`` is undefined.
+    core's span (§19), and is not run when ``ē`` is undefined, as when that core was refused (review F2).
     """
 
     manifest, planned_bytes = planned_ledger(plan, frozen.identity(), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
     files: dict[str, bytes] = {}
     completions: list[dict[str, Any]] = []
-    core_runs: dict[tuple[str, str, str], engine.EngineRun] = {}
+    core_runs: dict[tuple[str, str, str], engine.EngineRun | None] = {}  # None: that core was refused
     for planned in plan:
         configuration = planned.configuration
         progress(f"run {planned.entry_id}")
@@ -354,10 +355,13 @@ def execute_plan(
         if configuration.kind != core.B3:
             strategy = core.Strategy(configuration.kind)
         else:
-            compared = core_runs.get((configuration.compared_to or "", planned.venue, planned.rung))
-            if compared is None:
+            key = (configuration.compared_to or "", planned.venue, planned.rung)
+            if key not in core_runs:
                 raise TrendRunnerRefused("PLAN_REFUSED", f"{planned.entry_id} comes after the run it is compared with")
-            if compared.trading_start is None:
+            compared = core_runs[key]
+            if compared is None:
+                ebar = metrics._undefined(CORE_RUN_FAILED)
+            elif compared.trading_start is None:
                 ebar = metrics._undefined(NO_TRADING_START)
             else:
                 ebar = metrics.mean_exposure(compared, compared.trading_start, compared.last_instant)
@@ -385,6 +389,8 @@ def execute_plan(
             )
         except (engine.TrendEngineRefused, core.TrendCoreRefused) as error:
             completions.append({"entry_id": planned.entry_id, "status": FAILED, "result_sha256": None, "reason": error.code})
+            if configuration.kind == core.CORE:
+                core_runs[(configuration.config_id, planned.venue, planned.rung)] = None
             continue
         if configuration.kind == core.CORE:
             core_runs[(configuration.config_id, planned.venue, planned.rung)] = run

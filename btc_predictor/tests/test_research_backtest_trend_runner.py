@@ -173,6 +173,21 @@ def test_a_refused_run_is_recorded_failed_and_never_reads_a_2026_bar():
     assert statuses["CORE.COINBASE.base"] == (tr.COMPLETED, None)
 
 
+def test_a_refused_core_leaves_its_b3_not_run_and_the_plan_continues():
+    """Review F2: one venue's refused core, in the whole ordered plan, is not a misordered plan."""
+
+    data = frozen(extra=[hourly_bar(utc(2026, 1, 1), D(100), D(100))])  # Bitstamp's runs refuse; Coinbase's do not
+    plan = small_plan(("BITSTAMP", "COINBASE"))
+    _, files, completed = execute(plan, data)
+    statuses = {entry["entry_id"]: (entry["status"], entry["reason"]) for entry in completed["entries"]}
+    assert list(statuses) == [run.entry_id for run in plan]
+    assert statuses["CORE.BITSTAMP.base"] == statuses["B1.BITSTAMP.base"] == statuses["B2.BITSTAMP.base"] == (tr.FAILED, "WINDOW_REFUSED")
+    assert statuses["B3.BITSTAMP.base"] == (tr.NOT_RUN_UNDEFINED_MEAN_EXPOSURE, tr.CORE_RUN_FAILED)
+    assert statuses["SENS_SIGMA_0.40.BITSTAMP.base"] == (tr.FAILED, "WINDOW_REFUSED")
+    assert all(statuses[run.entry_id] == (tr.COMPLETED, None) for run in plan if run.venue == "COINBASE")
+    assert not any(name.startswith(("CORE.BITSTAMP", "B3.BITSTAMP")) for name in files)
+
+
 def test_a_benchmark_must_follow_the_run_it_is_compared_with():
     with pytest.raises(tr.TrendRunnerRefused, match="comes after the run it is compared with"):
         execute(small_plan()[3:4])
