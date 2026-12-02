@@ -33,7 +33,7 @@ development run reads nothing from 2026.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
 from typing import Any
@@ -287,6 +287,22 @@ def replay_bars(hourly_bars: Sequence[OhlcvBar], window: ReplayWindow) -> tuple[
     return ordered
 
 
+def _signal_fields(signal: core.Signal, *, carried: bool) -> dict[str, Any]:
+    """A record's §17 signal fields. Carried into an incomplete day's record, the state is the last evaluation's,
+    which §12 keeps, and no sub-rule changed at that instant (review F4, owner ruling 2026-12-02)."""
+
+    rules = tuple(replace(rule, changed=False) for rule in signal.sub_rules) if carried else signal.sub_rules
+    return {
+        "latest_bar_date": signal.bar_date.isoformat(),
+        "close": _number(signal.close),
+        "sub_rules": [rule.as_record() for rule in rules],
+        "share": _number(signal.share),
+        "returns_formed": signal.returns_formed,
+        "volatility": _number(signal.volatility),
+        "scale": _number(signal.scale),
+    }
+
+
 class _Replay:
     """The engine's mutable state during one run."""
 
@@ -302,6 +318,7 @@ class _Replay:
         self.filled = False
         self.trading_start: datetime | None = None
         self.sub_rules: tuple[core.SubRule, ...] | None = None
+        self.signal: core.Signal | None = None  # the last evaluation's: §12 keeps its state over an incomplete day
         self.daily: list[OhlcvBar] = []
         self.pending: dict[str, Any] | None = None
         self.last_close: Decimal | None = None
@@ -393,22 +410,17 @@ class _Replay:
         record.update(instant=_iso(instant), day=day.isoformat(), latest_bar_date=latest, nav_stop=self.nav_stop, triggers=[])
         if daily is None:  # §12: no decision; states, σ̂ and the holding stay as they are
             record.update(outcome=core.NO_DECISION_INCOMPLETE_DAY)
+            if self.signal is not None:  # review F4: the record carries that kept state (§17); no decision is made
+                record.update(_signal_fields(self.signal, carried=True))
             self.records.append(record)
             return
         self.daily.append(daily)
         signal = core.evaluate_signal(self.daily, instant=instant, previous=self.sub_rules, parameters=self.parameters)
         self.sub_rules = signal.sub_rules
+        self.signal = signal
         if self.trading_start is None and signal.defined:
             self.trading_start = instant
-        record.update(
-            latest_bar_date=signal.bar_date.isoformat(),
-            close=_number(signal.close),
-            sub_rules=[rule.as_record() for rule in signal.sub_rules],
-            share=_number(signal.share),
-            returns_formed=signal.returns_formed,
-            volatility=_number(signal.volatility),
-            scale=_number(signal.scale),
-        )
+        record.update(_signal_fields(signal, carried=False))
         if self.trading_start is None:  # §13: no order before the trading start; the stop is still checked
             nav, self.nav_stop, exposure = core.account_at(signal.close, quantity=self.quantity, cash=self.cash, nav_stop=self.nav_stop)
             record.update(outcome=core.WARM_UP, nav=_number(nav), nav_stop=self.nav_stop, exposure=_number(exposure))

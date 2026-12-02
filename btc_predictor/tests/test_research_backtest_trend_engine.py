@@ -69,14 +69,26 @@ def test_an_incomplete_day_keeps_the_states_and_the_holding_and_still_marks_the_
     bars = hourly_series([100, 100, 100, 100, 100, 110, 120, 130], missing_hours=[utc(2020, 1, 7, 12)])
     result = run(bars, B1)
     incomplete = record(result, utc(2020, 1, 8))
-    assert incomplete["outcome"] == tc.NO_DECISION_INCOMPLETE_DAY and incomplete["sub_rules"] is None
+    assert incomplete["outcome"] == tc.NO_DECISION_INCOMPLETE_DAY
     assert incomplete["latest_bar_date"] == "2020-01-06"
     before, after = record(result, utc(2020, 1, 7)), record(result, utc(2020, 1, 9))
+    # review F4: the record carries the state §12 keeps, the last evaluation's, and no sub-rule changes at it
+    carried = ("latest_bar_date", "close", "share", "returns_formed", "volatility", "scale")
+    assert [incomplete[field] for field in carried] == [before[field] for field in carried]
+    assert incomplete["sub_rules"] == [{**rule, "changed": False} for rule in before["sub_rules"]]
+    assert all(rule["changed"] for rule in before["sub_rules"])  # both entered at 01-07: not a change at 01-08
+    assert incomplete["volatility"] is not None and incomplete["returns_formed"] == 2
+    no_decision = ("nav", "exposure", "multiplier", "target", "delta", "fill")
+    assert [incomplete[field] for field in no_decision] == [None] * 6 and incomplete["triggers"] == []
     assert [rule["state"] for rule in before["sub_rules"]] == [tc.IN, tc.IN]
     # 01-08 over 01-06 spans the gap: the latest two returns formed are still 01-06/01-05 and 01-05/01-04
     assert after["latest_bar_date"] == "2020-01-08" and after["returns_formed"] == 2 and after["volatility"] == before["volatility"]
     point = result.day_end_at(utc(2020, 1, 8))
     assert (point.complete, point.close, point.quantity) == (False, D(120), D(1000))
+    # before any evaluation there is no state to carry: everything stays null
+    first = run(hourly_series([100] * 10, missing_hours=[utc(2020, 1, 1, 5)]), B1).records[0]
+    assert first["outcome"] == tc.NO_DECISION_INCOMPLETE_DAY
+    assert [first[field] for field in (*carried, "sub_rules", *no_decision)] == [None] * 13
 
 
 # --- §10 fills, costs and carry ---------------------------------------------------------------------------------
