@@ -7,6 +7,7 @@ network is touched, and the holdout stays NOT COLLECTED.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -15,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import defaultdict
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -537,6 +539,206 @@ def test_a_recovered_result_names_everything_its_plan_fixed_before_the_run(tmp_p
             path.write_bytes(tr.canonical_json_bytes(copy))
             assert tr.read_ledger(tmp_path)[plan.index(planned)]["recovered"]
         path.write_bytes(saved)
+    assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
+
+
+def orphaned_results(tmp_path, data=None):
+    """A plan whose every result is left without its completion and its summary, as an abrupt exit would leave it."""
+
+    plan = small_plan()
+    directory = write_plan(tmp_path, "plan_a", plan, **({} if data is None else {"data": data}))
+    (directory / tr.COMPLETED_FILE).unlink()
+    for planned in plan:
+        if (directory / planned.result_file).exists():  # an entry not run has its completion only
+            (directory / planned.completion_file).unlink()
+    return plan, directory
+
+
+def wave(days, shape, start=date(2020, 1, 1), missing=()):
+    closes_ = [D(str(round(shape(index), 2))) for index in range(days)]
+    return tr.FrozenVenueBars(
+        {"BITSTAMP": tuple(hourly_series(closes_, start=start, missing_hours=missing)), "COINBASE": tuple(hourly_series(closes_, start=start, venue=COINBASE))},
+        {"BITSTAMP": "a" * 64, "COINBASE": "b" * 64},
+        "p" * 40,
+        "i" * 64,
+    )
+
+
+AUDIT_DATA = {  # review U1: differently priced data, with gaps, a late start, a year's turn, the window's end, no start
+    "default": None,
+    "rising": wave(120, lambda index: 100 + index * 1.5 + 5 * math.sin(index / 3)),
+    "falling": wave(90, lambda index: 300 - index * 3 + 10 * math.cos(index / 4)),
+    "late": wave(70, lambda index: 50 + 20 * math.sin(index / 6) + index, start=date(2021, 6, 1)),
+    "gaps": wave(80, lambda index: 100 + 30 * math.sin(index / 5), missing=[utc(2020, 1, 10, 5), utc(2020, 1, 11, 0), utc(2020, 2, 1, 23)]),
+    "year_turn": wave(200, lambda index: 100 * (1 + 0.5 * math.sin(index / 20)), start=date(2020, 11, 1)),
+    "window_end": wave(5, lambda index: 100, start=date(2025, 12, 27)),
+    "too_short": wave(3, lambda index: 100 + index),
+}
+
+
+def test_every_genuine_result_recovers_with_the_field_names_its_owners_write(tmp_path):
+    """Review U1: over differently priced data, every genuine result left without its completion recovers, and the
+    runner's field names for each fixed-shape record are exactly those the owners write."""
+
+    seen = defaultdict(set)
+    for name, data in AUDIT_DATA.items():
+        plan, directory = orphaned_results(tmp_path / name, data)
+        entries = tr.read_ledger(tmp_path / name)
+        assert all(entry["recovered"] for entry in entries if entry["status"] == tr.COMPLETED)
+        for planned in plan:
+            path = directory / planned.result_file
+            if not path.exists():  # B3 is not run when its core's mean exposure is undefined
+                status = next(entry["status"] for entry in entries if entry["entry_id"] == planned.entry_id)
+                assert planned.configuration.kind == tc.B3 and status == tr.NOT_RUN_UNDEFINED_MEAN_EXPOSURE
+                continue
+            result = json.loads(path.read_bytes())
+            run = result["run"]
+            assert [(record["instant"], record["day"]) for record in run["records"]] == list(tr.DECISION_DAYS)
+            assert (run["first_instant"], run["last_instant"]) == ("2020-01-02T00:00:00+00:00", "2026-01-01T00:00:00+00:00")
+            seen["records"].update(frozenset(record) for record in run["records"])
+            seen["sub_rules"].update(frozenset(rule) for record in run["records"] for rule in record["sub_rules"] or ())
+            seen["record_fills"].update(frozenset(record["fill"]) for record in run["records"] if record["fill"])
+            seen["fills"].update(frozenset(fill) for fill in run["fills"])
+            seen["day_ends"].update(frozenset(point) for point in run["day_ends"])
+            seen["final"].add(frozenset(run["final"]))
+            if result["metrics"] is not None:
+                found = result["metrics"]
+                assert (found["metrics_version"], found["last_instant"]) == (tm.METRICS_VERSION, "2026-01-01T00:00:00+00:00")
+                seen["metrics"].add(frozenset(found))
+                seen["names"].add(frozenset(found["metrics"]))
+                seen["metric"].update(frozenset(metric) for metric in found["metrics"].values())
+                seen["trades"].add(frozenset(found["trades"]))
+                seen["episodes"].update(frozenset(episode) for episode in found["episodes"])
+                seen["years"].update(frozenset(year) for year in found["per_year"])
+                seen["metric"].update(frozenset(year[key]) for year in found["per_year"] for key in tr.YEAR_METRICS)
+            if result["matched_exposure"] is not None:
+                assert result["matched_exposure"]["compared_to"] == "CORE"
+                seen["matched"].add(frozenset(result["matched_exposure"]))
+                seen["metric"].add(frozenset(result["matched_exposure"]["mean_exposure"]))
+    assert seen == {
+        "records": {tr.DECISION_RECORD_FIELDS},
+        "sub_rules": {tr.SUB_RULE_FIELDS},
+        "record_fills": {tr.FILL_FIELDS, tr.WINDOW_END_FILL_FIELDS},  # the window's end leaves an order unfilled
+        "fills": {tr.FILL_FIELDS},
+        "day_ends": {tr.DAY_END_FIELDS},
+        "final": {tr.FINAL_FIELDS},
+        "metrics": {tr.METRICS_FIELDS},
+        "names": {tr.METRIC_NAMES},
+        "metric": {tr.METRIC_FIELDS},
+        "trades": {tr.TRADES_FIELDS},
+        "episodes": {tr.EPISODE_FIELDS},
+        "years": {tr.YEAR_FIELDS},
+        "matched": {tr.MATCHED_FIELDS},
+    }
+
+
+def test_a_recovered_result_binds_every_field_its_plan_or_window_fixes(tmp_path):
+    """Review U1: a recovered result's engine record has its first and last instants, and one record and one day end
+    at each decision instant with the day it closes; its metrics record names the planned metrics version and the
+    window's end; B3's match names the core its entry is compared with; and every fixed-shape record inside has
+    exactly its field names. Its outputs are not checked: changing one still recovers."""
+
+    plan, directory = orphaned_results(tmp_path)
+    b3 = next(planned for planned in plan if planned.configuration.kind == tc.B3)
+    core_result = json.loads((directory / plan[0].result_file).read_bytes())
+    assert core_result["run"]["fills"] and core_result["metrics"]["episodes"] and core_result["metrics"]["per_year"]
+    ordered = next(index for index, record in enumerate(core_result["run"]["records"]) if record["fill"])
+    ruled = next(index for index, record in enumerate(core_result["run"]["records"]) if record["sub_rules"])
+
+    def put(*keys, value=DROPPED):
+        def change(result):
+            node = result
+            for key in keys[:-1]:
+                node = node[key]
+            if value is DROPPED:
+                del node[keys[-1]]
+            else:
+                node[keys[-1]] = value
+        return change
+
+    def append(*keys, value):
+        return lambda result: functools.reduce(lambda node, key: node[key], keys, result).append(value)
+
+    core_changes = [
+        put("run", "first_instant", value="2020-01-03T00:00:00+00:00"),
+        put("run", "last_instant", value="2027-01-01T00:00:00+00:00"),
+        lambda result: result["run"]["records"].pop(),
+        append("run", "records", value=dict(core_result["run"]["records"][-1])),
+        lambda result: result["run"]["records"].reverse(),
+        put("run", "records", 0, "instant", value="2021-01-02T00:00:00+00:00"),
+        put("run", "records", 0, "day", value="2021-01-01"),
+        put("run", "records", 5, "extra", value=1),
+        put("run", "records", 5, "volatility"),
+        put("run", "records", ruled, "sub_rules", 0, "extra", value=1),
+        put("run", "records", ruled, "sub_rules", 0, "state"),
+        put("run", "records", ordered, "fill", "extra", value=1),
+        put("run", "records", ordered, "fill", "price"),
+        put("run", "records", ordered, "fill", value={"outcome": te.NOT_FILLED_WINDOW_END}),
+        lambda result: result["run"]["day_ends"].pop(0),
+        put("run", "day_ends", 0, "instant", value="2021-01-02T00:00:00+00:00"),
+        put("run", "day_ends", 0, "day", value="2021-01-01"),
+        put("run", "day_ends", 0, "extra", value=1),
+        put("run", "day_ends", 0, "carry"),
+        put("run", "fills", 0, "extra", value=1),
+        put("run", "fills", 0, "fee"),
+        append("run", "fills", value={}),
+        put("run", "final", "extra", value=1),
+        put("run", "final", "nav_stop"),
+        put("metrics", "metrics_version", value="FOREIGN_METRICS_VERSION"),
+        put("metrics", "last_instant", value="2027-01-01T00:00:00+00:00"),
+        put("metrics", "extra", value=1),
+        put("metrics", "days"),
+        put("metrics", "metrics", "calmar"),
+        put("metrics", "metrics", "extra", value={"value": None, "reason": "X", "count": 0}),
+        put("metrics", "metrics", "sharpe", "extra", value=1),
+        put("metrics", "metrics", "sharpe", "count"),
+        put("metrics", "trades", "extra", value=1),
+        put("metrics", "trades", "closed"),
+        put("metrics", "episodes", 0, "extra", value=1),
+        put("metrics", "episodes", 0, "pnl"),
+        append("metrics", "episodes", value={"kind": "CLOSED"}),
+        put("metrics", "per_year", 0, "extra", value=1),
+        put("metrics", "per_year", 0, "year"),
+        put("metrics", "per_year", 0, "return", "extra", value=1),
+        put("metrics", "per_year", 0, "mean_exposure", "value"),
+        put("metrics", "holding_hours", value={}),
+    ]
+    b3_changes = [
+        put("matched_exposure", "compared_to", value="FOREIGN_CORE"),
+        put("matched_exposure", "compared_to", value=None),
+        put("matched_exposure", "extra", value=1),
+        put("matched_exposure", "cap_applied"),
+        put("matched_exposure", "mean_exposure", "count"),
+        put("matched_exposure", "realized_mean_exposure", "extra", value=1),
+        put("run", "last_instant", value="2027-01-01T00:00:00+00:00"),
+        put("metrics", "metrics_version", value="FOREIGN_METRICS_VERSION"),
+    ]
+    outputs = [  # the run's outputs, and whether they agree with each other, are not checked: these still recover
+        put("run", "records", ordered, "nav", value="1"),
+        put("run", "day_ends", 0, "nav", value="1"),
+        put("run", "trading_start", value=None),
+        put("metrics", "first_instant", value="2020-01-05T00:00:00+00:00"),
+        put("metrics", "metrics", "calmar", "value", value="9"),
+        put("decision_counts", "ORDER", value=10**6),
+    ]
+    for planned, changes in ((plan[0], core_changes), (b3, b3_changes)):
+        path = directory / planned.result_file
+        saved = path.read_bytes()
+        for change in changes:
+            copy = json.loads(saved)
+            change(copy)
+            path.write_bytes(tr.canonical_json_bytes(copy))
+            with pytest.raises(tr.TrendRunnerRefused, match=f"result of {re.escape(planned.entry_id)}, left without its completion, is not that entry's result"):
+                tr.read_ledger(tmp_path)
+        path.write_bytes(saved)
+    path = directory / plan[0].result_file
+    saved = path.read_bytes()
+    for change in outputs:
+        copy = json.loads(saved)
+        change(copy)
+        path.write_bytes(tr.canonical_json_bytes(copy))
+        assert tr.read_ledger(tmp_path)[0]["recovered"]
+    path.write_bytes(saved)
     assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
 
 

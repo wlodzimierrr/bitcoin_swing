@@ -103,6 +103,50 @@ RUN_RECORD_FIELDS = frozenset(
 )
 VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
 
+# review U1 (owner ruling 2026-12-03): the field names of every fixed-shape record inside a result, as the owners
+# write them (trend_engine's records, day ends and fills; trend_core's sub-rules; trend_metrics' metrics, metric
+# records, trades, episodes and years; the runner's B3 match). The runner's tests check each against genuine results.
+METRIC_FIELDS = frozenset(("value", "reason", "count"))
+DECISION_RECORD_FIELDS = frozenset(engine.RECORD_FIELDS)
+SUB_RULE_FIELDS = frozenset(("lookback", "defined", "state", "entry_channel", "exit_channel", "changed"))
+FILL_FIELDS = frozenset(
+    ("decision_instant", "bar_start", "side", "requested", "quantity", "reference_price", "price", "notional", "fee")
+    + ("outcome", "cash_before", "cash_after", "quantity_before", "quantity_after", "nav_before", "nav_after")
+    + ("carry_since_record",)
+)
+WINDOW_END_FILL_FIELDS = frozenset(("outcome", "decision_instant"))
+DAY_END_FIELDS = frozenset(("instant", "day", "complete", "cash", "quantity", "close", "nav", "exposure", "carry"))
+FINAL_FIELDS = frozenset(("cash", "quantity", "nav_stop"))
+METRICS_FIELDS = frozenset(
+    ("metrics_version", "first_instant", "last_instant", "days", "start_nav", "end_nav", "metrics", "trades")
+    + ("holding_hours", "episodes", "per_year")
+)
+METRIC_NAMES = frozenset(
+    ("cagr", "sharpe", "daily_sharpe", "sortino", "maximum_drawdown", "calmar", "longest_drawdown_days")
+    + ("expected_shortfall_5", "time_in_market", "turnover", "mean_exposure", "win_rate", "average_winner")
+    + ("average_loser", "average_r", "expectancy", "profit_factor", "return_per_trade", "longest_losing_streak")
+    + ("concentration",)
+)
+TRADES_FIELDS = frozenset(("closed", "open_at_end", "carried_in"))
+EPISODE_FIELDS = frozenset(("kind", "opened_at", "closed_at", "hours", "start_nav", "end_nav", "pnl", "return"))
+YEAR_FIELDS = frozenset(("year", "first_instant", "last_instant", "return", "maximum_drawdown", "mean_exposure"))
+YEAR_METRICS = ("return", "maximum_drawdown", "mean_exposure")
+MATCHED_FIELDS = frozenset(("compared_to", "mean_exposure", "target", "cap_applied", "realized_mean_exposure"))
+
+
+def _decision_days(window: Any = DATA_WINDOW) -> tuple[tuple[str, str], ...]:
+    """Each decision instant of a run on the window, with the day it closes, as the engine writes them in its records
+    and day ends: one a day, from the window's start plus a day to its end instant (§10)."""
+
+    days, instant = [], window.start + engine.DAY
+    while instant <= window.end:
+        days.append((instant.isoformat(), (instant - engine.DAY).date().isoformat()))
+        instant += engine.DAY
+    return tuple(days)
+
+
+DECISION_DAYS = _decision_days()
+
 
 class TrendRunnerRefused(ValueError):
     def __init__(self, code: str, message: str) -> None:
@@ -575,8 +619,10 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
     ruling 2026-12-02): exactly a result's fields; its run manifest the planned run identity with this entry's id,
     venue, rung, window and strategy kind; its dataset manifest the planned dataset identity on this venue; and its
     engine record that run's, in every field the plan fixes before the run: the engine and decision-owner versions,
-    venue, strategy, parameters, cost profile, window and starting NAV (review T1, owner ruling 2026-12-03). Its
-    values are not checked: only a rerun can do that (``verify``)."""
+    venue, strategy, parameters, cost profile, window and starting NAV (review T1, owner ruling 2026-12-03), and
+    every other field the plan or the window fixes, with the field names of every fixed-shape record it holds
+    (review U1, owner ruling 2026-12-03). Its values, the run's outputs, are not checked, nor whether they agree with
+    each other: only a rerun can do that (``verify``)."""
 
     if not isinstance(result, dict) or set(result) != RESULT_FIELDS:
         return False
@@ -607,18 +653,82 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
         or (run["engine_version"], run["decision_owner_version"], run["starting_nav"])
         != (versions["engine_version"], versions["decision_owner_version"], starting_nav)
         or (run["venue"], run["strategy"], run["parameters"], run["cost_profile"], run["window"]) != (venue, strategy, spec["parameters"], costs, window)
-        or not all(isinstance(run[key], list) for key in ("records", "fills", "day_ends"))
-        or not isinstance(run["final"], dict)
+        or not _is_engine_record(run)
     ):
         return False
     matched, metrics_record, reason = result["matched_exposure"], result["metrics"], result["metrics_reason"]
     return (
         result["label"] == entry["label"]
-        and (isinstance(matched, dict) if spec["kind"] == core.B3 else matched is None)
+        and (_is_matched_record(matched, spec["compared_to"]) if spec["kind"] == core.B3 else matched is None)
         and isinstance(result["decision_counts"], dict)
         and isinstance(result["fill_counts"], dict)
-        and ((isinstance(metrics_record, dict) and reason is None) or (metrics_record is None and reason == NO_TRADING_START))
+        and (
+            (_is_metrics_record(metrics_record, versions["metrics_version"]) and reason is None)
+            or (metrics_record is None and reason == NO_TRADING_START)
+        )
     )
+
+
+def _has_fields(record: Any, fields: frozenset[str]) -> bool:
+    return isinstance(record, dict) and set(record) == fields
+
+
+def _all_have_fields(records: Any, fields: frozenset[str]) -> bool:
+    return isinstance(records, list) and all(_has_fields(record, fields) for record in records)
+
+
+def _is_engine_record(run: Mapping[str, Any]) -> bool:
+    """Review U1 (owner ruling 2026-12-03): the engine record's fields the window fixes, its first and last decision
+    instants and one record and one day end at each decision instant with the day it closes, and the field names of
+    its records, sub-rules, fills, day ends and final state. Their values are its outputs, not checked here."""
+
+    records, day_ends = run["records"], run["day_ends"]
+    if (run["first_instant"], run["last_instant"]) != (DECISION_DAYS[0][0], DECISION_DAYS[-1][0]):
+        return False
+    if not _all_have_fields(records, DECISION_RECORD_FIELDS) or not _all_have_fields(day_ends, DAY_END_FIELDS):
+        return False
+    if [(record["instant"], record["day"]) for record in records] != list(DECISION_DAYS):
+        return False
+    if [(point["instant"], point["day"]) for point in day_ends] != list(DECISION_DAYS):
+        return False
+    for record in records:
+        rules, fill = record["sub_rules"], record["fill"]
+        if not (rules is None or _all_have_fields(rules, SUB_RULE_FIELDS)):
+            return False
+        if not (fill is None or _has_fields(fill, FILL_FIELDS) or _has_fields(fill, WINDOW_END_FILL_FIELDS)):
+            return False
+    return _all_have_fields(run["fills"], FILL_FIELDS) and _has_fields(run["final"], FINAL_FIELDS)
+
+
+def _is_metrics_record(record: Any, metrics_version: str) -> bool:
+    """Review U1: a metrics record's version, which the plan fixes, and its last instant, the window's end instant
+    through which every span is measured; and the field names of its metrics, trades, episodes and years."""
+
+    if not _has_fields(record, METRICS_FIELDS):
+        return False
+    if (record["metrics_version"], record["last_instant"]) != (metrics_version, DECISION_DAYS[-1][0]):
+        return False
+    named = record["metrics"]
+    if not _has_fields(named, METRIC_NAMES) or not all(_has_fields(metric, METRIC_FIELDS) for metric in named.values()):
+        return False
+    if not _has_fields(record["trades"], TRADES_FIELDS) or not _all_have_fields(record["episodes"], EPISODE_FIELDS):
+        return False
+    years = record["per_year"]
+    return (
+        _all_have_fields(years, YEAR_FIELDS)
+        and all(_has_fields(year[name], METRIC_FIELDS) for year in years for name in YEAR_METRICS)
+        and isinstance(record["holding_hours"], list)
+    )
+
+
+def _is_matched_record(record: Any, compared_to: str | None) -> bool:
+    """Review U1: B3's match names the core its entry is compared with, and has a match's field names. Its mean
+    exposure and target come from that core's run, so only their form is checked."""
+
+    if not _has_fields(record, MATCHED_FIELDS) or record["compared_to"] != compared_to:
+        return False
+    realized = record["realized_mean_exposure"]
+    return _has_fields(record["mean_exposure"], METRIC_FIELDS) and (realized is None or _has_fields(realized, METRIC_FIELDS))
 
 
 def _recovered(directory: Path, entry: Mapping[str, Any], manifest: Mapping[str, Any], path: Path) -> dict[str, Any]:
