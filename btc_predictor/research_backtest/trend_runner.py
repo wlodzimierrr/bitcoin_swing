@@ -551,11 +551,32 @@ def _as_json(value: Any) -> Any:
     return json.loads(canonical_json_bytes(value))
 
 
+def _is_strategy_record(record: Mapping[str, Any]) -> bool:
+    """Whether a strategy record is one the decision owner writes (review T1): exactly a kind and a target, a target
+    only for B3, and B3's a canonical decimal in ``[0, 1]``. B3's target is computed from its core's run, so only its
+    form is checked here."""
+
+    if set(record) != {"kind", "constant_target"}:
+        return False
+    target = record["constant_target"]
+    if record["kind"] != core.B3:
+        return target is None
+    if not isinstance(target, str):
+        return False
+    try:
+        with localcontext(core.NUMERIC_CONTEXT):
+            return _as_json(core.Strategy(core.B3, Decimal(target)).as_record()) == record
+    except (ArithmeticError, ValueError, core.TrendCoreRefused):
+        return False
+
+
 def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[str, Any], plan_id: str) -> bool:
     """Whether a result is this plan's result of this entry, by its structure and provenance (review R1, owner
     ruling 2026-12-02): exactly a result's fields; its run manifest the planned run identity with this entry's id,
     venue, rung, window and strategy kind; its dataset manifest the planned dataset identity on this venue; and its
-    engine record that run's. Its values are not checked: only a rerun can do that (``verify``)."""
+    engine record that run's, in every field the plan fixes before the run: the engine and decision-owner versions,
+    venue, strategy, parameters, cost profile, window and starting NAV (review T1, owner ruling 2026-12-03). Its
+    values are not checked: only a rerun can do that (``verify``)."""
 
     if not isinstance(result, dict) or set(result) != RESULT_FIELDS:
         return False
@@ -575,10 +596,16 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
         return False
     with localcontext(core.NUMERIC_CONTEXT):
         costs = _as_json(cost_profile(rung).as_record())
-    run = result["run"]
+        starting_nav = canonical_decimal(engine.STARTING_NAV)
+    if not _is_strategy_record(strategy):
+        return False
+    run, versions = result["run"], manifest["run"]
     if (
         not isinstance(run, dict)
         or set(run) != RUN_RECORD_FIELDS
+        # every field the plan fixes before the run (review T1, owner ruling 2026-12-03); the rest are its outputs
+        or (run["engine_version"], run["decision_owner_version"], run["starting_nav"])
+        != (versions["engine_version"], versions["decision_owner_version"], starting_nav)
         or (run["venue"], run["strategy"], run["parameters"], run["cost_profile"], run["window"]) != (venue, strategy, spec["parameters"], costs, window)
         or not all(isinstance(run[key], list) for key in ("records", "fills", "day_ends"))
         or not isinstance(run["final"], dict)

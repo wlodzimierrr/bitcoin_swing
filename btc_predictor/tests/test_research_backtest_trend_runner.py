@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -483,6 +484,60 @@ def test_a_recovered_result_must_be_its_entrys_planned_result(tmp_path):
         refused(changed(keys, value))
     path.write_bytes(saved)
     assert tr.read_ledger(tmp_path)[0]["recovered"]
+
+
+def test_a_recovered_result_names_everything_its_plan_fixed_before_the_run(tmp_path):
+    """Review T1: a recovered result's engine record names the planned engine and decision-owner versions and the
+    starting NAV, and its strategy record is one the decision owner writes: exactly a kind and a target, a target only
+    for B3, B3's a canonical decimal in [0, 1]. B3's target value comes from its core's run, so it is not checked."""
+
+    plan = small_plan()
+    directory = write_plan(tmp_path, "plan_a", plan)
+    (directory / tr.COMPLETED_FILE).unlink()
+    for planned in plan:
+        (directory / planned.completion_file).unlink()
+    assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
+    b3_runs = [planned for planned in plan if planned.configuration.kind == tc.B3]
+    assert len(b3_runs) == 1
+    for planned, message in ((plan[0], "CORE.BITSTAMP.base"), (b3_runs[0], b3_runs[0].entry_id)):
+        path = directory / planned.result_file
+        saved = path.read_bytes()
+        result = json.loads(saved)
+        strategy = result["run"]["strategy"]
+        assert result["run_manifest"]["strategy"] == strategy
+        changes = [
+            (("engine_version",), "FOREIGN_VERSION"),
+            (("decision_owner_version",), "FOREIGN_VERSION"),
+            (("starting_nav",), "100001"),
+            (("starting_nav",), 100000),
+        ]
+        if planned.configuration.kind == tc.B3:
+            assert isinstance(strategy["constant_target"], str)
+            changes += [(("strategy", "constant_target"), target) for target in
+                        (None, 0.5, "-0.1", "1.5", "NaN", "Infinity", "", "abc", ["0.5"])]
+            changes += [(("strategy", "extra"), 1), (("strategy",), {"kind": tc.B3})]
+        else:
+            changes += [(("strategy", "constant_target"), target) for target in ("0.5", "0", 0)]
+            changes += [(("strategy", "extra"), 1), (("strategy",), {"kind": tc.CORE})]
+        for keys, value in changes:
+            copy = json.loads(saved)
+            node = copy["run"]
+            for key in keys[:-1]:
+                node = node[key]
+            node[keys[-1]] = value
+            if keys[0] == "strategy":  # the run manifest names the same strategy, as a genuine result's does
+                copy["run_manifest"]["strategy"] = copy["run"]["strategy"]
+            path.write_bytes(tr.canonical_json_bytes(copy))
+            with pytest.raises(tr.TrendRunnerRefused, match=f"result of {re.escape(message)}, left without its completion, is not that entry's result"):
+                tr.read_ledger(tmp_path)
+        if planned.configuration.kind == tc.B3:  # another target in [0, 1] is a value, not provenance: it recovers
+            copy = json.loads(saved)
+            other = "0.25" if strategy["constant_target"] != "0.25" else "0.75"
+            copy["run"]["strategy"] = copy["run_manifest"]["strategy"] = {**strategy, "constant_target": other}
+            path.write_bytes(tr.canonical_json_bytes(copy))
+            assert tr.read_ledger(tmp_path)[plan.index(planned)]["recovered"]
+        path.write_bytes(saved)
+    assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
 
 
 def test_every_runs_result_is_linked_before_its_completion():
