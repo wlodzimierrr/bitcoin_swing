@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling next`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix next`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -1249,6 +1249,18 @@ not yet met: one P2 finding, U1, reproduced by a synthetic probe.
 **Next:** the owner's ruling, the fix as a distinct commit, and an
 independent re-review. RBT-102 stays IN_PROGRESS, and RBT-103 stays blocked.
 
+### RBT-102 owner ruling on the fourth re-review finding (2026-12-03)
+
+The owner chose the recommended option:
+- **U1, a full audit binds every field fixed before the run.** Every such
+  field is found mechanically: genuine results are built from differently
+  priced synthetic data, and a field the prices cannot change is one the
+  plan or the window fixes. The fix binds them all at once: U1's five
+  fields, each daily record's and day end's instant and date, and the
+  exact field names of every fixed-shape record. Outputs stay unchecked,
+  as ruled for R1: the check is of structure and provenance, not of
+  values. The change is to the runner only.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1353,7 +1365,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); owner ruling next |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); owner ruling recorded; fix next |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |

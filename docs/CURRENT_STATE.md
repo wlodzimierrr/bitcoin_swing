@@ -1561,7 +1561,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   FAILED the same day (R1-R2 P2); the owner ruled, the fixes passed the
   full suite, and a third re-review FAILED on 2026-12-03 (T1 P2); the
   owner ruled, the fix passed the full suite, and a fourth re-review
-  FAILED the same day (U1 P2); the owner's ruling and its fix come next.
+  FAILED the same day (U1 P2); the owner ruled, and the fix comes next.
   It ran nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
@@ -1898,8 +1898,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   T1's listed fields are bound, but U1 P2 remains, more fields fixed
   before the run left unbound (the engine record's first and last
   instants, the metrics record's version and last instant, B3's
-  `compared_to`). The owner's ruling and its fix come next, then another
-  re-review.
+  `compared_to`). The owner chose the recommended fix (2026-12-03): a
+  mechanical audit finds every field fixed before the run, comparing
+  genuine results from differently priced synthetic data, and the fix
+  binds them all, leaving outputs unchecked. The fix comes next, then
+  another re-review.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2701,8 +2704,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on RBT-102's fourth
-  re-review finding (U1 P2), its fix as a distinct commit and another
+- **Next EPIC Y action:** the fix of RBT-102's fourth re-review finding
+  (U1 P2; owner ruling 2026-12-03) as a distinct commit and another
   independent re-review of `IMPLEMENT_TREND_CORE_V1`, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
