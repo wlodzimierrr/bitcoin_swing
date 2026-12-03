@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; awaiting the fifth independent re-review`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; fifth re-review FAIL 2026-12-03 (one P2, V1); owner ruling next`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -1326,6 +1326,43 @@ failed. Before the fix, all 50 tampered results were recovered as
 **Next:** another independent re-review of the fix. RBT-102 stays
 IN_PROGRESS, and RBT-103 stays blocked.
 
+### RBT-102 fifth re-review outcome (2026-12-03)
+
+**Result: FAIL.** Codex CLI (`gpt-6.1-sol`, reasoning xhigh) re-reviewed
+`3108336..f9db1b0` independently. U1's listed fields are bound as ruled,
+but the full audit missed two nested fields the plan or window fixes: one
+P2 finding, V1, reproduced by a synthetic probe.
+
+**What passed:**
+- exactly the four expected files changed: the runner, its test module and
+  the two state documents. No owner, frozen V1 module, configuration,
+  `data/`, `research_artifacts/`, EPIC X-bound file or other trend module
+  changed;
+- U1's regression fails against the checks before the fix, and each of its
+  50 tampered results is recovered before the fix and refuses with it;
+- every genuine result still recovers: the core and B1-B3 on every rung,
+  the six sensitivity variants, with and without a trading start, and 84
+  more B3 cases over 14 target forms;
+- T1, R1-R2, N1-N4 and F1-F5 still hold, apart from V1;
+- the publisher's 21 regressions, and no holdout or prohibited-window
+  exposure. The RBT-001 guard stays shut.
+
+**Finding:**
+- **V1 (P2): recovery leaves two nested fields the plan or window fixes
+  unbound.** A record's sub-rules are one per planned ladder rung, in
+  ladder order, each with that rung's lookback (`trend_core.py`); a
+  record's fill names that record's decision instant (`trend_engine.py`).
+  The checks bind only their field names. A result left without its
+  completion, with a sub-rule list whose lookbacks differ from the ladder
+  or which is emptied, truncated, duplicated or reversed, or with a fill
+  naming another instant, its manifests intact, is recovered as
+  `COMPLETED` and counted as a trial. Over the eight synthetic datasets,
+  all 70,438 sub-rule lists match the ladder and all 109 nested fills name
+  their record's instant.
+
+**Next:** the owner's ruling, the fix as a distinct commit, and an
+independent re-review. RBT-102 stays IN_PROGRESS, and RBT-103 stays blocked.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1430,7 +1467,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review next |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); owner ruling next |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
