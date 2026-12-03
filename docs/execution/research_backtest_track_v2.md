@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; fifth re-review FAIL 2026-12-03 (one P2, V1); owner ruling 2026-12-03; fix next`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; fifth re-review FAIL 2026-12-03 (one P2, V1); owner ruling 2026-12-03; fix d365ff8, validated; awaiting the sixth independent re-review`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -607,9 +607,12 @@ quantities are counted.
 
    The publisher writes it before the first run.
 2. As each run ends, its own `completion_<entry id>.json` completes its
-   entry, before the next run starts (owner ruling on the review, F1). The
-   publisher writes it together with the run's result file, all or nothing.
-   It carries:
+   entry, before the next run starts (owner ruling on the review, F1). A
+   run that produced a result first publishes, on its own,
+   `digest_<entry id>.json`: that result's digest, bound to the planned
+   file and the entry (owner ruling on the fifth re-review, V1). The
+   publisher then writes the completion together with the run's result
+   file, all or nothing. The completion carries:
    - the entry's status: `COMPLETED`, `FAILED` with the refusal code, or
      `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` with its reason;
    - its result digest;
@@ -620,7 +623,11 @@ The publisher links a run's result before its completion, and a plan
 refuses unless every run's file names sort that way. An abrupt exit between
 the two links leaves the result alone. The run ended and produced it, so
 the reader completes that entry as `COMPLETED` from the result, marked
-recovered (owner ruling on the re-review, N1). The result must have exactly
+recovered (owner ruling on the re-review, N1). The result must hold exactly
+the bytes its digest record names, as a completion's result must hold the
+bytes its completion names, so any changed byte refuses (owner ruling on
+the fifth re-review, V1). Its structure is also checked, as a sanity layer
+since V1 that is no longer claimed complete. The result must have exactly
 a result's fields. Its run and dataset manifests must be the planned ones
 for that entry: the plan's run identity and dataset, and the entry's id,
 venue, rung, window and strategy kind (owner ruling on the second
@@ -634,11 +641,15 @@ window fixes must be the planned one: the engine record's first and last
 instants, one record and one day end at each decision instant with the day
 it closes, the metrics record's version and last instant, and B3's
 `compared_to`. Every fixed-shape record inside must have exactly its field
-names (owner ruling on the fourth re-review, U1). Its values, the run's
-outputs, are not checked, nor whether they agree with each other, B3's
-target among them, since that comes from its core's run; only `verify` can
-do that. An entry whose run never ended stays `INCOMPLETE`, so an
-interrupted plan keeps every finished run.
+names (owner ruling on the fourth re-review, U1). Each record's sub-rules
+must be one per planned ladder rung, in ladder order, each with that
+rung's lookback, and each nested fill must name its record's decision
+instant (V1). Its values, the run's outputs, are not checked by the
+structure, nor whether they agree with each other, B3's target among
+them, since that comes from its core's run; only `verify` can do that. An
+entry whose run never ended, or ended after its digest record but before
+its result, stays `INCOMPLETE`, so an interrupted plan keeps every
+finished run.
 
 The ledger reader refuses:
 - a completion that does not bind its planned file;
@@ -647,12 +658,17 @@ The ledger reader refuses:
   a result file with exactly that digest. `FAILED` and
   `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` need a reason, no digest and no result
   file;
-- a result left without its completion that is not this plan's result of
-  that entry: an emptied or partial file, a header-only file, or another
-  plan's, code commit's or dataset's result;
+- a digest record that is not exactly the bytes the runner writes for its
+  plan and entry; a completed entry whose digest record is missing or
+  names another digest; a digest record for an entry without a result
+  (V1);
+- a result left without its completion that has no digest record, or other
+  bytes than it names (V1), or that is not this plan's result of that
+  entry by its structure: an emptied or partial file, a header-only file,
+  or another plan's, code commit's or dataset's result;
 - a summary that disagrees with the completions. A recovered entry has
   none, so a summary never agrees with one;
-- a completion or a result naming no planned entry.
+- a completion, a digest record or a result naming no planned entry.
 
 `trial_count` gives `N`. It counts distinct spec hashes with a produced
 result, leaving out benchmarks, and counts one configuration across venues
@@ -715,9 +731,10 @@ only:
 Every other loaded module is checked as before. It is a tests-only edit in
 its own commit (`f3764ea`); `diagnosis.py` and `runner.py` are unchanged.
 
-**Tests.** 159 new tests in five modules (142; six from the review fixes,
+**Tests.** 162 new tests in five modules (142; six from the review fixes,
 six from the re-review fixes, two from the second re-review fixes, one
-from the third re-review fix and two from the fourth), on
+from the third re-review fix, two from the fourth and three from the
+fifth), on
 synthetic fixtures only (`rbt102_trend_fixtures.py`: hand-built
 hourly bars of one venue, each day flat at its close after a first hour that
 opens at its own open).
@@ -728,7 +745,7 @@ opens at its own open).
 | `test_research_backtest_trend_engine.py` | 36 | the clock, fills, costs, carry, lapses, cash limits, the NAV stop, the window end, day-end NAV, the point-in-time property, determinism, reuse |
 | `test_research_backtest_trend_metrics.py` | 23 | every §18 metric and its undefined cases, episodes and spans, the DSR and `Φ⁻¹`'s domain |
 | `test_research_backtest_trend_publish.py` | 21 | RR1, RR3 and CR1-CR7 ported from RBT-007A's tests, and the parameterized destination |
-| `test_research_backtest_trend_runner.py` | 33 | V8 §8's plan, the ledger, its per-run completions and the reader's checks, recovery after an abrupt exit and its binding to the plan, B3's match, cap and refused core, the value-free index, the command line, `verify`'s refusals and plan checks, determinism |
+| `test_research_backtest_trend_runner.py` | 36 | V8 §8's plan, the ledger, its per-run completions and digest records and the reader's checks, recovery after an abrupt exit, its digest and its structure, B3's match, cap and refused core, the value-free index, the command line, `verify`'s refusals and plan checks, determinism |
 
 The criteria's checks:
 - **Point in time:**
@@ -1380,6 +1397,74 @@ The owner chose the recommended option:
   sanity layer and are no longer claimed complete. Outputs stay
   unchecked. The change is to the runner only.
 
+### RBT-102 fifth re-review fix (2026-12-03)
+
+The fix is one commit, as ruled. It changes the runner and its tests only.
+
+**What changed in the runner:**
+- **The digest record.** A run that produced a result first publishes
+  `digest_<entry id>.json` on its own: the result's digest, bound to the
+  plan's planned file and the entry. Only then are the result and its
+  completion published, as before. A run without a result publishes no
+  digest record.
+- **Recovery.** A result left without its completion recovers only if it
+  holds exactly the bytes its digest record names. Without a digest
+  record, it refuses. The structure checks follow, as a sanity layer.
+- **The reader's checks.** A digest record must be exactly the bytes the
+  runner writes for its plan and entry. A completed entry's must name its
+  completion's digest. An entry without a result has none. A record naming
+  no planned entry refuses. A record without its result, from a run
+  stopped between the two publications, leaves the entry `INCOMPLETE`.
+- **V1's two structure checks.** Each record's sub-rules are one per
+  planned ladder rung, in ladder order, each with that rung's lookback.
+  Each nested fill, filled, lapsed or left at the window's end, names its
+  record's decision instant.
+
+**What changed in the tests:**
+- **The new protocol.** The tests of the publication order, the files a
+  plan writes, `verify`'s file count (13 to 18) and the abrupt exits name
+  the digest records. A new abrupt exit, right after the digest record,
+  leaves every entry `INCOMPLETE` and `N = 0`. Two tests forging a
+  consistent `FAILED` entry now also remove its digest record, which such
+  an entry never has, and one now checks that a `FAILED` entry with a
+  digest record refuses.
+- **The structure regressions** of N1, R1, T1 and U1 now leave each
+  tampered result with a digest record naming it. The structure checks,
+  not the digest, must refuse it: a stronger adversary than before, and
+  the outputs those tests change still recover.
+- **The value-free index check** now blanks the index's SHA-256 digests
+  before searching it for private values. A digest record's digest
+  happened to contain a four-digit metric value as a substring; a digest
+  is value-free, and the check stays strict everywhere else.
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| V1 | `d365ff8` | A digest record of each result is published before it; a recovered result must hold exactly those bytes; the reader checks every digest record; each record's sub-rules are the planned ladder's, in order, and each nested fill names its record's instant. Three regressions: any other bytes refuse, even bytes the structure checks accept (an output, another B3 target, the same JSON reformatted), and a result without its digest record refuses; a digest record must bind its plan, entry and completion; and, with a matching digest record, 24 sub-rule and fill changes over a filled, a lapsed and a window-end order refuse. |
+
+The new regressions were run with each layer removed from the fixed
+runner, and failed. With V1's structure checks reverted to the old ones,
+all 24 of their cases recover; with the fix, all 24 refuse. With the
+digest check bypassed, seven cases recover: five byte changes the
+structure checks accept, a trailing space, and a result without its
+digest record. With the fix, all refuse.
+
+**Validation (2026-12-03).**
+- **The full suite** at `d365ff8`: 9,406 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,396.75s. That is the 9,244 baseline plus the 162 new tests.
+- **The five trend test modules** hold 162 tests: core 46, engine 36,
+  metrics 23, publish 21 and runner 36. All pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check:** 12
+  passed.
+- **Mutation testing:** neither the decision owner nor the engine changed,
+  so round 4 stands.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** another independent re-review of the fix. RBT-102 stays
+IN_PROGRESS, and RBT-103 stays blocked.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1484,7 +1569,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); owner ruling recorded; fix next |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; sixth re-review next |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |

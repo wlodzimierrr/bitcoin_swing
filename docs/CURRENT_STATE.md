@@ -1563,7 +1563,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   owner ruled, the fix passed the full suite, and a fourth re-review
   FAILED the same day (U1 P2); the owner ruled, the fix passed the full
   suite, and a fifth re-review FAILED the same day (V1 P2); the owner
-  ruled, and the fix comes next. It ran nothing on real data.
+  ruled, the fix passed the full suite, and a sixth re-review comes next.
+  It ran nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1911,14 +1912,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-12-03): before each result is published, the runner publishes its
   digest, and a recovered result must match it byte for byte, as strong as
   a normal completion; V1's two checks are added, and the field checks
-  stay as a sanity layer, no longer claimed complete. The fix comes next,
-  then another re-review.
+  stay as a sanity layer, no longer claimed complete. The fix is
+  `d365ff8`, with regressions that fail without it; another re-review
+  comes next.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
     `trend_publish.py` (the parameterized V2 publisher) and
     `trend_runner.py` (V8 §8's plan, the ledger, the outputs), with 142
-    synthetic tests (implementation `4f8e3ae`), now 159 after the review
+    synthetic tests (implementation `4f8e3ae`), now 162 after the review
     and re-review fixes.
   - **Owner rulings (2026-12-02):** RBT-007's frozen-code guard exempts
     exactly the five new modules, as it does `diagnosis.py` (tests only,
@@ -1940,8 +1942,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     skipped, 1 xfailed and 0 failed (6,387.16s): the baseline plus the 157
     new tests. After the fourth re-review fix, the full suite at `586788f`
     gave 9,403 passed, 3 skipped, 1 xfailed and 0 failed (6,395.11s): the
-    baseline plus the 159 new tests. The V5 recomputation digest is
-    unchanged.
+    baseline plus the 159 new tests. After the fifth re-review fix, the
+    full suite at `d365ff8` gave 9,406 passed, 3 skipped, 1 xfailed and 0
+    failed (6,396.75s): the baseline plus the 162 new tests. The V5
+    recomputation digest is unchanged.
   - **Mutation testing:** every surviving mutant killed or argued
     equivalent, in the ticket's notes; a fourth round after the review
     fixes left the same ten equivalent survivors.
@@ -2717,9 +2721,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fix of RBT-102's fifth re-review finding
-  (V1 P2; owner ruling 2026-12-03) as a distinct commit and another independent
-  re-review of `IMPLEMENT_TREND_CORE_V1`, in the
+- **Next EPIC Y action:** the sixth independent re-review of
+  `IMPLEMENT_TREND_CORE_V1` after the fifth re-review fix (`d365ff8`), in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
   the core's development backtest, on the owner's PC. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
