@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes next`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; awaiting the third independent re-review`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -620,8 +620,13 @@ The publisher links a run's result before its completion, and a plan
 refuses unless every run's file names sort that way. An abrupt exit between
 the two links leaves the result alone. The run ended and produced it, so
 the reader completes that entry as `COMPLETED` from the result, marked
-recovered (owner ruling on the re-review, N1). An entry whose run never
-ended stays `INCOMPLETE`, so an interrupted plan keeps every finished run.
+recovered (owner ruling on the re-review, N1). The result must have exactly
+a result's fields. Its run and dataset manifests and its engine record must
+be the planned ones for that entry: the plan's run identity and dataset,
+and the entry's id, venue, rung, window and strategy kind (owner ruling on
+the second re-review, R1). Its values are not checked; only `verify` can
+do that. An entry whose run never ended stays `INCOMPLETE`, so an
+interrupted plan keeps every finished run.
 
 The ledger reader refuses:
 - a completion that does not bind its planned file;
@@ -631,7 +636,8 @@ The ledger reader refuses:
   `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` need a reason, no digest and no result
   file;
 - a result left without its completion that is not this plan's result of
-  that entry, such as an emptied or partial file;
+  that entry: an emptied or partial file, a header-only file, or another
+  plan's, code commit's or dataset's result;
 - a summary that disagrees with the completions. A recovered entry has
   none, so a summary never agrees with one;
 - a completion or a result naming no planned entry.
@@ -657,7 +663,11 @@ and rungs once.
   fresh process and compares every stored file byte for byte, refusing any
   extra file. It first reads the plan's ledger. A plan the reader refuses,
   or one without its closing summary, refuses before the dataset is loaded
-  or anything runs (owner ruling on the re-review, N3).
+  or anything runs (owner ruling on the re-review, N3). The stored entries
+  must equal the current plan's before the dataset is loaded. The planned
+  file `verify` would write, with its code commit, dataset identity and
+  ticket, must equal the stored one byte for byte before anything runs
+  (owner ruling on the second re-review, R2).
 - **No launcher.** There is no frozen-code launcher like RBT-007's, since no
   preregistration exists before RBT-105. The run records its code commit and
   refuses uncommitted tracked changes (`dataset_build.code_commit`).
@@ -693,8 +703,9 @@ only:
 Every other loaded module is checked as before. It is a tests-only edit in
 its own commit (`f3764ea`); `diagnosis.py` and `runner.py` are unchanged.
 
-**Tests.** 154 new tests in five modules (142, six more from the review
-fixes and six from the re-review fixes), on synthetic fixtures only (`rbt102_trend_fixtures.py`: hand-built
+**Tests.** 156 new tests in five modules (142; six from the review fixes,
+six from the re-review fixes and two from the second re-review fixes), on
+synthetic fixtures only (`rbt102_trend_fixtures.py`: hand-built
 hourly bars of one venue, each day flat at its close after a first hour that
 opens at its own open).
 
@@ -704,7 +715,7 @@ opens at its own open).
 | `test_research_backtest_trend_engine.py` | 36 | the clock, fills, costs, carry, lapses, cash limits, the NAV stop, the window end, day-end NAV, the point-in-time property, determinism, reuse |
 | `test_research_backtest_trend_metrics.py` | 23 | every §18 metric and its undefined cases, episodes and spans, the DSR and `Φ⁻¹`'s domain |
 | `test_research_backtest_trend_publish.py` | 21 | RR1, RR3 and CR1-CR7 ported from RBT-007A's tests, and the parameterized destination |
-| `test_research_backtest_trend_runner.py` | 28 | V8 §8's plan, the ledger, its per-run completions and the reader's checks, recovery after an abrupt exit, B3's match, cap and refused core, the value-free index, the command line and `verify`'s refusals, determinism |
+| `test_research_backtest_trend_runner.py` | 30 | V8 §8's plan, the ledger, its per-run completions and the reader's checks, recovery after an abrupt exit and its binding to the plan, B3's match, cap and refused core, the value-free index, the command line, `verify`'s refusals and plan checks, determinism |
 
 The criteria's checks:
 - **Point in time:**
@@ -754,7 +765,7 @@ ran the decision owner's and the engine's tests after a passing control.
 | 3, before the review | 265 of 267 | 167 of 175 |
 | 4, after the review fixes | 265 of 267 | 173 of 181 |
 
-The re-review fixes change neither module, so round 4 stands.
+Neither re-review's fixes change either module, so round 4 stands.
 
 The tests added between rounds cover edges the hand fixtures had not
 reached:
@@ -1083,6 +1094,35 @@ The owner chose the recommended option on each question:
   byte for byte. A regression with a finished but different plan shows
   nothing runs.
 
+### RBT-102 second re-review fixes (2026-12-02)
+
+Each finding is fixed in its own commit, as the owner ruled. Only
+`trend_runner.py` and its test module changed.
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| R1 | `54b1f34` | A recovered result must have exactly a result's fields. Its run manifest must be the planned run identity with the entry's id, venue, rung, window and strategy kind. Its dataset manifest must be the planned dataset identity on that venue, and its engine record that run's. Its label, matched exposure, counts and metrics must be well formed. The regression covers the review's header-only result, another plan's, another code commit's and another dataset's, and a change to each bound field. Every kind recovers from its own genuine result. |
+| R2 | `e82b040` | Before loading the dataset, `verify` refuses unless the stored entries equal the current plan's. After loading, and before running anything, it refuses unless the planned file it would write equals the stored one byte for byte. The regression finishes a plan without its sensitivity variant and verifies it against the full plan, then verifies under another code commit and another dataset. Nothing runs, and the matching plan still verifies. |
+
+Each new regression was run against its module with the fix reverted, and
+failed. With the fix, it passes. The pre-fix reader also recovered the
+review's header-only result as `COMPLETED`.
+
+**Validation (2026-12-02 to 2026-12-03).**
+- **The full suite** at `e82b040`: 9,400 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,429.51s. That is the 9,244 baseline plus the 156 new tests.
+- **The five trend test modules** hold 156 tests: core 46, engine 36,
+  metrics 23, publish 21 and runner 30.
+- **Mutation testing:** neither the decision owner nor the engine changed,
+  so round 4 stands.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** another independent re-review of the fixes. RBT-102 stays
+IN_PROGRESS, and RBT-103 stays blocked.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1187,7 +1227,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); owner rulings recorded; fixes next |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review next |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
