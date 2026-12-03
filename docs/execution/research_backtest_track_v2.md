@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix next`
+**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; awaiting the fifth independent re-review`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -629,7 +629,13 @@ before the run: the planned engine and decision-owner versions, the venue,
 strategy, parameters, cost profile, window and starting NAV. Its strategy
 record must be one the decision owner writes: exactly a kind and a target,
 a target only for B3, and B3's a canonical decimal in `[0, 1]` (owner
-ruling on the third re-review, T1). Its values are not checked, B3's
+ruling on the third re-review, T1). Every other field the plan or the
+window fixes must be the planned one: the engine record's first and last
+instants, one record and one day end at each decision instant with the day
+it closes, the metrics record's version and last instant, and B3's
+`compared_to`. Every fixed-shape record inside must have exactly its field
+names (owner ruling on the fourth re-review, U1). Its values, the run's
+outputs, are not checked, nor whether they agree with each other, B3's
 target among them, since that comes from its core's run; only `verify` can
 do that. An entry whose run never ended stays `INCOMPLETE`, so an
 interrupted plan keeps every finished run.
@@ -709,9 +715,9 @@ only:
 Every other loaded module is checked as before. It is a tests-only edit in
 its own commit (`f3764ea`); `diagnosis.py` and `runner.py` are unchanged.
 
-**Tests.** 157 new tests in five modules (142; six from the review fixes,
-six from the re-review fixes, two from the second re-review fixes and one
-from the third re-review fix), on
+**Tests.** 159 new tests in five modules (142; six from the review fixes,
+six from the re-review fixes, two from the second re-review fixes, one
+from the third re-review fix and two from the fourth), on
 synthetic fixtures only (`rbt102_trend_fixtures.py`: hand-built
 hourly bars of one venue, each day flat at its close after a first hour that
 opens at its own open).
@@ -722,7 +728,7 @@ opens at its own open).
 | `test_research_backtest_trend_engine.py` | 36 | the clock, fills, costs, carry, lapses, cash limits, the NAV stop, the window end, day-end NAV, the point-in-time property, determinism, reuse |
 | `test_research_backtest_trend_metrics.py` | 23 | every §18 metric and its undefined cases, episodes and spans, the DSR and `Φ⁻¹`'s domain |
 | `test_research_backtest_trend_publish.py` | 21 | RR1, RR3 and CR1-CR7 ported from RBT-007A's tests, and the parameterized destination |
-| `test_research_backtest_trend_runner.py` | 31 | V8 §8's plan, the ledger, its per-run completions and the reader's checks, recovery after an abrupt exit and its binding to the plan, B3's match, cap and refused core, the value-free index, the command line, `verify`'s refusals and plan checks, determinism |
+| `test_research_backtest_trend_runner.py` | 33 | V8 §8's plan, the ledger, its per-run completions and the reader's checks, recovery after an abrupt exit and its binding to the plan, B3's match, cap and refused core, the value-free index, the command line, `verify`'s refusals and plan checks, determinism |
 
 The criteria's checks:
 - **Point in time:**
@@ -1261,6 +1267,65 @@ The owner chose the recommended option:
   as ruled for R1: the check is of structure and provenance, not of
   values. The change is to the runner only.
 
+### RBT-102 fourth re-review fix (2026-12-03)
+
+The finding is fixed in its own commit, `586788f`, as the owner ruled.
+Only `trend_runner.py` and its test module changed.
+
+**The audit.** Genuine results of the small plan were built from eight
+synthetic datasets: rising, falling and flat prices, missing hours, data
+starting in mid-2021, data crossing a year, data ending at the window's
+end, and data too short to start trading. Every leaf of every result was
+compared across them, entry by entry, and every record's field names were
+collected. Each field the prices never changed was then read in the code:
+- **Fixed by the plan or the window, by construction, so now bound:** the
+  manifests, the entry, the label, the engine record's versions, venue,
+  strategy, parameters, cost profile, window and starting NAV (bound
+  before); the engine record's first and last instants; the number of
+  records and day ends, and each one's instant and day; the metrics
+  record's version and last instant; and B3's `compared_to`.
+- **Unchanged only in these datasets, so outputs and not bound:** the day
+  ends' carry (zero at the `base` rung), the records' and final state's
+  NAV-stop flags (no stop was reached), and B3's `cap_applied` and its
+  mean exposures' reasons.
+- **Fixed-shape records, whose field names are now bound:** the decision
+  records, their sub-rules and fills (a fill, or the window end's unfilled
+  order), the fills, the day ends, the final state, the metrics record,
+  its metric records, trades, episodes and years, and B3's match. The
+  decision and fill counts are keyed by outcome, so their shape is an
+  output.
+
+**Deliberately not checked**, as ruled for R1: every value that depends
+on prices, the trading start among them, and whether outputs agree with
+each other (for example the metrics record's first instant and the
+trading start, or the counts and the records). Only a rerun can check
+those (`verify`).
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| U1 | `586788f` | Recovery binds the fields above: the engine record's first and last instants, one record and one day end per decision instant with its day, the metrics version and last instant, B3's `compared_to`, and the field names of every fixed-shape record. The runner names those field names as constants, and a test checks them against the records the owners write over the eight datasets, where every genuine result also recovers. The regression tampers with 50 bound fields and shapes of a core and a B3 result, and changes six outputs, which still recover. |
+
+The new regression was run against the checks before the fix, and
+failed. Before the fix, all 50 tampered results were recovered as
+`COMPLETED`; with it, all 50 refuse.
+
+**Validation (2026-12-03).**
+- **The full suite** at `586788f`: 9,403 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,395.11s. That is the 9,244 baseline plus the 159 new tests.
+- **The five trend test modules** hold 159 tests: core 46, engine 36,
+  metrics 23, publish 21 and runner 33. All pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check:** 12
+  passed.
+- **Mutation testing:** neither the decision owner nor the engine changed,
+  so round 4 stands.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** another independent re-review of the fix. RBT-102 stays
+IN_PROGRESS, and RBT-103 stays blocked.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
 **Status:** `BLOCKED — waits for RBT-102`
@@ -1365,7 +1430,7 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); owner ruling recorded; fix next |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review next |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
