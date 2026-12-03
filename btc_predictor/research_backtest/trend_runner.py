@@ -73,6 +73,7 @@ PRIVATE_LAYOUT = Path("research_backtest_v2") / "plans"
 PLANNED_FILE = "ledger_planned.json"
 COMPLETED_FILE = "ledger_completed.json"  # the plan's closing summary, agreeing with every per-run completion
 COMPLETION_PREFIX = "completion_"  # review F1: one per run, written when its run ends
+DIGEST_PREFIX = "digest_"  # review V1: one per result, naming its digest, published before it
 MANIFEST_FILE = "plan_manifest.json"
 
 CORE_PURPOSE = "CORE"
@@ -233,6 +234,10 @@ class PlannedRun:
     def completion_file(self) -> str:
         return completion_file(self.entry_id)
 
+    @property
+    def digest_file(self) -> str:
+        return digest_file(self.entry_id)
+
     def as_record(self) -> dict[str, Any]:
         configuration = self.configuration
         return {
@@ -258,6 +263,20 @@ def completion_file(entry_id: str) -> str:
     """The file completing one ledger entry when its run ends (V8 §7, review F1)."""
 
     return f"{COMPLETION_PREFIX}{entry_id}.json"
+
+
+def digest_file(entry_id: str) -> str:
+    """The record of one run's result digest, published before that result (review V1, owner ruling 2026-12-03)."""
+
+    return f"{DIGEST_PREFIX}{entry_id}.json"
+
+
+def digest_record(plan_id: str, planned_sha256: str, entry_id: str, result_sha256: str) -> bytes:
+    """A digest record's exact bytes: the result's digest, bound to its plan's planned file and its entry."""
+
+    return canonical_json_bytes(
+        {"ledger_version": LEDGER_VERSION, "plan_id": plan_id, "planned_sha256": planned_sha256, "entry_id": entry_id, "result_sha256": result_sha256}
+    )
 
 
 def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
@@ -419,7 +438,9 @@ def execute_plan(
 
     When each run ends, ``persist`` receives its completion file, with its result file when it produced one, before
     the next run starts: V8 §7 completes an entry when its run ends, so an interrupted plan keeps every finished
-    run (review F1, owner ruling 2026-12-02). The closing summary, ``ledger_completed.json``, comes after the last.
+    run (review F1, owner ruling 2026-12-02). A run that produced a result first has that result's digest record
+    persisted on its own, so a result later left without its completion is recovered only if it holds exactly those
+    bytes (review V1, owner ruling 2026-12-03). The closing summary, ``ledger_completed.json``, comes after the last.
 
     B3 takes ``min(ē, 1)``, ``ē`` the mean day-end exposure of the core's run on the same venue and rung over the
     core's span (§19), and is not run when ``ē`` is undefined, as when that core was refused (review F2).
@@ -431,7 +452,12 @@ def execute_plan(
     completions: list[dict[str, Any]] = []
 
     def complete(planned: PlannedRun, status: str, reason: str | None, result: bytes | None = None) -> None:
-        entry = {"entry_id": planned.entry_id, "status": status, "result_sha256": None if result is None else sha256_hex(result), "reason": reason}
+        digest = None if result is None else sha256_hex(result)
+        entry = {"entry_id": planned.entry_id, "status": status, "result_sha256": digest, "reason": reason}
+        if digest is not None:  # review V1: the result's digest is published before the result
+            committed = {planned.digest_file: digest_record(plan_id, planned_sha256, planned.entry_id, digest)}
+            persist(committed)
+            files.update(committed)
         written = {} if result is None else {planned.result_file: result}
         written[planned.completion_file] = canonical_json_bytes(
             {"ledger_version": LEDGER_VERSION, "plan_id": plan_id, "planned_sha256": planned_sha256, **entry}
@@ -621,8 +647,12 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
     engine record that run's, in every field the plan fixes before the run: the engine and decision-owner versions,
     venue, strategy, parameters, cost profile, window and starting NAV (review T1, owner ruling 2026-12-03), and
     every other field the plan or the window fixes, with the field names of every fixed-shape record it holds
-    (review U1, owner ruling 2026-12-03). Its values, the run's outputs, are not checked, nor whether they agree with
-    each other: only a rerun can do that (``verify``)."""
+    (review U1, owner ruling 2026-12-03), with each record's sub-rules the planned ladder's and each nested fill its
+    record's (review V1). Its values, the run's outputs, are not checked, nor whether they agree with each other:
+    only a rerun can do that (``verify``).
+
+    Since review V1 (owner ruling 2026-12-03), a recovered result's proof is its digest, published before it (see
+    :func:`_recovered`); these checks remain as a sanity layer and are not claimed complete."""
 
     if not isinstance(result, dict) or set(result) != RESULT_FIELDS:
         return False
@@ -653,7 +683,7 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
         or (run["engine_version"], run["decision_owner_version"], run["starting_nav"])
         != (versions["engine_version"], versions["decision_owner_version"], starting_nav)
         or (run["venue"], run["strategy"], run["parameters"], run["cost_profile"], run["window"]) != (venue, strategy, spec["parameters"], costs, window)
-        or not _is_engine_record(run)
+        or not _is_engine_record(run, spec["parameters"]["ladder"])
     ):
         return False
     matched, metrics_record, reason = result["matched_exposure"], result["metrics"], result["metrics_reason"]
@@ -677,10 +707,12 @@ def _all_have_fields(records: Any, fields: frozenset[str]) -> bool:
     return isinstance(records, list) and all(_has_fields(record, fields) for record in records)
 
 
-def _is_engine_record(run: Mapping[str, Any]) -> bool:
+def _is_engine_record(run: Mapping[str, Any], ladder: Sequence[int]) -> bool:
     """Review U1 (owner ruling 2026-12-03): the engine record's fields the window fixes, its first and last decision
     instants and one record and one day end at each decision instant with the day it closes, and the field names of
-    its records, sub-rules, fills, day ends and final state. Their values are its outputs, not checked here."""
+    its records, sub-rules, fills, day ends and final state. Review V1: a record's sub-rules are one per planned
+    ladder rung, in ladder order, each naming that rung's lookback, and its fill names its own decision instant.
+    Their values are its outputs, not checked here."""
 
     records, day_ends = run["records"], run["day_ends"]
     if (run["first_instant"], run["last_instant"]) != (DECISION_DAYS[0][0], DECISION_DAYS[-1][0]):
@@ -693,11 +725,29 @@ def _is_engine_record(run: Mapping[str, Any]) -> bool:
         return False
     for record in records:
         rules, fill = record["sub_rules"], record["fill"]
-        if not (rules is None or _all_have_fields(rules, SUB_RULE_FIELDS)):
+        if not (rules is None or _is_sub_rule_list(rules, ladder)):
             return False
-        if not (fill is None or _has_fields(fill, FILL_FIELDS) or _has_fields(fill, WINDOW_END_FILL_FIELDS)):
+        if not (fill is None or _is_record_fill(fill, record["instant"])):
             return False
     return _all_have_fields(run["fills"], FILL_FIELDS) and _has_fields(run["final"], FINAL_FIELDS)
+
+
+def _is_sub_rule_list(rules: Any, ladder: Sequence[int]) -> bool:
+    """Review V1: one sub-rule per planned ladder rung, in ladder order, each naming that rung's lookback, as the
+    decision owner builds them."""
+
+    if not _all_have_fields(rules, SUB_RULE_FIELDS):
+        return False
+    lookbacks = [rule["lookback"] for rule in rules]
+    return all(type(lookback) is int for lookback in lookbacks) and lookbacks == list(ladder)
+
+
+def _is_record_fill(fill: Any, instant: str) -> bool:
+    """Review V1: a record's fill, filled, lapsed or left at the window's end, names that record's decision instant,
+    where its order was decided."""
+
+    shaped = _has_fields(fill, FILL_FIELDS) or _has_fields(fill, WINDOW_END_FILL_FIELDS)
+    return shaped and fill["decision_instant"] == instant
 
 
 def _is_metrics_record(record: Any, metrics_version: str) -> bool:
@@ -731,18 +781,24 @@ def _is_matched_record(record: Any, compared_to: str | None) -> bool:
     return _has_fields(record["mean_exposure"], METRIC_FIELDS) and (realized is None or _has_fields(realized, METRIC_FIELDS))
 
 
-def _recovered(directory: Path, entry: Mapping[str, Any], manifest: Mapping[str, Any], path: Path) -> dict[str, Any]:
+def _recovered(directory: Path, entry: Mapping[str, Any], manifest: Mapping[str, Any], path: Path, committed: str | None) -> dict[str, Any]:
     """The completion of a run whose result was published but whose completion never was (review N1, owner ruling
     2026-12-02).
 
     A run's result is linked before its completion, so an abrupt exit between the two links leaves the result
-    alone. The run ended and produced it, so the entry is ``COMPLETED`` from that result, which must be this plan's
-    result of this entry by its structure and provenance (review R1), and its digest is the entry's. Anything else
-    left there refuses the ledger.
+    alone. The run ended and produced it, so the entry is ``COMPLETED`` from that result. The run published the
+    result's digest record before the result (review V1, owner ruling 2026-12-03), so the result must hold exactly
+    the bytes that record names, as a completion's result must hold the bytes its completion names. It must also be
+    this plan's result of this entry by its structure and provenance (review R1), a sanity layer since V1, and its
+    digest is the entry's. Anything else left there refuses the ledger.
     """
 
     identifier = entry["entry_id"]
     data = _file_bytes(path, directory.name, f"result of {identifier}")
+    if committed is None:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s result of {identifier}, left without its completion, has no digest record published before it")
+    if sha256_hex(data) != committed:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s result of {identifier}, left without its completion, is not the result its digest record names")
     try:
         result = json.loads(data)
     except ValueError:  # an emptied or partial file, or not UTF-8
@@ -752,14 +808,35 @@ def _recovered(directory: Path, entry: Mapping[str, Any], manifest: Mapping[str,
     return {"entry_id": identifier, "status": COMPLETED, "result_sha256": sha256_hex(data), "reason": None}
 
 
+def _committed_digest(directory: Path, identifier: str, planned_sha256: str) -> str | None:
+    """The digest a run published before its result (review V1, owner ruling 2026-12-03), or ``None`` when it
+    published none. A digest record is exactly the bytes the runner writes, binding its plan's planned file and its
+    entry, or it refuses the ledger."""
+
+    path = directory / digest_file(identifier)
+    if not (path.exists() or path.is_symlink()):
+        return None
+    data = _file_bytes(path, directory.name, f"digest record of {identifier}")
+    try:
+        record = json.loads(data)
+    except ValueError:  # an emptied or partial file, or not UTF-8
+        record = None
+    digest = record.get("result_sha256") if isinstance(record, dict) else None
+    if not (isinstance(digest, str) and _SHA256.fullmatch(digest)) or data != digest_record(directory.name, planned_sha256, identifier, digest):
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s digest record of {identifier} does not bind its planned file and entry")
+    return digest
+
+
 def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     """One plan's ledger entries, with their statuses, and whether its closing summary was written.
 
     An entry is completed by its own completion file, written when its run ended (review F1), which must bind its
     plan's planned file and agree with its result (review N2). An entry whose result was published without its
-    completion is completed from that result and marked ``recovered`` (review N1). A plan's closing summary, when
-    present, must agree with the completions and complete every entry. A completion or a result naming no planned
-    entry refuses.
+    completion is completed from that result and marked ``recovered`` (review N1), when it holds exactly the bytes
+    its digest record, published before it, names (review V1). Every result has its digest record, naming the digest
+    its completion names; an entry without a result has none. A plan's closing summary, when present, must agree with
+    the completions and complete every entry. A completion, a digest record or a result naming no planned entry
+    refuses.
     """
 
     entries: list[dict[str, Any]] = []
@@ -779,10 +856,11 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     for entry in planned["entries"]:
         identifier = entry["entry_id"]
         path, result = directory / completion_file(identifier), directory / result_file(identifier)
+        committed = _committed_digest(directory, identifier, planned_sha256)
         if not (path.exists() or path.is_symlink()):
             if result.exists() or result.is_symlink():
-                recovered[identifier] = _recovered(directory, entry, planned["manifest"], result)
-            continue  # otherwise not completed: its run never ended
+                recovered[identifier] = _recovered(directory, entry, planned["manifest"], result, committed)
+            continue  # otherwise not completed: its run never ended, or ended before its result was published
         record = _ledger_file(path, directory.name, f"completion of {identifier}")
         if (
             record.get("ledger_version") != LEDGER_VERSION
@@ -794,6 +872,10 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
         if record.get("status") not in STATUSES:
             raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} has no ledger status")
         _check_completion(directory, identifier, record)
+        if record["status"] == COMPLETED and committed != record["result_sha256"]:  # review V1
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s completion of {identifier} does not name the digest its digest record names")
+        if record["status"] != COMPLETED and committed is not None:
+            raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s {record['status']} entry {identifier} has a digest record")
         done[identifier] = {key: record.get(key) for key in ("entry_id", "status", "result_sha256", "reason")}
     summarized = completed_path.exists() or completed_path.is_symlink()
     if summarized:
@@ -808,6 +890,10 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     stray = sorted(path.name for path in directory.iterdir() if path.name.startswith(COMPLETION_PREFIX) and path.name not in expected)
     if stray:
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} completes no planned entry with {stray[0]}")
+    digests = {digest_file(identifier) for identifier in identifiers}
+    stray = sorted(path.name for path in directory.iterdir() if path.name.startswith(DIGEST_PREFIX) and path.name not in digests)
+    if stray:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name} holds a digest record of no planned entry, {stray[0]}")
     results = {result_file(identifier) for identifier in identifiers}
     stray = sorted(path.name for path in directory.iterdir() if path.name.endswith(result_file("")) and path.name not in results)
     if stray:

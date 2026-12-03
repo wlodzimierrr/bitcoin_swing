@@ -18,7 +18,7 @@ import subprocess
 import sys
 from collections import defaultdict
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -125,24 +125,31 @@ def test_every_planned_entry_is_written_before_any_result_and_completed_after():
     for entry in completed["entries"]:
         assert entry["result_sha256"] == hashlib.sha256(files[f"{entry['entry_id']}.result.json"]).hexdigest()
     assert sorted(files) == sorted(
-        [*(f"{run.entry_id}.result.json" for run in small_plan()), *(f"completion_{run.entry_id}.json" for run in small_plan()), tr.COMPLETED_FILE, tr.MANIFEST_FILE]
+        [*(f"{run.entry_id}.result.json" for run in small_plan()), *(f"completion_{run.entry_id}.json" for run in small_plan())]
+        + [*(f"digest_{run.entry_id}.json" for run in small_plan()), tr.COMPLETED_FILE, tr.MANIFEST_FILE]
     )
     assert json.loads(files[tr.COMPLETED_FILE]) == completed
     # review F1: each run's own completion binds the planned file and agrees with the closing summary
     for entry in completed["entries"]:
         own = json.loads(files[f"completion_{entry['entry_id']}.json"])
         assert own == {"ledger_version": tr.LEDGER_VERSION, "plan_id": "test_plan_v1", "planned_sha256": completed["planned_sha256"], **entry}
+        # review V1: so does its digest record, naming the digest its completion names
+        assert json.loads(files[f"digest_{entry['entry_id']}.json"]) == {
+            "ledger_version": tr.LEDGER_VERSION, "plan_id": "test_plan_v1", "planned_sha256": completed["planned_sha256"],
+            "entry_id": entry["entry_id"], "result_sha256": entry["result_sha256"],
+        }
 
 
 def test_each_run_is_completed_durably_when_it_ends_before_the_next_starts():
-    """Review F1: ``persist`` receives each run's completion, with its result, as the run ends."""
+    """Review F1: ``persist`` receives each run's completion, with its result, as the run ends. Review V1: a run
+    with a result first has that result's digest record persisted on its own."""
 
     persisted: list[list[str]] = []
     started: list[str] = []
     _, files, completed = execute(progress=started.append, persist=lambda written: persisted.append(sorted(written)) or started.append("persisted"))
     plan = small_plan()
-    assert persisted == [sorted([run.result_file, run.completion_file]) for run in plan]
-    assert started == [line for run in plan for line in (f"run {run.entry_id}", "persisted")]
+    assert persisted == [names for run in plan for names in ([run.digest_file], sorted([run.result_file, run.completion_file]))]
+    assert started == [line for run in plan for line in (f"run {run.entry_id}", "persisted", "persisted")]
     assert all(name in files for names in persisted for name in names)
 
 
@@ -243,6 +250,16 @@ IDENTITY_KEYS = {
 }
 
 
+def without_digests(node):
+    """The index with its SHA-256 digests blanked: a digest is value-free, but its hex may hold any short number."""
+
+    if isinstance(node, dict):
+        return {key: without_digests(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [without_digests(value) for value in node]
+    return "" if isinstance(node, str) and re.fullmatch(r"[0-9a-f]{64}", node) else node
+
+
 def test_the_public_index_is_value_free():
     planned_bytes, files, completed = execute()
     index = json.loads(tr.public_index("test_plan_v1", "RBT-102", planned_bytes, files, completed, json.loads(files[tr.MANIFEST_FILE])))
@@ -252,7 +269,7 @@ def test_the_public_index_is_value_free():
     assert all(set(entry) == {"sha256", "size"} for entry in index["files"].values())
     assert set(index["files"]) == {tr.PLANNED_FILE, *files}
     assert index["counts"] == {"entries": 5, tr.COMPLETED: 5}
-    text = json.dumps(index)
+    text = json.dumps(without_digests(index))
     core = json.loads(files["CORE.BITSTAMP.base.result.json"])
     for entry in core["metrics"]["metrics"].values():
         if entry["value"] not in (None, "0", "1") and len(entry["value"]) > 3:
@@ -313,7 +330,7 @@ def test_a_plan_interrupted_between_runs_keeps_its_finished_runs_in_the_ledger(c
         command(command_world, "run")
     directory = tr.plan_directory(command_world.store, "plan_v1")
     first = small_plan()[0]
-    assert {path.name for path in directory.iterdir()} == {tr.PLANNED_FILE, first.result_file, first.completion_file}
+    assert {path.name for path in directory.iterdir()} == {tr.PLANNED_FILE, first.digest_file, first.result_file, first.completion_file}
     entries = tr.read_ledger(command_world.store)
     assert [entry["status"] for entry in entries] == [tr.COMPLETED] + [tr.INCOMPLETE] * 4
     assert entries[0]["result_sha256"] == hashlib.sha256((directory / first.result_file).read_bytes()).hexdigest()
@@ -359,14 +376,19 @@ def test_a_result_published_without_its_completion_is_counted_from_the_result(co
 
     plan = small_plan()
     core_run, sensitivity = plan[0], plan[-1]
+    directory, names, entries = run_killed_after(command_world, core_run.digest_file)  # review V1: before the result
+    assert names == {tr.PLANNED_FILE, core_run.digest_file}
+    assert [(entry["status"], entry["recovered"]) for entry in entries] == [(tr.INCOMPLETE, False)] * 5
+    assert tr.trial_count(entries) == 0
+    shutil.rmtree(directory)
     directory, names, entries = run_killed_after(command_world, core_run.result_file)
-    assert names == {tr.PLANNED_FILE, core_run.result_file}
+    assert names == {tr.PLANNED_FILE, core_run.digest_file, core_run.result_file}
     assert [(entry["status"], entry["recovered"]) for entry in entries] == [(tr.COMPLETED, True)] + [(tr.INCOMPLETE, False)] * 4
     assert entries[0]["result_sha256"] == hashlib.sha256((directory / core_run.result_file).read_bytes()).hexdigest()
     assert tr.trial_count(entries) == 1
     shutil.rmtree(directory)
     directory, names, entries = run_killed_after(command_world, core_run.completion_file)  # after both links
-    assert names == {tr.PLANNED_FILE, core_run.result_file, core_run.completion_file}
+    assert names == {tr.PLANNED_FILE, core_run.digest_file, core_run.result_file, core_run.completion_file}
     assert [(entry["status"], entry["recovered"]) for entry in entries] == [(tr.COMPLETED, False)] + [(tr.INCOMPLETE, False)] * 4
     assert tr.trial_count(entries) == 1
     shutil.rmtree(directory)
@@ -391,10 +413,10 @@ def test_a_leftover_result_must_be_its_entrys_result(tmp_path):
     assert entries[0]["status"] == tr.COMPLETED and entries[0]["recovered"] and tr.trial_count(entries) == 2
     for leftover in (b"", saved[: len(saved) // 2], b"\xff", b"[]", (directory / first_benchmark.result_file).read_bytes(),
                      saved.replace(b'"plan_a"', b'"plan_b"', 1), saved.replace(b"SWING_V2_0_RUN_RESULT_V1", b"SWING_V2_0_RUN_RESULT_V0", 1)):
-        result.write_bytes(leftover)
+        put_result(result, leftover)
         with pytest.raises(tr.TrendRunnerRefused, match="result of CORE.BITSTAMP.base, left without its completion, is not that entry's result"):
             tr.read_ledger(tmp_path)
-    result.write_bytes(saved)
+    put_result(result, saved)
     (directory / "B4.BITSTAMP.base.result.json").write_bytes(saved)
     with pytest.raises(tr.TrendRunnerRefused, match="holds a result of no planned entry, B4.BITSTAMP.base.result.json"):
         tr.read_ledger(tmp_path)
@@ -406,6 +428,15 @@ def test_a_leftover_result_must_be_its_entrys_result(tmp_path):
 
 
 DROPPED = object()
+
+
+def put_result(path, data):
+    """Leave ``data`` as a result without its completion, with a digest record naming it, as if the run had published
+    exactly those bytes: the field checks, kept as a sanity layer since review V1, must then refuse it themselves."""
+
+    record = path.parent / tr.digest_file(path.name.removesuffix(".result.json"))
+    path.write_bytes(data)
+    record.write_bytes(tr.canonical_json_bytes({**json.loads(record.read_bytes()), "result_sha256": hashlib.sha256(data).hexdigest()}))
 
 
 def test_a_recovered_result_must_be_its_entrys_planned_result(tmp_path):
@@ -426,7 +457,7 @@ def test_a_recovered_result_must_be_its_entrys_planned_result(tmp_path):
     assert set(result) == tr.RESULT_FIELDS and set(result["run"]) == tr.RUN_RECORD_FIELDS
 
     def refused(leftover):
-        path.write_bytes(tr.canonical_json_bytes(leftover))
+        put_result(path, tr.canonical_json_bytes(leftover))
         with pytest.raises(tr.TrendRunnerRefused, match="result of CORE.BITSTAMP.base, left without its completion, is not that entry's result"):
             tr.read_ledger(tmp_path)
 
@@ -484,7 +515,7 @@ def test_a_recovered_result_must_be_its_entrys_planned_result(tmp_path):
         (("run", "final"), []),
     ):
         refused(changed(keys, value))
-    path.write_bytes(saved)
+    put_result(path, saved)
     assert tr.read_ledger(tmp_path)[0]["recovered"]
 
 
@@ -529,16 +560,16 @@ def test_a_recovered_result_names_everything_its_plan_fixed_before_the_run(tmp_p
             node[keys[-1]] = value
             if keys[0] == "strategy":  # the run manifest names the same strategy, as a genuine result's does
                 copy["run_manifest"]["strategy"] = copy["run"]["strategy"]
-            path.write_bytes(tr.canonical_json_bytes(copy))
+            put_result(path, tr.canonical_json_bytes(copy))
             with pytest.raises(tr.TrendRunnerRefused, match=f"result of {re.escape(message)}, left without its completion, is not that entry's result"):
                 tr.read_ledger(tmp_path)
         if planned.configuration.kind == tc.B3:  # another target in [0, 1] is a value, not provenance: it recovers
             copy = json.loads(saved)
             other = "0.25" if strategy["constant_target"] != "0.25" else "0.75"
             copy["run"]["strategy"] = copy["run_manifest"]["strategy"] = {**strategy, "constant_target": other}
-            path.write_bytes(tr.canonical_json_bytes(copy))
+            put_result(path, tr.canonical_json_bytes(copy))
             assert tr.read_ledger(tmp_path)[plan.index(planned)]["recovered"]
-        path.write_bytes(saved)
+        put_result(path, saved)
     assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
 
 
@@ -727,19 +758,193 @@ def test_a_recovered_result_binds_every_field_its_plan_or_window_fixes(tmp_path)
         for change in changes:
             copy = json.loads(saved)
             change(copy)
-            path.write_bytes(tr.canonical_json_bytes(copy))
+            put_result(path, tr.canonical_json_bytes(copy))
             with pytest.raises(tr.TrendRunnerRefused, match=f"result of {re.escape(planned.entry_id)}, left without its completion, is not that entry's result"):
                 tr.read_ledger(tmp_path)
-        path.write_bytes(saved)
+        put_result(path, saved)
     path = directory / plan[0].result_file
     saved = path.read_bytes()
     for change in outputs:
         copy = json.loads(saved)
         change(copy)
-        path.write_bytes(tr.canonical_json_bytes(copy))
+        put_result(path, tr.canonical_json_bytes(copy))
         assert tr.read_ledger(tmp_path)[0]["recovered"]
-    path.write_bytes(saved)
+    put_result(path, saved)
     assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
+
+
+def changed_copy(saved, change):
+    copy = json.loads(saved)
+    change(copy)
+    return tr.canonical_json_bytes(copy)
+
+
+def set_at(*keys, value):
+    return lambda result: functools.reduce(lambda node, key: node[key], keys[:-1], result).__setitem__(keys[-1], value)
+
+
+def at(*keys):
+    return lambda result: functools.reduce(lambda node, key: node[key], keys, result)
+
+
+def test_a_recovered_result_must_hold_exactly_the_bytes_its_digest_record_names(tmp_path):
+    """Review V1 (owner ruling 2026-12-03): a run publishes its result's digest record before the result, so a result
+    left without its completion recovers only if it holds exactly the bytes that record names, as a completion's
+    result must. Any other bytes refuse, even those the field checks accept: an output, another B3 target, the same
+    JSON written differently. A result without a digest record refuses."""
+
+    plan, directory = orphaned_results(tmp_path)
+    assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path))
+    b3 = next(planned for planned in plan if planned.configuration.kind == tc.B3)
+    core_path, b3_path = directory / plan[0].result_file, directory / b3.result_file
+    core_saved, b3_saved = core_path.read_bytes(), b3_path.read_bytes()
+    records = json.loads(core_saved)["run"]["records"]
+    ruled = next(index for index, record in enumerate(records) if record["sub_rules"])
+    ordered = next(index for index, record in enumerate(records) if record["fill"])
+    b3_target = json.loads(b3_saved)["run"]["strategy"]["constant_target"]
+    other = "0.25" if b3_target != "0.25" else "0.75"
+    accepted = [  # bytes the field checks accept: only the digest refuses them
+        (core_path, changed_copy(core_saved, set_at("run", "records", ordered, "nav", value="1"))),
+        (core_path, changed_copy(core_saved, set_at("metrics", "metrics", "calmar", "value", value="9"))),
+        (core_path, changed_copy(core_saved, set_at("decision_counts", "ORDER", value=10**6))),
+        (core_path, json.dumps(json.loads(core_saved), indent=1).encode()),
+        (b3_path, changed_copy(b3_saved, lambda result: [result["run"].__setitem__("strategy", {"kind": tc.B3, "constant_target": other}),
+                                                          result["run_manifest"].__setitem__("strategy", {"kind": tc.B3, "constant_target": other})])),
+    ]
+    refused_by_fields = [  # V1's cases, which the field checks refuse too
+        (core_path, changed_copy(core_saved, set_at("run", "records", ruled, "sub_rules", 0, "lookback", value=999))),
+        (core_path, changed_copy(core_saved, lambda result: at("run", "records", ruled, "sub_rules")(result).reverse())),
+        (core_path, changed_copy(core_saved, set_at("run", "records", ordered, "fill", "decision_instant", value="2027-01-01T00:00:00+00:00"))),
+        (core_path, core_saved + b" "),
+    ]
+    for path, data in accepted + refused_by_fields:
+        saved = path.read_bytes()
+        path.write_bytes(data)
+        entry_id = path.name.removesuffix(".result.json")
+        with pytest.raises(tr.TrendRunnerRefused, match=f"result of {re.escape(entry_id)}, left without its completion, is not the result its digest record names"):
+            tr.read_ledger(tmp_path)
+        path.write_bytes(saved)
+    for path, data in accepted:  # with a digest record naming them, the field checks accept these bytes
+        saved = path.read_bytes()
+        put_result(path, data)
+        entries = tr.read_ledger(tmp_path)
+        assert next(entry for entry in entries if entry["entry_id"] == path.name.removesuffix(".result.json"))["recovered"]
+        put_result(path, saved)
+    record = directory / plan[0].digest_file
+    saved_record = record.read_bytes()
+    record.unlink()
+    with pytest.raises(tr.TrendRunnerRefused, match="result of CORE.BITSTAMP.base, left without its completion, has no digest record published before it"):
+        tr.read_ledger(tmp_path)
+    record.write_bytes(saved_record)
+    assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path)) and tr.trial_count(tr.read_ledger(tmp_path)) == 2
+
+
+def test_a_digest_record_binds_its_plan_its_entry_and_the_result_its_completion_names(tmp_path):
+    """Review V1: a digest record is exactly the bytes the runner writes, binding its plan's planned file and its
+    entry; a completed entry's names the digest its completion names; an entry without a result has none, and a
+    record naming no planned entry refuses. A record whose run stopped before publishing its result leaves the entry
+    INCOMPLETE."""
+
+    plan = small_plan()
+    directory = write_plan(tmp_path, "plan_a", plan)
+    record = directory / plan[0].digest_file
+    saved = record.read_bytes()
+    fields = json.loads(saved)
+    other = write_plan(tmp_path / "other", "plan_b", plan)
+
+    def refused(data, match="digest record of CORE.BITSTAMP.base does not bind its planned file and entry"):
+        record.write_bytes(data)
+        with pytest.raises(tr.TrendRunnerRefused, match=match):
+            tr.read_ledger(tmp_path)
+
+    for data in (
+        b"", saved[: len(saved) // 2], b"\xff", b"[]", b"{}", json.dumps(fields, indent=1).encode(), saved + b" ",
+        (other / plan[0].digest_file).read_bytes(),  # another plan's
+        (directory / plan[1].digest_file).read_bytes(),  # another entry's
+        tr.canonical_json_bytes({**fields, "plan_id": "plan_b"}),
+        tr.canonical_json_bytes({**fields, "planned_sha256": "0" * 64}),
+        tr.canonical_json_bytes({**fields, "entry_id": plan[1].entry_id}),
+        tr.canonical_json_bytes({**fields, "ledger_version": "ANOTHER_LEDGER"}),
+        tr.canonical_json_bytes({**fields, "extra": 1}),
+        tr.canonical_json_bytes({key: value for key, value in fields.items() if key != "planned_sha256"}),
+        tr.canonical_json_bytes({**fields, "result_sha256": fields["result_sha256"].upper()}),
+        tr.canonical_json_bytes({**fields, "result_sha256": fields["result_sha256"][:63]}),
+        tr.canonical_json_bytes({**fields, "result_sha256": None}),
+    ):
+        refused(data)
+    record.unlink()
+    record.symlink_to(directory / plan[1].digest_file)
+    with pytest.raises(tr.TrendRunnerRefused, match="digest record of CORE.BITSTAMP.base is not a real file"):
+        tr.read_ledger(tmp_path)
+    record.unlink()
+    with pytest.raises(tr.TrendRunnerRefused, match="completion of CORE.BITSTAMP.base does not name the digest its digest record names"):
+        tr.read_ledger(tmp_path)  # a completed entry without its digest record
+    refused(tr.canonical_json_bytes({**fields, "result_sha256": "0" * 64}), "completion of CORE.BITSTAMP.base does not name the digest its digest record names")
+    record.write_bytes(saved)
+    stray = directory / "digest_B4.BITSTAMP.base.json"
+    stray.write_bytes(saved)
+    with pytest.raises(tr.TrendRunnerRefused, match="holds a digest record of no planned entry, digest_B4.BITSTAMP.base.json"):
+        tr.read_ledger(tmp_path)
+    stray.unlink()
+    assert [entry["status"] for entry in tr.read_ledger(tmp_path)] == [tr.COMPLETED] * 5
+    (directory / tr.COMPLETED_FILE).unlink()  # the run stopped after its digest record, before its result
+    (directory / plan[0].completion_file).unlink()
+    (directory / plan[0].result_file).unlink()
+    entries = tr.read_ledger(tmp_path)
+    assert [entry["status"] for entry in entries] == [tr.INCOMPLETE] + [tr.COMPLETED] * 4
+    assert not any(entry["recovered"] for entry in entries) and tr.trial_count(entries) == 1
+
+
+def test_a_recovered_results_sub_rules_are_its_ladders_and_its_fills_name_their_records_instants(tmp_path):
+    """Review V1: in the field checks, a record's sub-rules are one per planned ladder rung, in ladder order, each
+    naming that rung's lookback, and its fill, filled, lapsed or left at the window's end, names that record's
+    decision instant. Each case is left with a digest record naming it, so the field checks refuse it themselves."""
+
+    plan, directory = orphaned_results(tmp_path / "filled")
+    first = next(record for record in json.loads((directory / plan[0].result_file).read_bytes())["run"]["records"]
+                 if record["fill"] and record["fill"]["outcome"] == te.FILLED)
+    gone = [datetime.fromisoformat(first["instant"]) + timedelta(hours=hour) for hour in range(24)]
+    lapsing = tr.FrozenVenueBars(
+        {"BITSTAMP": tuple(hourly_series(closes(40), missing_hours=gone)), "COINBASE": tuple(hourly_series(closes(40), venue=COINBASE))},
+        {"BITSTAMP": "a" * 64, "COINBASE": "b" * 64},
+        "p" * 40,
+        "i" * 64,
+    )
+    cases = 0
+    for name, data, outcome in (("filled", None, te.FILLED), ("lapsed", lapsing, te.LAPSED_NO_BAR),
+                                ("window_end", AUDIT_DATA["window_end"], te.NOT_FILLED_WINDOW_END)):
+        plan, directory = orphaned_results(tmp_path / name, data) if name != "filled" else (plan, directory)
+        results = {planned.entry_id: (directory / planned.result_file).read_bytes() for planned in plan if (directory / planned.result_file).exists()}
+        for found in results.values():  # every genuine result's sub-rules are its ladder's, and its fills name their records
+            assert all([rule["lookback"] for rule in record["sub_rules"]] == list(SMALL.ladder)
+                       for record in json.loads(found)["run"]["records"] if record["sub_rules"])
+            assert all(record["fill"]["decision_instant"] == record["instant"] for record in json.loads(found)["run"]["records"] if record["fill"])
+        entry_id, ordered = next((entry_id, index) for entry_id, found in results.items()
+                                 for index, record in enumerate(json.loads(found)["run"]["records"]) if record["fill"] and record["fill"]["outcome"] == outcome)
+        path, saved = directory / tr.result_file(entry_id), results[entry_id]
+        records = json.loads(saved)["run"]["records"]
+        changes = [
+            set_at("run", "records", ordered, "fill", "decision_instant", value="2027-01-01T00:00:00+00:00"),
+            set_at("run", "records", ordered, "fill", "decision_instant", value=records[ordered - 1]["instant"]),
+        ]
+        ruled = next((index for index, record in enumerate(records) if record["sub_rules"]), None)
+        if ruled is not None:
+            changes += [
+                set_at("run", "records", ruled, "sub_rules", 0, "lookback", value=999),
+                set_at("run", "records", ruled, "sub_rules", 0, "lookback", value=str(SMALL.ladder[0])),
+                set_at("run", "records", ruled, "sub_rules", value=[]),
+                lambda result: at("run", "records", ruled, "sub_rules")(result).pop(),
+                lambda result: at("run", "records", ruled, "sub_rules")(result).append(dict(at("run", "records", ruled, "sub_rules", 0)(result))),
+                lambda result: at("run", "records", ruled, "sub_rules")(result).reverse(),
+            ]
+        for change in changes:
+            put_result(path, changed_copy(saved, change))
+            with pytest.raises(tr.TrendRunnerRefused, match=f"result of {re.escape(entry_id)}, left without its completion, is not that entry's result"):
+                tr.read_ledger(tmp_path / name)
+            cases += 1
+        put_result(path, saved)
+        assert all(entry["recovered"] for entry in tr.read_ledger(tmp_path / name) if entry["status"] == tr.COMPLETED)
+    assert cases == 24  # three datasets, eight changes each
 
 
 def test_every_runs_result_is_linked_before_its_completion():
@@ -760,13 +965,15 @@ def test_the_closing_summary_must_agree_with_every_per_run_completion(tmp_path):
     last.unlink()
     with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
         tr.read_ledger(tmp_path)
-    result = directory / small_plan()[-1].result_file
-    saved_result = result.read_bytes()
-    result.unlink()  # a consistent FAILED completion, which the summary still says COMPLETED
+    result, digest = directory / small_plan()[-1].result_file, directory / small_plan()[-1].digest_file
+    saved_result, saved_digest = result.read_bytes(), digest.read_bytes()
+    result.unlink()  # a consistent FAILED completion, with no result nor digest record, which the summary says COMPLETED
+    digest.unlink()
     last.write_bytes(tr.canonical_json_bytes({**json.loads(saved), "status": tr.FAILED, "result_sha256": None, "reason": "ENGINE_REFUSED"}))
     with pytest.raises(tr.TrendRunnerRefused, match="summary does not agree with its per-run completions"):
         tr.read_ledger(tmp_path)
     result.write_bytes(saved_result)
+    digest.write_bytes(saved_digest)
     last.write_bytes(saved.replace(b'"COMPLETED"', b'"DONE"'))
     with pytest.raises(tr.TrendRunnerRefused, match="has no ledger status"):
         tr.read_ledger(tmp_path)
@@ -822,9 +1029,14 @@ def test_a_completion_must_agree_with_its_status_digest_and_result(tmp_path):
         refused(f"{status} entry SENS_SIGMA_0.40.BITSTAMP.base has a result file")
     result.unlink()
     forged(status=tr.FAILED, result_sha256=None, reason="ENGINE_REFUSED")
+    refused(f"{tr.FAILED} entry SENS_SIGMA_0.40.BITSTAMP.base has a digest record")  # review V1: published only for a result
+    digest = directory / sensitivity.digest_file
+    saved_digest = digest.read_bytes()
+    digest.unlink()
     entries = tr.read_ledger(tmp_path)
     assert entries[-1]["status"] == tr.FAILED and tr.trial_count(entries) == 1
     result.write_bytes(saved_result)
+    digest.write_bytes(saved_digest)
     forged()
     entries = tr.read_ledger(tmp_path)
     assert [entry["status"] for entry in entries] == [tr.COMPLETED] * 5 and tr.trial_count(entries) == 2
@@ -872,7 +1084,8 @@ def test_run_writes_the_ledger_first_then_the_results_and_the_public_index(comma
     assert seen == [[tr.PLANNED_FILE]]  # every entry written, and nothing else, before the runs
     directory = tr.plan_directory(command_world.store, "plan_v1")
     assert {path.name for path in directory.iterdir()} == {
-        tr.PLANNED_FILE, tr.COMPLETED_FILE, tr.MANIFEST_FILE, *(run.result_file for run in small_plan()), *(run.completion_file for run in small_plan())
+        tr.PLANNED_FILE, tr.COMPLETED_FILE, tr.MANIFEST_FILE, *(run.result_file for run in small_plan()), *(run.completion_file for run in small_plan()),
+        *(run.digest_file for run in small_plan()),
     }
     index = json.loads((command_world.public / tp.PUBLIC_DIRECTORY / "plan_v1_index.json").read_bytes())
     assert index["counts"] == {"entries": 5, tr.COMPLETED: 5}
@@ -885,7 +1098,7 @@ def test_a_plan_is_never_rerun_and_verify_reproduces_it_byte_for_byte(command_wo
     status, lines = command(command_world, "run")
     assert status == 2 and "PLAN_REFUSED: plan plan_v1 exists" in lines[-1]
     status, lines = command(command_world, "verify")
-    assert (status, lines[-1]) == (0, "plan plan_v1: reproduced byte for byte (13 files)")
+    assert (status, lines[-1]) == (0, "plan plan_v1: reproduced byte for byte (18 files)")
     stray = tr.plan_directory(command_world.store, "plan_v1") / "stray.json"
     stray.write_bytes(b"{}")
     status, lines = command(command_world, "verify")
@@ -937,7 +1150,7 @@ def test_verify_refuses_an_unfinished_plan_before_loading_or_running_anything(co
     status, lines = command(command_world, "verify")
     assert status == 2 and "LEDGER_REFUSED" in lines[-1] and (loads, runs) == ([], [])
     completion.write_bytes(saved)
-    assert command(command_world, "verify") == (0, ["plan plan_v1: reproduced byte for byte (13 files)"]) and loads and runs
+    assert command(command_world, "verify") == (0, ["plan plan_v1: reproduced byte for byte (18 files)"]) and loads and runs
     loads.clear(), runs.clear()
     status, lines = tr.main(["verify", "--store", str(command_world.store), "--plan-id", "plan_v2"], out=(found := []).append), found
     assert status == 2 and "is not a real plan directory" in lines[-1] and (loads, runs) == ([], [])
@@ -974,7 +1187,7 @@ def test_verify_refuses_a_finished_plan_that_is_not_the_one_it_would_run(command
             status, lines = command(command_world, "verify")
         assert status == 2 and "was planned under another code commit, dataset or ticket" in lines[-1], name
         assert runs == [], name
-    assert command(command_world, "verify") == (0, ["plan plan_v1: reproduced byte for byte (13 files)"]) and runs
+    assert command(command_world, "verify") == (0, ["plan plan_v1: reproduced byte for byte (18 files)"]) and runs
 
 
 def test_the_store_must_lie_outside_the_public_repository(command_world):
