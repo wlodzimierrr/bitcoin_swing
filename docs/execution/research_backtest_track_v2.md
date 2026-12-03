@@ -427,7 +427,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-102 — `IMPLEMENT_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; fifth re-review FAIL 2026-12-03 (one P2, V1); owner ruling 2026-12-03; fix d365ff8, validated; awaiting the sixth independent re-review`
+**Status:** `DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (implementation 4f8e3ae; owner rulings 2026-12-02 on RBT-007's frozen-code guard, 7979e47, and on RBT-007A's loaded-owner check, f3764ea); independent xHigh review FAIL 2026-12-02 (four P2, F1-F4; one P3, F5); owner rulings 2026-12-02; fixes 8bc6f91, 47bd3a6, 0dce411, 6e7909a, 1db7f53, validated; re-review FAIL 2026-12-02 (three P2, N1-N3; one P3, N4); owner rulings 2026-12-02; fixes 1d4026d, 655e804, 1cd64c3, 0d78c99, validated; second re-review FAIL 2026-12-02 (two P2, R1-R2); owner rulings 2026-12-02; fixes 54b1f34, e82b040, validated; third re-review FAIL 2026-12-03 (one P2, T1); owner ruling 2026-12-03; fix ff5d59a, validated; fourth re-review FAIL 2026-12-03 (one P2, U1); owner ruling 2026-12-03; fix 586788f, validated; fifth re-review FAIL 2026-12-03 (one P2, V1); owner ruling 2026-12-03; fix d365ff8, validated`
 **Dependencies:** RBT-101 DONE
 **Implementation effort:** xHigh
 **Review:** independent xHigh ticket review
@@ -1465,9 +1465,83 @@ digest record. With the fix, all refuse.
 **Next:** another independent re-review of the fix. RBT-102 stays
 IN_PROGRESS, and RBT-103 stays blocked.
 
+### RBT-102 sixth re-review outcome (2026-12-03); RBT-102 DONE
+
+**Result: PASS, with no finding.** Codex CLI (`gpt-6.1-sol`, reasoning
+xhigh) re-reviewed `f9db1b0..cd4a423` independently.
+
+**Scope:** exactly the four expected files changed: the runner, its test
+module and the two state documents. No owner, frozen V1 module,
+configuration, `data/`, `research_artifacts/`, EPIC X-bound file or other
+trend module changed.
+
+**V1 is fixed as ruled.**
+- The digest record is published on its own before the result and the
+  completion. A result left without its completion must hold exactly the
+  bytes its digest record names before it is parsed. The digest record
+  must hold exactly its canonical bytes, binding the plan, its planned
+  file and the entry.
+- The sub-rule lookbacks are bound to the planned ladder, in order, and
+  each fill names its record's decision instant.
+- The three new regressions fail against the reader before the fix. Its
+  24 structure changes, each with a matching digest record, are all
+  recovered before the fix and all refused with it. With only the digest
+  check removed, seven cases recover; with it, none.
+
+**The digest protocol.** Every point where a run can stop was probed: the
+digest record's opening, writing, linking, checks, closing and rollback,
+and the fifteen earlier result and completion checkpoints.
+- Before the digest record is published, or with a digest record and no
+  result, the entry is `INCOMPLETE`, with no new trial.
+- With the digest record and the result but no completion, the entry is
+  recovered as `COMPLETED`.
+- A publication left emptied refuses the ledger.
+- No accepted state counts an entry without its published result, or
+  leaves a surviving genuine result uncounted.
+
+**The reader's checks:**
+- malformed, truncated, foreign, extra-field, duplicate-key, reformatted
+  and invalid digest records refuse, as do directories and symbolic links;
+- a completion must agree with its digest record;
+- `FAILED` and `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` entries need neither a
+  result nor a digest record;
+- stray records refuse before any entry is counted.
+
+A forged result together with a forged digest record passes the reader,
+as a forged result with a forged completion does; `verify` reports it as
+not reproduced. Recovery is no weaker than a completion.
+
+**`verify`, the public index and the publisher.** `verify` keeps its
+checks before loading and before running, and compares the digest records
+byte for byte. The public index stays value-free: a digest record's size
+depends on public identifiers only. The publisher's 21 regressions pass.
+
+**No test was weakened.** The structure regressions still reach the
+structure checks through their matching digest records. The two `FAILED`
+tests keep their later checks, and a separate assertion refuses a
+`FAILED` entry with a digest record. The value-free check blanks only
+64-hex digests.
+
+**What else passed:**
+- U1, T1, R1-R2, N1-N4 and F1-F5 still hold;
+- every genuine result still recovers: the core and B1-B3 on every rung,
+  the six sensitivity variants, with and without a trading start, and 84
+  more B3 cases over 14 target forms;
+- a synthetic plan of all 54 entries recovers every result after its
+  completion is removed, and refuses any result whose bytes changed;
+- the acceptance criteria are still met, and the Implementation Notes are
+  current;
+- there is no look-ahead and no holdout or prohibited-window exposure. The
+  RBT-001 guard stays shut.
+
+**There are no owner questions for RBT-102.** The holdout classification
+and the freeze writer's CR1 property stay with RBT-105.
+
+**RBT-102 is DONE.** RBT-103 is READY.
+
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `BLOCKED — waits for RBT-102`
+**Status:** `READY — RBT-102 DONE (2026-12-03)`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1569,8 +1643,8 @@ Acceptance criteria, as in policy V8 §12:
 | ticket | task | status |
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
-| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | IN_PROGRESS — implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; sixth re-review next |
-| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | BLOCKED — waits for RBT-102 |
+| RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
+| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | READY — RBT-102 DONE (2026-12-03) |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |

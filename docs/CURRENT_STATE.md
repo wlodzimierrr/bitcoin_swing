@@ -1563,7 +1563,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   owner ruled, the fix passed the full suite, and a fourth re-review
   FAILED the same day (U1 P2); the owner ruled, the fix passed the full
   suite, and a fifth re-review FAILED the same day (V1 P2); the owner
-  ruled, the fix passed the full suite, and a sixth re-review comes next.
+  ruled, the fix passed the full suite, and a sixth re-review PASSED with
+  no finding. RBT-102 closed DONE on 2026-12-03, and RBT-103 is READY.
   It ran nothing on real data.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
@@ -1856,65 +1857,26 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-102**
-  `IMPLEMENT_TREND_CORE_V1`, implemented on 2026-12-02. Its independent
-  xHigh review FAILED on 2026-12-02: F1-F4 P2 (completed runs lost from the
-  ledger on an interruption; a refused core aborting the plan at its B3;
-  serialization outside the fixed numeric context; incomplete-day records
-  dropping the persisting state) and F5 P3 (the DSR able to leave
-  `[0, 1]` by rounding). The owner chose the recommended fix for each
-  (2026-12-02): per-run completion files with a final summary; B3
-  `NOT_RUN_UNDEFINED_MEAN_EXPOSURE` after a refused core; the fixed
-  context on every arithmetic record; the last evaluation's state on an
-  incomplete-day record; `Φ` clamped. The fixes are one commit per
-  finding (`8bc6f91` F3, `47bd3a6` F5, `0dce411` F4, `6e7909a` F2,
-  `1db7f53` F1), each with a regression that fails without it. The
-  independent re-review FAILED on 2026-12-02. F2-F5 are fixed as ruled and
-  F1 between runs, but N1-N3 P2 remain: an interruption inside a
-  publication leaves a result uncounted; the reader accepts `COMPLETED`
-  without a result; `verify` runs an interrupted plan's unfinished
-  configurations. N4 P3: `Φ⁻¹` is inaccurate in the far tail, which the
-  DSR never asks for. The owner chose the recommended fix for each
-  (2026-12-02): count a result without its completion from the result;
-  check each completion's status, digest and result; `verify` refuses an
-  unfinished plan; restrict `Φ⁻¹`'s domain to `[1e-15, 1 − 1e-15]`. The
-  fixes are one commit per finding (`1d4026d` N4, `655e804` N2, `1cd64c3`
-  N1, `0d78c99` N3), each with a regression that fails without it. The
-  second independent re-review FAILED on 2026-12-02. N2 and N4 are fixed,
-  and N1 and N3 for their original cases, but two P2 gaps remain: R1,
-  recovery accepts a fabricated or foreign result; R2, `verify` runs the
-  current plan before checking it is the stored one. The owner chose the
-  recommended fix for each (2026-12-02): bind a recovered result to the
-  planned manifest and entry; `verify` checks the stored plan against the
-  current one before loading, and its planned file byte for byte before
-  running. The fixes are one commit per finding (`54b1f34` R1, `e82b040`
-  R2), each with a regression that fails without it. The third
-  independent re-review FAILED on 2026-12-03. R2 is fixed, and R1 for the
-  reported cases, but one P2 gap remains: T1, recovery does not bind the
-  engine record's engine and decision-owner versions, so a result naming
-  another implementation is counted. The owner chose the recommended fix
-  (2026-12-03): bind every engine-record field fixed before the run, the
-  two versions, the starting NAV and the strategy record's shape, leaving
-  outputs unchecked. The fix is `ff5d59a`, with a regression that fails
-  without it. The fourth independent re-review FAILED on 2026-12-03:
-  T1's listed fields are bound, but U1 P2 remains, more fields fixed
-  before the run left unbound (the engine record's first and last
-  instants, the metrics record's version and last instant, B3's
-  `compared_to`). The owner chose the recommended fix (2026-12-03): a
-  mechanical audit finds every field fixed before the run, comparing
-  genuine results from differently priced synthetic data, and the fix
-  binds them all, leaving outputs unchecked. The fix is `586788f`, with a
-  regression that fails without it. The fifth independent re-review FAILED
-  on 2026-12-03: U1's listed fields are bound, but V1 P2 remains, two
-  nested fields the plan or window fixes left unbound (each record's
-  sub-rule lookbacks, one per ladder rung in order, and a fill's decision
-  instant, its record's). The owner chose the recommended fix
-  (2026-12-03): before each result is published, the runner publishes its
-  digest, and a recovered result must match it byte for byte, as strong as
-  a normal completion; V1's two checks are added, and the field checks
-  stay as a sanity layer, no longer claimed complete. The fix is
-  `d365ff8`, with regressions that fail without it; another re-review
-  comes next.
+- **Current IN_PROGRESS ticket:** none. EPIC Y V2 **RBT-102**
+  `IMPLEMENT_TREND_CORE_V1` closed **DONE** on 2026-12-03: its sixth
+  independent xHigh re-review PASSED with no finding. RBT-103 is READY.
+  - **Review FAILs and fixes:** each fix is one commit per finding, with a
+    regression that fails without it; the owner chose the recommended fix
+    each time.
+    - first review, 2026-12-02: F1-F4 P2, F5 P3; fixes
+      `8bc6f91`..`1db7f53`;
+    - re-review, 2026-12-02: N1-N3 P2, N4 P3; fixes
+      `1d4026d`..`0d78c99`;
+    - second re-review, 2026-12-02: R1-R2 P2; fixes `54b1f34`, `e82b040`;
+    - third re-review, 2026-12-03: T1 P2; fix `ff5d59a`;
+    - fourth re-review, 2026-12-03: U1 P2; fix `586788f`;
+    - fifth re-review, 2026-12-03: V1 P2; fix `d365ff8`.
+  - **The ledger's final form:** completions per run with a final
+    summary. Before each result, the runner publishes a record of its
+    digest. A result left without its completion is recovered only if it
+    holds exactly those bytes, as strong as a normal completion. The field
+    checks stay as a sanity layer, no longer claimed complete. `verify`
+    checks the stored plan before loading and running.
   - **What it adds:** five new modules, `trend_core.py` (the decision
     owner), `trend_engine.py` (the target-exposure replay engine),
     `trend_metrics.py` (episodes, the §18 metrics and the DSR),
@@ -2196,7 +2158,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-101's second
+- **Most recent completed review:** EPIC Y V2 RBT-102's sixth
+  re-review, 2026-12-03.
+  - **Result:** independent xHigh PASS / DONE (Codex, report-only) at
+    `cd4a423`, with no finding.
+  - **V1:** fixed as ruled. Every point where a run can stop is classified
+    correctly, recovery is no weaker than a completion, and no test was
+    weakened. U1, T1, R1-R2, N1-N4 and F1-F5 still hold.
+  - **Holdout:** no look-ahead and no holdout or prohibited-window
+    exposure; the guard stays shut.
+- **Preceding completed review (EPIC Y V2):** RBT-101's second
   re-review, 2026-12-02 (recorded with the ticket's 2026-12-01 work).
   - **Result:** independent xHigh PASS / DONE (Codex, report-only) at
     `4f71c9d`, with no finding.
@@ -2721,10 +2692,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the sixth independent re-review of
-  `IMPLEMENT_TREND_CORE_V1` after the fifth re-review fix (`d365ff8`), in the
-  [EPIC Y V2 track](execution/research_backtest_track_v2.md); then RBT-103,
-  the core's development backtest, on the owner's PC. The owner
+- **Next EPIC Y action:** RBT-103
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`, READY (RBT-102 DONE 2026-12-03),
+  in the [EPIC Y V2 track](execution/research_backtest_track_v2.md): the
+  core's development backtest, on the owner's PC. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the
