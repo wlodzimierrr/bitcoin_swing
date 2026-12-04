@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -201,6 +202,43 @@ def test_the_cross_venue_range_needs_every_venues_value():
     assert tm.cross_venue_range([]) == {**undefined, "venues": 0}
 
 
+def test_holding_time_is_summarised_by_its_shortest_median_mean_and_longest_duration():
+    # review F2: a distribution enters the dispersion through these four, each beside the count of closed episodes
+    def summary(minimum, median, mean, maximum, count):
+        return {name: {"value": value, "reason": None, "count": count} for name, value in zip(tm.HOLDING_TIME_STATISTICS, (minimum, median, mean, maximum))}
+
+    assert tm.HOLDING_TIME_STATISTICS == ("minimum", "median", "mean", "maximum")
+    assert tm.holding_time_summary([120, 24, 72]) == summary("24", "72", "72", "120", 3)
+    assert tm.holding_time_summary([96, 24, 48, 72]) == summary("24", "60", "60", "96", 4)  # even: the mean of the two middle
+    thirds = tm.holding_time_summary([24, 24, 49])  # a mean that does not terminate
+    assert {**thirds, "mean": None} == {**summary("24", "24", None, "49", 3), "mean": None}
+    assert thirds["mean"]["count"] == 3 and abs(Fraction(thirds["mean"]["value"]) - Fraction(97, 3)) < Fraction(1, 10**20)
+    assert tm.holding_time_summary([5]) == summary("5", "5", "5", "5", 1)
+    none = {"value": None, "reason": tm.NO_CLOSED_EPISODES, "count": 0}
+    assert tm.holding_time_summary([]) == dict.fromkeys(tm.HOLDING_TIME_STATISTICS, none)
+    for wrong in ([24, 1.5], [24, True], [24, "48"]):
+        with pytest.raises(te.TrendEngineRefused, match="whole number of hours"):
+            tm.holding_time_summary(wrong)
+
+
+RULEBOOK_18_METRICS = {  # Rulebook v2.0 §18's table, written out here rather than taken from the code (review F2)
+    "cagr", "sharpe", "sortino", "maximum_drawdown", "calmar", "longest_drawdown_days", "expected_shortfall_5",
+    "time_in_market", "turnover", "number_of_trades", "expectancy", "return_per_trade", "win_rate", "profit_factor",
+    "average_winner", "average_loser", "longest_losing_streak", "average_r", "holding_time", "concentration", "per_year",
+}  # fmt: skip
+
+
+def hand_holding_summary(hours):
+    """Each venue's holding-time summary computed by hand: min, median, mean and max of the durations (review F2)."""
+
+    if not hours:
+        return None
+    ordered, count = sorted(hours), len(hours)
+    middle = count // 2
+    median = Fraction(ordered[middle]) if count % 2 else Fraction(ordered[middle - 1] + ordered[middle], 2)
+    return {"minimum": Fraction(ordered[0]), "median": median, "mean": Fraction(sum(ordered), count), "maximum": Fraction(ordered[-1]), "count": count}
+
+
 def test_the_reports_dispersion_is_each_metrics_range_over_the_three_venues(store):
     found, _ = report(store)
     assert [(item["config_id"], item["rung"]) for item in found["dispersion"]] == [
@@ -225,8 +263,35 @@ def test_the_reports_dispersion_is_each_metrics_range_over_the_three_venues(stor
             for name in tr.YEAR_METRICS:
                 values = [D(y[name]["value"]) for y in own]
                 assert year[name] == {"minimum": tm._number(min(values)), "maximum": tm._number(max(values)), "range": tm._number(max(values) - min(values)), "venues": 3, "reason": None}
+        covered = set(item["metrics"]) | {key for key in ("holding_time", "per_year") if key in item}
+        assert RULEBOOK_18_METRICS <= covered  # every §18 metric has its dispersion
+        # holding time (review F2): each venue's summary beside its count, and each statistic's range across venues
+        hand = [hand_holding_summary(m["holding_hours"]) for m in measured]
+        assert [entry["venue"] for entry in item["holding_time"]["per_venue"]] == list(tr.VENUE_IDS)
+        assert set(item["holding_time"]["ranges"]) == {"minimum", "median", "mean", "maximum"}
+        for entry, own, m in zip(item["holding_time"]["per_venue"], hand, measured, strict=True):
+            assert len(m["holding_hours"]) == m["trades"]["closed"]
+            for name in ("minimum", "median", "mean", "maximum"):
+                record = entry["summary"][name]
+                if own is None:
+                    assert record == {"value": None, "reason": tm.NO_CLOSED_EPISODES, "count": 0}
+                else:
+                    assert record["count"] == own["count"] and record["reason"] is None
+                    assert abs(Fraction(record["value"]) - own[name]) < Fraction(1, 10**20)
+        for name in ("minimum", "median", "mean", "maximum"):
+            span = item["holding_time"]["ranges"][name]
+            if None in hand:
+                assert span == {"minimum": None, "maximum": None, "range": None, "venues": 3 - hand.count(None), "reason": tm.NOT_DEFINED_ON_EVERY_VENUE}
+            else:
+                low, high = min(own[name] for own in hand), max(own[name] for own in hand)
+                assert span["venues"] == 3 and span["reason"] is None
+                assert abs(Fraction(span["range"]) - (high - low)) < Fraction(1, 10**20)
+                assert abs(Fraction(span["minimum"]) - low) < Fraction(1, 10**20)
     core = next(item for item in found["dispersion"] if (item["config_id"], item["rung"]) == ("CORE", "base"))
     assert D(core["metrics"]["cagr"]["range"]) > 0  # the venues are priced differently
+    assert D(core["holding_time"]["ranges"]["mean"]["range"]) > 0  # and hold their episodes for different times
+    b1 = next(item for item in found["dispersion"] if (item["config_id"], item["rung"]) == ("B1", "base"))
+    assert b1["holding_time"]["ranges"]["median"]["reason"] == tm.NOT_DEFINED_ON_EVERY_VENUE  # B1 never closes
 
 
 # --- the go/no-go (V8 §10) --------------------------------------------------------------------------------------

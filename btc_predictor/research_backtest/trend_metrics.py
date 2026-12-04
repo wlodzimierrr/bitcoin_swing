@@ -17,6 +17,9 @@ are taken over those days (RBT-102 Implementation Notes).
 RBT-103 adds what its report needs: the per-year record as a period record of
 any span (:func:`period_record`), used for the calendar years and for V8 §8's
 half-years, and the cross-venue range of a metric (:func:`cross_venue_range`).
+Holding time, a distribution, enters that range through its shortest, median,
+mean and longest duration (:func:`holding_time_summary`; owner ruling on
+RBT-103's review, F2).
 """
 
 from __future__ import annotations
@@ -432,6 +435,29 @@ def cross_venue_range(records: Sequence[Mapping[str, Any] | None]) -> dict[str, 
             return {"minimum": None, "maximum": None, "range": None, "venues": len(values), "reason": NOT_DEFINED_ON_EVERY_VENUE}
         low, high = min(values), max(values)
         return {"minimum": _number(low), "maximum": _number(high), "range": _number(high - low), "venues": len(values), "reason": None}
+
+
+HOLDING_TIME_STATISTICS = ("minimum", "median", "mean", "maximum")
+
+
+@_fixed
+def holding_time_summary(hours: Sequence[int]) -> dict[str, dict[str, Any]]:
+    """§18's holding time, the distribution of closed-episode durations in hours, summarised for V8 §8's cross-venue
+    dispersion (owner ruling on RBT-103's review, F2): its shortest, median, mean and longest duration, each with the
+    number of closed episodes. Each is undefined, with its reason, when no episode closed. The median of an even count
+    is the mean of the two middle values."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        if any(type(value) is not int for value in hours):
+            raise TrendEngineRefused("EPISODE_REFUSED", "a holding time is a whole number of hours")
+        ordered = sorted(Decimal(value) for value in hours)
+        count = len(ordered)
+        if not count:
+            return {name: _undefined(NO_CLOSED_EPISODES, 0).as_record() for name in HOLDING_TIME_STATISTICS}
+        middle = count // 2
+        median = ordered[middle] if count % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+        found = {"minimum": ordered[0], "median": median, "mean": _mean(ordered), "maximum": ordered[-1]}
+        return {name: Metric(found[name], count=count).as_record() for name in HOLDING_TIME_STATISTICS}
 
 
 @_fixed

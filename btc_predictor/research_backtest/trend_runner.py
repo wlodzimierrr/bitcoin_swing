@@ -1089,7 +1089,9 @@ def _deflated_sharpe(entry: Mapping[str, Any], result: Mapping[str, Any] | None,
 
 def _dispersion(plan: Sequence[PlannedRun], results: Mapping[str, Mapping[str, Any] | None]) -> list[dict[str, Any]]:
     """V8 §8's cross-venue dispersion: for each configuration and rung planned on every venue, the range of each
-    §18 metric, the number of trades and each per-year result across the venues, each venue over its own span."""
+    §18 metric, the number of trades and each per-year result across the venues, each venue over its own span.
+    Holding time, a distribution, gives each venue's shortest, median, mean and longest closed-episode duration with
+    its count, and the range of each across the venues (owner ruling on RBT-103's review, F2)."""
 
     found: list[dict[str, Any]] = []
     planned = {(run.configuration.config_id, run.venue, run.rung) for run in plan}
@@ -1104,6 +1106,14 @@ def _dispersion(plan: Sequence[PlannedRun], results: Mapping[str, Mapping[str, A
         ]
         ranges = {name: metrics.cross_venue_range([None if m is None else m["metrics"][name] for m in measured]) for name in sorted(METRIC_NAMES)}
         ranges[TRADES_METRIC] = metrics.cross_venue_range([None if m is None else {"value": str(m["trades"]["closed"])} for m in measured])
+        holding = [None if m is None else metrics.holding_time_summary(m["holding_hours"]) for m in measured]
+        holding_time = {
+            "per_venue": [{"venue": venue, "summary": summary} for venue, summary in zip(VENUE_IDS, holding, strict=True)],
+            "ranges": {
+                name: metrics.cross_venue_range([None if summary is None else summary[name] for summary in holding])
+                for name in metrics.HOLDING_TIME_STATISTICS
+            },
+        }
         years = sorted({year["year"] for m in measured if m is not None for year in m["per_year"]})
         per_year = []
         for year in years:
@@ -1111,7 +1121,9 @@ def _dispersion(plan: Sequence[PlannedRun], results: Mapping[str, Mapping[str, A
             per_year.append(
                 {"year": year, **{name: metrics.cross_venue_range([None if y is None else y[name] for y in records]) for name in YEAR_METRICS}}
             )
-        found.append({"config_id": key[0], "rung": key[1], "venues": list(VENUE_IDS), "metrics": ranges, "per_year": per_year})
+        found.append(
+            {"config_id": key[0], "rung": key[1], "venues": list(VENUE_IDS), "metrics": ranges, "holding_time": holding_time, "per_year": per_year}
+        )
     return found
 
 
