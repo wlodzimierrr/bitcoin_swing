@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-03
+- **Last updated:** 2026-12-04
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1564,8 +1564,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   FAILED the same day (U1 P2); the owner ruled, the fix passed the full
   suite, and a fifth re-review FAILED the same day (V1 P2); the owner
   ruled, the fix passed the full suite, and a sixth re-review PASSED with
-  no finding. RBT-102 closed DONE on 2026-12-03, and RBT-103 is READY.
-  It ran nothing on real data.
+  no finding. RBT-102 closed DONE on 2026-12-03. It ran nothing on real
+  data. RBT-103, the development backtest, has its report code implemented
+  (2026-12-04), with its code review next and the run after it.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1857,9 +1858,20 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none. EPIC Y V2 **RBT-102**
+- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-103**
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`. Its code was implemented on
+  2026-12-04 (`dd9627d`): the development report of policy V8 §8, built
+  from a finished plan's stored results. It carries every run's §18
+  metrics, per-year and half-year results and counts, each trial's DSR
+  deflated by every trial of the ledger, the cross-venue dispersion and
+  the core's go/no-go (§10). It is private, with a value-free public index,
+  and `verify-report` reproduces it. There are 20 synthetic tests; the
+  full suite at `dd9627d` gave 9,426 passed, 3 skipped, 1 xfailed and 0
+  failed. Its independent xHigh code review is next; the run on the owner's PC follows,
+  then a check of the run. Nothing has run on real data.
+  Earlier, EPIC Y V2 **RBT-102**
   `IMPLEMENT_TREND_CORE_V1` closed **DONE** on 2026-12-03: its sixth
-  independent xHigh re-review PASSED with no finding. RBT-103 is READY.
+  independent xHigh re-review PASSED with no finding.
   - **Review FAILs and fixes:** each fix is one commit per finding, with a
     regression that fails without it; the owner chose the recommended fix
     each time.
@@ -2692,10 +2704,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-103
-  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`, READY (RBT-102 DONE 2026-12-03),
-  in the [EPIC Y V2 track](execution/research_backtest_track_v2.md): the
-  core's development backtest, on the owner's PC. The owner
+- **Next EPIC Y action:** the independent xHigh code review of RBT-103
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1` (`dd9627d`), in the
+  [EPIC Y V2 track](execution/research_backtest_track_v2.md); then the
+  core's development backtest on the owner's PC, and a check of the run. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the

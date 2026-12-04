@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `READY — RBT-102 DONE (2026-12-03)`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); independent xHigh code review next, then the run on the owner's PC`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1568,6 +1568,142 @@ Acceptance criteria:
 - **Reproduction:** every output reproduced byte for byte in a fresh process.
 - **Development evidence only.** No value is selected from the sensitivity
   runs.
+
+### RBT-103 Implementation Notes
+
+**What was built (the code, before the run).** RBT-103's report is added to
+two EPIC Y V2 modules, as additive functions. No new module was made, so
+RBT-007's frozen-code guard and RBT-007A's loaded-owner check, which exempt
+exactly RBT-102's five modules, are unchanged. No owner, frozen EPIC Y V1
+module, configuration, `data/` or `research_artifacts/` file changed.
+
+| Module | Adds |
+| --- | --- |
+| `trend_metrics.py` | `period_record`, the per-year record for any period of a span, which the per-year results now use; `half_year_records`; `cross_venue_range` |
+| `trend_runner.py` | the development report (`development_report`), the go/no-go (`go_no_go`), a stored result's day ends rebuilt exactly (`stored_day_ends`), the report's directory and index names, and the commands `report` and `verify-report` |
+
+**No result changes.** Moving the per-year record into `period_record`
+changes no byte of any result. 136 genuine synthetic results, over the
+eight audit datasets and the default one, hash identically before and after.
+
+**The report** is built from a finished plan's stored results alone. It
+reads no dataset and runs nothing.
+- **What it needs.** The plan's ledger, accepted by the reader, with its
+  closing summary. The plan must be V8 §8's development plan. Each result
+  must hold exactly the bytes its ledger names. Otherwise it refuses.
+- **What it carries.** For every run:
+  - its entry, status, reason and result digest;
+  - its trading start (a sensitivity variant's own, as V8 §8 asks);
+  - its decision-record count, its decision-outcome and fill-outcome
+    counts (Rulebook v2.0 §17), and its incomplete-day and lapsed-order
+    counts;
+  - B3's match;
+  - every §18 metric with its count, its episodes and its per-year results,
+    as the run stored them;
+  - its half-year results.
+
+  Then the DSR, the cross-venue dispersion and the core's go/no-go, each
+  as below. It also states the evidence class, the holdout (NOT COLLECTED),
+  the prohibited uses and that no value is selected from the sensitivity
+  runs.
+
+**Readings the policy leaves to the implementation.** None changes a run.
+1. **Half-years.** `YYYY-H1` runs from 1 January and `YYYY-H2` from
+   1 July. Each is cut to the run's span, as the calendar years are. A
+   half-year's record holds the per-year metrics (return, maximum drawdown,
+   mean exposure), with their counts.
+2. **Day ends from a stored result.** Each is rebuilt from its record and
+   must render back to it exactly. `trend_metrics`' span functions then
+   read them through the engine's own `day_end_at`, so no formula is
+   copied.
+3. **The DSR** (V8 §7) is given for every trial at `base` on each venue:
+   the core and the six sensitivity variants.
+   - **Its trials** are every distinct trial configuration in the ledger
+     with a produced result, in spec-hash order. So a later plan's trials
+     enter a later report, by design.
+   - **Each trial's daily Sharpe ratio** on that venue at `base` comes from
+     its stored result. A trial with none there is left out and counted. A
+     benchmark's result is never read as a trial's.
+   - **One configuration has one result per venue at `base`.** Two that
+     disagree refuse.
+   - **The trial's own daily returns** are recomputed from its day ends,
+     and must give its stored daily Sharpe ratio.
+4. **Cross-venue dispersion** is computed for each configuration and rung
+   planned on every venue. For each §18 metric, the number of trades and
+   each per-year metric, it gives the minimum, maximum and range across the
+   three venues, each venue over its own span. It is undefined, with its
+   reason and the number of venues it is defined on, unless every venue's
+   value is defined.
+5. **The go/no-go** (V8 §10) is a `GO` only if, on each venue at `base`,
+   both Calmars are defined and the core's is strictly higher than B2's.
+   - A tie, an undefined Calmar or a missing result is not higher, so it is
+     a `NO_GO`, with each venue's reason.
+   - B2 must be measured over the core's span, or the report refuses.
+   - The verdict is in the private report only. The public index carries
+     no verdict.
+
+**Where it goes (V8 §13).**
+- **The private report** is `research_backtest_v2/reports/<plan id>/
+  development_report.json`. It sits beside the plans, never in one, since
+  `verify` refuses any file in a plan it did not write.
+- **The public index** is `<plan id>_report_index.json` under
+  `backtest_evidence/research_backtest_v2/`. It holds identifiers,
+  versions, the code commit, the planned file's and the report's digests,
+  the report's size and counts only.
+- **Both are written by the V2 publisher,** all or nothing.
+
+**The commands.**
+- `report` writes the report once. It refuses an existing one.
+- `verify-report` recomputes the report in a fresh process and compares
+  the report and its public index byte for byte. The report directory must
+  hold the report alone, and the code commit must be the report's.
+
+**How the run goes (after the code review).** It runs on the owner's PC, at
+the reviewed commit, with no uncommitted tracked change:
+1. `run` writes the plan's ledger before any result, then the 54 runs, the
+   closing summary and the plan's public index;
+2. `verify` reproduces every run in a fresh process;
+3. `report` writes the report and its public index;
+4. `verify-report` reproduces the report in a fresh process.
+
+A full-window synthetic run takes about 2.5 seconds, so the plan's 54 runs
+take a few minutes.
+
+**Tests.** 20 new tests in `test_research_backtest_trend_report.py`, on
+synthetic data on the three venues (one with a missing day). They cover:
+- the half-years, by hand, and that they cut the span exactly;
+- the per-year record as a period record;
+- the exact rebuild of stored day ends;
+- the cross-venue range and the report's dispersion, recomputed;
+- the go/no-go, by hand and against the engine's own Calmars;
+- the DSR, against fresh engine runs, with a later plan's trial, a
+  disagreeing result, and benchmarks never read as trials;
+- a failed core;
+- the report's runs and counts;
+- its refusals;
+- the value-free index;
+- the commands;
+- determinism under three hash seeds and working directories.
+
+**Mutation testing of the new logic.** Twenty mutants were run. Two
+survived the first tests: benchmark results read as trial Sharpe ratios,
+and the per-year dispersion not matching years. A test was added for each,
+and all twenty are now killed.
+
+**Validation (2026-12-04).**
+- **The six trend test modules** hold 182 tests: core 46, engine 36,
+  metrics 23, publish 21, runner 36 and report 20. All pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check:** 12
+  passed.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- **The full suite** at `dd9627d`: 9,426 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,467.74s. That is the 9,244 baseline plus the 182 new tests.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** an independent xHigh code review. The run follows it, on the
+owner's PC, then a check of the run.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
@@ -1644,7 +1780,7 @@ Acceptance criteria, as in policy V8 §12:
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
-| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | READY — RBT-102 DONE (2026-12-03) |
+| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | IN_PROGRESS — code implemented 2026-12-04 (`dd9627d`); code review next, then the run |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
