@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); the owner ruled the same day; fixes next, then a re-review`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); fixed the same day (58ce0cc, c563e8e, 7066cb5); a second re-review next, then the run on the owner's PC`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1609,7 +1609,8 @@ reads no dataset and runs nothing.
 - **The ledger it read** (review F1). The report carries each ledger entry
   it read: its plan, entry, configuration, purpose, spec hash, venue,
   rung, status and result digest, in the ledger's order. Its trial count
-  and DSRs come from those entries alone.
+  and DSRs come from those entries alone. Every plan in the ledger must be
+  finished (review N1), so every entry it reads has ended.
 
 **Readings the policy leaves to the implementation.** None changes a run.
 1. **Half-years.** `YYYY-H1` runs from 1 January and `YYYY-H2` from
@@ -1625,8 +1626,8 @@ reads no dataset and runs nothing.
    - **Its trials** are every distinct trial configuration with a produced
      result in the ledger as the report read it, in spec-hash order. So a
      later plan's trials enter a later report, by design, and never change
-     an earlier one (review F1). An entry the report read as `INCOMPLETE`
-     stays so in that report, even after its plan ends.
+     an earlier one (review F1). No report is made while any plan in the
+     ledger is unfinished (review N1).
    - **Each trial's daily Sharpe ratio** on that venue at `base` comes from
      its stored result. A trial with none there is left out and counted. A
      benchmark's result is never read as a trial's.
@@ -1668,18 +1669,24 @@ reads no dataset and runs nothing.
 - **Both are written by the V2 publisher,** all or nothing.
 
 **The commands.**
-- `report` writes the report once. It refuses an existing one.
+- `report` writes the report once. It refuses an existing one, and it
+  refuses while any plan in the ledger is unfinished (review N1).
 - `verify-report` recomputes the report in a fresh process and compares
   the report and its public index byte for byte. The report directory must
   hold the report alone, and the code commit must be the report's.
   - It rebuilds the report from the ledger entries the stored report names
     (review F1), never from plans added later.
-  - Each named plan is read again. Its entries must be exactly those named,
-    in order.
-  - Each entry must keep its identity. One the report read as ended must
-    keep its status and result digest, and its result its bytes. One read
-    as `INCOMPLETE` names no result.
+  - Each named plan is read again and must be finished. Its entries must
+    be exactly those named, in order.
+  - Each entry must match the ledger exactly: its identity, its status and
+    its result digest, and its result its bytes (review N1). A plan id
+    that is not a plain name refuses, and so does a stored ticket that is
+    not text (review N2).
   - Otherwise it refuses.
+  - **A named limitation:** a plan missing from the snapshot is taken as
+    added after the report. Only the public repository's commit order
+    shows it, since each plan's public index and each report's index are
+    committed there.
 
 **How the run goes (after the code review).** It runs on the owner's PC, at
 the reviewed commit, with no uncommitted tracked change:
@@ -1692,7 +1699,7 @@ the reviewed commit, with no uncommitted tracked change:
 A full-window synthetic run takes about 2.5 seconds, so the plan's 54 runs
 take a few minutes.
 
-**Tests.** 20 new tests in `test_research_backtest_trend_report.py` (25
+**Tests.** 20 new tests in `test_research_backtest_trend_report.py` (28
 after the review fixes), on
 synthetic data on the three venues (one with a missing day). They cover:
 - the half-years, by hand, and that they cut the span exactly;
@@ -1907,6 +1914,53 @@ The owner chose the recommended option:
   are committed there.
 - **N2** is fixed as found: a snapshot's plan ids are checked before they
   are used, so a malformed one refuses.
+
+### RBT-103 re-review fixes (2026-12-04)
+
+One commit per finding, each with a regression that fails without it:
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| N2 | `58ce0cc`, `7066cb5` | A snapshot's plan ids are checked before they are collected, so a malformed one refuses. `7066cb5`, found while fixing N2 and in the same class: a stored report whose ticket is not text refuses. A `NaN` ticket reached the report's JSON writer and raised `ValueError`. |
+| N1 | `c563e8e` | `report` refuses while any plan in the ledger is unfinished (`_finished_ledger`). `verify-report` requires each snapshot plan to be finished and each entry to match the ledger exactly, status and result digest included. |
+
+**Regressions.**
+- **N2:** eight malformed plan ids in a stored report (a list, a mapping,
+  a number, none, a path, an empty name and others) each refuse through
+  `verify-report`. Before the fix, the list raised `TypeError`. Six
+  tickets that are not text (`NaN`, infinity, a number, none, a list, a
+  mapping) each refuse; before `7066cb5`, `NaN` raised `ValueError`.
+- **N1:**
+  - the review's case: every trial of the report's own plan marked
+    `INCOMPLETE` refuses; so do one trial, and another plan's entry;
+  - no report is made while another plan has no closing summary, or has
+    an entry not yet ended; once the plan ends, the report reads it;
+  - `report` on the command line refuses and writes nothing while another
+    plan is unfinished;
+  - a snapshot plan whose closing summary is gone refuses;
+  - a report still reproduces after a later plan is added, while that
+    plan runs and after it ends.
+
+  The earlier test of an entry read as `INCOMPLETE` that ends later is
+  replaced, since the ruling removes that case. Before the N1 fix, four
+  tests fail.
+
+**Mutation testing of the fixes.** Nine mutants of the fixes, all
+killed.
+
+**Validation (2026-12-04).**
+- **The six trend test modules** hold 190 tests: the report module has 28.
+  All pass.
+- **The full suite** at `7066cb5`: 9,434 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,475.59s. That is the 9,244 baseline plus the 190 new
+  tests. RBT-007's frozen-code guard and RBT-007A's
+  loaded-owner check pass in it.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** a second independent xHigh re-review. The run follows it, on the
+owner's PC, then a check of the run.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 

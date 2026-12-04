@@ -1568,7 +1568,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   data. RBT-103, the development backtest, has its report code implemented
   (2026-12-04); its code review FAILED the same day (F1-F2 P2), the owner
   ruled, and the fixes passed the full suite; its re-review FAILED the same
-  day (N1 P2, N2 P3), and the owner's ruling comes next.
+  day (N1 P2, N2 P3); the owner ruled, and the fixes passed the full
+  suite. A second re-review is next.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1879,9 +1880,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   suite at `bdebd1a`: 9,431 passed, 3 skipped, 1 xfailed and 0 failed. The
   independent re-review FAILED the same day: N1 (P2), `verify-report`
   accepts a snapshot marking the report's own finished plan incomplete;
-  N2 (P3), a plan id that is not a string escapes the refusals. The
-  owner's ruling, the fixes and a re-review come next; the run on the
-  owner's PC follows, then a check of the run. Nothing has run on real
+  N2 (P3), a plan id that is not a string escapes the refusals. The owner
+  chose the recommended fix the same day: a report reads finished plans
+  only, and each entry of its snapshot must match the ledger exactly. The
+  fixes (`58ce0cc`, `c563e8e`, `7066cb5`) passed the full suite at `7066cb5`:
+  9,434 passed, 3 skipped, 1 xfailed and 0 failed in 6,475.59s. A second
+  independent re-review is next; the run on the owner's PC follows, then a
+  check of the run. Nothing has run on real
   data.
   Earlier, EPIC Y V2 **RBT-102**
   `IMPLEMENT_TREND_CORE_V1` closed **DONE** on 2026-12-03: its sixth
@@ -2718,8 +2723,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on RBT-103
-  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`'s re-review findings N1-N2, in the
+- **Next EPIC Y action:** the second independent xHigh re-review of RBT-103
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`'s fixes N1-N2, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then the
   core's development backtest on the owner's PC, and a check of the run. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
