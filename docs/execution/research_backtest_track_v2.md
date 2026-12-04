@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); fixed the same day (58ce0cc, c563e8e, 7066cb5); second re-review PASSED 2026-12-04 (no finding); run 2026-12-04 at 479d317 (plan rbt103_dev_v1, private b61ac36), reproduced byte for byte; the core's go/no-go: GO; the check of the run next`
+**Status:** `DONE — 2026-12-04: the check of the run PASSED (no finding); code dd9627d; code review FAILED (F1-F2 P2), fixed (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED (N1 P2, N2 P3), fixed (58ce0cc, c563e8e, 7066cb5); second re-review PASSED (no finding); run at 479d317 (plan rbt103_dev_v1, private b61ac36), reproduced byte for byte; the core's go/no-go: GO`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -2000,8 +2000,8 @@ RBT-103's code review is closed.
 
 ### RBT-103 owner rulings on the run (2026-12-04)
 
-**The first attempt refused at its first check,** before it wrote or
-computed anything: `DATASET_REFUSED`, "the public index is not the stored
+**The first attempt refused at its first check,** before it wrote anything
+or ran any backtest: `DATASET_REFUSED`, "the public index is not the stored
 dataset's index".
 - **The cause.** The dataset loader applies RBT-007's checks unchanged. It
   takes the private repository's current commit as the dataset's commit
@@ -2074,12 +2074,61 @@ The owner chose the recommended option on three questions:
   runs.
 - **The holdout** stays NOT COLLECTED. BTC-019 is untouched.
 
-**Next:** the check of the run, by Codex on the value-free record. RBT-103
-closes when it passes, and RBT-104 then becomes READY.
+### RBT-103 check of the run (2026-12-04)
+
+The independent xHigh check of the run (Codex, `gpt-6.1-sol` at xHigh,
+session `01a242d5-3391-78c3-b1b6-2a4eab2d3f27`) covered `479d317..9a44bbf`
+and the value-free record, as the owner ruled. It read neither the private
+repository nor the run store. It **PASSED with no finding**:
+1. **The code that ran** is the reviewed `479d317`, with no uncommitted
+   tracked change. The scope changes only the two indexes, the track and
+   `CURRENT_STATE.md`.
+2. **The plan.** The reviewer recomputed `development_plan()` and every
+   spec hash without data. The plan index matches all 54 entries in order,
+   and every entry is `COMPLETED`. The log runs each entry once, in the
+   ledger's order, after the ledger was written.
+3. **The files.** Names, sha256 digests and sizes agree across the plan
+   index, the private listing and the private commit's tree:
+   - 166 regular files: 165 plan files and the report;
+   - nothing else.
+
+   The reviewer rebuilt 111 of the plan files without private results,
+   matching digest, size and git blob id.
+4. **The report index** was recomputed byte for byte (996 bytes). Its
+   counts follow from the plan: 54 runs, one ledger plan, seven trials.
+5. **The dataset identity** is RBT-003's freeze: the private commit
+   `f36ad14`, the public dataset index's digest and all three venue
+   manifest digests. The whole planned ledger (33,802 bytes) was rebuilt
+   from public evidence and matches its digest.
+6. **Reproduction.** Each step runs in its own process and exits 0. A
+   synthetic probe reproduces the first attempt's refusal, exit 2, with no
+   file written. That refusal comes after the stored files are loaded and
+   checked, and before any backtest runs.
+7. **The owner's rulings** are recorded as given, and the run follows
+   them. `dataset_build.private_commit` returns the private repository's
+   current commit even when the dataset's bytes are unchanged. So the
+   separate checkout resolves the mismatch without a code change.
+8. **Value-free.** Both indexes rebuild byte for byte from the reviewed
+   writers. No metric value enters the scope. GO is public with its
+   criterion only.
+9. **Point in time.** The guard stays shut, and the window excludes any
+   bar at or after `2026-01-01 00:00`. 69 focused synthetic tests pass:
+   the runner and report modules, plus five engine boundary tests. The
+   holdout stays NOT COLLECTED.
+
+**What it cannot establish,** as the owner's ruling accepts:
+- the private Calmar comparisons behind GO;
+- the private metric values;
+- independently, the authenticity of the logs and the private repository
+  state the record states.
+
+The fresh-process reproductions support the private files.
+
+**RBT-103 is DONE.** The core's go/no-go is GO, so RBT-104 is READY.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `BLOCKED — waits for RBT-103 to close (the core's go is recorded; the check of the run is next)`
+**Status:** `READY — RBT-103 DONE with the core's go (2026-12-04)`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2152,7 +2201,7 @@ Acceptance criteria, as in policy V8 §12:
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
-| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | IN_PROGRESS — code implemented 2026-12-04 (`dd9627d`); code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run 2026-12-04 (`rbt103_dev_v1` at `479d317`, private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO; the check of the run next |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 to close (the core's go is recorded) |
+| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | READY — RBT-103 DONE with the core's go |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |

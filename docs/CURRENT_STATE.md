@@ -1571,7 +1571,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   day (N1 P2, N2 P3); the owner ruled, the fixes passed the full suite,
   and a second re-review PASSED with no finding. Its run on the owner's PC
   (plan `rbt103_dev_v1`, 2026-12-04) reproduced byte for byte, and the
-  core's go/no-go is GO. The check of the run is next.
+  core's go/no-go is GO. The check of the run PASSED with no finding, and
+  RBT-103 closed DONE on 2026-12-04. RBT-104 is READY.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1863,8 +1864,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-103**
-  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`. Its code was implemented on
+- **Current IN_PROGRESS ticket:** none. EPIC Y V2 **RBT-103**
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
+  independent check of its run PASSED with no finding. The core's
+  go/no-go is GO, so RBT-104 is READY. Its code was implemented on
   2026-12-04 (`dd9627d`): the development report of policy V8 §8, built
   from a finished plan's stored results. It carries every run's §18
   metrics, per-year and half-year results and counts, each trial's DSR
@@ -1902,8 +1905,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **The core's go/no-go (policy V8 §10) is GO.** The owner ruled that
     the word is public, with no metric value. It is a development gate,
     not evidence that the strategy works.
-  - **Next:** Codex's check of the run on a value-free record. RBT-103 then
-    closes, and RBT-104 becomes READY.
+  - **The check of the run** (Codex, on a value-free record, as the owner
+    ruled) PASSED with no finding. It confirmed:
+    - the code is the reviewed commit;
+    - the plan's 54 entries, recomputed from the code;
+    - every file's digest and size;
+    - the report index, rebuilt byte for byte;
+    - the dataset identity, and the planned ledger rebuilt from public
+      evidence;
+    - that no metric value is public.
+
+    It cannot check the private Calmars behind GO.
   Earlier, EPIC Y V2 **RBT-102**
   `IMPLEMENT_TREND_CORE_V1` closed **DONE** on 2026-12-03: its sixth
   independent xHigh re-review PASSED with no finding.
@@ -2205,23 +2217,20 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-102's sixth
-  re-review, 2026-12-03.
+- **Most recent completed review:** EPIC Y V2 RBT-103's check of the run,
+  2026-12-04.
   - **Result:** independent xHigh PASS / DONE (Codex, report-only) at
-    `cd4a423`, with no finding.
-  - **V1:** fixed as ruled. Every point where a run can stop is classified
-    correctly, recovery is no weaker than a completion, and no test was
-    weakened. U1, T1, R1-R2, N1-N4 and F1-F5 still hold.
-  - **Holdout:** no look-ahead and no holdout or prohibited-window
-    exposure; the guard stays shut.
-- **Preceding completed review (EPIC Y V2):** RBT-101's second
-  re-review, 2026-12-02 (recorded with the ticket's 2026-12-01 work).
-  - **Result:** independent xHigh PASS / DONE (Codex, report-only) at
-    `4f71c9d`, with no finding.
-  - **Earlier fixes:** N1-N4 fixed as ruled, F5 completed, and F1-F4 and
-    F6-F11 still hold.
-  - **Scope:** documents only, value-free.
-  - **Holdout:** the guard stays shut.
+    `9a44bbf`, with no finding, on a value-free record (owner ruling).
+  - **Checked:** the code that ran is the reviewed `479d317`. Several
+    things were rebuilt from the code and public evidence: the plan's 54
+    entries, the report index and the planned ledger. Every file's digest
+    and size agree. The dataset identity is RBT-003's freeze, and no
+    metric value is public.
+  - **Holdout:** no holdout or prohibited-window exposure; the guard stays
+    shut.
+- **Preceding completed review (EPIC Y V2):** RBT-103's second re-review,
+  2026-12-04: independent xHigh PASS (Codex, report-only) at `479d317`,
+  with no finding. N1-N2 fixed as ruled, and F1-F2 still hold.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2739,12 +2748,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the check of RBT-103
-  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`'s run, by Codex on a value-free
-  record, in the
-  [EPIC Y V2 track](execution/research_backtest_track_v2.md). The core's
-  go/no-go is GO, so RBT-104 (the add-ons A1-A5, one at a time) becomes
-  READY once RBT-103 closes. The owner
+- **Next EPIC Y action:** RBT-104 `TEST_TREND_CORE_ADDONS_V1`, in the
+  [EPIC Y V2 track](execution/research_backtest_track_v2.md). It is READY,
+  since RBT-103 closed DONE with the core's GO. It tests the add-ons
+  A1-A5 one at a time, under policy V8 §9, starting with A1's spec. Each
+  spec is written, hashed, entered in the ledger and approved by the owner
+  before the add-on's first run. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the
