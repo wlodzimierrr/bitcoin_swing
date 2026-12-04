@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); the owner's ruling next`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); the owner ruled the same day; fixes next, then a re-review`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1889,6 +1889,24 @@ that a completed entry was then incomplete.
 **Next:** the owner's ruling, the fixes as distinct commits, and an
 independent re-review. Nothing has run on real data, and RBT-103 stays
 IN_PROGRESS.
+
+### RBT-103 owner ruling on the re-review findings (2026-12-04)
+
+The owner chose the recommended option:
+- **N1, a report reads finished plans only.** `report` refuses while any
+  plan in the ledger is unfinished. Every entry a report reads has then
+  ended, and `verify-report` requires each entry of its snapshot to match
+  the ledger exactly: identity, status and result digest. A snapshot can
+  no longer mark any entry `INCOMPLETE`, for the report's own plan or any
+  other. This replaces the F1 ruling's "a plan that is unfinished when the
+  report is made is recorded as it then stands". Plans run one at a time,
+  so it costs nothing in practice.
+- **One limitation remains, named:** a plan missing from a snapshot is
+  taken as added after the report. Only the public repository's commit
+  order shows it, since each plan's public index and each report's index
+  are committed there.
+- **N2** is fixed as found: a snapshot's plan ids are checked before they
+  are used, so a malformed one refuses.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
