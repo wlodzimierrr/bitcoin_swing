@@ -356,7 +356,8 @@ def trial_sharpe(configuration, venue, data=DATA):
 def test_each_trials_dsr_is_deflated_by_every_trial_of_the_ledger_on_its_venue(store):
     found, _ = report(store)
     trials = sorted((rt.SMALL_CORE, rt.SMALL_SENSITIVITY), key=lambda configuration: configuration.spec_sha256())
-    assert found["ledger"] == {"plans": [PLAN_ID], "entries": len(PLAN), "trial_count": 2}
+    assert found["ledger"] == {"plans": [PLAN_ID], "entries": tr.ledger_snapshot(tr.read_ledger(store)), "trial_count": 2}
+    assert len(found["ledger"]["entries"]) == len(PLAN)
     assert [(record["config_id"], record["venue"]) for record in found["deflated_sharpe_ratio"]] == [
         (name, venue) for venue in tr.VENUE_IDS for name in ("CORE", "SENS_SIGMA_0.40")
     ]
@@ -373,7 +374,8 @@ def test_a_later_plans_trials_count_and_a_trial_has_one_result_per_venue(store):
     added = tr.Configuration("SENS_SIGMA_0.60", tr.SENSITIVITY_PURPOSE, tc.CORE, tc.TrendCoreParameters(ladder=(2, 4), sigma_star=D("0.60"), volatility_window=2), label=tr.SENSITIVITY_LABEL)
     write_plan(store, "plan_v2", (tr.PlannedRun(added, "BITSTAMP", "base"),), DATA)
     found, index = report(store)
-    assert found["ledger"] == {"plans": [PLAN_ID, "plan_v2"], "entries": len(PLAN) + 1, "trial_count": 3}
+    assert found["ledger"] == {"plans": [PLAN_ID, "plan_v2"], "entries": tr.ledger_snapshot(tr.read_ledger(store)), "trial_count": 3}
+    assert len(found["ledger"]["entries"]) == len(PLAN) + 1
     assert index["counts"]["trial_count"] == 3 and index["counts"]["ledger_plans"] == 2
     for record in found["deflated_sharpe_ratio"]:
         assert (record["dsr"]["trials"], record["dsr"]["trials_excluded"]) == ((3, 0) if record["venue"] == "BITSTAMP" else (2, 1))
@@ -397,6 +399,86 @@ def test_benchmarks_are_not_trials_and_their_results_are_never_read_as_trial_sha
     assert set(sharpes) == {(entry["spec_sha256"], entry["venue"]) for entry in trials if entry["rung"] == "base"}
     with pytest.raises(tr.TrendRunnerRefused, match="two results of CORE on BITSTAMP at base that disagree"):
         tr._trial_sharpes(store, ledger)
+
+
+SIGMA_060 = tr.Configuration(
+    "SENS_SIGMA_0.60", tr.SENSITIVITY_PURPOSE, tc.CORE, tc.TrendCoreParameters(ladder=(2, 4), sigma_star=D("0.60"), volatility_window=2), label=tr.SENSITIVITY_LABEL
+)
+
+
+def report_with(store, snapshot, plan_id=PLAN_ID):
+    return tr.development_report(store, plan_id, ticket="RBT-103", code_commit=CODE, snapshot=snapshot)
+
+
+def test_a_report_carries_the_ledger_entries_it_read_and_is_made_again_from_them(store):
+    # review F1: the report is bound to the ledger entries it read, never to the ledger as it later grows
+    snapshot = tr.ledger_snapshot(tr.read_ledger(store))
+    assert [set(record) for record in snapshot] == [set(tr.SNAPSHOT_FIELDS)] * len(PLAN)
+    assert [record["ledger_id"] for record in snapshot] == [f"{PLAN_ID}/{run.entry_id}" for run in PLAN]
+    assert all(record["status"] == tr.COMPLETED and re.fullmatch(r"[0-9a-f]{64}", record["result_sha256"]) for record in snapshot)
+    made = tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)
+    assert json.loads(made[0])["ledger"]["entries"] == snapshot
+    assert report_with(store, json.loads(made[0])["ledger"]["entries"]) == made
+    write_plan(store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA)  # a later trial
+    assert report_with(store, snapshot) == made  # the later plan is ignored
+    later = json.loads(tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)[0])
+    assert later["ledger"]["trial_count"] == 3 and later["ledger"]["plans"] == [PLAN_ID, "plan_v2"]  # a later report reads it
+    with pytest.raises(tr.TrendRunnerRefused, match=f"does not hold plan {PLAN_ID}"):
+        report_with(store, tr.ledger_snapshot(tr.read_ledger(store))[len(PLAN) :])
+
+
+def test_an_entry_read_as_incomplete_stays_incomplete_when_its_plan_ends_later(store):
+    later = (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"), tr.PlannedRun(SIGMA_060, "COINBASE", "base"))
+    directory = write_plan(store, "plan_v2", later, DATA, finished=False)
+    entry = later[1].entry_id
+    held = {name: (directory / name).read_bytes() for name in (tr.completion_file(entry), tr.result_file(entry), tr.digest_file(entry))}
+    for name in held:
+        (directory / name).unlink()  # the plan is still running: its COINBASE entry has not ended
+    made = tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)
+    snapshot = json.loads(made[0])["ledger"]["entries"]
+    assert [record["status"] for record in snapshot[len(PLAN) :]] == [tr.COMPLETED, tr.INCOMPLETE]
+    assert snapshot[-1]["result_sha256"] is None
+    coinbase = {record["venue"]: record["dsr"] for record in json.loads(made[0])["deflated_sharpe_ratio"] if record["config_id"] == "CORE"}
+    assert (coinbase["COINBASE"]["trials"], coinbase["COINBASE"]["trials_excluded"]) == (2, 1)
+    for name, data_ in held.items():
+        (directory / name).write_bytes(data_)  # the entry ends after the report
+    assert tr.read_ledger(store)[-1]["status"] == tr.COMPLETED
+    assert report_with(store, snapshot) == made
+    assert tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE) != made  # a later report reads it
+
+
+def test_a_snapshot_the_ledger_no_longer_holds_refuses(store):
+    write_plan(store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA)
+    snapshot = tr.ledger_snapshot(tr.read_ledger(store))
+    assert tr._held_snapshot(store, snapshot) == snapshot
+
+    def changed(index, **fields):
+        copy = [dict(record) for record in snapshot]
+        copy[index].update(fields)
+        return copy
+
+    refusals = [
+        (changed(0, status=tr.FAILED), "read plan_v1/CORE.BITSTAMP.base as FAILED, and the ledger no longer holds it so"),
+        (changed(1, result_sha256="0" * 64), "no longer holds it so"),
+        (changed(2, status=tr.INCOMPLETE), "names a result of plan_v1/B2.BITSTAMP.base, read as incomplete"),
+        (changed(3, spec_sha256="0" * 64), "names plan_v1/B3.BITSTAMP.base differently from the ledger"),
+        (changed(0, venue="COINBASE"), "differently from the ledger"),
+        (changed(-1, purpose=tr.BENCHMARK_PURPOSE), "names plan_v2/SENS_SIGMA_0.60.BITSTAMP.base differently"),
+        (snapshot[1:], "is not the entries of its plans, in the ledger's order"),
+        (snapshot[:-1] + snapshot[-1:] + snapshot[:1], "is not the entries of its plans"),
+        ([snapshot[1], snapshot[0], *snapshot[2:]], "is not the entries of its plans"),
+        (snapshot[-1:] + snapshot[:-1], "is not the entries of its plans"),  # plans out of the ledger's order
+        ([{**snapshot[0], "recovered": False}, *snapshot[1:]], "is not a list of ledger entries"),
+        ([{k: v for k, v in snapshot[0].items() if k != "rung"}, *snapshot[1:]], "is not a list of ledger entries"),
+        ({"entries": snapshot}, "is not a list of ledger entries"),
+        ([*snapshot, "plan_v1/B1.BITSTAMP.base"], "is not a list of ledger entries"),
+        (changed(0, plan_id="../plan_v1"), "names a plan that is not a plain name"),
+    ]
+    for wrong, reason in refusals:
+        with pytest.raises(tr.TrendRunnerRefused, match=re.escape(reason)):
+            tr._held_snapshot(store, wrong)
+    with pytest.raises(tr.TrendRunnerRefused, match="plan_x is not a real plan directory"):
+        tr._held_snapshot(store, changed(0, plan_id="plan_x"))
 
 
 def test_a_failed_core_is_reported_with_its_reason_and_is_no_go(tmp_path, monkeypatch):
@@ -569,6 +651,27 @@ def test_verify_report_reproduces_it_byte_for_byte_and_catches_any_change(world,
     assert command(world, "verify-report")[0] == 0
     monkeypatch.setattr(build, "code_commit", lambda repository: "d" * 40)  # another code commit: not reproduced
     assert command(world, "verify-report")[0] == 1
+    monkeypatch.setattr(build, "code_commit", lambda repository: CODE)
+    for broken in (b"not json", b"[]", b'{"ticket": "RBT-103"}', b'{"ticket": "RBT-103", "ledger": []}'):
+        stored.write_bytes(broken)
+        status, lines = command(world, "verify-report")
+        assert status == 2 and f"plan {PLAN_ID}'s stored report is not a report" in lines[-1]
+    stored.write_bytes(saved)
+    assert command(world, "verify-report")[0] == 0
+
+
+def test_verify_report_reproduces_a_report_after_later_plans_are_added(world):
+    # review F1: publish a report, add a valid later trial, and the unchanged report is still reproduced
+    assert command(world, "report")[0] == 0
+    assert command(world, "verify-report") == (0, [f"plan {PLAN_ID}: report reproduced byte for byte"])
+    write_plan(world.store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA)
+    assert tr.trial_count(tr.read_ledger(world.store)) == 3
+    assert command(world, "verify-report") == (0, [f"plan {PLAN_ID}: report reproduced byte for byte"])
+    stored = tr.report_directory(world.store, PLAN_ID) / tr.REPORT_FILE
+    assert json.loads(stored.read_bytes())["ledger"]["trial_count"] == 2
+    (tr.plan_directory(world.store, PLAN_ID) / tr.result_file("B1.BITSTAMP.base")).write_bytes(b"{}")  # a read result changes
+    status, lines = command(world, "verify-report")
+    assert status == 2 and "REFUSED" in lines[-1]
 
 
 def test_verify_report_refuses_a_missing_report_and_the_plan_still_verifies(world, monkeypatch):

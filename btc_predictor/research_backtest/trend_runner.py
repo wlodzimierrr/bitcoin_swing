@@ -52,7 +52,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from btc_predictor.backtest.costs import BASE_PROFILE, COST_PROFILES, cost_profile
 from btc_predictor.data import OhlcvBar
@@ -956,6 +956,7 @@ NO_RESULT = "NO_RESULT"
 CALMAR_UNDEFINED = "CALMAR_UNDEFINED"
 NOT_HIGHER = "NOT_HIGHER"
 TRADES_METRIC = "number_of_trades"  # §18's number of trades: the closed episodes
+SNAPSHOT_FIELDS = ("ledger_id", "plan_id", "entry_id", "config_id", "purpose", "spec_sha256", "venue", "rung", "status", "result_sha256")
 
 
 @dataclass(frozen=True)
@@ -1026,6 +1027,42 @@ def _span(result: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
 
 def _daily_sharpe(result: Mapping[str, Any]) -> str | None:
     return None if result["metrics"] is None else result["metrics"]["metrics"]["daily_sharpe"]["value"]
+
+
+def ledger_snapshot(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The ledger entries a report reads, as it read them (owner ruling on RBT-103's review, F1)."""
+
+    return [{field: entry[field] for field in SNAPSHOT_FIELDS} for entry in entries]
+
+
+def _held_snapshot(store_root: Path, snapshot: Any) -> list[dict[str, Any]]:
+    """A report's ledger snapshot, still held by the ledger (review F1): ``verify-report`` rebuilds a report from the
+    entries it read, never from plans added later. Each snapshot plan is read again, and its entries must be exactly
+    the snapshot's (a plan's entries are all written before its first run). Each entry keeps its identity, and one
+    the report read as ended keeps its status and result digest; one it read as ``INCOMPLETE`` may have ended since,
+    and is still read as ``INCOMPLETE``."""
+
+    def refuse(reason: str) -> NoReturn:
+        raise TrendRunnerRefused("REPORT_REFUSED", f"the report's ledger snapshot {reason}")
+
+    if not isinstance(snapshot, list) or not all(isinstance(record, dict) and set(record) == set(SNAPSHOT_FIELDS) for record in snapshot):
+        refuse("is not a list of ledger entries")
+    plans = list(dict.fromkeys(record["plan_id"] for record in snapshot))
+    if not all(isinstance(plan, str) and _ID.fullmatch(plan) for plan in plans):
+        refuse("names a plan that is not a plain name")
+    current = [entry for plan in plans for entry in _plan_entries(plan_directory(store_root, plan))[0]]
+    if plans != sorted(plans) or [record["ledger_id"] for record in snapshot] != [entry["ledger_id"] for entry in current]:
+        refuse("is not the entries of its plans, in the ledger's order")
+    fixed = tuple(field for field in SNAPSHOT_FIELDS if field not in ("status", "result_sha256"))
+    for record, entry in zip(snapshot, current, strict=True):
+        if any(record[field] != entry[field] for field in fixed):
+            refuse(f"names {record['ledger_id']} differently from the ledger")
+        if record["status"] == INCOMPLETE:
+            if record["result_sha256"] is not None:
+                refuse(f"names a result of {record['ledger_id']}, read as incomplete")
+        elif (record["status"], record["result_sha256"]) != (entry["status"], entry["result_sha256"]):
+            refuse(f"read {record['ledger_id']} as {record['status']}, and the ledger no longer holds it so")
+    return [dict(record) for record in snapshot]
 
 
 def _trial_sharpes(store_root: Path, ledger: Sequence[Mapping[str, Any]]) -> tuple[list[str], dict[tuple[str, str], str | None]]:
@@ -1160,7 +1197,9 @@ def go_no_go(results: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
     }
 
 
-def development_report(store_root: Path, plan_id: str, *, ticket: str, code_commit: str) -> tuple[bytes, bytes]:
+def development_report(
+    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
     """RBT-103's private development report of one finished plan (V8 §8) and its value-free public index.
 
     The plan must be V8 §8's development plan and finished: its ledger accepted by the reader, with its closing
@@ -1168,6 +1207,9 @@ def development_report(store_root: Path, plan_id: str, *, ticket: str, code_comm
     with their counts and per-year results, its half-year results, its decision-record, incomplete-day and
     lapsed-order counts; the DSR of each trial on each venue at ``base``, deflated by every trial in the ledger
     (V8 §7); the cross-venue dispersion; and the core's go/no-go (V8 §10). It reads no dataset and runs nothing.
+
+    The report carries the ledger entries it read (review F1). Without ``snapshot`` it reads the ledger as it now
+    is; ``verify-report`` passes the stored report's snapshot, so a plan added later never changes a report.
     """
 
     directory = plan_directory(store_root, plan_id)
@@ -1187,7 +1229,9 @@ def development_report(store_root: Path, plan_id: str, *, ticket: str, code_comm
         reason = _ledger_file(directory / completion_file(identifier), plan_id, f"completion of {identifier}")["reason"]
         results[identifier] = result
         runs.append(_report_run(entry, reason, result))
-    ledger = read_ledger(store_root)
+    ledger = ledger_snapshot(read_ledger(store_root)) if snapshot is None else _held_snapshot(store_root, snapshot)
+    if not any(record["plan_id"] == plan_id for record in ledger):
+        raise TrendRunnerRefused("REPORT_REFUSED", f"the report's ledger snapshot does not hold plan {plan_id}")
     trials, sharpes = _trial_sharpes(store_root, ledger)
     deflated = [
         _deflated_sharpe(entry, results[entry["entry_id"]], trials, sharpes)
@@ -1209,7 +1253,7 @@ def development_report(store_root: Path, plan_id: str, *, ticket: str, code_comm
         "prohibited_uses": list(PROHIBITED_USES),
         "holdout": HOLDOUT_STATUS,
         "selection": SELECTION,
-        "ledger": {"plans": sorted({entry["plan_id"] for entry in ledger}), "entries": len(ledger), "trial_count": trial_count(ledger)},
+        "ledger": {"plans": sorted({entry["plan_id"] for entry in ledger}), "entries": ledger, "trial_count": trial_count(ledger)},
         "counts": {"runs": len(runs), **_counts([run["status"] for run in runs])},
         "runs": runs,
         "deflated_sharpe_ratio": deflated,
@@ -1236,6 +1280,16 @@ def development_report(store_root: Path, plan_id: str, *, ticket: str, code_comm
         "private_repository_commit": None,
     }
     return report_bytes, canonical_json_bytes(index)
+
+
+def _stored_report_inputs(stored_report: bytes, plan_id: str) -> tuple[str, Any]:
+    """The ticket and the ledger snapshot a stored report was made with, which ``verify-report`` makes it again from."""
+
+    try:
+        stored = json.loads(stored_report)
+        return stored["ticket"], stored["ledger"]["entries"]
+    except (ValueError, TypeError, KeyError) as error:
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id}'s stored report is not a report") from error
 
 
 # --- the command line (RBT-103 runs it) ---------------------------------------------------------------------------
@@ -1270,8 +1324,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
                 return 0
             stored_report = _file_bytes(reports / REPORT_FILE, args.plan_id, "report")
             stored_index = _file_bytes(repository / publication.PUBLIC_DIRECTORY / report_index_file(args.plan_id), args.plan_id, "report index")
-            ticket = json.loads(stored_report)["ticket"]
-            report_bytes, index_bytes = development_report(store.root, args.plan_id, ticket=ticket, code_commit=code)
+            ticket, snapshot = _stored_report_inputs(stored_report, args.plan_id)
+            report_bytes, index_bytes = development_report(store.root, args.plan_id, ticket=ticket, code_commit=code, snapshot=snapshot)
             same = (
                 report_bytes == stored_report
                 and index_bytes == stored_index
