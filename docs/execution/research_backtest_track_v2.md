@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); the owner ruled the same day; fixes next, then a re-review, then the run on the owner's PC`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review next, then the run on the owner's PC`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1579,8 +1579,8 @@ module, configuration, `data/` or `research_artifacts/` file changed.
 
 | Module | Adds |
 | --- | --- |
-| `trend_metrics.py` | `period_record`, the per-year record for any period of a span, which the per-year results now use; `half_year_records`; `cross_venue_range` |
-| `trend_runner.py` | the development report (`development_report`), the go/no-go (`go_no_go`), a stored result's day ends rebuilt exactly (`stored_day_ends`), the report's directory and index names, and the commands `report` and `verify-report` |
+| `trend_metrics.py` | `period_record`, the per-year record for any period of a span, which the per-year results now use; `half_year_records`; `cross_venue_range`; `holding_time_summary` (review F2) |
+| `trend_runner.py` | the development report (`development_report`), the go/no-go (`go_no_go`), a stored result's day ends rebuilt exactly (`stored_day_ends`), the report's ledger snapshot (`ledger_snapshot`, review F1), the report's directory and index names, and the commands `report` and `verify-report` |
 
 **No result changes.** Moving the per-year record into `period_record`
 changes no byte of any result. 136 genuine synthetic results, over the
@@ -1606,6 +1606,10 @@ reads no dataset and runs nothing.
   as below. It also states the evidence class, the holdout (NOT COLLECTED),
   the prohibited uses and that no value is selected from the sensitivity
   runs.
+- **The ledger it read** (review F1). The report carries each ledger entry
+  it read: its plan, entry, configuration, purpose, spec hash, venue,
+  rung, status and result digest, in the ledger's order. Its trial count
+  and DSRs come from those entries alone.
 
 **Readings the policy leaves to the implementation.** None changes a run.
 1. **Half-years.** `YYYY-H1` runs from 1 January and `YYYY-H2` from
@@ -1618,9 +1622,11 @@ reads no dataset and runs nothing.
    copied.
 3. **The DSR** (V8 §7) is given for every trial at `base` on each venue:
    the core and the six sensitivity variants.
-   - **Its trials** are every distinct trial configuration in the ledger
-     with a produced result, in spec-hash order. So a later plan's trials
-     enter a later report, by design.
+   - **Its trials** are every distinct trial configuration with a produced
+     result in the ledger as the report read it, in spec-hash order. So a
+     later plan's trials enter a later report, by design, and never change
+     an earlier one (review F1). An entry the report read as `INCOMPLETE`
+     stays so in that report, even after its plan ends.
    - **Each trial's daily Sharpe ratio** on that venue at `base` comes from
      its stored result. A trial with none there is left out and counted. A
      benchmark's result is never read as a trial's.
@@ -1634,6 +1640,15 @@ reads no dataset and runs nothing.
    three venues, each venue over its own span. It is undefined, with its
    reason and the number of venues it is defined on, unless every venue's
    value is defined.
+   - **Holding time** (owner ruling on review F2) is a distribution, so it
+     is summarised first. For each venue: the shortest, median, mean and
+     longest closed-episode duration, in hours, beside the count of closed
+     episodes. The median of an even count is the mean of the two middle
+     values. Each of the four has its range across the venues. With no
+     closed episode on a venue, that venue's four are undefined
+     (`NO_CLOSED_EPISODE`), and so are their ranges.
+   - The test checks the dispersion against Rulebook v2.0 §18's table,
+     written out in the test, not the code's own list of metrics.
 5. **The go/no-go** (V8 §10) is a `GO` only if, on each venue at `base`,
    both Calmars are defined and the core's is strictly higher than B2's.
    - A tie, an undefined Calmar or a missing result is not higher, so it is
@@ -1657,6 +1672,14 @@ reads no dataset and runs nothing.
 - `verify-report` recomputes the report in a fresh process and compares
   the report and its public index byte for byte. The report directory must
   hold the report alone, and the code commit must be the report's.
+  - It rebuilds the report from the ledger entries the stored report names
+    (review F1), never from plans added later.
+  - Each named plan is read again. Its entries must be exactly those named,
+    in order.
+  - Each entry must keep its identity. One the report read as ended must
+    keep its status and result digest, and its result its bytes. One read
+    as `INCOMPLETE` names no result.
+  - Otherwise it refuses.
 
 **How the run goes (after the code review).** It runs on the owner's PC, at
 the reviewed commit, with no uncommitted tracked change:
@@ -1669,7 +1692,8 @@ the reviewed commit, with no uncommitted tracked change:
 A full-window synthetic run takes about 2.5 seconds, so the plan's 54 runs
 take a few minutes.
 
-**Tests.** 20 new tests in `test_research_backtest_trend_report.py`, on
+**Tests.** 20 new tests in `test_research_backtest_trend_report.py` (25
+after the review fixes), on
 synthetic data on the three venues (one with a missing day). They cover:
 - the half-years, by hand, and that they cut the span exactly;
 - the per-year record as a period record;
@@ -1703,7 +1727,8 @@ and all twenty are now killed.
   stays NOT COLLECTED.
 
 **Next:** an independent xHigh code review. The run follows it, on the
-owner's PC, then a check of the run.
+owner's PC, then a check of the run. (Its outcome, the owner's rulings and
+the fixes follow.)
 
 ### RBT-103 code review outcome (2026-12-04)
 
@@ -1767,6 +1792,57 @@ The owner chose the recommended option for each finding:
   venues, and is undefined, with its reason, when any venue has no closed
   episode. The median of an even count is the mean of the two middle
   values.
+
+### RBT-103 code review fixes (2026-12-04)
+
+One commit per finding, each with a regression that fails without it:
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| F2 | `e3f5ebe`, `bdebd1a` | `holding_time_summary` gives a venue's shortest, median, mean and longest closed-episode duration, each with its count, or `NO_CLOSED_EPISODE`. It refuses a duration that is not a whole number of hours. The dispersion carries each venue's summary and each statistic's range. `bdebd1a` adds a check from the mutation round below. |
+| F1 | `75f5bf3` | The report carries the ledger entries it read (`ledger_snapshot`), and `verify-report` rebuilds it from them (`_held_snapshot`), refusing a snapshot the ledger no longer holds. A stored report that is not a report refuses. |
+
+**Regressions.**
+- **F2:** holding-time summaries by hand (odd, even, a non-terminating
+  mean, none, wrong types); the dispersion against §18's table written out
+  in the test, with each venue's summary and each range recomputed by
+  hand. Before the fix, both fail.
+- **F1:**
+  - Codex's lifecycle: publish a report, add a valid later trial, and
+    `verify-report` still reproduces it. Before the fix it said
+    `NOT reproduced`.
+  - The report's snapshot is the ledger it read, and remakes the report.
+  - An entry read as `INCOMPLETE` stays so after its plan ends.
+  - Fifteen changed snapshots refuse: a status, a digest or an identity
+    changed; an entry dropped or reordered; plans out of order; extra or
+    missing fields; not a list; a plan that is not a plain name; a plan
+    not in the ledger.
+  - A stored report that is not a report refuses.
+
+  Before the fix, seven tests fail: the four new ones, and three earlier
+  tests extended here. Two of those now check the whole snapshot, not
+  only its length; one adds the stored report that is not a report.
+
+**Mutation testing of the fixes.** 18 mutants of the two fixes were run.
+One survived: holding-time ranges taken only over the venues with a
+result, which gave a range of two venues where one has none. The
+failed-core test now checks each holding-time range is undefined there
+(`bdebd1a`), and all 18 are killed.
+
+**Validation (2026-12-04).**
+- **The six trend test modules** hold 187 tests: the report module has 25.
+  All pass.
+- **The V5 recomputation regression:** `95e43ee1...775a89` unchanged.
+- **The full suite** at `bdebd1a`: 9,431 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,485.58s. That is the 9,244 baseline plus the 187 new tests.
+  RBT-007's frozen-code guard and RBT-007A's loaded-owner check pass in
+  it.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, and the holdout
+  stays NOT COLLECTED.
+
+**Next:** an independent xHigh re-review. The run follows it, on the
+owner's PC, then a check of the run.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
