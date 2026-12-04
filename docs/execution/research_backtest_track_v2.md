@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04 (sha256 6e0cdabd…8fba); its independent review next, then its code`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04 (sha256 6e0cdabd…8fba); its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner's ruling and the fixes next`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2192,6 +2192,56 @@ at the basis series.
 The spec's sha256 enters the ledger with A1's configuration before A1's
 first run.
 
+### RBT-104-A1 spec review outcome (2026-12-04)
+
+**Result: FAIL.** The independent xHigh review (Codex, `gpt-6.1-sol` at
+xHigh, session `01a2431f-6521-7d91-a4aa-a0e80612621a`) covered
+`611eb6a..6555a90`. It found one P2 and one P3 finding:
+- **F1 (P2): the stated purpose contradicts the approved formula.** Spec §1
+  says A1 "never acts on a low or negative basis". The rule of §2 and §5
+  tests only the z-score. So a basis that is still negative but at least
+  two standard deviations above its own history halves the target.
+  - The reviewer showed this with synthetic rows that the unchanged
+    contract builder admits. The unchanged `futures_basis_health` then
+    returns a z-score above 2.
+  - The fix is either to correct the sentence to match the formula, or,
+    with an owner ruling, to add a sign condition.
+- **F2 (P3): the handoff misstates the staleness bound.**
+  `CURRENT_STATE.md` says a value may be "24 hours old at most". Spec §4
+  is strict: `D − 24 hours < t_D ≤ D`, so a value exactly 24 hours old is
+  stale. The 2023 gap meets that edge, since its last observation is
+  exactly 24 hours before the next decision.
+
+**What passed:**
+- **Completeness** against V8 §9 and Rulebook v2.0 §14.
+- **Exactness against `futures_basis_health`.** The reviewer checked:
+  - the rows it reads and the observation time it picks;
+  - its averaging, history bounds and population divisor;
+  - its minimum: 2,160 averages pass, 2,159 do not.
+
+  The owner can be called unchanged in the core's numeric context. A1 must
+  implement the staleness bound itself and map the owner's reason codes.
+- **Determinacy.** These are all fixed:
+  - `z = 2` cuts exposure;
+  - an age of exactly 24 hours is stale;
+  - the comparison span starts per venue, with no choice left;
+  - Calmar over the span follows RBT-103's conventions;
+  - the baseline is nine core runs.
+- **Point in time.** Admission to `[2020-01-01, 2026-01-01)` and
+  availability at the observation instant are enforced in code.
+- **No tuning.** No A1 code, result, ledger entry or index exists.
+- **The data facts,** checked against the public dataset index.
+- **Implementability.** A1 fits in the existing V2 modules, with the
+  frozen owners imported unchanged.
+  - A new production module would need an owner-approved extension of
+    RBT-007's frozen-code guard and RBT-007A's loaded-owner check.
+  - The existing modules need none.
+  - The spec's file hash must be bound into A1's configuration identity.
+- **The record** is value-free.
+
+**Next:** the owner's ruling on F1, the fixes as distinct commits, the
+spec's new hash, and a re-review of the spec.
+
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
 **Status:** `BLOCKED — waits for RBT-104`
@@ -2244,6 +2294,6 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); its independent review next, then its code |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); the owner's ruling and the fixes next |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
