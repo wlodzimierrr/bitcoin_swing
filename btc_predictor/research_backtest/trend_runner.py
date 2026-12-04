@@ -1047,9 +1047,9 @@ def _held_snapshot(store_root: Path, snapshot: Any) -> list[dict[str, Any]]:
 
     if not isinstance(snapshot, list) or not all(isinstance(record, dict) and set(record) == set(SNAPSHOT_FIELDS) for record in snapshot):
         refuse("is not a list of ledger entries")
-    plans = list(dict.fromkeys(record["plan_id"] for record in snapshot))
-    if not all(isinstance(plan, str) and _ID.fullmatch(plan) for plan in plans):
+    if not all(isinstance(record["plan_id"], str) and _ID.fullmatch(record["plan_id"]) for record in snapshot):  # review N2
         refuse("names a plan that is not a plain name")
+    plans = list(dict.fromkeys(record["plan_id"] for record in snapshot))
     current = [entry for plan in plans for entry in _plan_entries(plan_directory(store_root, plan))[0]]
     if plans != sorted(plans) or [record["ledger_id"] for record in snapshot] != [entry["ledger_id"] for entry in current]:
         refuse("is not the entries of its plans, in the ledger's order")

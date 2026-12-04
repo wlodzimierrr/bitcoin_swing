@@ -665,6 +665,19 @@ def test_verify_report_reproduces_it_byte_for_byte_and_catches_any_change(world,
     assert command(world, "verify-report")[0] == 0
 
 
+def test_verify_report_refuses_a_snapshot_plan_id_that_is_not_a_plain_name(world):
+    # review N2: a malformed plan id refuses, never escapes as an exception
+    assert command(world, "report")[0] == 0
+    stored = tr.report_directory(world.store, PLAN_ID) / tr.REPORT_FILE
+    saved = json.loads(stored.read_bytes())
+    for wrong in ([], {}, ["plan_v1"], {"plan_v1": 1}, 7, None, "../plan_v1", ""):
+        changed = json.loads(json.dumps(saved))
+        changed["ledger"]["entries"][3]["plan_id"] = wrong
+        stored.write_bytes(json.dumps(changed).encode())
+        status, lines = command(world, "verify-report")
+        assert status == 2 and "names a plan that is not a plain name" in lines[-1], (wrong, lines)
+
+
 def test_verify_report_reproduces_a_report_after_later_plans_are_added(world):
     # review F1: publish a report, add a valid later trial, and the unchanged report is still reproduced
     assert command(world, "report")[0] == 0
