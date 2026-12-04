@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); the owner's rulings and fixes next, then a re-review, then the run on the owner's PC`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); the owner ruled the same day; fixes next, then a re-review, then the run on the owner's PC`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1750,6 +1750,23 @@ findings, each reproduced by a synthetic probe.
 **Next:** the owner's rulings, the fixes as distinct commits, and an
 independent re-review. Nothing has run on real data, and RBT-103 stays
 IN_PROGRESS.
+
+### RBT-103 owner rulings on the code review findings (2026-12-04)
+
+The owner chose the recommended option for each finding:
+- **F1, a report is bound to the ledger entries it read.** The report
+  records each ledger entry it read: its plan, entry, purpose, spec hash,
+  venue, rung, status and result digest. `verify-report` rebuilds the
+  report from exactly those entries. It checks that each is still in the
+  ledger with the same status and result bytes, and it ignores any plan
+  added later. A later report reads the ledger as it then is. A plan that
+  is unfinished when the report is made is recorded as it then stands.
+- **F2, holding time in the dispersion.** For each venue: the shortest,
+  median, mean and longest closed-episode duration, beside the count of
+  closed episodes. Each of the four has its range across the three
+  venues, and is undefined, with its reason, when any venue has no closed
+  episode. The median of an even count is the mean of the two middle
+  values.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
