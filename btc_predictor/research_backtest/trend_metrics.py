@@ -13,12 +13,16 @@ instants after its first, up to and including its last: the first instant's
 day-end NAV is the span's starting mark, not one of its days. The per-day
 quantities (daily returns, time in market, mean day-end exposure, mean NAV)
 are taken over those days (RBT-102 Implementation Notes).
+
+RBT-103 adds what its report needs: the per-year record as a period record of
+any span (:func:`period_record`), used for the calendar years and for V8 §8's
+half-years, and the cross-venue range of a metric (:func:`cross_venue_range`).
 """
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
@@ -373,6 +377,63 @@ def _year_spans(first: datetime, last: datetime) -> list[tuple[int, datetime, da
     return spans
 
 
+def _half_year_spans(first: datetime, last: datetime) -> list[tuple[str, datetime, datetime]]:
+    """The span's non-overlapping half-years (V8 §8): ``YYYY-H1`` from 1 January and ``YYYY-H2`` from 1 July, each
+    cut to the span, as :func:`_year_spans` cuts the calendar years."""
+
+    spans = []
+    for year in range(first.year, last.year + 1):
+        bounds = (datetime(year, 1, 1, tzinfo=UTC), datetime(year, 7, 1, tzinfo=UTC), datetime(year + 1, 1, 1, tzinfo=UTC))
+        for half, (opening, closing) in enumerate(zip(bounds, bounds[1:]), start=1):
+            start, end = max(first, opening), min(last, closing)
+            if start < end:
+                spans.append((f"{year}-H{half}", start, end))
+    return spans
+
+
+@_fixed
+def period_record(run: EngineRun, first: datetime, last: datetime) -> dict[str, Any]:
+    """One period of a span: §18's per-year metrics (return, maximum drawdown, mean exposure), for a calendar year
+    or, in RBT-103's report, a half-year (V8 §8's stability through time)."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        points = span_points(run, first, last)
+        start_nav, end_nav = points[0].nav, points[-1].nav
+        return {
+            "first_instant": first.isoformat(),
+            "last_instant": last.isoformat(),
+            "return": (
+                _undefined(NON_POSITIVE_START, len(points) - 1) if start_nav <= 0 else Metric(end_nav / start_nav - 1, count=len(points) - 1)
+            ).as_record(),
+            "maximum_drawdown": maximum_drawdown([point.nav for point in points]).as_record(),
+            "mean_exposure": mean_exposure(run, first, last).as_record(),
+        }
+
+
+@_fixed
+def half_year_records(run: EngineRun, first: datetime, last: datetime) -> list[dict[str, Any]]:
+    """V8 §8's results per non-overlapping half-year of a span, each a :func:`period_record`."""
+
+    return [{"half_year": label, **period_record(run, start, end)} for label, start, end in _half_year_spans(first, last)]
+
+
+NOT_DEFINED_ON_EVERY_VENUE = "NOT_DEFINED_ON_EVERY_VENUE"
+
+
+@_fixed
+def cross_venue_range(records: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]:
+    """V8 §8's cross-venue dispersion of one metric: the range of its values across the venues, from each venue's
+    metric record (``None`` where that venue has none), with the number of venues it is defined on. Undefined, with
+    its reason, unless every venue's value is defined."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        values = [Decimal(record["value"]) for record in records if record is not None and record["value"] is not None]
+        if not values or len(values) != len(records):
+            return {"minimum": None, "maximum": None, "range": None, "venues": len(values), "reason": NOT_DEFINED_ON_EVERY_VENUE}
+        low, high = min(values), max(values)
+        return {"minimum": _number(low), "maximum": _number(high), "range": _number(high - low), "venues": len(values), "reason": None}
+
+
 @_fixed
 def span_metrics(run: EngineRun, first: datetime, last: datetime) -> dict[str, Any]:
     """Every §18 metric of one run over one span, with its counts and the span's episodes."""
@@ -405,24 +466,7 @@ def span_metrics(run: EngineRun, first: datetime, last: datetime) -> dict[str, A
             )
         found = span_episodes(run, first, last)
         closed = [episode for episode in found if episode.kind == CLOSED]
-        per_year = []
-        for year, start, end in _year_spans(first, last):
-            year_points = span_points(run, start, end)
-            start_nav, end_nav = year_points[0].nav, year_points[-1].nav
-            per_year.append(
-                {
-                    "year": year,
-                    "first_instant": start.isoformat(),
-                    "last_instant": end.isoformat(),
-                    "return": (
-                        _undefined(NON_POSITIVE_START, len(year_points) - 1)
-                        if start_nav <= 0
-                        else Metric(end_nav / start_nav - 1, count=len(year_points) - 1)
-                    ).as_record(),
-                    "maximum_drawdown": maximum_drawdown([point.nav for point in year_points]).as_record(),
-                    "mean_exposure": mean_exposure(run, start, end).as_record(),
-                }
-            )
+        per_year = [{"year": year, **period_record(run, start, end)} for year, start, end in _year_spans(first, last)]
         metrics = {
             "cagr": growth,
             "sharpe": sharpe(returns),

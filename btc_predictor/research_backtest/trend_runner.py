@@ -30,6 +30,14 @@ directory whose files are never rewritten.
 private; the public repository gets one value-free index under
 ``backtest_evidence/research_backtest_v2/``. Both are written by the V2
 publisher (:mod:`trend_publish`), all or nothing.
+
+**The development report (RBT-103, V8 §8 and §10)** is built from a finished
+plan's stored results alone: it reads no dataset and runs nothing. It carries
+every run's §18 metrics and counts, its per-year and half-year results, the DSR
+of each trial deflated by every trial of the ledger, the cross-venue dispersion
+and the core's go/no-go. It is private, in its own directory beside the plans,
+with a value-free public index; ``verify-report`` recomputes it in a fresh
+process and compares both byte for byte.
 """
 
 from __future__ import annotations
@@ -41,6 +49,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
@@ -932,6 +941,291 @@ def trial_count(entries: Sequence[Mapping[str, Any]]) -> int:
     return len({entry["spec_sha256"] for entry in entries if entry["purpose"] != BENCHMARK_PURPOSE and entry["status"] == COMPLETED})
 
 
+# --- the development report (RBT-103, policy V8 §8 and §10) ----------------------------------------------------
+
+REPORT_VERSION = "SWING_V2_0_DEVELOPMENT_REPORT_V1"
+REPORT_INDEX_VERSION = "SWING_V2_0_REPORT_INDEX_V1"
+REPORT_LAYOUT = Path("research_backtest_v2") / "reports"
+REPORT_FILE = "development_report.json"
+GO = "GO"
+NO_GO = "NO_GO"
+GO_NO_GO_CRITERION = "the core has a higher Calmar than B2 on all three venues at base, each over the core's span (policy V8 section 10)"
+GATE_NOT_VALIDATION = "a development gate: passing it is not evidence that the strategy works (policy V8 section 10)"
+SELECTION = "SENSITIVITY_ONLY_NOT_SELECTION: no value is selected from the sensitivity runs, and no variant replaces the core (policy V8 section 8)"
+NO_RESULT = "NO_RESULT"
+CALMAR_UNDEFINED = "CALMAR_UNDEFINED"
+NOT_HIGHER = "NOT_HIGHER"
+TRADES_METRIC = "number_of_trades"  # §18's number of trades: the closed episodes
+
+
+@dataclass(frozen=True)
+class StoredDayEnds:
+    """A run's day-end series, rebuilt from its stored result: what :mod:`trend_metrics`' span functions read of a
+    run, its first decision instant and its day ends, located by the engine's own :meth:`EngineRun.day_end_at`."""
+
+    first_instant: datetime
+    day_ends: tuple[engine.DayEnd, ...]
+
+    day_end_at = engine.EngineRun.day_end_at
+
+
+def _decimal(text: str | None) -> Decimal | None:
+    return None if text is None else Decimal(text)
+
+
+def stored_day_ends(result: Mapping[str, Any]) -> StoredDayEnds:
+    """The day ends of a stored result, each rebuilt exactly: it must render back to its stored record."""
+
+    run = result["run"]
+    points = []
+    for record in run["day_ends"]:
+        point = engine.DayEnd(
+            datetime.fromisoformat(record["instant"]),
+            date.fromisoformat(record["day"]),
+            record["complete"],
+            Decimal(record["cash"]),
+            Decimal(record["quantity"]),
+            _decimal(record["close"]),
+            Decimal(record["nav"]),
+            _decimal(record["exposure"]),
+            Decimal(record["carry"]),
+        )
+        if point.as_record() != record:
+            raise TrendRunnerRefused("REPORT_REFUSED", f"a day end of {result['entry']['entry_id']} is not rebuilt exactly from its record")
+        points.append(point)
+    return StoredDayEnds(datetime.fromisoformat(run["first_instant"]), tuple(points))
+
+
+def report_directory(store_root: Path, plan_id: str) -> Path:
+    """A plan's report directory, beside the plans, never inside one: ``verify`` refuses any file it did not write."""
+
+    if not _ID.fullmatch(plan_id):
+        raise TrendRunnerRefused("PLAN_REFUSED", "the plan id is a plain name")
+    return Path(store_root) / REPORT_LAYOUT / plan_id
+
+
+def report_index_file(plan_id: str) -> str:
+    return f"{plan_id}_report_index.json"
+
+
+def _stored_result(directory: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
+    """A completed entry's result, which must hold exactly the bytes its ledger names."""
+
+    data = _file_bytes(directory / result_file(entry["entry_id"]), directory.name, f"result of {entry['entry_id']}")
+    if sha256_hex(data) != entry["result_sha256"]:
+        raise TrendRunnerRefused("REPORT_REFUSED", f"{directory.name}'s result of {entry['entry_id']} is not the result its ledger names")
+    return json.loads(data)
+
+
+def _span(result: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
+    measured = result["metrics"]
+    if measured is None:
+        return None
+    return datetime.fromisoformat(measured["first_instant"]), datetime.fromisoformat(measured["last_instant"])
+
+
+def _daily_sharpe(result: Mapping[str, Any]) -> str | None:
+    return None if result["metrics"] is None else result["metrics"]["metrics"]["daily_sharpe"]["value"]
+
+
+def _trial_sharpes(store_root: Path, ledger: Sequence[Mapping[str, Any]]) -> tuple[list[str], dict[tuple[str, str], str | None]]:
+    """The ledger's trials (V8 §7: distinct configurations with a produced result, benchmarks left out) and each
+    one's daily Sharpe ratio on each venue at ``base``. One configuration has one result per venue at ``base``; two
+    results of it there that disagree refuse."""
+
+    trials = sorted({entry["spec_sha256"] for entry in ledger if entry["purpose"] != BENCHMARK_PURPOSE and entry["status"] == COMPLETED})
+    sharpes: dict[tuple[str, str], str | None] = {}
+    for entry in ledger:
+        if entry["purpose"] == BENCHMARK_PURPOSE or entry["status"] != COMPLETED or entry["rung"] != BASE_PROFILE:
+            continue
+        value = _daily_sharpe(_stored_result(plan_directory(store_root, entry["plan_id"]), entry))
+        key = (entry["spec_sha256"], entry["venue"])
+        if key in sharpes and sharpes[key] != value:
+            raise TrendRunnerRefused("REPORT_REFUSED", f"the ledger holds two results of {entry['config_id']} on {entry['venue']} at base that disagree")
+        sharpes[key] = value
+    return trials, sharpes
+
+
+def _report_run(entry: Mapping[str, Any], reason: str | None, result: Mapping[str, Any] | None) -> dict[str, Any]:
+    """One run in the report: its ledger entry and status, and, with a result, its counts, its §18 metrics with
+    their per-year results (stored as the run wrote them) and its half-year results (V8 §8)."""
+
+    record: dict[str, Any] = {key: entry[key] for key in ("entry_id", "config_id", "purpose", "label", "venue", "rung", "spec_sha256")}
+    record.update(status=entry["status"], reason=reason, recovered=entry["recovered"], result_sha256=entry["result_sha256"])
+    if result is None:
+        empty = ("trading_start", "decision_records", "decision_counts", "fill_counts", "incomplete_days", "lapsed_orders")
+        record.update(dict.fromkeys(empty), matched_exposure=None, metrics=None, metrics_reason=None, half_years=None)
+        return record
+    span = _span(result)
+    record.update(
+        trading_start=result["run"]["trading_start"],
+        decision_records=len(result["run"]["records"]),
+        decision_counts=result["decision_counts"],
+        fill_counts=result["fill_counts"],
+        incomplete_days=result["decision_counts"].get(core.NO_DECISION_INCOMPLETE_DAY, 0),
+        lapsed_orders=result["fill_counts"].get(engine.LAPSED_NO_BAR, 0),
+        matched_exposure=result["matched_exposure"],
+        metrics=result["metrics"],
+        metrics_reason=result["metrics_reason"],
+        half_years=None if span is None else metrics.half_year_records(stored_day_ends(result), *span),
+    )
+    return record
+
+
+def _deflated_sharpe(entry: Mapping[str, Any], result: Mapping[str, Any] | None, trials: Sequence[str], sharpes: Mapping[tuple[str, str], str | None]) -> dict[str, Any]:
+    """V8 §7's DSR of one trial on its venue at ``base``, deflated by every trial of the ledger on that venue."""
+
+    record = {"entry_id": entry["entry_id"], "config_id": entry["config_id"], "venue": entry["venue"], "status": entry["status"]}
+    if result is None:
+        return {**record, "dsr": None, "reason": NO_RESULT}
+    span = _span(result)
+    returns = [] if span is None else metrics.daily_returns(metrics.span_points(stored_day_ends(result), *span))
+    trial_sharpes = [_decimal(sharpes.get((trial, entry["venue"]))) for trial in trials]
+    dsr = metrics.deflated_sharpe_ratio(returns, trial_sharpes)
+    if span is not None and dsr["sharpe"] != result["metrics"]["metrics"]["daily_sharpe"]:
+        raise TrendRunnerRefused("REPORT_REFUSED", f"{entry['entry_id']}'s daily returns do not give its stored daily Sharpe ratio")
+    return {**record, "dsr": dsr, "reason": None}
+
+
+def _dispersion(plan: Sequence[PlannedRun], results: Mapping[str, Mapping[str, Any] | None]) -> list[dict[str, Any]]:
+    """V8 §8's cross-venue dispersion: for each configuration and rung planned on every venue, the range of each
+    §18 metric, the number of trades and each per-year result across the venues, each venue over its own span."""
+
+    found: list[dict[str, Any]] = []
+    planned = {(run.configuration.config_id, run.venue, run.rung) for run in plan}
+    seen: set[tuple[str, str]] = set()
+    for run in plan:
+        key = (run.configuration.config_id, run.rung)
+        if key in seen or not all((key[0], venue, key[1]) in planned for venue in VENUE_IDS):
+            continue
+        seen.add(key)
+        measured = [
+            (results.get(f"{key[0]}.{venue}.{key[1]}") or {}).get("metrics") for venue in VENUE_IDS
+        ]
+        ranges = {name: metrics.cross_venue_range([None if m is None else m["metrics"][name] for m in measured]) for name in sorted(METRIC_NAMES)}
+        ranges[TRADES_METRIC] = metrics.cross_venue_range([None if m is None else {"value": str(m["trades"]["closed"])} for m in measured])
+        years = sorted({year["year"] for m in measured if m is not None for year in m["per_year"]})
+        per_year = []
+        for year in years:
+            records = [None if m is None else next((y for y in m["per_year"] if y["year"] == year), None) for m in measured]
+            per_year.append(
+                {"year": year, **{name: metrics.cross_venue_range([None if y is None else y[name] for y in records]) for name in YEAR_METRICS}}
+            )
+        found.append({"config_id": key[0], "rung": key[1], "venues": list(VENUE_IDS), "metrics": ranges, "per_year": per_year})
+    return found
+
+
+def go_no_go(results: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
+    """Policy V8 §10 applied to the core: a ``GO`` only if its Calmar is higher than B2's on all three venues at
+    ``base``, each over the core's span. A tie, an undefined Calmar or a missing result is not higher."""
+
+    venues = []
+    with localcontext(core.NUMERIC_CONTEXT):
+        for venue in VENUE_IDS:
+            core_result = results.get(f"{CORE_CONFIGURATION.config_id}.{venue}.{BASE_PROFILE}")
+            b2_result = results.get(f"B2.{venue}.{BASE_PROFILE}")
+            record: dict[str, Any] = {"venue": venue, "core_calmar": None, "b2_calmar": None, "higher": False, "reason": None}
+            if not core_result or not b2_result or core_result["metrics"] is None or b2_result["metrics"] is None:
+                venues.append({**record, "reason": NO_RESULT})
+                continue
+            if _span(core_result) != _span(b2_result):
+                raise TrendRunnerRefused("REPORT_REFUSED", f"B2 on {venue} at base is not measured over the core's span")
+            ours, theirs = core_result["metrics"]["metrics"]["calmar"], b2_result["metrics"]["metrics"]["calmar"]
+            record.update(core_calmar=ours, b2_calmar=theirs)
+            if ours["value"] is None or theirs["value"] is None:
+                record["reason"] = CALMAR_UNDEFINED
+            elif Decimal(ours["value"]) > Decimal(theirs["value"]):
+                record["higher"] = True
+            else:
+                record["reason"] = NOT_HIGHER
+            venues.append(record)
+    return {
+        "criterion": GO_NO_GO_CRITERION,
+        "rung": BASE_PROFILE,
+        "venues": venues,
+        "verdict": GO if all(record["higher"] for record in venues) else NO_GO,
+        "gate": GATE_NOT_VALIDATION,
+    }
+
+
+def development_report(store_root: Path, plan_id: str, *, ticket: str, code_commit: str) -> tuple[bytes, bytes]:
+    """RBT-103's private development report of one finished plan (V8 §8) and its value-free public index.
+
+    The plan must be V8 §8's development plan and finished: its ledger accepted by the reader, with its closing
+    summary. Each result must hold exactly the bytes its ledger names. The report carries every run's §18 metrics
+    with their counts and per-year results, its half-year results, its decision-record, incomplete-day and
+    lapsed-order counts; the DSR of each trial on each venue at ``base``, deflated by every trial in the ledger
+    (V8 §7); the cross-venue dispersion; and the core's go/no-go (V8 §10). It reads no dataset and runs nothing.
+    """
+
+    directory = plan_directory(store_root, plan_id)
+    entries, summarized = _plan_entries(directory)
+    if not summarized:
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is unfinished: it has no closing summary, so it is not reported")
+    plan = development_plan()
+    planned_bytes = (directory / PLANNED_FILE).read_bytes()
+    planned = json.loads(planned_bytes)
+    if planned["entries"] != _as_json([run.as_record() for run in plan]):
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is not the development plan, so it is not reported")
+    results: dict[str, dict[str, Any] | None] = {}
+    runs = []
+    for entry in entries:
+        identifier = entry["entry_id"]
+        result = _stored_result(directory, entry) if entry["status"] == COMPLETED else None
+        reason = _ledger_file(directory / completion_file(identifier), plan_id, f"completion of {identifier}")["reason"]
+        results[identifier] = result
+        runs.append(_report_run(entry, reason, result))
+    ledger = read_ledger(store_root)
+    trials, sharpes = _trial_sharpes(store_root, ledger)
+    deflated = [
+        _deflated_sharpe(entry, results[entry["entry_id"]], trials, sharpes)
+        for entry in entries
+        if entry["purpose"] != BENCHMARK_PURPOSE and entry["rung"] == BASE_PROFILE
+    ]
+    report = {
+        "report_version": REPORT_VERSION,
+        "ticket": ticket,
+        "plan_id": plan_id,
+        "code_commit": code_commit,
+        "planned_sha256": sha256_hex(planned_bytes),
+        "identity": planned["manifest"],
+        "evidence_class": EVIDENCE_CLASS,
+        "canonical_reference": CANONICAL_REFERENCE,
+        "policy": core.POLICY_ID,
+        "strategy_version": core.STRATEGY_VERSION,
+        "evidence_status": DEVELOPMENT_EVIDENCE,
+        "prohibited_uses": list(PROHIBITED_USES),
+        "holdout": HOLDOUT_STATUS,
+        "selection": SELECTION,
+        "ledger": {"plans": sorted({entry["plan_id"] for entry in ledger}), "entries": len(ledger), "trial_count": trial_count(ledger)},
+        "counts": {"runs": len(runs), **_counts([run["status"] for run in runs])},
+        "runs": runs,
+        "deflated_sharpe_ratio": deflated,
+        "dispersion": _dispersion(plan, results),
+        "go_no_go": go_no_go(results),
+    }
+    report_bytes = canonical_json_bytes(report)
+    index = {
+        "index_version": REPORT_INDEX_VERSION,
+        "ticket": ticket,
+        "plan_id": plan_id,
+        "code_commit": code_commit,
+        "plan_index": index_file(plan_id),
+        "planned_sha256": report["planned_sha256"],
+        "evidence_class": EVIDENCE_CLASS,
+        "canonical_reference": CANONICAL_REFERENCE,
+        "policy": core.POLICY_ID,
+        "strategy_version": core.STRATEGY_VERSION,
+        "evidence_status": DEVELOPMENT_EVIDENCE,
+        "prohibited_uses": list(PROHIBITED_USES),
+        "holdout": HOLDOUT_STATUS,
+        "counts": {**report["counts"], "ledger_plans": len(report["ledger"]["plans"]), "trial_count": report["ledger"]["trial_count"]},
+        "files": {REPORT_FILE: {"sha256": sha256_hex(report_bytes), "size": len(report_bytes)}},
+        "private_repository_commit": None,
+    }
+    return report_bytes, canonical_json_bytes(index)
+
+
 # --- the command line (RBT-103 runs it) ---------------------------------------------------------------------------
 
 
@@ -943,7 +1237,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     from btc_predictor.research_backtest.replay_inputs import ReplayInputRefused
 
     parser = argparse.ArgumentParser(prog="python -m btc_predictor.research_backtest.trend_runner")
-    parser.add_argument("command", choices=("run", "verify"))
+    parser.add_argument("command", choices=("run", "verify", "report", "verify-report"))
     parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root")
     parser.add_argument("--plan-id", required=True)
     parser.add_argument("--ticket", default="RBT-103")
@@ -953,6 +1247,26 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         code = build.code_commit(repository)
         store = EvidenceStore(args.store, public_repository=repository)
         directory = plan_directory(store.root, args.plan_id)
+        if args.command in ("report", "verify-report"):  # RBT-103: from the stored results; no dataset, no run
+            reports = report_directory(store.root, args.plan_id)
+            if args.command == "report":
+                if reports.exists() or reports.is_symlink():
+                    raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} has a report; a report is never rewritten")
+                report_bytes, index_bytes = development_report(store.root, args.plan_id, ticket=args.ticket, code_commit=code)
+                publication.publish({REPORT_FILE: report_bytes}, {report_index_file(args.plan_id): index_bytes}, private=reports, repository=repository)
+                out(f"plan {args.plan_id}: {REPORT_FILE} (private) and {report_index_file(args.plan_id)} (public) written")
+                return 0
+            stored_report = _file_bytes(reports / REPORT_FILE, args.plan_id, "report")
+            stored_index = _file_bytes(repository / publication.PUBLIC_DIRECTORY / report_index_file(args.plan_id), args.plan_id, "report index")
+            ticket = json.loads(stored_report)["ticket"]
+            report_bytes, index_bytes = development_report(store.root, args.plan_id, ticket=ticket, code_commit=code)
+            same = (
+                report_bytes == stored_report
+                and index_bytes == stored_index
+                and sorted(path.name for path in reports.iterdir()) == [REPORT_FILE]
+            )
+            out(f"plan {args.plan_id}: report {'reproduced byte for byte' if same else 'NOT reproduced'}")
+            return 0 if same else 1
         plan = development_plan()
         if args.command == "run":
             if directory.exists() or directory.is_symlink():
