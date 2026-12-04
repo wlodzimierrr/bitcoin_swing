@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review next, then the run on the owner's PC`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); the owner's ruling next`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1843,6 +1843,52 @@ failed-core test now checks each holding-time range is undefined there
 
 **Next:** an independent xHigh re-review. The run follows it, on the
 owner's PC, then a check of the run.
+
+### RBT-103 re-review outcome (2026-12-04)
+
+**Result: FAIL.** Codex CLI (`gpt-6.1-sol`, reasoning xhigh) re-reviewed
+`9ca4d82..398ef27` independently. F2 is fixed, and F1's lifecycle failure
+is gone, but the F1 fix lets `verify-report` accept a snapshot that could
+not have been read: one P2 finding, N1, and one P3 finding, N2, each
+reproduced by a synthetic probe.
+
+**What passed:**
+- exactly the five expected files changed. No owner, frozen V1 module,
+  configuration, `data/`, `research_artifacts/`, EPIC X-bound file,
+  `trend_core.py`, `trend_engine.py` or `trend_publish.py` changed;
+- F1's lifecycle probe: after a later trial, `verify-report` still
+  reproduces the report. Changed identities, ended statuses and result
+  digests refuse, and an entry read as `INCOMPLETE` stays so;
+- F2 as ruled, checked against rational arithmetic on 500 distributions
+  and under other decimal precisions and rounding; every §18 metric has
+  its dispersion;
+- the seven F1 and two F2 regressions fail without the fixes; 18 mutants
+  rebuilt by the reviewer are all killed;
+- no result changes: 140 synthetic results and their 440 files are
+  byte-identical to RBT-102's reviewed code; the 54-entry synthetic plan
+  and fresh-process determinism pass;
+- no holdout or prohibited-window exposure. The RBT-001 guard stays shut.
+
+**Findings:**
+- **N1 (P2): verification accepts a snapshot of the report's own finished
+  plan that could never have been read.** `_held_snapshot` accepts any
+  entry recorded as `INCOMPLETE` with no digest, and the report only
+  checks that its plan is in the snapshot. A report whose snapshot marks
+  its own plan's trials `INCOMPLETE` reports a trial count of 0 and no
+  DSR, and `verify-report` reproduces it, though a report is made only of
+  a finished plan.
+- **N2 (P3): a snapshot plan id that is not a string escapes the
+  refusals.** Plan ids are collected before their type is checked, so a
+  list or a mapping raises `TypeError` instead of a refusal. It never
+  accepts anything.
+
+**Owner question.** For a snapshot that holds another unfinished plan,
+nothing durable shows which plans existed when the report was made, or
+that a completed entry was then incomplete.
+
+**Next:** the owner's ruling, the fixes as distinct commits, and an
+independent re-review. Nothing has run on real data, and RBT-103 stays
+IN_PROGRESS.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
