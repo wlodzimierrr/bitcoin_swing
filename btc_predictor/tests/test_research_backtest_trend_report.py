@@ -496,6 +496,11 @@ def test_a_failed_core_is_reported_with_its_reason_and_is_no_go(tmp_path, monkey
     assert (dsr["dsr"], dsr["reason"], dsr["status"]) == (None, tr.NO_RESULT, tr.FAILED)
     core = next(item for item in found["dispersion"] if (item["config_id"], item["rung"]) == ("CORE", "base"))
     assert core["metrics"]["calmar"] == {"minimum": None, "maximum": None, "range": None, "venues": 2, "reason": tm.NOT_DEFINED_ON_EVERY_VENUE}
+    # holding time too (review F2): a venue without a result leaves every range undefined, never a range of two venues
+    assert [entry["summary"] is None for entry in core["holding_time"]["per_venue"]] == [venue == "COINBASE" for venue in tr.VENUE_IDS]
+    assert all(entry["summary"]["mean"]["count"] > 0 for entry in core["holding_time"]["per_venue"] if entry["summary"] is not None)
+    for name in tm.HOLDING_TIME_STATISTICS:
+        assert core["holding_time"]["ranges"][name] == {"minimum": None, "maximum": None, "range": None, "venues": 2, "reason": tm.NOT_DEFINED_ON_EVERY_VENUE}
     assert found["counts"][tr.FAILED] == index["counts"][tr.FAILED] > 0
 
 
