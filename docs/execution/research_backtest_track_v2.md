@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04 (sha256 6e0cdabd…8fba); its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner's ruling and the fixes next`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04 (sha256 6e0cdabd…8fba); its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; the fixes next, then a re-review`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2241,6 +2241,17 @@ xHigh, session `01a2431f-6521-7d91-a4aa-a0e80612621a`) covered
 
 **Next:** the owner's ruling on F1, the fixes as distinct commits, the
 spec's new hash, and a re-review of the spec.
+
+### RBT-104-A1 owner ruling on the spec review findings (2026-12-04)
+
+- **F1:** the owner chose the recommended option, to fix the wording. The
+  approved rule stays exactly as it is: `z ≥ 2` halves the target,
+  whatever the sign of the basis. The purpose sentence is corrected: A1
+  acts on the basis relative to its own history, so a negative basis that
+  rises at least two standard deviations above that history also triggers
+  it. No condition or parameter is added.
+- **F2** needs no strategy ruling. The spec already states the strict
+  bound, so the handoff's wording is fixed as found.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 

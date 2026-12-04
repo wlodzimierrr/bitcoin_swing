@@ -1877,7 +1877,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       basis, but the formula tests only the z-score;
     - F2 (P3): the line above misstates the staleness bound, which is
       strict.
-  - **Next:** the owner's ruling on F1, the fixes, and a re-review.
+  - **The owner ruled on F1** the same day: the wording is fixed, and the
+    rule stays as approved. **Next:** the fixes and a re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2763,9 +2764,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the review findings of
-  RBT-104 add-on A1's spec (F1 P2, F2 P3), the fixes and a re-review, then
-  A1's code, in the
+- **Next EPIC Y action:** the fixes for the review findings of
+  RBT-104 add-on A1's spec (F1 P2, F2 P3), as the owner ruled, and a
+  re-review, then A1's code, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
   a time, under policy V8 §9. The owner
