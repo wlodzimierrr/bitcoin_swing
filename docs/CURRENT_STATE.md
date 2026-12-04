@@ -1864,7 +1864,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none. EPIC Y V2 **RBT-103**
+- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
+  `TEST_TREND_CORE_ADDONS_V1`, add-on A1, the futures-basis haircut. The
+  owner approved A1's spec on 2026-12-04, before any A1 result existed:
+  [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
+  - **The rule:** `q = 0.5` when the basis z-score against its own 180
+    days is at least 2. It needs at least 2,160 hourly averages, and
+    values may be 24 hours old at most. It has no rebalance trigger of its
+    own.
+  - **Next:** its independent review, then its code.
+
+  EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
   independent check of its run PASSED with no finding. The core's
   go/no-go is GO, so RBT-104 is READY. Its code was implemented on
@@ -2748,12 +2758,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 `TEST_TREND_CORE_ADDONS_V1`, in the
-  [EPIC Y V2 track](execution/research_backtest_track_v2.md). It is READY,
-  since RBT-103 closed DONE with the core's GO. It tests the add-ons
-  A1-A5 one at a time, under policy V8 §9, starting with A1's spec. Each
-  spec is written, hashed, entered in the ledger and approved by the owner
-  before the add-on's first run. The owner
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A1's spec, then its code, in the
+  [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
+  approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
+  a time, under policy V8 §9. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the
