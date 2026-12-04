@@ -1035,12 +1035,26 @@ def ledger_snapshot(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]
     return [{field: entry[field] for field in SNAPSHOT_FIELDS} for entry in entries]
 
 
+def _finished_ledger(store_root: Path) -> list[dict[str, Any]]:
+    """The ledger a report reads: every plan in it, each finished (owner ruling on RBT-103's re-review, N1). While any
+    plan is unfinished, no report is made, so every entry a report reads has ended."""
+
+    entries: list[dict[str, Any]] = []
+    for directory in sorted(path for path in (Path(store_root) / PRIVATE_LAYOUT).iterdir()):
+        found, summarized = _plan_entries(directory)
+        if not summarized:
+            raise TrendRunnerRefused("REPORT_REFUSED", f"plan {directory.name} in the ledger is unfinished, so no report is made until it ends")
+        entries.extend(found)
+    return entries
+
+
 def _held_snapshot(store_root: Path, snapshot: Any) -> list[dict[str, Any]]:
     """A report's ledger snapshot, still held by the ledger (review F1): ``verify-report`` rebuilds a report from the
-    entries it read, never from plans added later. Each snapshot plan is read again, and its entries must be exactly
-    the snapshot's (a plan's entries are all written before its first run). Each entry keeps its identity, and one
-    the report read as ended keeps its status and result digest; one it read as ``INCOMPLETE`` may have ended since,
-    and is still read as ``INCOMPLETE``."""
+    entries it read, never from plans added later. Each snapshot plan is read again and must be finished, and its
+    entries must be exactly the snapshot's (a plan's entries are all written before its first run). A report reads
+    finished plans only (review N1), so each entry must match the ledger exactly: its identity, its status and its
+    result digest. A plan missing from the snapshot is taken as added after the report; only the public repository's
+    commit order shows it (a named limitation)."""
 
     def refuse(reason: str) -> NoReturn:
         raise TrendRunnerRefused("REPORT_REFUSED", f"the report's ledger snapshot {reason}")
@@ -1050,18 +1064,20 @@ def _held_snapshot(store_root: Path, snapshot: Any) -> list[dict[str, Any]]:
     if not all(isinstance(record["plan_id"], str) and _ID.fullmatch(record["plan_id"]) for record in snapshot):  # review N2
         refuse("names a plan that is not a plain name")
     plans = list(dict.fromkeys(record["plan_id"] for record in snapshot))
-    current = [entry for plan in plans for entry in _plan_entries(plan_directory(store_root, plan))[0]]
+    current: list[dict[str, Any]] = []
+    for plan in plans:
+        found, summarized = _plan_entries(plan_directory(store_root, plan))
+        if not summarized:  # review N1: a report reads finished plans only
+            refuse(f"holds plan {plan}, which is unfinished")
+        current.extend(found)
     if plans != sorted(plans) or [record["ledger_id"] for record in snapshot] != [entry["ledger_id"] for entry in current]:
         refuse("is not the entries of its plans, in the ledger's order")
     fixed = tuple(field for field in SNAPSHOT_FIELDS if field not in ("status", "result_sha256"))
     for record, entry in zip(snapshot, current, strict=True):
         if any(record[field] != entry[field] for field in fixed):
             refuse(f"names {record['ledger_id']} differently from the ledger")
-        if record["status"] == INCOMPLETE:
-            if record["result_sha256"] is not None:
-                refuse(f"names a result of {record['ledger_id']}, read as incomplete")
-        elif (record["status"], record["result_sha256"]) != (entry["status"], entry["result_sha256"]):
-            refuse(f"read {record['ledger_id']} as {record['status']}, and the ledger no longer holds it so")
+        if (record["status"], record["result_sha256"]) != (entry["status"], entry["result_sha256"]):  # review N1
+            refuse(f"read {record['ledger_id']} as {record['status']}, and the ledger holds it otherwise")
     return [dict(record) for record in snapshot]
 
 
@@ -1209,7 +1225,8 @@ def development_report(
     (V8 §7); the cross-venue dispersion; and the core's go/no-go (V8 §10). It reads no dataset and runs nothing.
 
     The report carries the ledger entries it read (review F1). Without ``snapshot`` it reads the ledger as it now
-    is; ``verify-report`` passes the stored report's snapshot, so a plan added later never changes a report.
+    is, and refuses while any plan in it is unfinished (review N1); ``verify-report`` passes the stored report's
+    snapshot, so a plan added later never changes a report.
     """
 
     directory = plan_directory(store_root, plan_id)
@@ -1229,7 +1246,7 @@ def development_report(
         reason = _ledger_file(directory / completion_file(identifier), plan_id, f"completion of {identifier}")["reason"]
         results[identifier] = result
         runs.append(_report_run(entry, reason, result))
-    ledger = ledger_snapshot(read_ledger(store_root)) if snapshot is None else _held_snapshot(store_root, snapshot)
+    ledger = ledger_snapshot(_finished_ledger(store_root)) if snapshot is None else _held_snapshot(store_root, snapshot)
     if not any(record["plan_id"] == plan_id for record in ledger):
         raise TrendRunnerRefused("REPORT_REFUSED", f"the report's ledger snapshot does not hold plan {plan_id}")
     trials, sharpes = _trial_sharpes(store_root, ledger)

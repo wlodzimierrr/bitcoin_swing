@@ -427,24 +427,47 @@ def test_a_report_carries_the_ledger_entries_it_read_and_is_made_again_from_them
         report_with(store, tr.ledger_snapshot(tr.read_ledger(store))[len(PLAN) :])
 
 
-def test_an_entry_read_as_incomplete_stays_incomplete_when_its_plan_ends_later(store):
+def test_no_report_is_made_while_any_plan_in_the_ledger_is_unfinished(store):
+    # review N1 (owner ruling): a report reads finished plans only, so every entry it reads has ended
     later = (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"), tr.PlannedRun(SIGMA_060, "COINBASE", "base"))
-    directory = write_plan(store, "plan_v2", later, DATA, finished=False)
+    directory = write_plan(store, "plan_v2", later, DATA, finished=False)  # every run ended; no closing summary yet
+    with pytest.raises(tr.TrendRunnerRefused, match="plan plan_v2 in the ledger is unfinished, so no report is made until it ends"):
+        tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)
     entry = later[1].entry_id
     held = {name: (directory / name).read_bytes() for name in (tr.completion_file(entry), tr.result_file(entry), tr.digest_file(entry))}
     for name in held:
         (directory / name).unlink()  # the plan is still running: its COINBASE entry has not ended
+    assert tr.read_ledger(store)[-1]["status"] == tr.INCOMPLETE
+    with pytest.raises(tr.TrendRunnerRefused, match="plan plan_v2 in the ledger is unfinished"):
+        tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)
+    for name, data_ in held.items():
+        (directory / name).write_bytes(data_)
+    closing = tr.execute_plan(later, DATA, plan_id="plan_v2", ticket="RBT-103", code_commit=CODE)[1][tr.COMPLETED_FILE]
+    (directory / tr.COMPLETED_FILE).write_bytes(closing)  # the plan ends
+    made = json.loads(tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)[0])
+    assert made["ledger"]["trial_count"] == 3 and {record["status"] for record in made["ledger"]["entries"]} == {tr.COMPLETED}
+
+
+def test_a_snapshot_marking_a_finished_plans_entries_incomplete_refuses(store):
+    # review N1: a snapshot can mark no entry INCOMPLETE, of the report's own plan or another (here, every trial of
+    # the report's own plan, which once gave a trial count of 0 and no DSR, and was reproduced)
     made = tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE)
     snapshot = json.loads(made[0])["ledger"]["entries"]
-    assert [record["status"] for record in snapshot[len(PLAN) :]] == [tr.COMPLETED, tr.INCOMPLETE]
-    assert snapshot[-1]["result_sha256"] is None
-    coinbase = {record["venue"]: record["dsr"] for record in json.loads(made[0])["deflated_sharpe_ratio"] if record["config_id"] == "CORE"}
-    assert (coinbase["COINBASE"]["trials"], coinbase["COINBASE"]["trials_excluded"]) == (2, 1)
-    for name, data_ in held.items():
-        (directory / name).write_bytes(data_)  # the entry ends after the report
-    assert tr.read_ledger(store)[-1]["status"] == tr.COMPLETED
-    assert report_with(store, snapshot) == made
-    assert tr.development_report(store, PLAN_ID, ticket="RBT-103", code_commit=CODE) != made  # a later report reads it
+    every = [
+        {**record, "status": tr.INCOMPLETE, "result_sha256": None} if record["purpose"] != tr.BENCHMARK_PURPOSE else record for record in snapshot
+    ]
+    with pytest.raises(tr.TrendRunnerRefused, match=re.escape("read plan_v1/CORE.BITSTAMP.base as INCOMPLETE, and the ledger holds it otherwise")):
+        report_with(store, every)
+    one = [dict(record) for record in snapshot]
+    one[-1].update(status=tr.INCOMPLETE, result_sha256=None)  # one trial only
+    with pytest.raises(tr.TrendRunnerRefused, match="as INCOMPLETE, and the ledger holds it otherwise"):
+        report_with(store, one)
+    write_plan(store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA)
+    other = tr.ledger_snapshot(tr.read_ledger(store))
+    other[-1].update(status=tr.INCOMPLETE, result_sha256=None)  # another plan's entry
+    with pytest.raises(tr.TrendRunnerRefused, match=re.escape("read plan_v2/SENS_SIGMA_0.60.BITSTAMP.base as INCOMPLETE")):
+        report_with(store, other)
+    assert report_with(store, snapshot) == made  # the genuine snapshot still remakes the report
 
 
 def test_a_snapshot_the_ledger_no_longer_holds_refuses(store):
@@ -458,9 +481,11 @@ def test_a_snapshot_the_ledger_no_longer_holds_refuses(store):
         return copy
 
     refusals = [
-        (changed(0, status=tr.FAILED), "read plan_v1/CORE.BITSTAMP.base as FAILED, and the ledger no longer holds it so"),
-        (changed(1, result_sha256="0" * 64), "no longer holds it so"),
-        (changed(2, status=tr.INCOMPLETE), "names a result of plan_v1/B2.BITSTAMP.base, read as incomplete"),
+        (changed(0, status=tr.FAILED), "read plan_v1/CORE.BITSTAMP.base as FAILED, and the ledger holds it otherwise"),
+        (changed(1, result_sha256="0" * 64), "read plan_v1/B1.BITSTAMP.base as COMPLETED, and the ledger holds it otherwise"),
+        (changed(2, status=tr.INCOMPLETE), "read plan_v1/B2.BITSTAMP.base as INCOMPLETE, and the ledger holds it otherwise"),
+        (changed(2, status=tr.INCOMPLETE, result_sha256=None), "read plan_v1/B2.BITSTAMP.base as INCOMPLETE"),
+        (changed(-1, result_sha256=None), "read plan_v2/SENS_SIGMA_0.60.BITSTAMP.base as COMPLETED, and the ledger holds it otherwise"),
         (changed(3, spec_sha256="0" * 64), "names plan_v1/B3.BITSTAMP.base differently from the ledger"),
         (changed(0, venue="COINBASE"), "differently from the ledger"),
         (changed(-1, purpose=tr.BENCHMARK_PURPOSE), "names plan_v2/SENS_SIGMA_0.60.BITSTAMP.base differently"),
@@ -479,6 +504,9 @@ def test_a_snapshot_the_ledger_no_longer_holds_refuses(store):
             tr._held_snapshot(store, wrong)
     with pytest.raises(tr.TrendRunnerRefused, match="plan_x is not a real plan directory"):
         tr._held_snapshot(store, changed(0, plan_id="plan_x"))
+    (tr.plan_directory(store, "plan_v2") / tr.COMPLETED_FILE).unlink()  # review N1: a snapshot plan must be finished
+    with pytest.raises(tr.TrendRunnerRefused, match="holds plan plan_v2, which is unfinished"):
+        tr._held_snapshot(store, snapshot)
 
 
 def test_a_failed_core_is_reported_with_its_reason_and_is_no_go(tmp_path, monkeypatch):
@@ -682,7 +710,10 @@ def test_verify_report_reproduces_a_report_after_later_plans_are_added(world):
     # review F1: publish a report, add a valid later trial, and the unchanged report is still reproduced
     assert command(world, "report")[0] == 0
     assert command(world, "verify-report") == (0, [f"plan {PLAN_ID}: report reproduced byte for byte"])
-    write_plan(world.store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA)
+    write_plan(world.store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA, finished=False)
+    assert command(world, "verify-report") == (0, [f"plan {PLAN_ID}: report reproduced byte for byte"])  # still running
+    closing = tr.execute_plan((tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA, plan_id="plan_v2", ticket="RBT-103", code_commit=CODE)[1]
+    (tr.plan_directory(world.store, "plan_v2") / tr.COMPLETED_FILE).write_bytes(closing[tr.COMPLETED_FILE])
     assert tr.trial_count(tr.read_ledger(world.store)) == 3
     assert command(world, "verify-report") == (0, [f"plan {PLAN_ID}: report reproduced byte for byte"])
     stored = tr.report_directory(world.store, PLAN_ID) / tr.REPORT_FILE
@@ -702,6 +733,10 @@ def test_verify_report_refuses_a_missing_report_and_the_plan_still_verifies(worl
 
 
 def test_report_refuses_an_unfinished_plan_and_writes_nothing(world):
+    write_plan(world.store, "plan_v2", (tr.PlannedRun(SIGMA_060, "BITSTAMP", "base"),), DATA, finished=False)
+    status, lines = command(world, "report")  # review N1: another plan in the ledger is unfinished
+    assert status == 2 and "REPORT_REFUSED: plan plan_v2 in the ledger is unfinished" in lines[-1]
+    assert not tr.report_directory(world.store, PLAN_ID).exists()
     (tr.plan_directory(world.store, PLAN_ID) / tr.COMPLETED_FILE).unlink()
     status, lines = command(world, "report")
     assert status == 2 and f"REPORT_REFUSED: plan {PLAN_ID} is unfinished" in lines[-1]
