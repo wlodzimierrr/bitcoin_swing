@@ -1568,8 +1568,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   data. RBT-103, the development backtest, has its report code implemented
   (2026-12-04); its code review FAILED the same day (F1-F2 P2), the owner
   ruled, and the fixes passed the full suite; its re-review FAILED the same
-  day (N1 P2, N2 P3); the owner ruled, and the fixes passed the full
-  suite. A second re-review is next.
+  day (N1 P2, N2 P3); the owner ruled, the fixes passed the full suite,
+  and a second re-review PASSED with no finding. Its run on the owner's PC
+  (plan `rbt103_dev_v1`, 2026-12-04) reproduced byte for byte, and the
+  core's go/no-go is GO. The check of the run is next.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1884,10 +1886,24 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   chose the recommended fix the same day: a report reads finished plans
   only, and each entry of its snapshot must match the ledger exactly. The
   fixes (`58ce0cc`, `c563e8e`, `7066cb5`) passed the full suite at `7066cb5`:
-  9,434 passed, 3 skipped, 1 xfailed and 0 failed in 6,475.59s. A second
-  independent re-review is next; the run on the owner's PC follows, then a
-  check of the run. Nothing has run on real
-  data.
+  9,434 passed, 3 skipped, 1 xfailed and 0 failed in 6,475.59s. The second
+  independent re-review PASSED with no finding the same day.
+  - **The run** (2026-12-04) went on the owner's PC at the reviewed commit
+    `479d317`, with plan `rbt103_dev_v1`.
+  - **Its store** is a git worktree of the private repository at
+    `f36ad14`, the commit the public dataset index names (owner ruling).
+    The loader takes the private repository's current commit as the
+    dataset's, and RBT-007 and RBT-007A outputs have moved it on.
+  - **The outcome.** `run`, `verify`, `report` and `verify-report` all
+    passed: 54 runs, all `COMPLETED`, reproduced byte for byte, and the
+    report reproduced. The private files are committed as `b61ac36`; the
+    two value-free public indexes are under
+    `backtest_evidence/research_backtest_v2/`.
+  - **The core's go/no-go (policy V8 §10) is GO.** The owner ruled that
+    the word is public, with no metric value. It is a development gate,
+    not evidence that the strategy works.
+  - **Next:** Codex's check of the run on a value-free record. RBT-103 then
+    closes, and RBT-104 becomes READY.
   Earlier, EPIC Y V2 **RBT-102**
   `IMPLEMENT_TREND_CORE_V1` closed **DONE** on 2026-12-03: its sixth
   independent xHigh re-review PASSED with no finding.
@@ -2723,10 +2739,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the second independent xHigh re-review of RBT-103
-  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`'s fixes N1-N2, in the
-  [EPIC Y V2 track](execution/research_backtest_track_v2.md); then the
-  core's development backtest on the owner's PC, and a check of the run. The owner
+- **Next EPIC Y action:** the check of RBT-103
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`'s run, by Codex on a value-free
+  record, in the
+  [EPIC Y V2 track](execution/research_backtest_track_v2.md). The core's
+  go/no-go is GO, so RBT-104 (the add-ons A1-A5, one at a time) becomes
+  READY once RBT-103 closes. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the

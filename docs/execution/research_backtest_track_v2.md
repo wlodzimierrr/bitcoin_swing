@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); fixed the same day (58ce0cc, c563e8e, 7066cb5); a second re-review next, then the run on the owner's PC`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); fixed the same day (e3f5ebe, 75f5bf3, bdebd1a); re-review FAILED 2026-12-04 (N1 P2, N2 P3); fixed the same day (58ce0cc, c563e8e, 7066cb5); second re-review PASSED 2026-12-04 (no finding); run 2026-12-04 at 479d317 (plan rbt103_dev_v1, private b61ac36), reproduced byte for byte; the core's go/no-go: GO; the check of the run next`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1698,6 +1698,10 @@ the reviewed commit, with no uncommitted tracked change:
 
 A full-window synthetic run takes about 2.5 seconds, so the plan's 54 runs
 take a few minutes.
+
+The store is a checkout of the private repository at the commit the public
+dataset index names (owner ruling on the run). The dataset loader takes the
+private repository's current commit as the dataset's commit.
 
 **Tests.** 20 new tests in `test_research_backtest_trend_report.py` (28
 after the review fixes), on
@@ -1962,9 +1966,120 @@ killed.
 **Next:** a second independent xHigh re-review. The run follows it, on the
 owner's PC, then a check of the run.
 
+### RBT-103 second re-review outcome (2026-12-04)
+
+The second independent xHigh re-review (Codex, `gpt-6.1-sol` at xHigh,
+session `01a242a4-7404-7662-83c8-21e9de062f75`) covered `398ef27..479d317`.
+It **PASSED with no finding**.
+- **N1 and N2 are fixed as the owner ruled.** `report` refuses while any
+  plan is unfinished, including one whose entries have all ended but which
+  has no closing summary. Each of these refuses:
+  - a snapshot that marks the report's own trials `INCOMPLETE`;
+  - one that marks a single trial, or another plan's entry, `INCOMPLETE`;
+  - a snapshot plan whose closing summary is gone.
+
+  Against the code before N1, five cases change from accepted to refused.
+  These cases each refuse, with no exception raised:
+  - 180 malformed values across all ten snapshot fields;
+  - nine snapshot shapes;
+  - ten missing fields;
+  - seven tickets that are not text.
+- **F1 and F2 still hold.** The lifecycle probe passes. The holding-time
+  summaries pass a check in exact rational arithmetic over 500
+  distributions.
+- **No result changes.** 140 synthetic results and their 440 files are
+  byte-identical to RBT-102's reviewed code (`8500c02`).
+- **The code-stage criteria pass.** A native 54-entry synthetic plan runs
+  and reproduces byte for byte under three hash seeds. The reviewer's own
+  nine mutants are all killed.
+- **No holdout or prohibited-window exposure,** and no owner question. The
+  only limitation left is the one the owner approved: a plan missing from
+  a snapshot is taken as added later.
+
+RBT-103's code review is closed.
+
+### RBT-103 owner rulings on the run (2026-12-04)
+
+**The first attempt refused at its first check,** before it wrote or
+computed anything: `DATASET_REFUSED`, "the public index is not the stored
+dataset's index".
+- **The cause.** The dataset loader applies RBT-007's checks unchanged. It
+  takes the private repository's current commit as the dataset's commit
+  (`dataset_build.private_commit`). The public dataset index names
+  `f36ad14`.
+- **What changed since.** The private repository had gained four commits
+  of RBT-007 and RBT-007A outputs. The dataset's files are unchanged since
+  `f36ad14`.
+
+The owner chose the recommended option on three questions:
+1. **The run store.** The run uses a separate checkout of the private
+   repository: a git worktree fixed at `f36ad14`, the commit the public
+   dataset index names, as RBT-007's reproduction did.
+   - No code changes.
+   - The run's plan and report are then copied to the private
+     repository's main branch and committed there.
+   - Later V2 runs and reproductions use that checkout too.
+2. **The go/no-go in public.** The public record states GO or NO-GO and the
+   criterion. It gives no metric value.
+3. **The check of the run.** Codex checks a value-free record, staged
+   read-only outside the private repository. The record holds:
+   - the run log, which names entry ids only;
+   - the commits;
+   - each file's name, sha256 and size;
+   - both public indexes;
+   - the outcomes of `verify` and `verify-report`.
+
+   Codex checks them against the reviewed code and the public indexes, as
+   in RBT-007's reproduction check.
+
+### RBT-103 the run (2026-12-04)
+
+- **Where.** On the owner's PC, with plan id `rbt103_dev_v1`:
+  - at the reviewed public commit `479d317`, with no uncommitted tracked
+    change;
+  - from a store that is a git worktree of the private repository at
+    `f36ad14`.
+
+  No database was connected, and no network was used.
+- **The four steps** each ran in a fresh process, and each exited 0:
+
+  | Step | Start (UTC) | End (UTC) | Outcome |
+  | --- | --- | --- | --- |
+  | `run` | 20:42:28 | 20:45:57 | 54 entries written to the ledger before any run; 54 runs, all `COMPLETED`; 164 private files and the plan's public index |
+  | `verify` | 20:45:57 | 20:49:25 | reproduced byte for byte (165 files) |
+  | `report` | 20:49:25 | 20:49:30 | the private report and its public index |
+  | `verify-report` | 20:49:30 | 20:49:34 | reproduced byte for byte |
+
+- **The private files.** The plan's 165 files and the report are committed
+  to the private repository's main branch as `b61ac36`. All 166 were
+  copied there unchanged, which their sha256 digests confirm.
+- **The public indexes,** under `backtest_evidence/research_backtest_v2/`:
+
+  | File | sha256 | Bytes |
+  | --- | --- | --- |
+  | `rbt103_dev_v1_index.json` | `8bfcbe878bd187e61374bcca6ce85d6796f700fe0e05e022a57948065aeda6df` | 37,198 |
+  | `rbt103_dev_v1_report_index.json` | `10ddbecf3668052924804747f567970a6dc7076168726cf7ea309021a8b2f9bc` | 996 |
+
+  Both are value-free: digests, sizes, counts and identities. The report
+  index binds:
+  - the report's sha256
+    `ab785dab4c58b2365da02d1a280222eb4794ec5e3fa63651162aec924014af49`;
+  - the planned ledger's sha256
+    `d79fa43d7bd6c4aca8d1e7bbe2a9ca8e4296d4d00e726566dbfaf28a17052c6a`;
+  - its counts: 54 completed runs, one ledger plan and seven trials.
+- **The core's go/no-go (V8 §10): GO.** The core's Calmar is higher than
+  B2's on all three venues at `base`, each over the core's span. This is a
+  development gate. It is not evidence that the strategy works.
+- **Development evidence only.** No value is selected from the sensitivity
+  runs.
+- **The holdout** stays NOT COLLECTED. BTC-019 is untouched.
+
+**Next:** the check of the run, by Codex on the value-free record. RBT-103
+closes when it passes, and RBT-104 then becomes READY.
+
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `BLOCKED — waits for RBT-103 (the core's go only)`
+**Status:** `BLOCKED — waits for RBT-103 to close (the core's go is recorded; the check of the run is next)`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2037,7 +2152,7 @@ Acceptance criteria, as in policy V8 §12:
 | --- | --- | --- |
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
-| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | IN_PROGRESS — code implemented 2026-12-04 (`dd9627d`); code review next, then the run |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 (the core's go only) |
+| RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | IN_PROGRESS — code implemented 2026-12-04 (`dd9627d`); code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run 2026-12-04 (`rbt103_dev_v1` at `479d317`, private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO; the check of the run next |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | BLOCKED — waits for RBT-103 to close (the core's go is recorded) |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
