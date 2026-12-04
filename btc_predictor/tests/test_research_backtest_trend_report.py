@@ -706,6 +706,17 @@ def test_verify_report_refuses_a_snapshot_plan_id_that_is_not_a_plain_name(world
         assert status == 2 and "names a plan that is not a plain name" in lines[-1], (wrong, lines)
 
 
+def test_verify_report_refuses_a_stored_ticket_that_is_not_text(world):
+    # a malformed stored ticket refuses, never escapes as an exception (NaN once reached the report's JSON writer)
+    assert command(world, "report")[0] == 0
+    stored = tr.report_directory(world.store, PLAN_ID) / tr.REPORT_FILE
+    saved = json.loads(stored.read_bytes())
+    for wrong in (float("nan"), float("inf"), 7, None, ["RBT-103"], {"ticket": "RBT-103"}):
+        stored.write_bytes(json.dumps({**saved, "ticket": wrong}).encode())
+        status, lines = command(world, "verify-report")
+        assert status == 2 and f"plan {PLAN_ID}'s stored report is not a report" in lines[-1], (wrong, lines)
+
+
 def test_verify_report_reproduces_a_report_after_later_plans_are_added(world):
     # review F1: publish a report, add a valid later trial, and the unchanged report is still reproduced
     assert command(world, "report")[0] == 0

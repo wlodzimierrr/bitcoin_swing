@@ -1304,9 +1304,12 @@ def _stored_report_inputs(stored_report: bytes, plan_id: str) -> tuple[str, Any]
 
     try:
         stored = json.loads(stored_report)
-        return stored["ticket"], stored["ledger"]["entries"]
+        ticket, snapshot = stored["ticket"], stored["ledger"]["entries"]
     except (ValueError, TypeError, KeyError) as error:
         raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id}'s stored report is not a report") from error
+    if not isinstance(ticket, str):  # a ticket the report could not have been made with (a number, NaN, a mapping)
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id}'s stored report is not a report")
+    return ticket, snapshot
 
 
 # --- the command line (RBT-103 runs it) ---------------------------------------------------------------------------
