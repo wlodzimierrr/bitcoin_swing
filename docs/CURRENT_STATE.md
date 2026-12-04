@@ -1566,7 +1566,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   ruled, the fix passed the full suite, and a sixth re-review PASSED with
   no finding. RBT-102 closed DONE on 2026-12-03. It ran nothing on real
   data. RBT-103, the development backtest, has its report code implemented
-  (2026-12-04), with its code review next and the run after it.
+  (2026-12-04); its code review FAILED the same day (F1-F2 P2), and the
+  owner's rulings come next.
   RBT-003's history (Part A, offline
   adapters `1427053`; owner rulings 2026-11-04; its independent xHigh review
   FAILED on 2026-11-04; its re-review FAILED on 2026-11-05 with two P2
@@ -1867,8 +1868,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   the core's go/no-go (§10). It is private, with a value-free public index,
   and `verify-report` reproduces it. There are 20 synthetic tests; the
   full suite at `dd9627d` gave 9,426 passed, 3 skipped, 1 xfailed and 0
-  failed. Its independent xHigh code review is next; the run on the owner's PC follows,
-  then a check of the run. Nothing has run on real data.
+  failed. Its independent xHigh code review FAILED on 2026-12-04 with two
+  P2 findings: F1, a report's reproduction depends on the ledger as it
+  grows; F2, the cross-venue dispersion leaves out holding time. The
+  owner's rulings, the fixes and a re-review come next; the run on the
+  owner's PC follows, then a check of the run. Nothing has run on real
+  data.
   Earlier, EPIC Y V2 **RBT-102**
   `IMPLEMENT_TREND_CORE_V1` closed **DONE** on 2026-12-03: its sixth
   independent xHigh re-review PASSED with no finding.
@@ -2704,10 +2709,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh code review of RBT-103
-  `DEVELOPMENT_BACKTEST_TREND_CORE_V1` (`dd9627d`), in the
+- **Next EPIC Y action:** the owner's rulings on RBT-103
+  `DEVELOPMENT_BACKTEST_TREND_CORE_V1`'s code review findings F1-F2, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md); then the
-  core's development backtest on the owner's PC, and a check of the run. The owner
+  fixes and a re-review, the core's development backtest on the owner's
+  PC, and a check of the run. The owner
   approved the successor's design on 2026-12-01 (σ* 0.50, the ladder
   20/40/80/160, breakout sub-rules, the name `swing_v2.0`; after the
   review, Calmar comparisons for the add-on keep criterion and for the

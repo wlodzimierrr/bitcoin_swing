@@ -1541,7 +1541,7 @@ and the freeze writer's CR1 property stay with RBT-105.
 
 ## RBT-103 — `DEVELOPMENT_BACKTEST_TREND_CORE_V1`
 
-**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); independent xHigh code review next, then the run on the owner's PC`
+**Status:** `IN_PROGRESS — code implemented 2026-12-04 (dd9627d); code review FAILED 2026-12-04 (F1-F2 P2); the owner's rulings and fixes next, then a re-review, then the run on the owner's PC`
 **Dependencies:** RBT-102 DONE
 **Implementation effort:** high
 **Review:** independent xHigh ticket review (code), then a check of the run
@@ -1704,6 +1704,52 @@ and all twenty are now killed.
 
 **Next:** an independent xHigh code review. The run follows it, on the
 owner's PC, then a check of the run.
+
+### RBT-103 code review outcome (2026-12-04)
+
+**Result: FAIL.** Codex CLI (`gpt-6.1-sol`, reasoning xhigh) reviewed
+`8500c02..9ca4d82` independently, before the run. It found two P2
+findings, each reproduced by a synthetic probe.
+
+**What passed:**
+- exactly the five expected files changed: `trend_metrics.py`,
+  `trend_runner.py`, the new report test module and the two state
+  documents. No owner, frozen V1 module, configuration, `data/`,
+  `research_artifacts/`, EPIC X-bound file or other trend module changed;
+- the six trend test modules (182 passed) and RBT-007's and RBT-007A's
+  frozen-code checks; the 20 report tests fail against the code before
+  RBT-103;
+- no result changes: 140 genuine synthetic results over eight datasets,
+  with all 440 of their files, are byte-identical before and after;
+- on the unmodified 54-entry development plan over synthetic data, every
+  day-end rebuild matches a fresh engine run, and the report's bytes are
+  the same in fresh processes under three hash seeds;
+- the go/no-go is V8 §10's: a GO only on a strictly higher Calmar than B2
+  on every venue at `base`, over equal spans. Ties, undefined Calmars and
+  missing results give `NO_GO`;
+- the DSR's trials, the half-years, the rebuilt day ends, the dispersion
+  of the covered metrics and the private verdict are acceptable readings;
+- the public index is value-free; the report reads no dataset and runs
+  nothing; no holdout or prohibited-window exposure. The RBT-001 guard
+  stays shut.
+
+**Findings:**
+- **F1 (P2): a report's reproduction depends on the ledger as it grows.**
+  `development_report` reads every plan in the ledger, and `verify-report`
+  rereads the current ledger. After a later plan adds a valid trial, an
+  unchanged report changes its trial population, DSRs and ledger counts,
+  and `verify-report` says `NOT reproduced`. The report cannot be
+  rewritten, so it can never be reproduced again.
+- **F2 (P2): the cross-venue dispersion leaves out holding time.** Rulebook
+  v2.0 §18's holding time is a distribution, stored apart from the scalar
+  metrics, and the dispersion has no entry for it. The test derives the
+  expected metrics from the code's own list, so it cannot catch this. The
+  authorities do not say how a distribution's range across venues is
+  expressed: an owner question.
+
+**Next:** the owner's rulings, the fixes as distinct commits, and an
+independent re-review. Nothing has run on real data, and RBT-103 stays
+IN_PROGRESS.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
