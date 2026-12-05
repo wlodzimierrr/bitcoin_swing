@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code next`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite, then its independent review`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2298,6 +2298,141 @@ The independent xHigh re-review (Codex, `gpt-6.1-sol` at xHigh, session
 A1's spec is final. **Next:** A1's code and its independent review, then
 the run on the owner's PC, a check of the run and the keep decision.
 
+### RBT-104-A1 Implementation Notes (the code, before the run)
+
+**What was built (2026-12-05).** A1 is added to EPIC Y V2's existing
+modules, as additive code. No new production module was made, so two
+checks stay unchanged: RBT-007's frozen-code guard and RBT-007A's
+loaded-owner check. The spec review found that a new module would need an
+owner ruling. No owner, frozen EPIC Y V1 module, configuration, `data/` or
+`research_artifacts/` file changed.
+
+| Module | Adds |
+| --- | --- |
+| `trend_core.py` | `A1` and `ADDONS`; `Strategy.addons`, for the core only and recorded only when present; `order_decision`'s `multiplier`, `Q` in `[0, 1]`, which must be 1 for a strategy without an add-on. The module still reads only the venue's bars. |
+| `trend_engine.py` | A1's owner: `a1_parameters`, `A1State`, `a1_states` and `a1_state`. `run_trend_backtest` takes A1's states for a core carrying A1, and only for one; its records carry A1's state. |
+| `trend_metrics.py` | `span_calmar`, Calmar with its CAGR and maximum drawdown over any span, from day ends alone. It shares one computation, `_calmar_parts`, with `span_metrics`. |
+| `trend_runner.py` | `A1_CONFIGURATION` (`CORE_A1`, purpose `ADDON_A1`), whose spec binds the spec file's sha256 and A1's parameters; `a1_plan`; plan kinds; `check_addon_specs`; the frozen dataset's basis rows and its extended snapshot's manifest; the add-on report `a1_report` and the keep decision; `run --plan-kind A1`. `verify`, `report` and `verify-report` take each plan's kind from its planned ledger. |
+
+**No result changes.**
+- **The development plan on synthetic data.** It ran on the eight
+  synthetic datasets of RBT-103's parity check, under RBT-103's reviewed
+  code and under this code. All 440 files are byte-identical, the planned
+  ledgers included.
+- **The spec hashes.** Every RBT-103 configuration's spec hash still
+  equals the one in the committed public index `rbt103_dev_v1_index.json`.
+  A test checks this.
+
+**A1's owner (spec §3-§6).**
+1. **What it reads.** Only `FuturesBasis` rows; it refuses anything else.
+2. **Ordering.** The rows are sorted by observation time once.
+3. **The value at decision `D`.**
+   - `t_D` is the latest observation in `(D − 24 hours, D]` among the
+     rows available at `D`.
+   - With none, A1 is `A1_INPUT_STALE`.
+   - With no row available at `D` at all, it is `A1_INPUT_MISSING`.
+4. **The z-score.** `futures_basis_health` is called unchanged on the rows
+   from `t_D − 180 days` to `D`, with `as_of = D`, a window of 180 days and
+   a minimum of 2,160. Those are exactly the rows the owner reads from the
+   whole series; a test compares the two.
+5. **The rule.** The owner's reason codes become
+   `A1_INSUFFICIENT_HISTORY` and `A1_ZERO_VARIANCE`. `z ≥ 2`, compared as
+   a Decimal, gives `q = 0.5`.
+6. **Context and reuse.** Everything runs in the core's numeric context.
+   One evaluation per plan serves every venue and rung, since the basis
+   is shared.
+
+**The plan (`run --plan-kind A1`).**
+- **Its runs.** 18 runs: on each venue and rung, the baseline `CORE`,
+  then `CORE_A1`. Both run over the whole data window.
+- **Its planned ledger** binds the extended snapshot's manifest digest.
+- **The spec check.** `run` and `verify` refuse unless the spec file in
+  the public repository is the approved bytes.
+
+**The report** is `a1_report.json`, private, with
+`<plan id>_report_index.json`, public and value-free. It carries:
+- every run's §18 metrics, with per-year and half-year results, in
+  RBT-103's form;
+- A1's states over each run carrying it: the decisions that evaluated
+  it, its multipliers and its drop-out reasons;
+- the DSR of `CORE` and `CORE_A1` on each venue at `base`, deflated by
+  every trial in the ledger;
+- the comparison on every venue and rung:
+  - the span starts at the first decision with A1 defined and fresh,
+    never before the trading start;
+  - Calmar, with its CAGR and maximum drawdown, of the baseline and of
+    the baseline plus A1 over that span;
+- **the keep decision.** `KEPT` only if the baseline plus A1 is higher on
+  all three venues at `base`. A tie, an undefined Calmar or a missing
+  result is `NOT_KEPT`.
+
+Its ledger snapshot follows RBT-103's rules: it reads finished plans only,
+and `verify-report` remakes it from the snapshot it holds.
+
+**Readings the spec leaves to the implementation.** None changes a result
+of the core.
+1. **The baseline is rerun in A1's plan.** Its 9 `CORE` runs have the core's
+   spec hash, so they add no trial. The report's DSR refuses two results of
+   one configuration on a venue at `base` that disagree, so the report also
+   checks that the rerun core matches RBT-103's.
+2. **Calmar over the comparison span** uses each run's own day-end NAV from
+   the span's first decision. Neither portfolio restarts, as the spec review
+   read it.
+3. **The keep decision's word in public** is the owner's call when it is
+   recorded, as it was for the go/no-go.
+
+**Tests.** 26 new tests in `test_research_backtest_trend_addon_a1.py`, all
+synthetic. They cover:
+- the rule at exactly `z = 2` and just below;
+- a negative basis with `z > 2` (review F1);
+- the minimum history;
+- the strict staleness bound (review F2);
+- drop-out;
+- availability and later rows;
+- parity with the owner over the whole series, past 180 days;
+- the input surface, the numeric context, and the parameters and spec
+  file;
+- the strategy record and `Q`;
+- the engine's use of A1's states;
+- the unchanged spec hashes;
+- the plan and the spec check;
+- an A1 plan run on synthetic data, and the ledger's structural checks on
+  A1's results;
+- the comparison span, `span_calmar`'s parity with `span_metrics`, and the
+  keep decision's cases;
+- the report and its value-free index;
+- each report taking only its own kind of plan;
+- the command line: `run`, `verify`, `report` and `verify-report`,
+  including a run refused without the approved spec.
+
+One existing test's fake dataset gained the extended snapshot that the
+real loader always has. Its assertions are kept, and two are added.
+
+**Mutation testing.** 26 mutants of A1's code across the four modules.
+They cover the threshold, the haircut, the staleness and window bounds,
+the minimum, availability, the multiplier's use, the record, the numeric
+context, `Q`'s checks, the spec binding and its check, the keep
+comparison, the span's start, the ledger's structural checks, the plan
+kinds, `span_calmar` and `verify`'s spec check. The A1 tests kill every
+one, and the unmutated control passes.
+
+**How the run goes (after the code review).**
+- **Where.** On the owner's PC, at the reviewed commit, with no
+  uncommitted tracked change.
+- **The store.** The V2 run store `~/backtest_evidence_v2_runs`, at
+  `f36ad14`. It holds RBT-103's plan, so the ledger's trials are RBT-103's
+  seven and `CORE_A1`.
+- **The steps:**
+  1. `run --plan-kind A1 --ticket RBT-104 --plan-id rbt104_a1_v1`;
+  2. `verify`;
+  3. `report`;
+  4. `verify-report`.
+
+  Then the plan and report are copied to the private repository's main
+  branch.
+- **Time.** A1's states call the owner once per fresh decision, about
+  2,000 times over up to 8,640 rows, so they take minutes.
+
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
 **Status:** `BLOCKED — waits for RBT-104`
@@ -2350,6 +2485,6 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); spec re-review PASS (no finding); A1's code next |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); spec re-review PASS (no finding); A1's code implemented (`1064620`, 2026-12-05); the full suite, then its independent review |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |

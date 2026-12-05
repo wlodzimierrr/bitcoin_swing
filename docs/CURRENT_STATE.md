@@ -1883,7 +1883,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     change only wording. The spec's sha256 is now
     `d3e85840866ad66d246e0add0ac405e4a6049ab3727e21c184463a64406aadb6`.
     The spec's re-review PASSED with no finding on 2026-12-05, so the spec
-    is final. **Next:** A1's code and its independent review.
+    is final.
+  - **A1's code** was implemented on 2026-12-05 (`1064620`), in the
+    existing V2 modules, with 26 synthetic tests.
+    - The core's results are byte-identical: 440 files over eight
+      synthetic datasets.
+    - 26 of 26 mutants are killed.
+    - **Next:** the full suite, then its independent review, then the run
+      on the owner's PC.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2769,8 +2776,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A1's code and its independent
-  xHigh review; A1's spec is final after its re-review PASSED, in the
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A1's code (`1064620`), after the full suite; A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
   a time, under policy V8 §9. The owner
