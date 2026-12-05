@@ -1926,7 +1926,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     identity, reproduction and point in time.
   - **The owner ruled** the same day: remove the sentence, with no
     history rewrite.
-  - **Next:** the fix and a re-check of the run. Then A2's spec.
+  - **The fix** (`785722c`, 2026-12-05) states only `NOT_KEPT` and the
+    criterion.
+  - **Next:** the re-check of the run. Then A2's spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2810,9 +2812,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fix of F1 of the check of RBT-104 add-on
-  A1's run (the public record's wording), as the owner ruled, and a
-  re-check. A1's keep decision is NOT_KEPT. Then A2's spec, against the
+- **Next EPIC Y action:** the independent re-check of RBT-104 add-on
+  A1's run after the fix of F1 (the public record's wording). A1's keep decision is NOT_KEPT. Then A2's spec, against the
   core alone.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
