@@ -22,7 +22,13 @@ A high futures basis is a sign of crowded leveraged demand. The research
 that RBT-101 summarized supports it as information about crash risk, not
 as a timing signal. So A1 cuts the core's exposure moderately while the
 basis is unusually high against its own recent history. It never adds
-exposure, and it never acts on a low or negative basis.
+exposure.
+
+A1 acts on the basis relative to that history, never on its level or
+sign (owner ruling on the spec review, F1, 2026-12-04). A basis that is
+still negative, but at least two standard deviations above its own
+history, also halves the target. A basis at or below its usual level
+never does.
 
 ## 2. Form
 
