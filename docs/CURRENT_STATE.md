@@ -1889,8 +1889,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - The core's results are byte-identical: 440 files over eight
       synthetic datasets.
     - 26 of 26 mutants are killed.
-    - **Next:** the full suite, then its independent review, then the run
-      on the owner's PC.
+    - The full suite passed on 2026-12-05 at `1750ccd`: 9,460 passed,
+      3 skipped, 1 xfailed and 0 failed.
+    - **Next:** its independent review, then the run on the owner's PC.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2777,7 +2778,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
-  A1's code (`1064620`), after the full suite; A1's spec is final, in the
+  A1's code (`1064620`); the full suite passed. A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
   a time, under policy V8 §9. The owner

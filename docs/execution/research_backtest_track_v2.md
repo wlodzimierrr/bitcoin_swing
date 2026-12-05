@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite, then its independent review`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review next`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2415,6 +2415,39 @@ context, `Q`'s checks, the spec binding and its check, the keep
 comparison, the span's start, the ledger's structural checks, the plan
 kinds, `span_calmar` and `verify`'s spec check. The A1 tests kill every
 one, and the unmutated control passes.
+
+**A limitation A1 inherits from the owner.** The suite's one xfail is a
+known P2 defect of the frozen Phase-1 owner `futures_basis_health`. When
+every value in the history is the same non-terminating decimal, rounding
+leaves a tiny nonzero standard deviation, so the owner does not report
+zero variance. A1 calls the owner unchanged (spec §5), so it inherits
+this. Synthetic probes show two cases:
+- a constant history and an equal latest value give `z = ±1`, so `q = 1`,
+  as `A1_ZERO_VARIANCE` would; only the recorded reason and z differ;
+- a constant history and a higher latest value give a huge z and
+  `q = 0.5`, where spec §6 gives `A1_ZERO_VARIANCE` and `q = 1`.
+
+It cannot arise on the frozen dataset, for two reasons:
+1. **The stored values.** The annualized rates are stored at 18 decimal
+   places, and an hour holds one or two contracts. So each hourly average
+   terminates. For a constant window of such values, the owner computes
+   zero variance exactly in the core's 28-digit context, as a probe
+   confirms.
+2. **The annualization.** The rate divides by the time to expiry, which
+   changes every hour. So 2,160 or more identical hourly averages would
+   need the basis to move exactly in step with that time.
+
+The owner is not edited, and A1 does not override it.
+
+**Validation (2026-12-05).**
+- **The trend test modules** hold 216 tests, 26 of them A1's. All pass.
+- **The full suite** at `1750ccd`: 9,460 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,605.26s. That is RBT-103's 9,434 plus the 26 new tests.
+  RBT-007's frozen-code guard and RBT-007A's loaded-owner check pass in
+  it.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data.** No database was connected, no real basis
+  value was read, and the holdout stays NOT COLLECTED.
 
 **How the run goes (after the code review).**
 - **Where.** On the owner's PC, at the reviewed commit, with no
