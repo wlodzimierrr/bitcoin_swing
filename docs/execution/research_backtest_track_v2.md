@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run FAILED 2026-12-05 (F1 P2, the public record's wording); the owner ruled the same day; fixed 2026-12-05 (785722c); the re-check`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run FAILED 2026-12-05 (F1 P2, the public record's wording); the owner ruled the same day; fixed 2026-12-05 (785722c); the re-check PASSED WITH NON-BLOCKING FINDINGS 2026-12-05 (one P3, fixed in 49209ae); A1 closed, NOT_KEPT; next A2's spec`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2791,6 +2791,31 @@ The owner chose the recommended option on F1: **remove the sentence.**
   passages.
 - **Validation.** No test reads either file, and no code, index or
   private file changed, so no test was rerun.
+
+### RBT-104-A1 re-check of the run outcome (2026-12-05)
+
+The independent xHigh re-check (Codex, `gpt-6.1-sol` at xHigh, session
+`01a247d6-0485-7af1-b680-13c0a21cc5e0`) covered `b96e544..c607fef`. It
+**PASSED WITH NON-BLOCKING FINDINGS**:
+- **F1 is fixed as the owner ruled.** Both passages state `NOT_KEPT`
+  without any observed venue comparison. No other text in either file
+  tells anything about A1's results beyond the keep word and the
+  criterion. The FAIL record does not repeat the removed sentence.
+- **The records are accurate.** The FAIL record matches the check's
+  report, and the ruling is recorded as given.
+- **The rest of the check holds.** Each commit in the range changes only
+  the track and `CURRENT_STATE.md`. Both public indexes are byte-identical
+  to `b96e544`.
+- **One P3 finding:** the handoff's criterion left out "each over A1's
+  comparison span", which this track states. It affects neither the run
+  nor the disclosure. It is fixed in `49209ae`, which adds those words.
+- **No holdout or prohibited-window exposure,** and no owner question.
+
+**A1's sub-step is closed.** A1 is `NOT_KEPT`, so the baseline for the
+next add-on stays the frozen core alone.
+
+**Next:** A2's spec, the funding-extreme haircut (Rulebook v2.0 §14). It
+is written, hashed and approved by the owner before A2's first run.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
