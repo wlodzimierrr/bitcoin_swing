@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04 (sha256 6e0cdabd…8fba); its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; the fixes next, then a re-review`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); a re-review next`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2253,6 +2253,30 @@ spec's new hash, and a re-review of the spec.
 - **F2** needs no strategy ruling. The spec already states the strict
   bound, so the handoff's wording is fixed as found.
 
+### RBT-104-A1 spec review fixes (2026-12-05)
+
+One commit per finding:
+
+| Finding | Commit | Fix |
+| --- | --- | --- |
+| F1 | `c3c0e0d` | Spec §1 now says A1 acts on the basis relative to its own history, never on its level or sign. A basis that is still negative, but at least two standard deviations above its history, also halves the target. The rule of §2 and §5 is unchanged. |
+| F2 | `faf612c` | `CURRENT_STATE.md` now states the strict bound: a value must be strictly less than 24 hours old, so one exactly 24 hours old is stale. |
+
+**The spec's new hash.** As fixed, the spec's sha256 is
+`d3e85840866ad66d246e0add0ac405e4a6049ab3727e21c184463a64406aadb6`
+(7,490 bytes). It replaces the hash recorded above,
+`6e0cdabd1d3acae20cfffb3249d9d0d426db7827ebbf566ec2fd0b6081118fba`. No
+A1 result exists, and spec §2-§11 are unchanged.
+
+**Regressions.** Both findings are wording, and no A1 code exists yet. The
+regressions the review asks for go into A1's code tests:
+- a negative annualized basis with `z > 2` gives `q_A1 = 0.5`, beside
+  cases with a negative `z`;
+- values just under 24 hours old, exactly 24 hours old and just over it:
+  fresh, stale and stale.
+
+**Next:** an independent xHigh re-review of the spec, then A1's code.
+
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
 **Status:** `BLOCKED — waits for RBT-104`
@@ -2305,6 +2329,6 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); the owner's ruling and the fixes next |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); a re-review next |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |

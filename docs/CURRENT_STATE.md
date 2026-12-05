@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-04
+- **Last updated:** 2026-12-05
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1879,7 +1879,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - F2 (P3): this summary misstated the staleness bound, which is
       strict.
   - **The owner ruled on F1** the same day: the wording is fixed, and the
-    rule stays as approved. **Next:** the fixes and a re-review.
+    rule stays as approved. The fixes (`c3c0e0d`, `faf612c`, 2026-12-05)
+    change only wording. The spec's sha256 is now
+    `d3e85840866ad66d246e0add0ac405e4a6049ab3727e21c184463a64406aadb6`.
+    **Next:** a re-review of the spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2765,9 +2768,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fixes for the review findings of
-  RBT-104 add-on A1's spec (F1 P2, F2 P3), as the owner ruled, and a
-  re-review, then A1's code, in the
+- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+  add-on A1's spec after its fixes (F1 P2, F2 P3), then A1's code, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
   a time, under policy V8 §9. The owner
