@@ -1914,9 +1914,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **The run** (plan `rbt104_a1_v1`, 2026-12-05) on the owner's PC, at
     `65055f6`: 18 runs, all reproduced byte for byte, and the report,
     reproduced too. The private files are committed as `3a17a58`.
-  - **A1's keep decision (V8 §9): NOT_KEPT.** With A1, the Calmar is not
-    higher than the core alone's on any venue at `base`. The owner ruled
-    on 2026-12-05 that this word is public, with no metric value. The
+  - **A1's keep decision (V8 §9): NOT_KEPT.** A1 is kept only when, with
+    A1, the Calmar is strictly higher than the core alone's on all three
+    venues at `base`; a tie is not kept. The owner ruled on 2026-12-05
+    that this word is public, with the criterion and no metric value. The
     next add-on's baseline stays the core alone.
   - **The check of the run FAILED** on 2026-12-05 with one P2 finding,
     F1: the public record of the keep decision says more than the word

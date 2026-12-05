@@ -2719,11 +2719,11 @@ stay in the private report.
   - A1's spec sha256 `d3e85840…aadb6`;
   - its counts: 18 completed runs, two ledger plans and eight trials.
     `CORE_A1` is the one new trial.
-- **A1's keep decision (V8 §9): NOT_KEPT.** With A1, the Calmar is not
-  higher than the baseline's on any of the three venues at `base`, each
-  over A1's comparison span. The baseline is the frozen core alone. The
-  decision is mechanical, from the private report. It is development
-  evidence only.
+- **A1's keep decision (V8 §9): NOT_KEPT.** The criterion: A1 is kept
+  only when, with A1, the Calmar is strictly higher than the baseline's
+  on all three venues at `base`, each over A1's comparison span. A tie is
+  not kept. The baseline is the frozen core alone. The decision is
+  mechanical, from the private report. It is development evidence only.
 - **The next add-on's baseline** stays the frozen core alone, since no
   add-on has been kept.
 - **The holdout** stays NOT COLLECTED. BTC-019 is untouched.
