@@ -1907,7 +1907,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The fixes** (`89b71fb`, `616421a`, `e32bc94`, 2026-12-05) follow
       the ruling. They add 5 tests (31 in A1's module), and 16 mutants
       of them are all killed.
-    - **Next:** the full suite and a re-review, then the run on the
+    - The full suite passed on 2026-12-05 at `c8f45fb`: 9,465 passed,
+      3 skipped, 1 xfailed and 0 failed.
+    - **Next:** the independent xHigh re-review, then the run on the
       owner's PC.
 
   EPIC Y V2 **RBT-103**
@@ -2794,8 +2796,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the full suite, then the independent xHigh
-  re-review of RBT-104 add-on A1's code after the fixes of F1 and F2.
+- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+  add-on A1's code after the fixes of F1 and F2. The fixes passed the
+  full suite on 2026-12-05.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
