@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; the fixes next`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite, then a re-review`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2326,21 +2326,32 @@ owner ruling. No owner, frozen EPIC Y V1 module, configuration, `data/` or
 **A1's owner (spec §3-§6).**
 1. **What it reads.** Only `FuturesBasis` rows; it refuses anything else.
 2. **Ordering.** The rows are sorted by observation time once.
-3. **The value at decision `D`.**
-   - `t_D` is the latest observation in `(D − 24 hours, D]` among the
-     rows available at `D`.
-   - With none, A1 is `A1_INPUT_STALE`.
-   - With no row available at `D` at all, it is `A1_INPUT_MISSING`.
+3. **The value at decision `D`.** (Updated by the code review's F2 fix.)
+   - `t_D` is the latest observation at or before `D` among the rows
+     available at `D`.
+   - With no row available at `D` at all, A1 is `A1_INPUT_MISSING`.
+   - The value is fresh only when `D − 24 hours < t_D`. Otherwise A1 is
+     `A1_INPUT_STALE`, and its record keeps `t_D`, the history's count
+     and z when spec §5 defines it.
 4. **The z-score.** `futures_basis_health` is called unchanged on the rows
    from `t_D − 180 days` to `D`, with `as_of = D`, a window of 180 days and
    a minimum of 2,160. Those are exactly the rows the owner reads from the
    whole series; a test compares the two.
-5. **The rule.** The owner's reason codes become
-   `A1_INSUFFICIENT_HISTORY` and `A1_ZERO_VARIANCE`. `z ≥ 2`, compared as
-   a Decimal, gives `q = 0.5`.
-6. **Context and reuse.** Everything runs in the core's numeric context.
-   One evaluation per plan serves every venue and rung, since the basis
-   is shared.
+5. **The rule.** (Updated by the code review's F1 fix.)
+   - The owner's reason codes become `A1_INSUFFICIENT_HISTORY` and
+     `A1_ZERO_VARIANCE`.
+   - When the owner gives a z, A1 also checks exactly, in rationals,
+     whether every hourly average in `H` is equal. If they all are,
+     `sd(H) = 0`, and A1 is `A1_ZERO_VARIANCE`.
+   - Otherwise `z ≥ 2`, compared as a Decimal, gives `q = 0.5`.
+6. **Context and reuse.**
+   - Everything runs in the core's numeric context.
+   - One evaluation per plan serves every venue and rung, since the
+     basis is shared.
+   - Within it, the owner's outcome for a `t_D` row is computed once.
+     Later decisions with the same `t_D` reuse it only when every row up
+     to `t_D` is available at them, since the owner then reads the same
+     rows.
 
 **The plan (`run --plan-kind A1`).**
 - **Its runs.** 18 runs: on each venue and rung, the baseline `CORE`,
@@ -2414,30 +2425,30 @@ the minimum, availability, the multiplier's use, the record, the numeric
 context, `Q`'s checks, the spec binding and its check, the keep
 comparison, the span's start, the ledger's structural checks, the plan
 kinds, `span_calmar` and `verify`'s spec check. The A1 tests kill every
-one, and the unmutated control passes.
+one, and the unmutated control passes. The code review's fixes add
+5 tests (31 in all) and a second round of 16 mutants, all killed; see
+"RBT-104-A1 code review fixes".
 
-**A limitation A1 inherits from the owner.** The suite's one xfail is a
-known P2 defect of the frozen Phase-1 owner `futures_basis_health`. When
-every value in the history is the same non-terminating decimal, rounding
-leaves a tiny nonzero standard deviation, so the owner does not report
-zero variance. A1 calls the owner unchanged (spec §5), so it inherits
-this. Synthetic probes show two cases:
-- a constant history and an equal latest value give `z = ±1`, so `q = 1`,
-  as `A1_ZERO_VARIANCE` would; only the recorded reason and z differ;
-- a constant history and a higher latest value give a huge z and
-  `q = 0.5`, where spec §6 gives `A1_ZERO_VARIANCE` and `q = 1`.
-
-It cannot arise on the frozen dataset, for two reasons:
-1. **The stored values.** The annualized rates are stored at 18 decimal
-   places, and an hour holds one or two contracts. So each hourly average
-   terminates. For a constant window of such values, the owner computes
-   zero variance exactly in the core's 28-digit context, as a probe
-   confirms.
-2. **The annualization.** The rate divides by the time to expiry, which
-   changes every hour. So 2,160 or more identical hourly averages would
-   need the basis to move exactly in step with that time.
-
-The owner is not edited, and A1 does not override it.
+**The owner's rounding and a constant history (code review F1).** The
+suite's one xfail is a known P2 defect of the frozen Phase-1 owner
+`futures_basis_health`. Its arithmetic, in the core's 28-digit context,
+can leave an exactly constant history a tiny spread, so it gives a z
+where `sd(H) = 0`.
+- **The first version of these notes** argued that the frozen dataset
+  cannot reach this. The code review showed the argument unsound: the
+  dataset contract admits values with more digits than the context
+  holds, and a basis that moves in step with the time to expiry.
+- **The fix, by the owner's ruling.** A1 now checks exactly whether
+  every hourly average in `H` is equal, and drops out as the spec says.
+  The owner and the spec are unchanged.
+- **One residual case stays with the owner.** A history whose hourly
+  averages differ only past the context's 28 digits can round to a
+  constant one. The owner then finds no spread and gives no z, so A1
+  drops out as `A1_ZERO_VARIANCE`. Spec §5 has z computed by the owner,
+  unchanged, in the core's context. So no z exists there for A1 to use.
+  Reaching this needs averages with more than 28 significant digits.
+  At the stored 18 decimal places, with one or two contracts an hour,
+  that needs an annualized basis of at least 10^9.
 
 **Validation (2026-12-05).**
 - **The trend test modules** hold 216 tests, 26 of them A1's. All pass.
@@ -2530,6 +2541,72 @@ The report is kept at `/tmp/codex-rbt104/code_review1_report.md`.
   defines z by the history's size and spread only, and §10 treats
   "defined" and "fresh" as separate conditions. The reason stays
   `A1_INPUT_STALE`, and `q` stays 1.
+
+### RBT-104-A1 code review fixes (2026-12-05)
+
+The fixes follow the owner's ruling, one commit each. Only A1's state
+code and its tests change. No owner, spec, frozen module, configuration,
+`data/` or `research_artifacts/` file changed. No core or development run
+calls the changed code.
+
+- **F2 (`89b71fb`, `616421a`): a stale record keeps `t_D`, the history
+  and z.**
+  - `t_D` is now the latest observation at or before `D` among the rows
+    available at `D`, fresh or not.
+  - A stale decision still drops out with `q = 1` and
+    `A1_INPUT_STALE`. Its record now carries `t_D`, the history's count
+    and z when spec §5 defines it.
+  - **Speed.** Stale decisions now call the owner. In a plan's synthetic
+    tests, most calendar decisions fall after the basis ends, so the A1
+    module took about 6 minutes instead of 30 seconds. So the owner's
+    outcome for a `t_D` row is now computed once. A later decision with
+    the same `t_D` reuses it only when every row up to `t_D` is
+    available at it, since the owner then reads exactly the same rows.
+    A test checks that a history row published late is read from its
+    availability on, with the decisions in either order.
+  - **Tests.** The staleness test asserted the empty `t_D`, which was the
+    defect. It now asserts the spec's fields, including a stale `z = 2`
+    with `q = 1`. The owner parity test now covers stale decisions. A new
+    test covers the 2023 gap's shape.
+- **F1 (`e32bc94`): an exact check for a constant history.**
+  - When the owner gives a z, A1 checks exactly, in rationals, whether
+    every hourly average in the owner's `H` is equal. If they all are,
+    A1 drops out as `A1_ZERO_VARIANCE` with `q = 1`.
+  - The check reads the rows available at `D` observed in
+    `[t_D − 180 days, t_D)`, and stops at the first hour that differs.
+  - **Tests** cover:
+    - constant histories the owner rounds: a large terminating value, a
+      non-terminating one, two contracts averaging the value, and two
+      contracts at `t_D`;
+    - one hour `1e-18` apart, which keeps the owner's z;
+    - `H`'s bounds and availability;
+    - a stale value over a constant history;
+    - a constant history that the basis contract and the frozen builder
+      admit.
+
+  Each new test asserts that the owner gives a z there, so the check
+  decides. The notes' unsound argument is replaced by an account of the
+  fix and of the one residual case, which stays with the owner.
+
+**Mutation testing of the fixes.** 16 mutants of the changed code:
+- the stale record's three fields;
+- the strict bound;
+- the availability scan;
+- the reuse's condition, its store and its availability measure;
+- the check being off;
+- the check's reading of `t_D`, availability and both bounds;
+- hourly averages read as rows;
+- a rounded mean;
+- a check of the first two hours only.
+
+Two survived the first round:
+- reusing an outcome without its condition, which a test in time order
+  alone cannot see;
+- reading `t_D`'s other contracts as history, which no test with two
+  contracts at `t_D` exposed.
+
+The tests were strengthened, and the final round kills all 16. The
+unmutated control passes.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
