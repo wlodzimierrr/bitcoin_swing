@@ -1916,9 +1916,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     reproduced too. The private files are committed as `3a17a58`.
   - **A1's keep decision (V8 §9): NOT_KEPT.** A1 is kept only when, with
     A1, the Calmar is strictly higher than the core alone's on all three
-    venues at `base`; a tie is not kept. The owner ruled on 2026-12-05
-    that this word is public, with the criterion and no metric value. The
-    next add-on's baseline stays the core alone.
+    venues at `base`, each over A1's comparison span; a tie is not kept.
+    The owner ruled on 2026-12-05 that this word is public, with the
+    criterion and no metric value. The next add-on's baseline stays the
+    core alone.
   - **The check of the run FAILED** on 2026-12-05 with one P2 finding,
     F1: the public record of the keep decision says more than the word
     and the criterion the owner made public. Everything else passed: the
