@@ -1869,13 +1869,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   owner approved A1's spec on 2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
   - **The rule:** `q = 0.5` when the basis z-score against its own 180
-    days is at least 2. It needs at least 2,160 hourly averages, and
-    values may be 24 hours old at most. It has no rebalance trigger of its
-    own.
+    days is at least 2, whatever the basis's sign. It needs at least
+    2,160 hourly averages, and a value must be strictly less than 24 hours
+    old: one exactly 24 hours old is stale. It has no rebalance trigger of
+    its own.
   - **Its independent review FAILED** on 2026-12-04 with two findings:
     - F1 (P2): the spec's purpose says A1 never acts on a negative
       basis, but the formula tests only the z-score;
-    - F2 (P3): the line above misstates the staleness bound, which is
+    - F2 (P3): this summary misstated the staleness bound, which is
       strict.
   - **The owner ruled on F1** the same day: the wording is fixed, and the
     rule stays as approved. **Next:** the fixes and a re-review.
