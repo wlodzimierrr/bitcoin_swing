@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner's ruling next`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; the fixes next`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2516,6 +2516,20 @@ data. No real basis value, private store or sealed sample was read.
   killed 26 of 26 mutants.
 
 The report is kept at `/tmp/codex-rbt104/code_review1_report.md`.
+
+### RBT-104-A1 owner ruling on the code review findings (2026-12-05)
+
+- **F1: an exact check in A1.** When the owner gives a defined z, A1
+  checks exactly, with no rounding, whether every hourly average in `H`
+  is equal. If they all are, `sd(H) = 0`, so A1 records
+  `A1_ZERO_VARIANCE` with `q = 1`, as spec §5-§6 say. The owner and the
+  spec stay unchanged. Every other z still comes from the owner. The
+  check stops as soon as two hours differ.
+- **F2: a stale record carries `t_D`, the history's count and z when it
+  is defined.** This is the literal reading of spec §4, §5 and §9: §5
+  defines z by the history's size and spread only, and §10 treats
+  "defined" and "fresh" as separate conditions. The reason stays
+  `A1_INPUT_STALE`, and `q` stays 1.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 

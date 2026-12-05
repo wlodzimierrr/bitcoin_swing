@@ -1899,8 +1899,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
         reach this is unsound;
       - F2: a stale decision records neither `t_D` nor the history's
         count, which spec §9 requires.
-    - **Next:** the owner's ruling, the fixes and a re-review, then the
-      run on the owner's PC.
+    - **The owner ruled** the same day:
+      - F1: A1 checks exactly whether every hourly average in the
+        history is equal, and if so drops out for zero variance;
+      - F2: a stale record carries `t_D`, the history's count and z
+        when it is defined. `q` stays 1.
+    - **Next:** the fixes and a re-review, then the run on the owner's
+      PC.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2786,8 +2791,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the review findings for
-  RBT-104 add-on A1's code (F1, F2), then the fixes and a re-review.
+- **Next EPIC Y action:** the fixes of the review findings for RBT-104
+  add-on A1's code (F1, F2), as the owner ruled, then a re-review.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
