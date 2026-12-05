@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2612,6 +2612,124 @@ unmutated control passes.
 9,465 passed, 3 skipped, 1 xfailed and 0 failed in 6,496.97s. That is
 the earlier 9,460 plus the 5 new tests. The xfail is the frozen owner's
 known P2 defect, as before.
+
+### RBT-104-A1 code re-review outcome (2026-12-05)
+
+The independent xHigh re-review of A1's code (Codex, `gpt-6.1-sol` at
+xHigh, session `01a24626-06bd-7c43-bc25-1854a7aef2d9`) covered
+`5a10044..65055f6`. It **PASSED with no finding**.
+- **F1 is fixed as the owner ruled.** The check compares the exact
+  rational hourly averages, with no rounding or tolerance. It reads the
+  rows available at `D` in `[t_D − 180 days, t_D)`, including the lower
+  bound, and excludes every contract at `t_D`. Every other z is the
+  owner's, unchanged. The review's earlier regression and counterexample
+  pass. Independent probes covered:
+  - contracts that differ but average equally within an hour;
+  - an exact non-terminating average;
+  - availability and both bounds;
+  - a stale value over a constant history;
+  - a spread of `1e-18` at five positions in the history, which keeps the
+    owner's z.
+
+  The residual case reproduced as the notes describe it. The notes'
+  account is accurate and value-free.
+- **F2 is fixed as the owner ruled.** `t_D` is the latest available
+  observation at or before `D`, fresh or not. A stale record keeps `t_D`,
+  the history's count and z when it is defined, with `q = 1` and
+  `A1_INPUT_STALE`. Ages one microsecond below, at and above 24 hours
+  confirm the strict bound.
+- **The outcome reuse is exact.** Reuse needs every row up to `t_D` to be
+  available, both when an outcome is stored and when it is read. The
+  reviewer compared A1's states with the owner's over late rows, several
+  contracts per hour, shuffled rows, and forward, reverse and random
+  decision orders. The batch and single states agree.
+- **No other change in behavior.**
+  - All 1,996 fresh states over a 48,000-hour synthetic series match
+    `5a10044`.
+  - 140 results, 440 files and eight planned ledgers over eight synthetic
+    shapes match RBT-103's reviewed code (`479d317`).
+  - A 54-entry synthetic development plan matches across 165 files, its
+    report and its public index.
+  - Every configuration's spec hash is unchanged.
+  - The trial count, the digest protocol, recovery, report reproduction
+    and the keep criterion hold.
+
+  Only `trend_engine.py`, A1's tests and the records changed.
+- **Point in time.** A1 reads only rows available at the decision, and the
+  unchanged reader and builder refuse synthetic rows before 2020 or in the
+  holdout. A1's own state code assumes rows the builder admitted.
+- **Performance.** On 48,000 synthetic hours with one or two contracts
+  each, a 96-hour gap and 2,000 decisions, the fixed code took 85 seconds,
+  against 83 seconds before the fixes.
+- **The tests.** All eight new and changed tests fail against `5a10044`.
+  The reviewer's own reconstruction of the 16 fix mutants killed all 16.
+  The staleness test's change corrects the defect and is not a weakening.
+- **No holdout or prohibited-window exposure,** and no owner question.
+
+A1's code review is closed.
+
+### RBT-104-A1 owner ruling on the run (2026-12-05)
+
+The run follows the owner's rulings for RBT-103's run (2026-12-04): the
+run store is the private repository's worktree at `f36ad14`, and the check
+of the run reads a value-free record staged outside the private
+repository.
+
+The owner chose the recommended option on one new question: **the keep
+decision in public.** The public record states `KEPT` or `NOT_KEPT` and
+the criterion, as for RBT-103's GO. It gives no metric value. The values
+stay in the private report.
+
+### RBT-104-A1 the run (2026-12-05)
+
+- **Where.** On the owner's PC, with plan id `rbt104_a1_v1`:
+  - at the reviewed public commit `65055f6`, with no uncommitted tracked
+    change;
+  - from the V2 run store, a git worktree of the private repository at
+    `f36ad14`.
+
+  No database was connected, and no network was used.
+- **The plan:** 18 entries, the core and the core with A1 on three venues
+  × three rungs. All 18 were written to the ledger before any run.
+- **The four steps** each ran in a fresh process, and each exited 0:
+
+  | Step | Start (UTC) | End (UTC) | Outcome |
+  | --- | --- | --- | --- |
+  | `run` | 12:35:54 | 12:39:36 | 18 runs, all `COMPLETED`; 56 private files and the plan's public index |
+  | `verify` | 12:39:36 | 12:43:20 | reproduced byte for byte (57 files) |
+  | `report` | 12:43:20 | 12:43:23 | the private report and its public index |
+  | `verify-report` | 12:43:23 | 12:43:26 | reproduced byte for byte |
+
+- **The private files.** The plan's 57 files and the report are committed
+  to the private repository's main branch as `3a17a58`. All 58 were
+  copied there unchanged, which their sha256 digests confirm.
+- **The public indexes,** under `backtest_evidence/research_backtest_v2/`:
+
+  | File | sha256 | Bytes |
+  | --- | --- | --- |
+  | `rbt104_a1_v1_index.json` | `82f47e29b5ba2e9b3aa5948461a62728763236bcd32e22480e21961b30c98102` | 13,498 |
+  | `rbt104_a1_v1_report_index.json` | `ce27a08c3500b5f91f44a41b89db6f99d8d7ae66f2e26abbeefaf3a37e60bc95` | 1,091 |
+
+  Both are value-free: digests, sizes, counts and identities. The report
+  index binds:
+  - the report's sha256
+    `550df8d9687944f14a24256e2658db3eee5cf5f6dac62d622419d54fd6372ab4`;
+  - the planned ledger's sha256
+    `6f953710ebdf02b2ea1053b1e6e24d0fe1c4f7093bee9576a8a76ccdb5f17372`;
+  - A1's spec sha256 `d3e85840…aadb6`;
+  - its counts: 18 completed runs, two ledger plans and eight trials.
+    `CORE_A1` is the one new trial.
+- **A1's keep decision (V8 §9): NOT_KEPT.** With A1, the Calmar is not
+  higher than the baseline's on any of the three venues at `base`, each
+  over A1's comparison span. The baseline is the frozen core alone. The
+  decision is mechanical, from the private report. It is development
+  evidence only.
+- **The next add-on's baseline** stays the frozen core alone, since no
+  add-on has been kept.
+- **The holdout** stays NOT COLLECTED. BTC-019 is untouched.
+
+**Next:** the independent xHigh check of the run, on a value-free record.
+Then A2's spec, which the owner approves before A2's first run.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
