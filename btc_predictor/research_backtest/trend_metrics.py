@@ -461,6 +461,39 @@ def holding_time_summary(hours: Sequence[int]) -> dict[str, dict[str, Any]]:
 
 
 @_fixed
+def _calmar_parts(navs: Sequence[Decimal], span_days: int) -> tuple[Metric, Metric, Metric]:
+    """§18's CAGR, maximum drawdown and Calmar of one span's day-end NAVs: the one computation of each, which
+    :func:`span_metrics` and :func:`span_calmar` share."""
+
+    growth = cagr(navs[0], navs[-1], span_days)
+    drawdown = maximum_drawdown(navs)
+    if growth.value is None or drawdown.value is None:
+        calmar = _undefined(UNDEFINED_INPUT, span_days)
+    elif drawdown.value == 0:
+        calmar = _undefined(ZERO_DRAWDOWN, span_days)
+    else:
+        calmar = Metric(growth.value / drawdown.value, count=span_days)
+    return growth, drawdown, calmar
+
+
+@_fixed
+def span_calmar(run: EngineRun, first: datetime, last: datetime) -> dict[str, Any]:
+    """RBT-104: §18's Calmar of one run over one span, with the CAGR and maximum drawdown it is made of, exactly as
+    :func:`span_metrics` computes them. It reads only the run's day ends, so a stored result's rebuilt day ends serve
+    (policy V8 section 9: an add-on's comparison span)."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        navs = [point.nav for point in span_points(run, first, last)]
+        growth, drawdown, calmar = _calmar_parts(navs, (last - first) // DAY)
+        return {
+            "first_instant": first.isoformat(),
+            "last_instant": last.isoformat(),
+            "cagr": growth.as_record(),
+            "maximum_drawdown": drawdown.as_record(),
+            "calmar": calmar.as_record(),
+        }
+
+
 def span_metrics(run: EngineRun, first: datetime, last: datetime) -> dict[str, Any]:
     """Every §18 metric of one run over one span, with its counts and the span's episodes."""
 
@@ -470,14 +503,7 @@ def span_metrics(run: EngineRun, first: datetime, last: datetime) -> dict[str, A
         navs = [point.nav for point in points]
         returns = daily_returns(points)
         span_days = (last - first) // DAY
-        growth = cagr(navs[0], navs[-1], span_days)
-        drawdown = maximum_drawdown(navs)
-        if growth.value is None or drawdown.value is None:
-            calmar = _undefined(UNDEFINED_INPUT, span_days)
-        elif drawdown.value == 0:
-            calmar = _undefined(ZERO_DRAWDOWN, span_days)
-        else:
-            calmar = Metric(growth.value / drawdown.value, count=span_days)
+        growth, drawdown, calmar = _calmar_parts(navs, span_days)
         held = sum(1 for point in days if point.quantity > 0)
         notional = sum((fill.notional for fill in run.fills if fill.outcome in TRADED and first <= fill.bar_start < last), Decimal(0))
         if not days:

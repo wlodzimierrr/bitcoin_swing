@@ -56,6 +56,7 @@ from typing import Any, NoReturn
 
 from btc_predictor.backtest.costs import BASE_PROFILE, COST_PROFILES, cost_profile
 from btc_predictor.data import OhlcvBar
+from btc_predictor.data.derivatives import FuturesBasis
 from btc_predictor.research_backtest import trend_core as core
 from btc_predictor.research_backtest import trend_engine as engine
 from btc_predictor.research_backtest import trend_metrics as metrics
@@ -89,6 +90,10 @@ CORE_PURPOSE = "CORE"
 SENSITIVITY_PURPOSE = "SENSITIVITY"
 BENCHMARK_PURPOSE = "BENCHMARK"
 PURPOSES = (CORE_PURPOSE, SENSITIVITY_PURPOSE, BENCHMARK_PURPOSE, *(f"ADDON_A{n}" for n in range(1, 6)), "REVISED_CORE")
+ADDON_A1_PURPOSE = "ADDON_A1"
+# RBT-104: A1's spec, approved by the owner and reviewed before A1's first run; its configuration binds this digest
+A1_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a1_futures_basis_haircut_v1.md"
+A1_SPEC_SHA256 = "d3e85840866ad66d246e0add0ac405e4a6049ab3727e21c184463a64406aadb6"
 
 COMPLETED = "COMPLETED"
 FAILED = "FAILED"
@@ -118,6 +123,7 @@ VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
 # records, trades, episodes and years; the runner's B3 match). The runner's tests check each against genuine results.
 METRIC_FIELDS = frozenset(("value", "reason", "count"))
 DECISION_RECORD_FIELDS = frozenset(engine.RECORD_FIELDS)
+A1_STATE_FIELDS = frozenset(engine.A1_STATE_FIELDS)
 SUB_RULE_FIELDS = frozenset(("lookback", "defined", "state", "entry_channel", "exit_channel", "changed"))
 FILL_FIELDS = frozenset(
     ("decision_instant", "bar_start", "side", "requested", "quantity", "reference_price", "price", "notional", "fee")
@@ -156,6 +162,7 @@ def _decision_days(window: Any = DATA_WINDOW) -> tuple[tuple[str, str], ...]:
 
 
 DECISION_DAYS = _decision_days()
+DECISION_INSTANTS = tuple(datetime.fromisoformat(instant) for instant, _ in DECISION_DAYS)
 
 
 class TrendRunnerRefused(ValueError):
@@ -181,6 +188,7 @@ class Configuration:
     parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS
     compared_to: str | None = None
     label: str | None = None
+    addons: tuple[str, ...] = ()  # RBT-104: the add-ons the core carries; none for every RBT-103 configuration
 
     def __post_init__(self) -> None:
         if not _ID.fullmatch(self.config_id) or self.purpose not in PURPOSES or self.kind not in core.STRATEGY_KINDS:
@@ -189,11 +197,22 @@ class Configuration:
             raise TrendRunnerRefused("PLAN_REFUSED", "exactly the benchmarks are B1-B3")
         if (self.compared_to is None) == (self.purpose == BENCHMARK_PURPOSE):
             raise TrendRunnerRefused("PLAN_REFUSED", "a benchmark, and only a benchmark, names the strategy it is compared with")
+        if type(self.addons) is not tuple or (self.addons != ()) != (self.purpose == ADDON_A1_PURPOSE) or self.addons not in ((), (core.A1,)):
+            raise TrendRunnerRefused("PLAN_REFUSED", "exactly A1's configuration carries A1, and nothing else carries an add-on")
+        if self.addons and self.kind != core.CORE:
+            raise TrendRunnerRefused("PLAN_REFUSED", "only the core carries an add-on")
+
+    def strategy(self) -> core.Strategy:
+        """The configuration's strategy, for every kind but B3, whose target comes from its core's run."""
+
+        return core.Strategy(self.kind, addons=self.addons)
 
     def spec(self) -> dict[str, Any]:
-        """The configuration's specification: what its spec hash binds."""
+        """The configuration's specification: what its spec hash binds. An add-on's spec file is bound by its
+        sha256, with its parameters (RBT-104, policy V8 section 9); a configuration without one is specified exactly
+        as before, so the core's spec hash does not change."""
 
-        return {
+        spec = {
             "strategy_version": core.STRATEGY_VERSION,
             "rulebook": core.RULEBOOK_ID,
             "policy": core.POLICY_ID,
@@ -201,6 +220,9 @@ class Configuration:
             "parameters": self.parameters.as_record(),
             "compared_to": self.compared_to,
         }
+        if self.addons:
+            spec["addons"] = [{"addon": core.A1, "spec_file": A1_SPEC_PATH.as_posix(), "spec_sha256": A1_SPEC_SHA256, "parameters": engine.a1_parameters()}]
+        return spec
 
     def spec_sha256(self) -> str:
         return sha256_hex(canonical_json_bytes(self.spec()))
@@ -223,6 +245,8 @@ SENSITIVITY_CONFIGURATIONS = tuple(
     Configuration(name, SENSITIVITY_PURPOSE, core.CORE, replace(core.RULEBOOK_PARAMETERS, **change), label=SENSITIVITY_LABEL)
     for name, change in _SENSITIVITY_CHANGES
 )
+# RBT-104: the frozen core plus A1, compared with the frozen core alone, its baseline (policy V8 section 9)
+A1_CONFIGURATION = Configuration("CORE_A1", ADDON_A1_PURPOSE, core.CORE, addons=(core.A1,))
 
 
 @dataclass(frozen=True)
@@ -288,13 +312,17 @@ def digest_record(plan_id: str, planned_sha256: str, entry_id: str, result_sha25
     )
 
 
-def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
-    """Policy V8 §8's runs, each venue's core before its benchmarks (B3 needs the core's ``ē``)."""
-
+def _check_venues_and_rungs(venues: Sequence[str], rungs: Sequence[str]) -> None:
     if not venues or any(venue not in VENUE_IDS for venue in venues) or len(set(venues)) != len(venues):
         raise TrendRunnerRefused("PLAN_REFUSED", "the plan's venues are distinct PRICE_SOURCE_POLICY_V1 venues")
     if not rungs or any(rung not in COST_PROFILES for rung in rungs) or len(set(rungs)) != len(rungs):
         raise TrendRunnerRefused("PLAN_REFUSED", "the plan's rungs are distinct BTC-181 rungs")
+
+
+def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """Policy V8 §8's runs, each venue's core before its benchmarks (B3 needs the core's ``ē``)."""
+
+    _check_venues_and_rungs(venues, rungs)
     runs = []
     for venue in venues:
         for rung in rungs:
@@ -303,6 +331,55 @@ def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = C
         if BASE_PROFILE in rungs:
             runs.extend(PlannedRun(variant, venue, BASE_PROFILE) for variant in SENSITIVITY_CONFIGURATIONS)
     return tuple(runs)
+
+
+def a1_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """RBT-104-A1's runs (spec section 10, policy V8 section 9): on each venue and rung, the baseline, the frozen core
+    alone, then the core plus A1. Both run over the whole data window; the keep decision compares them over A1's
+    comparison span."""
+
+    _check_venues_and_rungs(venues, rungs)
+    return tuple(PlannedRun(configuration, venue, rung) for venue in venues for rung in rungs for configuration in (CORE_CONFIGURATION, A1_CONFIGURATION))
+
+
+DEVELOPMENT_PLAN = "development"
+A1_PLAN = "A1"
+PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN)
+
+
+def plan_of_kind(kind: str) -> tuple[PlannedRun, ...]:
+    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's (RBT-104)."""
+
+    if kind == DEVELOPMENT_PLAN:
+        return development_plan()
+    if kind == A1_PLAN:
+        return a1_plan()
+    raise TrendRunnerRefused("PLAN_REFUSED", f"unknown plan kind {kind!r}")
+
+
+def stored_plan_kind(stored_entries: Any, plan_id: str) -> str:
+    """The kind of plan a stored planned ledger holds: the one whose entries it holds exactly, or it refuses."""
+
+    for kind in PLAN_KINDS:
+        if stored_entries == _as_json([planned.as_record() for planned in plan_of_kind(kind)]):
+            return kind
+    raise TrendRunnerRefused("PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, so nothing is verified, run or reported")
+
+
+def uses_basis(plan: Sequence[PlannedRun]) -> bool:
+    """Whether a plan reads the futures basis: a plan holding a configuration that carries A1."""
+
+    return any(core.A1 in planned.configuration.addons for planned in plan)
+
+
+def check_addon_specs(plan: Sequence[PlannedRun], repository: Path) -> None:
+    """Every add-on spec a plan's configurations bind is the committed file, byte for byte (policy V8 section 9)."""
+
+    if not uses_basis(plan):
+        return
+    path = Path(repository) / A1_SPEC_PATH
+    if path.is_symlink() or not path.is_file() or sha256_hex(path.read_bytes()) != A1_SPEC_SHA256:
+        raise TrendRunnerRefused("SPEC_REFUSED", f"{A1_SPEC_PATH.as_posix()} is not A1's approved spec, sha256 {A1_SPEC_SHA256}")
 
 
 # --- the frozen dataset ----------------------------------------------------------------------------------------
@@ -316,13 +393,25 @@ class FrozenVenueBars:
     venue_manifest_sha256: Mapping[str, str]
     private_commit: str
     index_sha256: str
+    # RBT-104: the extended snapshot's futures-basis rows under FUTURES_BASIS_CONTRACT_V1, shared by every venue, and
+    # that snapshot's manifest digest, which a plan reading them binds
+    futures_basis: tuple[FuturesBasis, ...] = ()
+    extended_manifest_sha256: str | None = None
 
-    def identity(self) -> dict[str, Any]:
-        return {
+    def identity(self, *, basis: bool = False) -> dict[str, Any]:
+        """The dataset a plan reads. A plan reading the basis also binds the extended snapshot's manifest; any other
+        plan's identity is exactly as before."""
+
+        identity = {
             "private_dataset_commit": self.private_commit,
             "dataset_index_sha256": self.index_sha256,
             "venue_manifest_sha256": dict(sorted(self.venue_manifest_sha256.items())),
         }
+        if basis:
+            if self.extended_manifest_sha256 is None:
+                raise TrendRunnerRefused("DATASET_REFUSED", "the dataset has no extended snapshot, so A1 has no basis rows")
+            identity["extended_manifest_sha256"] = self.extended_manifest_sha256
+        return identity
 
 
 def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
@@ -343,6 +432,8 @@ def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
         {dataset.venue.venue_id: dataset.manifest_sha256 for dataset in datasets.venues},
         private,
         sha256_hex(index_bytes),
+        datasets.extended.futures_basis,
+        datasets.extended.manifest_sha256,
     )
 
 
@@ -455,10 +546,12 @@ def execute_plan(
     core's span (§19), and is not run when ``ē`` is undefined, as when that core was refused (review F2).
     """
 
-    manifest, planned_bytes = planned_ledger(plan, frozen.identity(), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
+    manifest, planned_bytes = planned_ledger(plan, frozen.identity(basis=uses_basis(plan)), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
     planned_sha256 = sha256_hex(planned_bytes)
     files: dict[str, bytes] = {}
     completions: list[dict[str, Any]] = []
+    # RBT-104: A1's state at every decision instant, from the basis rows every venue shares, evaluated once
+    a1_states = engine.a1_states(frozen.futures_basis, DECISION_INSTANTS) if uses_basis(plan) else None
 
     def complete(planned: PlannedRun, status: str, reason: str | None, result: bytes | None = None) -> None:
         digest = None if result is None else sha256_hex(result)
@@ -481,7 +574,7 @@ def execute_plan(
         progress(f"run {planned.entry_id}")
         matched = None
         if configuration.kind != core.B3:
-            strategy = core.Strategy(configuration.kind)
+            strategy = configuration.strategy()
         else:
             key = (configuration.compared_to or "", planned.venue, planned.rung)
             if key not in core_runs:
@@ -514,6 +607,7 @@ def execute_plan(
                 cost_profile=cost_profile(planned.rung),
                 parameters=configuration.parameters,
                 window=DATA_WINDOW,
+                addon_states=a1_states if core.A1 in configuration.addons else None,
             )
         except (engine.TrendEngineRefused, core.TrendCoreRefused) as error:
             complete(planned, FAILED, error.code)
@@ -635,6 +729,8 @@ def _is_strategy_record(record: Mapping[str, Any]) -> bool:
     only for B3, and B3's a canonical decimal in ``[0, 1]``. B3's target is computed from its core's run, so only its
     form is checked here."""
 
+    if "addons" in record:  # RBT-104: a core carrying A1, named as the decision owner names it
+        return set(record) == {"kind", "constant_target", "addons"} and record == _as_json(core.Strategy(core.CORE, addons=(core.A1,)).as_record())
     if set(record) != {"kind", "constant_target"}:
         return False
     target = record["constant_target"]
@@ -676,6 +772,9 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
     strategy = run_manifest["strategy"]
     if any(run_manifest[key] != value for key, value in expected.items()) or not isinstance(strategy, dict) or strategy.get("kind") != spec["kind"]:
         return False
+    addons = [addon["addon"] for addon in spec.get("addons", [])]  # RBT-104: the add-ons the entry's spec binds
+    if strategy.get("addons", []) != addons:
+        return False
     dataset = manifest["dataset"]
     if result["dataset_manifest"] != {**dataset, "venue": venue, "venue_manifest_sha256": dataset["venue_manifest_sha256"].get(venue)}:
         return False
@@ -692,7 +791,7 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
         or (run["engine_version"], run["decision_owner_version"], run["starting_nav"])
         != (versions["engine_version"], versions["decision_owner_version"], starting_nav)
         or (run["venue"], run["strategy"], run["parameters"], run["cost_profile"], run["window"]) != (venue, strategy, spec["parameters"], costs, window)
-        or not _is_engine_record(run, spec["parameters"]["ladder"])
+        or not _is_engine_record(run, spec["parameters"]["ladder"], addons)
     ):
         return False
     matched, metrics_record, reason = result["matched_exposure"], result["metrics"], result["metrics_reason"]
@@ -716,17 +815,21 @@ def _all_have_fields(records: Any, fields: frozenset[str]) -> bool:
     return isinstance(records, list) and all(_has_fields(record, fields) for record in records)
 
 
-def _is_engine_record(run: Mapping[str, Any], ladder: Sequence[int]) -> bool:
+def _is_engine_record(run: Mapping[str, Any], ladder: Sequence[int], addons: Sequence[str] = ()) -> bool:
     """Review U1 (owner ruling 2026-12-03): the engine record's fields the window fixes, its first and last decision
     instants and one record and one day end at each decision instant with the day it closes, and the field names of
     its records, sub-rules, fills, day ends and final state. Review V1: a record's sub-rules are one per planned
     ladder rung, in ladder order, each naming that rung's lookback, and its fill names its own decision instant.
+    RBT-104: a run of a core carrying A1 has A1's field in every record, null or with A1's state's field names.
     Their values are its outputs, not checked here."""
 
     records, day_ends = run["records"], run["day_ends"]
     if (run["first_instant"], run["last_instant"]) != (DECISION_DAYS[0][0], DECISION_DAYS[-1][0]):
         return False
-    if not _all_have_fields(records, DECISION_RECORD_FIELDS) or not _all_have_fields(day_ends, DAY_END_FIELDS):
+    fields = DECISION_RECORD_FIELDS | ({engine.A1_RECORD_FIELD} if core.A1 in addons else set())
+    if not _all_have_fields(records, fields) or not _all_have_fields(day_ends, DAY_END_FIELDS):
+        return False
+    if core.A1 in addons and not all(record[engine.A1_RECORD_FIELD] is None or _has_fields(record[engine.A1_RECORD_FIELD], A1_STATE_FIELDS) for record in records):
         return False
     if [(record["instant"], record["day"]) for record in records] != list(DECISION_DAYS):
         return False
@@ -1312,6 +1415,196 @@ def _stored_report_inputs(stored_report: bytes, plan_id: str) -> tuple[str, Any]
     return ticket, snapshot
 
 
+# --- RBT-104-A1: the add-on report and the keep decision (policy V8 section 9, spec A1 section 10) -------------------
+
+ADDON_REPORT_VERSION = "SWING_V2_0_ADDON_REPORT_V1"
+ADDON_REPORT_INDEX_VERSION = "SWING_V2_0_ADDON_REPORT_INDEX_V1"
+A1_REPORT_FILE = "a1_report.json"
+KEPT = "KEPT"
+NOT_KEPT = "NOT_KEPT"
+KEEP_CRITERION = (
+    "the baseline plus the add-on has a higher Calmar than the baseline on all three venues at base, each over the "
+    "add-on's comparison span; a tie is not kept (policy V8 section 9)"
+)
+A1_NOT_DEFINED = "A1_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A1 defined and fresh: no comparison span
+BASELINE = "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; no add-on has been kept (spec A1 section 10)"
+
+
+def report_file_of_kind(kind: str) -> str:
+    """The private report's file name for a plan of this kind."""
+
+    return {DEVELOPMENT_PLAN: REPORT_FILE, A1_PLAN: A1_REPORT_FILE}[kind]
+
+
+def a1_comparison_start(result: Mapping[str, Any]) -> datetime | None:
+    """Spec A1 section 10: the first decision of a run carrying A1 at which A1 is defined and fresh. A1 is evaluated
+    only at decisions from the trading start (spec section 4), so that decision is never before it; ``None`` when there
+    is none."""
+
+    for record in result["run"]["records"]:
+        state = record[engine.A1_RECORD_FIELD]
+        if state is not None and state["reason"] is None:
+            return datetime.fromisoformat(record["instant"])
+    return None
+
+
+def a1_counts(result: Mapping[str, Any]) -> dict[str, Any]:
+    """A1's states over a run: how many decisions evaluated it, its multiplier at them, and why it dropped out."""
+
+    states = [record[engine.A1_RECORD_FIELD] for record in result["run"]["records"] if record[engine.A1_RECORD_FIELD] is not None]
+    return {"evaluated": len(states), "multipliers": _counts([state["multiplier"] for state in states]), "reasons": _counts([state["reason"] for state in states])}
+
+
+def a1_comparison(results: Mapping[str, Mapping[str, Any] | None], venue: str, rung: str) -> dict[str, Any]:
+    """The baseline and the baseline plus A1 on one venue and rung, each run's Calmar over A1's comparison span: from
+    the later of its first decision with A1 defined and fresh and the baseline's trading start, to the window's end
+    (spec A1 section 10). An undefined Calmar or a missing result is not higher."""
+
+    baseline = results.get(f"{CORE_CONFIGURATION.config_id}.{venue}.{rung}")
+    added = results.get(f"{A1_CONFIGURATION.config_id}.{venue}.{rung}")
+    record: dict[str, Any] = {
+        "venue": venue, "rung": rung, "first_instant": None, "last_instant": None, "baseline": None, "with_a1": None, "higher": False, "reason": None,
+    }
+    if not baseline or not added or baseline["metrics"] is None or added["metrics"] is None:
+        return {**record, "reason": NO_RESULT}
+    started = baseline["run"]["trading_start"]
+    if added["run"]["trading_start"] != started:  # unreachable: A1 changes no signal, so not the trading start
+        raise TrendRunnerRefused("REPORT_REFUSED", f"the baseline and the baseline plus A1 on {venue} at {rung} start trading apart")
+    first = a1_comparison_start(added)
+    if first is None:
+        return {**record, "reason": A1_NOT_DEFINED}
+    first = max(first, datetime.fromisoformat(started))
+    last = datetime.fromisoformat(added["run"]["last_instant"])
+    theirs = metrics.span_calmar(stored_day_ends(baseline), first, last)
+    ours = metrics.span_calmar(stored_day_ends(added), first, last)
+    record.update(first_instant=first.isoformat(), last_instant=last.isoformat(), baseline=theirs, with_a1=ours)
+    with localcontext(core.NUMERIC_CONTEXT):
+        if ours["calmar"]["value"] is None or theirs["calmar"]["value"] is None:
+            record["reason"] = CALMAR_UNDEFINED
+        elif Decimal(ours["calmar"]["value"]) > Decimal(theirs["calmar"]["value"]):
+            record["higher"] = True
+        else:
+            record["reason"] = NOT_HIGHER
+    return record
+
+
+def a1_keep(results: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
+    """Policy V8 section 9 applied to A1: ``KEPT`` only if the baseline plus A1 has a higher Calmar than the baseline
+    on all three venues at ``base``, over A1's comparison span. A tie is not kept."""
+
+    venues = [a1_comparison(results, venue, BASE_PROFILE) for venue in VENUE_IDS]
+    return {
+        "addon": core.A1,
+        "criterion": KEEP_CRITERION,
+        "baseline": BASELINE,
+        "rung": BASE_PROFILE,
+        "venues": venues,
+        "decision": KEPT if all(record["higher"] for record in venues) else NOT_KEPT,
+        "evidence": DEVELOPMENT_EVIDENCE,
+    }
+
+
+def a1_report(
+    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
+    """RBT-104-A1's private report of one finished A1 plan (policy V8 section 9) and its value-free public index.
+
+    The plan must be A1's plan and finished, and each result must hold exactly the bytes its ledger names. The report
+    carries every run's §18 metrics with their counts, per-year and half-year results; A1's states over each run
+    carrying it; the DSR of each trial on each venue at ``base``, deflated by every trial in the ledger (V8 section 7);
+    the baseline and the baseline plus A1 compared over A1's comparison span on every venue and rung; and the keep
+    decision. Its ledger snapshot is RBT-103's (reviews F1 and N1): it reads finished plans only, and
+    ``verify-report`` remakes it from the snapshot it holds. It reads no dataset and runs nothing.
+    """
+
+    directory = plan_directory(store_root, plan_id)
+    entries, summarized = _plan_entries(directory)
+    if not summarized:
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is unfinished: it has no closing summary, so it is not reported")
+    plan = a1_plan()
+    planned_bytes = (directory / PLANNED_FILE).read_bytes()
+    planned = json.loads(planned_bytes)
+    if planned["entries"] != _as_json([run.as_record() for run in plan]):
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is not A1's plan, so it is not reported as A1's")
+    results: dict[str, dict[str, Any] | None] = {}
+    runs = []
+    for entry in entries:
+        identifier = entry["entry_id"]
+        result = _stored_result(directory, entry) if entry["status"] == COMPLETED else None
+        reason = _ledger_file(directory / completion_file(identifier), plan_id, f"completion of {identifier}")["reason"]
+        results[identifier] = result
+        run = _report_run(entry, reason, result)
+        if entry["config_id"] == A1_CONFIGURATION.config_id:
+            run["a1"] = None if result is None else a1_counts(result)
+        runs.append(run)
+    ledger = ledger_snapshot(_finished_ledger(store_root)) if snapshot is None else _held_snapshot(store_root, snapshot)
+    if not any(record["plan_id"] == plan_id for record in ledger):
+        raise TrendRunnerRefused("REPORT_REFUSED", f"the report's ledger snapshot does not hold plan {plan_id}")
+    trials, sharpes = _trial_sharpes(store_root, ledger)
+    deflated = [
+        _deflated_sharpe(entry, results[entry["entry_id"]], trials, sharpes)
+        for entry in entries
+        if entry["purpose"] != BENCHMARK_PURPOSE and entry["rung"] == BASE_PROFILE
+    ]
+    report = {
+        "report_version": ADDON_REPORT_VERSION,
+        "ticket": ticket,
+        "plan_id": plan_id,
+        "code_commit": code_commit,
+        "planned_sha256": sha256_hex(planned_bytes),
+        "identity": planned["manifest"],
+        "addon": {"addon": core.A1, "spec_file": A1_SPEC_PATH.as_posix(), "spec_sha256": A1_SPEC_SHA256, "parameters": engine.a1_parameters()},
+        "evidence_class": EVIDENCE_CLASS,
+        "canonical_reference": CANONICAL_REFERENCE,
+        "policy": core.POLICY_ID,
+        "strategy_version": core.STRATEGY_VERSION,
+        "evidence_status": DEVELOPMENT_EVIDENCE,
+        "prohibited_uses": list(PROHIBITED_USES),
+        "holdout": HOLDOUT_STATUS,
+        "ledger": {"plans": sorted({entry["plan_id"] for entry in ledger}), "entries": ledger, "trial_count": trial_count(ledger)},
+        "counts": {"runs": len(runs), **_counts([run["status"] for run in runs])},
+        "runs": runs,
+        "deflated_sharpe_ratio": deflated,
+        "comparisons": [a1_comparison(results, venue, rung) for venue in VENUE_IDS for rung in COST_PROFILES],
+        "keep": a1_keep(results),
+    }
+    report_bytes = canonical_json_bytes(report)
+    index = {
+        "index_version": ADDON_REPORT_INDEX_VERSION,
+        "ticket": ticket,
+        "plan_id": plan_id,
+        "code_commit": code_commit,
+        "plan_index": index_file(plan_id),
+        "planned_sha256": report["planned_sha256"],
+        "addon": core.A1,
+        "addon_spec_sha256": A1_SPEC_SHA256,
+        "evidence_class": EVIDENCE_CLASS,
+        "canonical_reference": CANONICAL_REFERENCE,
+        "policy": core.POLICY_ID,
+        "strategy_version": core.STRATEGY_VERSION,
+        "evidence_status": DEVELOPMENT_EVIDENCE,
+        "prohibited_uses": list(PROHIBITED_USES),
+        "holdout": HOLDOUT_STATUS,
+        "counts": {**report["counts"], "ledger_plans": len(report["ledger"]["plans"]), "trial_count": report["ledger"]["trial_count"]},
+        "files": {A1_REPORT_FILE: {"sha256": sha256_hex(report_bytes), "size": len(report_bytes)}},
+        "private_repository_commit": None,
+    }
+    return report_bytes, canonical_json_bytes(index)
+
+
+def report_of_kind(kind: str) -> Callable[..., tuple[bytes, bytes]]:
+    """The report a plan of this kind gets: RBT-103's development report, or RBT-104-A1's add-on report."""
+
+    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report}[kind]
+
+
+def plan_kind_at(directory: Path, plan_id: str) -> str:
+    """The kind of the plan stored in ``directory``, read from its planned ledger."""
+
+    planned = _ledger_file(directory / PLANNED_FILE, plan_id, "planned ledger")
+    return stored_plan_kind(planned.get("entries"), plan_id)
+
+
 # --- the command line (RBT-103 runs it) ---------------------------------------------------------------------------
 
 
@@ -1327,6 +1620,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root")
     parser.add_argument("--plan-id", required=True)
     parser.add_argument("--ticket", default="RBT-103")
+    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1)")
     args = parser.parse_args(argv)
     repository = build.PUBLIC_REPOSITORY
     try:
@@ -1335,30 +1629,35 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         directory = plan_directory(store.root, args.plan_id)
         if args.command in ("report", "verify-report"):  # RBT-103: from the stored results; no dataset, no run
             reports = report_directory(store.root, args.plan_id)
+            if args.command == "report" and (reports.exists() or reports.is_symlink()):
+                raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} has a report; a report is never rewritten")
+            if directory.is_symlink() or not directory.is_dir():
+                raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} does not exist, so it is not reported")
+            kind = plan_kind_at(directory, args.plan_id)  # RBT-104: the development report, or an add-on's
+            name, make = report_file_of_kind(kind), report_of_kind(kind)
             if args.command == "report":
-                if reports.exists() or reports.is_symlink():
-                    raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} has a report; a report is never rewritten")
-                report_bytes, index_bytes = development_report(store.root, args.plan_id, ticket=args.ticket, code_commit=code)
-                publication.publish({REPORT_FILE: report_bytes}, {report_index_file(args.plan_id): index_bytes}, private=reports, repository=repository)
-                out(f"plan {args.plan_id}: {REPORT_FILE} (private) and {report_index_file(args.plan_id)} (public) written")
+                report_bytes, index_bytes = make(store.root, args.plan_id, ticket=args.ticket, code_commit=code)
+                publication.publish({name: report_bytes}, {report_index_file(args.plan_id): index_bytes}, private=reports, repository=repository)
+                out(f"plan {args.plan_id}: {name} (private) and {report_index_file(args.plan_id)} (public) written")
                 return 0
-            stored_report = _file_bytes(reports / REPORT_FILE, args.plan_id, "report")
+            stored_report = _file_bytes(reports / name, args.plan_id, "report")
             stored_index = _file_bytes(repository / publication.PUBLIC_DIRECTORY / report_index_file(args.plan_id), args.plan_id, "report index")
             ticket, snapshot = _stored_report_inputs(stored_report, args.plan_id)
-            report_bytes, index_bytes = development_report(store.root, args.plan_id, ticket=ticket, code_commit=code, snapshot=snapshot)
+            report_bytes, index_bytes = make(store.root, args.plan_id, ticket=ticket, code_commit=code, snapshot=snapshot)
             same = (
                 report_bytes == stored_report
                 and index_bytes == stored_index
-                and sorted(path.name for path in reports.iterdir()) == [REPORT_FILE]
+                and sorted(path.name for path in reports.iterdir()) == [name]
             )
             out(f"plan {args.plan_id}: report {'reproduced byte for byte' if same else 'NOT reproduced'}")
             return 0 if same else 1
-        plan = development_plan()
         if args.command == "run":
+            plan = plan_of_kind(args.plan_kind)
             if directory.exists() or directory.is_symlink():
                 raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} exists; a plan is never rerun or rewritten")
+            check_addon_specs(plan, repository)  # RBT-104: the spec the plan binds is the committed, approved file
             frozen = load_frozen_venue_bars(store)
-            _, planned_bytes = planned_ledger(plan, frozen.identity(), plan_id=args.plan_id, ticket=args.ticket, code_commit=code)
+            _, planned_bytes = planned_ledger(plan, frozen.identity(basis=uses_basis(plan)), plan_id=args.plan_id, ticket=args.ticket, code_commit=code)
             # V8 §7: every entry is written before any result exists
             publication.publish({PLANNED_FILE: planned_bytes}, {}, private=directory, repository=repository)
             out(f"plan {args.plan_id}: {len(plan)} entries written to the ledger before any run")
@@ -1383,12 +1682,13 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} is unfinished: it has no closing summary, so nothing is verified or run")
         planned_bytes = (directory / PLANNED_FILE).read_bytes()
         stored = json.loads(planned_bytes)
-        # review R2: the stored plan must be the one that would run, before the dataset is loaded ...
-        if stored["entries"] != _as_json([planned.as_record() for planned in plan]):
-            raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} is not the current development plan, so nothing is verified or run")
+        # review R2: the stored plan must be one that would run, before the dataset is loaded (RBT-104: the
+        # development plan or A1's, whichever it holds exactly) ...
+        plan = plan_of_kind(stored_plan_kind(stored["entries"], args.plan_id))
+        check_addon_specs(plan, repository)
         frozen = load_frozen_venue_bars(store)
         # ... and its planned file, with its code commit, dataset identity and ticket, byte for byte before any run
-        _, expected = planned_ledger(plan, frozen.identity(), plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code)
+        _, expected = planned_ledger(plan, frozen.identity(basis=uses_basis(plan)), plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code)
         if expected != planned_bytes:
             raise TrendRunnerRefused(
                 "PLAN_REFUSED", f"plan {args.plan_id} was planned under another code commit, dataset or ticket, so nothing is verified or run"

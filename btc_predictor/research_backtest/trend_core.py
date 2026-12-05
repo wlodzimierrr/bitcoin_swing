@@ -89,6 +89,11 @@ B3 = "B3_CONSTANT_EXPOSURE"
 STRATEGY_KINDS = (CORE, B1, B2, B3)
 BENCHMARK_KINDS = (B1, B2, B3)
 
+# RBT-104: the add-ons a core may carry (Rulebook v2.0 §14), each a multiplier ``q_i ∈ [0, 1]`` whose owner lies
+# outside this module, which still reads only the venue's bars. The order is Rulebook v2.0 §14's.
+A1 = "A1"
+ADDONS = (A1,)
+
 
 class TrendCoreRefused(ValueError):
     """The decision owner refuses an input outside its declared surface, or an impossible state."""
@@ -322,10 +327,14 @@ def _sample_sd(values: Sequence[Decimal]) -> Decimal:
 
 @dataclass(frozen=True)
 class Strategy:
-    """The core, or one §19 benchmark. B3 carries its target, ``min(ē, 1)``, fixed before its run."""
+    """The core, or one §19 benchmark. B3 carries its target, ``min(ē, 1)``, fixed before its run.
+
+    RBT-104: the core may carry add-ons (§14), named in §14's order. A strategy without one records exactly as
+    before, so the core's results do not change."""
 
     kind: str
     constant_target: Decimal | None = None
+    addons: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.kind not in STRATEGY_KINDS:
@@ -336,10 +345,18 @@ class Strategy:
                 raise TrendCoreRefused("STRATEGY_REFUSED", "B3's target min(ē, 1) lies in [0, 1]")
         elif self.constant_target is not None:
             raise TrendCoreRefused("STRATEGY_REFUSED", "only B3 has a constant target")
+        addons = self.addons
+        if type(addons) is not tuple or any(addon not in ADDONS for addon in addons) or list(addons) != sorted(set(addons), key=ADDONS.index):
+            raise TrendCoreRefused("STRATEGY_REFUSED", "the add-ons are distinct known add-ons, in Rulebook v2.0 §14's order")
+        if addons and self.kind != CORE:
+            raise TrendCoreRefused("STRATEGY_REFUSED", "only the core carries add-ons")
 
     def as_record(self) -> dict[str, Any]:
         with localcontext(NUMERIC_CONTEXT):  # review F3
-            return {"kind": self.kind, "constant_target": None if self.constant_target is None else str(self.constant_target)}
+            record: dict[str, Any] = {"kind": self.kind, "constant_target": None if self.constant_target is None else str(self.constant_target)}
+            if self.addons:
+                record["addons"] = list(self.addons)
+            return record
 
 
 CORE_STRATEGY = Strategy(CORE)
@@ -389,12 +406,14 @@ def order_decision(
     cash: Decimal,
     nav_stop: bool,
     filled: bool,
+    multiplier: Decimal = CORE_MULTIPLIER,
 ) -> OrderDecision:
     """The order rule at a decision from the trading start (§8-§11, §19).
 
     ``nav_stop`` is whether the NAV stop was already in force; it comes into force here when NAV at this
     decision is zero or below, and stays (§11). ``filled`` is whether the strategy has had a fill, which ends a
-    benchmark's first-order rule (§19).
+    benchmark's first-order rule (§19). ``multiplier`` is ``Q``, the product of the core's add-on multipliers at
+    this decision (§8, §14), each from its own owner: 1 for a strategy without an add-on, and in ``[0, 1]``.
     """
 
     with localcontext(NUMERIC_CONTEXT):
@@ -404,10 +423,13 @@ def order_decision(
             raise TrendCoreRefused("STATE_REFUSED", "orders start at the trading start, once the signal is defined")
         if type(filled) is not bool:
             raise TrendCoreRefused("STATE_REFUSED", "the fill flag is a boolean")
+        if type(multiplier) is not Decimal or not multiplier.is_finite() or not Decimal(0) <= multiplier <= MAXIMUM_EXPOSURE:
+            raise TrendCoreRefused("STATE_REFUSED", "an add-on multiplier Q lies in [0, 1]")
+        if not strategy.addons and multiplier != CORE_MULTIPLIER:
+            raise TrendCoreRefused("STATE_REFUSED", "a strategy without an add-on has Q = 1")
         close = signal.close
         nav, stop, exposure = account_at(close, quantity=quantity, cash=cash, nav_stop=nav_stop)
         held = quantity
-        multiplier = CORE_MULTIPLIER
         share, scale = signal.share, signal.scale
         if share is None or scale is None:  # unreachable: signal.defined
             raise TrendCoreRefused("STATE_REFUSED", "orders start at the trading start, once the signal is defined")

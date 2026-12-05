@@ -28,11 +28,20 @@ window's end instant is a decision instant. At it, in this order:
 
 No bar that starts at or after the window's end instant is accepted, so a
 development run reads nothing from 2026.
+
+**RBT-104: add-on A1** (spec ``A1_FUTURES_BASIS_HAIRCUT_V1``,
+``docs/strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md``). Its owner,
+:func:`a1_state`, reads only futures-basis rows. It computes the basis z-score
+through the Phase-1 owner ``futures_basis_health``, unchanged. A run of a core
+carrying A1 takes A1's state at each decision instant and applies its
+multiplier as ``Q`` at each decision from the trading start; its records carry
+that state. A run without an add-on records exactly as before.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from bisect import bisect_left, bisect_right
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
@@ -41,6 +50,8 @@ from typing import Any
 from btc_predictor.backtest.costs import COST_PROFILES, CostProfile
 from btc_predictor.backtest.engine import validate_backtest_bars
 from btc_predictor.data import OhlcvBar
+from btc_predictor.data.derivatives import FuturesBasis
+from btc_predictor.features.positioning import futures_basis_health
 from btc_predictor.portfolio.account import BUY_SIDE, SELL_SIDE
 from btc_predictor.research_backtest import trend_core as core
 from btc_predictor.research_backtest.replay_inputs import (
@@ -92,6 +103,119 @@ RECORD_FIELDS = (
     "delta",
     "fill",
 )
+
+
+# --- RBT-104: add-on A1, the futures-basis haircut (spec A1_FUTURES_BASIS_HAIRCUT_V1) ------------------------------
+
+A1_SPEC_VERSION = "A1_FUTURES_BASIS_HAIRCUT_V1"
+A1_HISTORY_DAYS = 180  # spec §5, §11: INHERITED, futures_basis_health's window
+A1_MINIMUM_HISTORY = 2160  # spec §5, §11: OWNER_FIXED 2026-12-04, half the window's 4,320 hours
+A1_THRESHOLD = Decimal(2)  # spec §2: q = 0.5 when z >= 2, whatever the basis's sign (owner ruling on review F1)
+A1_HAIRCUT = Decimal("0.5")
+A1_NO_HAIRCUT = Decimal(1)
+A1_STALENESS = timedelta(hours=24)  # spec §4: fresh only when D - 24 hours < t_D <= D
+A1_INPUT_MISSING = "A1_INPUT_MISSING"
+A1_INPUT_STALE = "A1_INPUT_STALE"
+A1_INSUFFICIENT_HISTORY = "A1_INSUFFICIENT_HISTORY"
+A1_ZERO_VARIANCE = "A1_ZERO_VARIANCE"
+A1_REASONS = (A1_INPUT_MISSING, A1_INPUT_STALE, A1_INSUFFICIENT_HISTORY, A1_ZERO_VARIANCE)
+A1_RECORD_FIELD = "a1"  # a record of a run carrying A1 holds its state (spec §9); null where A1 is not evaluated
+A1_STATE_FIELDS = ("multiplier", "zscore", "observation_time", "history_count", "reason")
+_OWNER_REASONS = {  # the owner's reason codes, as spec §6 names them
+    "FUTURES_BASIS_INSUFFICIENT_HISTORY": A1_INSUFFICIENT_HISTORY,
+    "FUTURES_BASIS_ZERO_VARIANCE": A1_ZERO_VARIANCE,
+}
+
+
+def a1_parameters() -> dict[str, Any]:
+    """A1's parameters (spec §11), as its configuration binds them."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        return {
+            "spec_version": A1_SPEC_VERSION,
+            "history_days": A1_HISTORY_DAYS,
+            "minimum_history": A1_MINIMUM_HISTORY,
+            "threshold": str(A1_THRESHOLD),
+            "haircut": str(A1_HAIRCUT),
+            "staleness_hours": A1_STALENESS // timedelta(hours=1),
+            "rebalance_trigger": False,
+        }
+
+
+@dataclass(frozen=True)
+class A1State:
+    """A1 at one decision instant (spec §4-§6, §9): its multiplier, and why it dropped out when it did."""
+
+    multiplier: Decimal
+    zscore: Decimal | None
+    observation_time: datetime | None
+    history_count: int | None
+    reason: str | None
+
+    def as_record(self) -> dict[str, Any]:
+        with localcontext(core.NUMERIC_CONTEXT):
+            return {
+                "multiplier": _number(self.multiplier),
+                "zscore": _number(self.zscore),
+                "observation_time": _iso(self.observation_time),
+                "history_count": self.history_count,
+                "reason": self.reason,
+            }
+
+
+class _BasisRows:
+    """The basis rows in observation-time order, so each decision reads only the rows its z-score can reach."""
+
+    def __init__(self, rows: Sequence[FuturesBasis]) -> None:
+        if not isinstance(rows, Sequence) or any(type(row) is not FuturesBasis for row in rows):
+            raise TrendEngineRefused("ADDON_REFUSED", "A1 reads futures-basis rows only (spec §3)")
+        self.rows = tuple(sorted(rows, key=lambda row: row.as_record()["observation_time"]))
+        self.times = [row.as_record()["observation_time"] for row in self.rows]
+        self.visible_from = min((max(row.observation_time, row.available_at) for row in self.rows), default=None)
+
+    def state(self, instant: datetime) -> A1State:
+        missing = A1State(A1_NO_HAIRCUT, None, None, None, A1_INPUT_MISSING)
+        if self.visible_from is None or instant < self.visible_from:
+            return missing  # spec §6: no basis row is available at or before D
+        # spec §4: the latest value with t_D in (D - 24 hours, D], read from rows available at D
+        low, high = bisect_right(self.times, instant - A1_STALENESS), bisect_right(self.times, instant)
+        fresh = [row for row in self.rows[low:high] if row.available_at <= instant]
+        if not fresh:
+            return A1State(A1_NO_HAIRCUT, None, None, None, A1_INPUT_STALE)
+        latest = max(row.observation_time for row in fresh)
+        # the owner reads the history [t_D - 180 days, t_D) and the average at t_D; no later row is available at D
+        start = bisect_left(self.times, latest - timedelta(days=A1_HISTORY_DAYS))
+        found = futures_basis_health(
+            self.rows[start:high], as_of=instant, zscore_window_days=A1_HISTORY_DAYS, min_zscore_observations=A1_MINIMUM_HISTORY
+        )
+        if found.observation_time != latest:  # unreachable: the owner picks the latest observation available at D
+            raise TrendEngineRefused("ADDON_REFUSED", "the basis owner read another observation than A1's latest")
+        reasons = [_OWNER_REASONS[code] for code in found.reason_codes if code in _OWNER_REASONS]
+        if len(reasons) != len(found.reason_codes) or len(reasons) > 1:  # unreachable: the current average exists
+            raise TrendEngineRefused("ADDON_REFUSED", f"the basis owner gave reasons A1 does not name: {list(found.reason_codes)}")
+        zscore = found.annualized_basis_zscore
+        if reasons or zscore is None:
+            return A1State(A1_NO_HAIRCUT, None, latest, found.history_observation_count, reasons[0] if reasons else A1_ZERO_VARIANCE)
+        multiplier = A1_HAIRCUT if zscore >= A1_THRESHOLD else A1_NO_HAIRCUT  # spec §2: the Decimal, as computed
+        return A1State(multiplier, zscore, latest, found.history_observation_count, None)
+
+
+def a1_states(rows: Sequence[FuturesBasis], instants: Sequence[datetime]) -> dict[datetime, A1State]:
+    """A1's state at each decision instant (spec §3-§6), computed under the core's fixed numeric context.
+
+    The rows are the frozen dataset's futures-basis rows under ``FUTURES_BASIS_CONTRACT_V1``, shared by every venue,
+    so one evaluation serves every run of a plan. Each state reads only rows available at its instant.
+    """
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        basis = _BasisRows(rows)
+        return {instant: basis.state(core.decision_instant(instant)) for instant in instants}
+
+
+def a1_state(rows: Sequence[FuturesBasis], instant: datetime) -> A1State:
+    """A1's state at one decision instant (spec §3-§6)."""
+
+    return a1_states(rows, (instant,))[instant]
 
 
 class TrendEngineRefused(ValueError):
@@ -306,8 +430,18 @@ def _signal_fields(signal: core.Signal, *, carried: bool) -> dict[str, Any]:
 class _Replay:
     """The engine's mutable state during one run."""
 
-    def __init__(self, strategy: core.Strategy, parameters: core.TrendCoreParameters, profile: CostProfile, window: ReplayWindow, end: datetime) -> None:
+    def __init__(
+        self,
+        strategy: core.Strategy,
+        parameters: core.TrendCoreParameters,
+        profile: CostProfile,
+        window: ReplayWindow,
+        end: datetime,
+        addon_states: Mapping[datetime, A1State] | None = None,
+    ) -> None:
         self.strategy = strategy
+        self.addon_states = addon_states  # RBT-104: A1's state at each decision instant, for a core carrying A1
+        self.record_fields = RECORD_FIELDS + ((A1_RECORD_FIELD,) if core.A1 in strategy.addons else ())
         self.parameters = parameters
         self.costs = profile.costs
         self.window = window
@@ -406,7 +540,7 @@ class _Replay:
     def decide(self, instant: datetime, daily: OhlcvBar | None) -> None:
         day = (instant - DAY).date()
         latest = self.daily[-1].timestamp.date().isoformat() if self.daily else None
-        record: dict[str, Any] = dict.fromkeys(RECORD_FIELDS)
+        record: dict[str, Any] = dict.fromkeys(self.record_fields)
         record.update(instant=_iso(instant), day=day.isoformat(), latest_bar_date=latest, nav_stop=self.nav_stop, triggers=[])
         if daily is None:  # §12: no decision; states, σ̂ and the holding stay as they are
             record.update(outcome=core.NO_DECISION_INCOMPLETE_DAY)
@@ -426,8 +560,15 @@ class _Replay:
             record.update(outcome=core.WARM_UP, nav=_number(nav), nav_stop=self.nav_stop, exposure=_number(exposure))
             self.records.append(record)
             return
+        multiplier = core.CORE_MULTIPLIER
+        if self.addon_states is not None:  # RBT-104, spec A1 §4: A1 is evaluated at each decision from the start
+            state = self.addon_states.get(instant)
+            if type(state) is not A1State:
+                raise TrendEngineRefused("ADDON_REFUSED", f"A1 has no state at the decision instant {instant.isoformat()}")
+            multiplier = state.multiplier
+            record[A1_RECORD_FIELD] = state.as_record()
         decision = core.order_decision(
-            self.strategy, signal, quantity=self.quantity, cash=self.cash, nav_stop=self.nav_stop, filled=self.filled
+            self.strategy, signal, quantity=self.quantity, cash=self.cash, nav_stop=self.nav_stop, filled=self.filled, multiplier=multiplier
         )
         self.nav_stop = decision.nav_stop
         record.update(
@@ -456,13 +597,19 @@ def run_trend_backtest(
     cost_profile: CostProfile,
     parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS,
     window: ReplayWindow = DATA_WINDOW,
+    addon_states: Mapping[datetime, A1State] | None = None,
 ) -> EngineRun:
-    """Replay one strategy on one venue's hourly series under one cost rung, to the window's end instant."""
+    """Replay one strategy on one venue's hourly series under one cost rung, to the window's end instant.
+
+    RBT-104: a core carrying A1 takes ``addon_states``, A1's state at every decision instant (:func:`a1_states`);
+    any other strategy takes none."""
 
     with localcontext(core.NUMERIC_CONTEXT):
         replay_window = require_replay_window(window)  # the RBT-001 guard: prohibited, reserve and a shut holdout refuse
         if not isinstance(strategy, core.Strategy) or not isinstance(parameters, core.TrendCoreParameters):
             raise TrendEngineRefused("RUN_REFUSED", "a run takes a Strategy and TrendCoreParameters")
+        if (core.A1 in strategy.addons) != (addon_states is not None) or not (addon_states is None or isinstance(addon_states, Mapping)):
+            raise TrendEngineRefused("RUN_REFUSED", "a core carrying A1, and only one, takes A1's states")
         if not isinstance(cost_profile, CostProfile) or cost_profile.profile not in COST_PROFILES:
             raise TrendEngineRefused("RUN_REFUSED", "a run takes a resolved BTC-181 cost profile")
         cost_profile.as_record()  # the profile's own evidence checks
@@ -474,7 +621,7 @@ def run_trend_backtest(
         by_day: dict[date, list[OhlcvBar]] = {}
         for bar in bars:
             by_day.setdefault(bar.timestamp.date(), []).append(bar)
-        replay = _Replay(strategy, parameters, cost_profile, replay_window, end)
+        replay = _Replay(strategy, parameters, cost_profile, replay_window, end, addon_states)
         index = 0
         instant = first + DAY
         while instant <= end:
