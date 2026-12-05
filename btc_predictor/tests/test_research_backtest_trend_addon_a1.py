@@ -147,6 +147,8 @@ def test_a1_reuses_the_owners_outcome_only_where_every_row_up_to_t_d_is_read():
     rows = [*[item for item in history if item.observation_time != late.observation_time], late, row(latest, "0.13")]
     instants = [latest + te.DAY * days for days in range(1, 8)]
     found = te.a1_states(rows, instants)
+    # in any order: an outcome kept from a later decision is never reused at an earlier one that reads less
+    assert te.a1_states(rows, instants[::-1]) == found
     for instant in instants:
         with localcontext(tc.NUMERIC_CONTEXT):
             owner = futures_basis_health(rows, as_of=instant, zscore_window_days=180, min_zscore_observations=2160)
