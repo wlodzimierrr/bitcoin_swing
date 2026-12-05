@@ -32,8 +32,10 @@ development run reads nothing from 2026.
 **RBT-104: add-on A1** (spec ``A1_FUTURES_BASIS_HAIRCUT_V1``,
 ``docs/strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md``). Its owner,
 :func:`a1_state`, reads only futures-basis rows. It computes the basis z-score
-through the Phase-1 owner ``futures_basis_health``, unchanged. A run of a core
-carrying A1 takes A1's state at each decision instant and applies its
+through the Phase-1 owner ``futures_basis_health``, unchanged. Where that
+owner's rounded arithmetic gives a z for an exactly constant history, an exact
+check drops A1 out for zero variance (owner ruling on code review F1). A run of
+a core carrying A1 takes A1's state at each decision instant and applies its
 multiplier as ``Q`` at each decision from the trading start; its records carry
 that state. A run without an add-on records exactly as before.
 """
@@ -45,7 +47,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
-from itertools import accumulate
+from fractions import Fraction
+from itertools import accumulate, groupby
 from typing import Any
 
 from btc_predictor.backtest.costs import COST_PROFILES, CostProfile
@@ -223,7 +226,37 @@ class _BasisRows:
         zscore = found.annualized_basis_zscore
         if reasons or zscore is None:
             return None, reasons[0] if reasons else A1_ZERO_VARIANCE, found.history_observation_count
+        if self._constant_history(start, index, instant):
+            # owner ruling on code review F1: every hourly average in H is exactly equal, so sd(H) = 0 and A1 drops
+            # out (spec §5-§6), though the owner's rounded arithmetic left the history a spread and gave a z
+            return None, A1_ZERO_VARIANCE, found.history_observation_count
         return zscore, None, found.history_observation_count
+
+    def _constant_history(self, start: int, index: int, instant: datetime) -> bool:
+        """Whether every hourly average in ``H`` is exactly equal (owner ruling on code review F1).
+
+        ``H`` is the owner's: the rows available at ``D`` observed in ``[t_D - 180 days, t_D)``, averaged per
+        observation time. Each average is an exact rational, so nothing rounds, and the check stops at the first
+        hour whose average differs from the first hour's.
+        """
+
+        latest = self.times[index]
+        records = (self.rows[position].as_record() for position in range(start, index))
+        history = (
+            record for record in records if record["observation_time"] < latest and record["available_at"] <= instant
+        )
+        averages = (
+            _exact_mean([record["annualized_basis_rate"] for record in hour])
+            for _, hour in groupby(history, key=lambda record: record["observation_time"])
+        )
+        first = next(averages, None)
+        return all(average == first for average in averages)
+
+
+def _exact_mean(values: Sequence[Decimal]) -> Fraction:
+    """The arithmetic mean of Decimals as an exact rational, with no rounding."""
+
+    return sum((Fraction(value) for value in values), Fraction(0)) / len(values)
 
 
 def a1_states(rows: Sequence[FuturesBasis], instants: Sequence[datetime]) -> dict[datetime, A1State]:

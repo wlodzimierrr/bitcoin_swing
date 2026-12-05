@@ -22,6 +22,7 @@ from btc_predictor.backtest.costs import cost_profile
 from btc_predictor.data.derivatives import FuturesBasis
 from btc_predictor.features.positioning import futures_basis_health
 from btc_predictor.research_backtest import dataset_build as build
+from btc_predictor.research_backtest import replay_inputs_v2 as v2
 from btc_predictor.research_backtest import trend_core as tc
 from btc_predictor.research_backtest import trend_engine as te
 from btc_predictor.research_backtest import trend_metrics as tm
@@ -31,6 +32,7 @@ from btc_predictor.research_backtest.replay_inputs import DATA_WINDOW
 from btc_predictor.tests import test_research_backtest_trend_report as rr
 from btc_predictor.tests import test_research_backtest_trend_runner as rt
 from btc_predictor.tests.rbt102_trend_fixtures import START, D, daily_series, hourly_series, midnight, utc
+from btc_predictor.tests.rbt001a_replay_fixtures import default_listing_evidence
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 HOUR = timedelta(hours=1)
@@ -166,6 +168,110 @@ def test_a1_drops_out_when_its_input_is_missing_or_its_history_constant():
     assert state([], DECISION) == te.A1State(D(1), None, None, None, te.A1_INPUT_MISSING)
     constant = state([*alternating(DECISION, 2160, "0.10", "0.10"), row(DECISION, "0.10")])
     assert (constant.multiplier, constant.zscore, constant.history_count, constant.reason) == (D(1), None, 2160, te.A1_ZERO_VARIANCE)
+
+
+BIG = D("123456789012.123456789012345678")  # 30 significant digits: the core's 28-digit context rounds their sums
+with localcontext(Context(prec=80)):  # exact, unlike the default 28-digit context
+    BIG_LOW, BIG_HIGH, BIG_OFF, BIG_UP = BIG - 1, BIG + 1, BIG + D("1e-18"), BIG + D("2.19")
+
+
+def constant(end, count, value):
+    """``count`` hourly rows of one value, ending one hour before ``end``."""
+
+    return [row(end - HOUR * (count - index), value) for index in range(count)]
+
+
+def owners_zscore(rows, instant=DECISION):
+    with localcontext(tc.NUMERIC_CONTEXT):
+        return futures_basis_health(rows, as_of=instant, zscore_window_days=180, min_zscore_observations=2160).annualized_basis_zscore
+
+
+def test_a1_drops_out_for_an_exactly_constant_history_whatever_the_owners_rounding():
+    # code review F1 (owner ruling 2026-12-05): the owner's 28-digit arithmetic leaves these constant histories a
+    # spread and gives a z; A1 checks the hourly averages exactly, so sd(H) = 0 and it drops out with q = 1
+    zero = te.A1State(D(1), None, DECISION, 2160, te.A1_ZERO_VARIANCE)
+    for history, latest in ((BIG, BIG_UP), (BIG, BIG), (D(1) / D(3), D("0.5"))):
+        rows = [*constant(DECISION, 2160, history), row(DECISION, latest)]
+        assert owners_zscore(rows) is not None
+        assert state(rows) == zero
+    # H stops before t_D: two contracts at t_D are its value, not its history
+    two = [*constant(DECISION, 2160, BIG), row(DECISION, BIG_UP), row(DECISION, BIG_HIGH, instrument="BTCUSD_210625")]
+    assert owners_zscore(two) is not None
+    assert state(two) == zero
+    # the averages are exact: two contracts averaging the value make an hour of that value
+    mixed = []
+    for index in range(2160):
+        t = DECISION - HOUR * (2160 - index)
+        mixed += [row(t, BIG_LOW), row(t, BIG_HIGH, instrument="BTCUSD_210625")] if index % 2 else [row(t, BIG)]
+    assert owners_zscore([*mixed, row(DECISION, BIG_UP)]) is not None
+    assert state([*mixed, row(DECISION, BIG_UP)]) == zero
+    # one hour 1e-18 apart is a spread: z stays the owner's, though its rounding gives the constant history's z
+    off = constant(DECISION, 2160, BIG)
+    off[700] = row(off[700].observation_time, BIG_OFF)
+    rows = [*off, row(DECISION, BIG_UP)]
+    found = state(rows)
+    assert found == te.A1State(D("0.5"), owners_zscore(rows), DECISION, 2160, None)
+    assert found.zscore == owners_zscore([*constant(DECISION, 2160, BIG), row(DECISION, BIG_UP)])
+
+
+def test_a1s_constant_history_check_reads_exactly_the_owners_history():
+    # code review F1: the check reads H as the owner does: [t_D - 180 days, t_D), the rows available at D
+    first = DECISION - te.DAY * 180  # H's first hour
+    full = constant(DECISION, 4320, BIG)
+    assert full[0].observation_time == first
+    latest = row(DECISION, BIG_UP)
+    assert owners_zscore([*full, latest]) is not None  # the owner's rounding, so the check decides each case
+    assert state([*full, latest]) == te.A1State(D(1), None, DECISION, 4320, te.A1_ZERO_VARIANCE)
+    # a different hour at H's first bound is in H, so there is a spread and z is the owner's
+    inside = [row(first, BIG_HIGH), *full[1:], latest]
+    assert state(inside) == te.A1State(D("0.5"), owners_zscore(inside), DECISION, 4320, None)
+    # a different hour just before it is not in H
+    outside = [row(first - HOUR, BIG_HIGH), *full, latest]
+    assert owners_zscore(outside) is not None
+    assert state(outside) == te.A1State(D(1), None, DECISION, 4320, te.A1_ZERO_VARIANCE)
+    # a different hour in H published after D is not read at D; it is once published, a day later, when the
+    # value at t_D is stale and its record keeps the owner's z (review F2)
+    hours = constant(DECISION, 2161, BIG)
+    hours[-5] = row(hours[-5].observation_time, BIG_HIGH, available=DECISION + te.DAY)
+    late = [*hours, latest]
+    assert owners_zscore(late) is not None  # at D the owner reads 2,160 hours of BIG and rounds
+    assert state(late) == te.A1State(D(1), None, DECISION, 2160, te.A1_ZERO_VARIANCE)
+    later = DECISION + te.DAY
+    assert owners_zscore(late, later) is not None
+    assert state(late, later) == te.A1State(D(1), owners_zscore(late, later), DECISION, 2161, te.A1_INPUT_STALE)
+    # a stale value over a constant history records no z
+    assert state([*full, latest], later) == te.A1State(D(1), None, DECISION, 4320, te.A1_INPUT_STALE)
+
+
+def test_a1s_exact_check_covers_a_constant_history_the_basis_contract_admits():
+    # code review F1: FUTURES_BASIS_CONTRACT_V1 admits it: rates at 18 places, annualized exactly by the
+    # contract's formula, every row kept by the frozen builder; the owner rounds its sums and gives a z
+    expiry, at = utc(2024, 6, 28, 8), utc(2024, 4, 1)
+
+    def contract_row(t, annualized):
+        with localcontext(Context(prec=80)):
+            basis = (annualized * D((expiry - t) // HOUR) / D(365 * 24)).quantize(D("1e-18"))
+        return FuturesBasis(
+            observation_time=t,
+            exchange="binance",
+            symbol="BTCUSD",
+            instrument="BTCUSD_240628",
+            expiry=expiry,
+            basis_rate=basis,
+            annualized_basis_rate=v2.contract_annualized_basis_rate(basis, t, expiry),
+            provider="synthetic",
+            source="synthetic",
+            available_at=t,
+            ingested_at=t,
+        )
+
+    value = D("27037036818.037036793703555")
+    history = [contract_row(at - HOUR * (2160 - index), value) for index in range(2160)]
+    for last in (value, value + D("2.19")):
+        kept = v2._replay_futures_basis([*history, contract_row(at, last)], default_listing_evidence(), window=DATA_WINDOW)[0]
+        assert len(kept) == 2161 and len({item.annualized_basis_rate for item in kept if item.observation_time < at}) == 1
+        assert owners_zscore(kept, at) is not None
+        assert state(kept, at) == te.A1State(D(1), None, at, 2160, te.A1_ZERO_VARIANCE)
 
 
 # --- A1's owner: point in time and the owner it reuses (spec §3-§5) --------------------------------------------
