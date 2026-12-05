@@ -45,6 +45,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
+from itertools import accumulate
 from typing import Any
 
 from btc_predictor.backtest.costs import COST_PROFILES, CostProfile
@@ -172,17 +173,43 @@ class _BasisRows:
         self.rows = tuple(sorted(rows, key=lambda row: row.as_record()["observation_time"]))
         self.times = [row.as_record()["observation_time"] for row in self.rows]
         self.visible_from = min((max(row.observation_time, row.available_at) for row in self.rows), default=None)
+        # the latest availability among each row and every earlier one: when it is at or before D, D reads every
+        # row up to t_D, so the owner's outcome depends on t_D's row alone and is computed once for it
+        self.available_through = list(accumulate((row.available_at for row in self.rows), max))
+        self.outcomes: dict[int, tuple[Decimal | None, str | None, int]] = {}
 
     def state(self, instant: datetime) -> A1State:
         missing = A1State(A1_NO_HAIRCUT, None, None, None, A1_INPUT_MISSING)
         if self.visible_from is None or instant < self.visible_from:
             return missing  # spec §6: no basis row is available at or before D
-        # spec §4: the latest value with t_D in (D - 24 hours, D], read from rows available at D
-        low, high = bisect_right(self.times, instant - A1_STALENESS), bisect_right(self.times, instant)
-        fresh = [row for row in self.rows[low:high] if row.available_at <= instant]
-        if not fresh:
-            return A1State(A1_NO_HAIRCUT, None, None, None, A1_INPUT_STALE)
-        latest = max(row.observation_time for row in fresh)
+        # spec §4: t_D is the latest observation at or before D among the rows available at D, fresh or not (owner
+        # ruling on code review F2: a stale record still carries t_D, the history's count and z when it is defined)
+        high = bisect_right(self.times, instant)
+        index = high - 1
+        while index >= 0 and self.rows[index].available_at > instant:
+            index -= 1
+        if index < 0:  # unreachable: visible_from says a row is available at D
+            return missing
+        latest = self.rows[index].observation_time
+        whole = self.available_through[index] <= instant
+        outcome = self.outcomes.get(index) if whole else None
+        if outcome is None:
+            outcome = self._outcome(index, high, instant)
+            if whole:
+                self.outcomes[index] = outcome
+        zscore, reason, count = outcome
+        if not instant - A1_STALENESS < latest:  # spec §4: fresh only when D - 24 hours < t_D <= D
+            # spec §6: A1 drops out; the record keeps t_D, the history's count and z when §5 defines it (§9)
+            return A1State(A1_NO_HAIRCUT, zscore, latest, count, A1_INPUT_STALE)
+        if reason is not None:
+            return A1State(A1_NO_HAIRCUT, None, latest, count, reason)
+        multiplier = A1_HAIRCUT if zscore >= A1_THRESHOLD else A1_NO_HAIRCUT  # spec §2: the Decimal, as computed
+        return A1State(multiplier, zscore, latest, count, None)
+
+    def _outcome(self, index: int, high: int, instant: datetime) -> tuple[Decimal | None, str | None, int]:
+        """The owner's z-score at ``t_D``, its history's count and why it is undefined, if it is (spec §5-§6)."""
+
+        latest = self.rows[index].observation_time
         # the owner reads the history [t_D - 180 days, t_D) and the average at t_D; no later row is available at D
         start = bisect_left(self.times, latest - timedelta(days=A1_HISTORY_DAYS))
         found = futures_basis_health(
@@ -195,9 +222,8 @@ class _BasisRows:
             raise TrendEngineRefused("ADDON_REFUSED", f"the basis owner gave reasons A1 does not name: {list(found.reason_codes)}")
         zscore = found.annualized_basis_zscore
         if reasons or zscore is None:
-            return A1State(A1_NO_HAIRCUT, None, latest, found.history_observation_count, reasons[0] if reasons else A1_ZERO_VARIANCE)
-        multiplier = A1_HAIRCUT if zscore >= A1_THRESHOLD else A1_NO_HAIRCUT  # spec §2: the Decimal, as computed
-        return A1State(multiplier, zscore, latest, found.history_observation_count, None)
+            return None, reasons[0] if reasons else A1_ZERO_VARIANCE, found.history_observation_count
+        return zscore, None, found.history_observation_count
 
 
 def a1_states(rows: Sequence[FuturesBasis], instants: Sequence[datetime]) -> dict[datetime, A1State]:

@@ -102,9 +102,60 @@ def test_a1_staleness_bound_is_strict():
     fresh = at_age(23)
     assert (fresh.multiplier, fresh.reason, fresh.observation_time) == (D("0.5"), None, DECISION - HOUR * 23)
     for hours in (24, 25):
+        # code review F2 (owner ruling 2026-12-05): a stale record keeps t_D, the history's count and the z that
+        # §5 defines, while A1 drops out: z is 2 here, yet q stays 1
         stale = at_age(hours)
-        assert (stale.multiplier, stale.zscore, stale.observation_time, stale.reason) == (D(1), None, None, te.A1_INPUT_STALE)
+        assert (stale.multiplier, stale.zscore, stale.observation_time, stale.history_count, stale.reason) == (
+            D(1), D(2), DECISION - HOUR * hours, 2160, te.A1_INPUT_STALE
+        )
+        assert stale.as_record() == {
+            "multiplier": "1",
+            "zscore": "2",
+            "observation_time": (DECISION - HOUR * hours).isoformat(),
+            "history_count": 2160,
+            "reason": te.A1_INPUT_STALE,
+        }
     assert at_age(0).multiplier == D("0.5")
+
+
+def test_a1_stale_record_keeps_t_d_and_the_history_through_a_gap():
+    # code review F2: a 96-hour gap, as in the frozen dataset's 2023 basis gap; each stale decision records the
+    # latest available observation and its history, and z only when §5 defines it
+    latest = utc(2023, 8, 28)
+    rows = [*alternating(latest, 2160, "0.10", "0.12"), row(latest, "0.13")]
+    for days in (1, 2, 3, 4):
+        stale = state(rows, latest + te.DAY * days)
+        assert (stale.multiplier, stale.zscore, stale.observation_time, stale.history_count, stale.reason) == (
+            D(1), D(2), latest, 2160, te.A1_INPUT_STALE
+        )
+    short = [*alternating(latest, 2159, "0.10", "0.12"), row(latest, "0.13")]
+    assert state(short, latest + te.DAY) == te.A1State(D(1), None, latest, 2159, te.A1_INPUT_STALE)
+    constant = [*alternating(latest, 2160, "0.10", "0.10"), row(latest, "0.13")]
+    assert state(constant, latest + te.DAY) == te.A1State(D(1), None, latest, 2160, te.A1_INPUT_STALE)
+    # a later row not yet available at D is not t_D: the latest available one is
+    late = row(latest + te.DAY, "9", available=latest + te.DAY * 3)
+    assert state([*rows, late], latest + te.DAY * 2).observation_time == latest
+    assert state([*rows, late], latest + te.DAY * 3).observation_time == latest + te.DAY
+
+
+def test_a1_reuses_the_owners_outcome_only_where_every_row_up_to_t_d_is_read():
+    # one evaluation over many decisions, as a plan makes: a history row published four days late is read only
+    # from then on, so the decisions sharing t_D before and after it differ, each as the owner gives it
+    latest = utc(2023, 8, 28)
+    history = alternating(latest, 2160, "0.10", "0.12")
+    late = row(latest - HOUR * 5, "0.40", available=latest + te.DAY * 4)
+    rows = [*[item for item in history if item.observation_time != late.observation_time], late, row(latest, "0.13")]
+    instants = [latest + te.DAY * days for days in range(1, 8)]
+    found = te.a1_states(rows, instants)
+    for instant in instants:
+        with localcontext(tc.NUMERIC_CONTEXT):
+            owner = futures_basis_health(rows, as_of=instant, zscore_window_days=180, min_zscore_observations=2160)
+        assert (found[instant].zscore, found[instant].observation_time, found[instant].history_count) == (
+            owner.annualized_basis_zscore, owner.observation_time, owner.history_observation_count
+        )
+        assert found[instant] == te.a1_state(rows, instant) and found[instant].reason == te.A1_INPUT_STALE
+    before, after = found[instants[0]], found[instants[-1]]
+    assert (before.history_count, after.history_count) == (2159, 2160) and before.zscore is None and after.zscore is not None
 
 
 def test_a1_drops_out_when_its_input_is_missing_or_its_history_constant():
@@ -126,6 +177,7 @@ def test_a1_reads_only_rows_available_at_the_decision_and_nothing_later():
     assert state([*history, row(DECISION - HOUR, "0.13"), late, *future]) == expected
     only_late = state([*alternating(DECISION - HOUR * 30, 2160, "0.10", "0.12"), late])
     assert only_late.reason == te.A1_INPUT_STALE  # the late row is not read; the rest is 30 hours old
+    assert only_late.observation_time == DECISION - HOUR * 31  # t_D is the latest row available at D (review F2)
 
 
 def test_a1_is_the_basis_owners_z_score_over_the_whole_series():
@@ -139,21 +191,23 @@ def test_a1_is_the_basis_owners_z_score_over_the_whole_series():
         rows.append(row(t, Decimal(index % 37) / 100 - Decimal("0.1")))
         if index % 3 == 0:
             rows.append(row(t, Decimal(index % 11) / 50, instrument="BTCUSD_210625"))
-    checked = 0
-    for day in (*range(92, 151, 2), *range(181, 196)):
+    checked = stale = 0
+    for day in (*range(92, 151, 2), *range(181, 196), 198, 199):  # the series ends on day 195, so 198 and 199 are stale
         instant = start + te.DAY * day
         found = state(rows, instant)
         with localcontext(tc.NUMERIC_CONTEXT):
             owner = futures_basis_health(rows, as_of=instant, zscore_window_days=180, min_zscore_observations=2160)
-        if found.reason == te.A1_INPUT_STALE:
-            assert instant - owner.observation_time >= te.A1_STALENESS
-            continue
+        # code review F2: fresh or stale, the record carries the owner's t_D, history count and z
         assert (found.zscore, found.observation_time, found.history_count) == (owner.annualized_basis_zscore, owner.observation_time, owner.history_observation_count)
+        if found.reason == te.A1_INPUT_STALE:
+            assert instant - owner.observation_time >= te.A1_STALENESS and found.multiplier == 1
+            stale += 1
+            continue
         assert found.multiplier == (D("0.5") if owner.annualized_basis_zscore >= 2 else D(1))
         if day >= 181:  # the window [t_D - 180 days, t_D) is full and starts at a row: 4,320 hours less the missing day
             assert found.history_count == 4320 - 24 and any(item.observation_time == found.observation_time - timedelta(days=180) for item in rows)
         checked += 1
-    assert checked > 40
+    assert checked > 40 and stale >= 1
 
 
 def test_a1_reads_futures_basis_rows_only():
