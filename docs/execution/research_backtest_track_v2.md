@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); a re-review next`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code next`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2277,6 +2277,27 @@ regressions the review asks for go into A1's code tests:
 
 **Next:** an independent xHigh re-review of the spec, then A1's code.
 
+### RBT-104-A1 spec re-review outcome (2026-12-05)
+
+The independent xHigh re-review (Codex, `gpt-6.1-sol` at xHigh, session
+`01a244fc-5564-7d30-ab98-38a0fb6d9764`) covered `6555a90..75af0e2`. It
+**PASSED with no finding**:
+- **F1 is fixed as the owner ruled.** `z ≥ 2` halves the target whatever
+  the basis's sign, and no condition was added. The spec, the track,
+  `CURRENT_STATE.md` and `INDEX.md` agree. The first review's probe now
+  gives the rule's multiplier, 0.5.
+- **F2 is fixed.** Synthetic ages just under, exactly at and just over
+  24 hours are fresh, stale and stale.
+- **The new hash** matches the committed spec: sha256
+  `d3e85840866ad66d246e0add0ac405e4a6049ab3727e21c184463a64406aadb6`,
+  7,490 bytes. Spec §2-§11 are byte-unchanged, and the diff touches only
+  §1.
+- **The first review's other conclusions still hold.** No A1 code,
+  result, ledger entry or index exists.
+
+A1's spec is final. **Next:** A1's code and its independent review, then
+the run on the owner's PC, a check of the run and the keep decision.
+
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
 **Status:** `BLOCKED — waits for RBT-104`
@@ -2329,6 +2350,6 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); a re-review next |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); spec re-review PASS (no finding); A1's code next |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
