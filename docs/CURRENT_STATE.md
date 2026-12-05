@@ -1891,7 +1891,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - 26 of 26 mutants are killed.
     - The full suite passed on 2026-12-05 at `1750ccd`: 9,460 passed,
       3 skipped, 1 xfailed and 0 failed.
-    - **Next:** its independent review, then the run on the owner's PC.
+    - **Its independent review FAILED** on 2026-12-05 with two P2
+      findings:
+      - F1: for an exactly constant history, the unchanged owner can
+        report a defined z-score where spec §5-§6 drop A1 out for zero
+        variance. The notes' argument that the frozen dataset cannot
+        reach this is unsound;
+      - F2: a stale decision records neither `t_D` nor the history's
+        count, which spec §9 requires.
+    - **Next:** the owner's ruling, the fixes and a re-review, then the
+      run on the owner's PC.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2777,8 +2786,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
-  A1's code (`1064620`); the full suite passed. A1's spec is final, in the
+- **Next EPIC Y action:** the owner's ruling on the review findings for
+  RBT-104 add-on A1's code (F1, F2), then the fixes and a re-review.
+  A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
   a time, under policy V8 §9. The owner

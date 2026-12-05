@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review next`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner's ruling next`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2465,6 +2465,57 @@ The owner is not edited, and A1 does not override it.
   branch.
 - **Time.** A1's states call the owner once per fresh decision, about
   2,000 times over up to 8,640 rows, so they take minutes.
+
+### RBT-104-A1 code review outcome (2026-12-05)
+
+Codex (`gpt-6.1-sol`, xHigh), the independent review of A1's code over
+`76933b2..5a10044`: **FAIL**, with two P2 findings. Nothing ran on real
+data. No real basis value, private store or sealed sample was read.
+
+- **F1 (P2, confirmed): the dataset contract does not exclude the
+  inherited zero-variance defect.** The notes' argument that the frozen
+  dataset cannot reach it is unsound:
+  - the stored numbers allow more significant digits than the core's
+    28-digit context, so even a terminating constant history can round
+    in the owner's mean;
+  - a raw basis can move exactly in step with the time to expiry.
+
+  A synthetic history the contract admits shows both cases:
+  - an exactly constant history and a higher latest value: the owner
+    gives a huge z, so A1 halves the target (`q = 0.5`) where spec §5-§6
+    gives `A1_ZERO_VARIANCE` and `q = 1`;
+  - an equal latest value: `z = −1`, `q = 1`, with no reason. The
+    comparison span then treats a decision as defined that the spec
+    does not.
+
+  Owner question: which treatment applies when the unchanged owner
+  reports a defined z-score for an exactly constant history?
+- **F2 (P2, confirmed): a stale decision drops `t_D` and the history's
+  count.** Spec §4 defines `t_D` as the latest available observation,
+  fresh or not. Spec §9 has every decision record carry `t_D` and the
+  number of hourly averages in `H`. A1 records both as empty when the
+  value is stale. The existing staleness test asserts the empty time.
+
+**What passed.**
+- **The core's results are unchanged.** Against `479d317`, eight
+  synthetic shapes gave 140 results and 440 files byte-identical, and a
+  54-entry development plan gave all 165 files identical, its report
+  included. The baseline reruns are unchanged, and the spec hashes match
+  the committed index.
+- **Point in time and the holdout.** The frozen reader and builder
+  exclude rows outside the window. The owner filters both times. The
+  last decision reads no 2026 observation.
+- **The plan, the ledger and recovery.** The spec file's digest and the
+  extended manifest are bound. `run` and `verify` check the spec. Kinds
+  come from the planned ledger. `CORE_A1` adds exactly one trial.
+  Recovery is no weaker.
+- **The report and the keep criterion** follow V8 §9. Reports reproduce
+  after a later trial. The public index is value-free.
+- **Robustness and the tests.** On a synthetic 48,000-hour series,
+  2,000 states take about 89 seconds. An independent mutation round
+  killed 26 of 26 mutants.
+
+The report is kept at `/tmp/codex-rbt104/code_review1_report.md`.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
