@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run FAILED 2026-12-05 (F1 P2, the public record's wording); the owner's ruling`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -2730,6 +2730,49 @@ stay in the private report.
 
 **Next:** the independent xHigh check of the run, on a value-free record.
 Then A2's spec, which the owner approves before A2's first run.
+
+### RBT-104-A1 check of the run outcome (2026-12-05)
+
+**Result: FAIL.** The independent xHigh check of the run (Codex,
+`gpt-6.1-sol` at xHigh, session `01a24711-2f24-77f0-b36a-739f1e5ff6fc`)
+covered `65055f6..b96e544` and the value-free record, as the owner ruled.
+It read neither the private repository nor the run store. It found one P2
+finding:
+- **F1 (P2): the public record says more than the keep word and the
+  criterion.** The run's record in this track and in `CURRENT_STATE.md`
+  states the comparison's outcome on each venue. The owner's ruling makes
+  public only `NOT_KEPT` and the criterion. Seven of the eight patterns of
+  the three venues' outcomes give `NOT_KEPT`, so the sentence tells which
+  pattern occurred, which the value-free indexes do not show. The
+  reviewer's correction: keep `NOT_KEPT`, state the criterion, and remove
+  the statement about each venue from both files.
+
+**Everything else passed:**
+1. **The code that ran** is the reviewed `65055f6`, with no uncommitted
+   tracked change. The scope changes only the two indexes, the track and
+   `CURRENT_STATE.md`.
+2. **The plan.** The reviewer rebuilt A1's 18 entries without data. Their
+   ids, purposes, venues, rungs, order and spec hashes match the index.
+   `CORE_A1` binds A1's approved spec sha256, and each `CORE` spec hash
+   equals RBT-103's for the same venue and rung. The log runs each entry
+   once, in the ledger's order, after the ledger was written.
+3. **The files.** The 57 plan files and the report agree in name, digest
+   and size across the index, the private listing and the private
+   commit's tree. The commit only adds them. The reviewer rebuilt 39 of
+   the 57 plan files without private results.
+4. **The report index** was recomputed byte for byte (1,091 bytes). Its
+   counts follow from the plans: 18 runs, two ledger plans and eight
+   trials, `CORE_A1` being the one new trial.
+5. **The dataset identity** is RBT-003's freeze, with the extended
+   manifest that binds the basis rows. The whole planned ledger (14,922
+   bytes) was rebuilt from public evidence and matches its digest.
+6. **Reproduction.** Each step runs in its own process and exits 0.
+7. **Point in time.** The basis builder admits rows only inside the data
+   window, and A1 filters by observation and availability. Synthetic
+   checks confirm both bounds. The RBT-001 guard is unchanged, and the
+   holdout stays NOT COLLECTED.
+
+The keep word itself cannot be checked without the private report.
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
