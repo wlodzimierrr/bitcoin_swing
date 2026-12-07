@@ -1936,8 +1936,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **A2, the funding-extreme haircut,** is tested against the core
     alone. The owner approved its form and values on 2026-12-05, before
     any A2 result existed. Its spec was written on 2026-12-07:
-    [`A2_FUNDING_EXTREME_HAIRCUT_V1`](strategy/swing_v2_0_addon_a2_funding_extreme_haircut_v1.md),
-    sha256
+    [`A2_FUNDING_EXTREME_HAIRCUT_V1`](strategy/swing_v2_0_addon_a2_funding_extreme_haircut_v1.md).
+    As written, its sha256 was
     `4dd7329a2d398af455467bfec16fc41fe2346ea5c8785f17b2c6ccbf3b91cb74`.
     - **The rule:** `q = 0.5` when the 7-day average funding's z-score
       against its own 180 days is at least 2, whatever funding's sign. A
@@ -1953,8 +1953,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       count becomes 21 or 22, and one sentence states that the spec's
       counts and dates assume an eight-hour cadence, which the public
       record does not prove. The rule and its values are unchanged.
-  - **Next:** the two fixes, the spec's new sha256, then its independent
-    xHigh re-review.
+    - **The fixes** (`369f5a9`, `066dba0`, 2026-12-07) change only spec
+      §12's wording. The spec's sha256 is now
+      `38b08ee4757f349b36b82984d79c81475cf3450ae9b77954fcf94b27edd944e5`.
+  - **Next:** the spec's independent xHigh re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2839,11 +2841,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fixes to RBT-104 add-on A2's spec,
-  `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme haircut, then its
-  independent xHigh re-review. The review PASSED WITH NON-BLOCKING
-  FINDINGS on 2026-12-07 (F1, P3), and the owner ruled the same day: fix
-  both, then a re-review. The owner approved the spec's form and values
+- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+  add-on A2's spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme
+  haircut, after its fixes (`369f5a9`, `066dba0`; sha256 now
+  `38b08ee4…44e5`). The review PASSED WITH NON-BLOCKING FINDINGS on
+  2026-12-07 (F1, P3), and the owner ruled the same day: fix both, then a
+  re-review. The owner approved the spec's form and values
   on 2026-12-05; it was written on 2026-12-07. A1 is closed, `NOT_KEPT`.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
