@@ -1960,8 +1960,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       at `2fa7697`, with two P3 findings in §12's explanations: R1, the
       cadence limitation's list misses two items; R2, the overlapping
       averages are described without their exceptions.
-  - **Next:** the owner's ruling on R1 and R2. Any change to the spec
-    needs the owner's approval before A2's first run.
+    - **The owner ruled** the same day: fix both, and A2's code review
+      checks the fixes, with no third spec review.
+  - **Next:** the two fixes and the spec's new sha256, then A2's code.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2845,10 +2846,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the re-review of RBT-104
-  add-on A2's spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme
-  haircut. The re-review PASSED WITH NON-BLOCKING FINDINGS on 2026-12-07
-  (R1, R2, P3, both in §12's explanations). The first review also PASSED
+- **Next EPIC Y action:** the fixes to RBT-104 add-on A2's spec,
+  `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme haircut, then A2's
+  code and its review, which also checks the fixes. The re-review PASSED
+  WITH NON-BLOCKING FINDINGS on 2026-12-07 (R1, R2, P3, both in §12's
+  explanations), and the owner ruled the same day: fix both. The first review also PASSED
   WITH NON-BLOCKING FINDINGS (F1, P3), fixed as the owner ruled
   (`369f5a9`, `066dba0`; sha256 now `38b08ee4…44e5`). The owner approved
   the spec's form and values on 2026-12-05; it was written on 2026-12-07.
