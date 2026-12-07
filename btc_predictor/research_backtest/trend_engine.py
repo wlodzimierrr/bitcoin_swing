@@ -38,6 +38,13 @@ check drops A1 out for zero variance (owner ruling on code review F1). A run of
 a core carrying A1 takes A1's state at each decision instant and applies its
 multiplier as ``Q`` at each decision from the trading start; its records carry
 that state. A run without an add-on records exactly as before.
+
+**RBT-104: add-on A2** (spec ``A2_FUNDING_EXTREME_HAIRCUT_V1``,
+``docs/strategy/swing_v2_0_addon_a2_funding_extreme_haircut_v1.md``). Its owner,
+:func:`a2_state`, reads only funding rows. It computes the z-score of the
+7-day average funding rate through the Phase-1 owner ``funding_health``,
+unchanged, and checks a constant history exactly, as A1 does. A core carries at
+most one add-on here: none has been kept, so each is tested alone.
 """
 
 from __future__ import annotations
@@ -54,8 +61,8 @@ from typing import Any
 from btc_predictor.backtest.costs import COST_PROFILES, CostProfile
 from btc_predictor.backtest.engine import validate_backtest_bars
 from btc_predictor.data import OhlcvBar
-from btc_predictor.data.derivatives import FuturesBasis
-from btc_predictor.features.positioning import futures_basis_health
+from btc_predictor.data.derivatives import FundingRate, FuturesBasis
+from btc_predictor.features.positioning import funding_health, futures_basis_health
 from btc_predictor.portfolio.account import BUY_SIDE, SELL_SIDE
 from btc_predictor.research_backtest import trend_core as core
 from btc_predictor.research_backtest.replay_inputs import (
@@ -277,6 +284,192 @@ def a1_state(rows: Sequence[FuturesBasis], instant: datetime) -> A1State:
     return a1_states(rows, (instant,))[instant]
 
 
+# --- RBT-104: add-on A2, the funding-extreme haircut (spec A2_FUNDING_EXTREME_HAIRCUT_V1) ---------------------------
+
+A2_SPEC_VERSION = "A2_FUNDING_EXTREME_HAIRCUT_V1"
+A2_AVERAGE_DAYS = 7  # spec §3, §11: INHERITED, funding_health's average window (t - 7 days, t]
+A2_HISTORY_DAYS = 180  # spec §5, §11: INHERITED, funding_health's history window [t_D - 180 days, t_D)
+A2_MINIMUM_HISTORY = 270  # spec §5, §11: OWNER_FIXED 2026-12-05, half the about 540 averages of the window
+A2_THRESHOLD = Decimal(2)  # spec §2: q = 0.5 when z >= 2, whatever funding's sign; a low extreme never cuts
+A2_HAIRCUT = Decimal("0.5")
+A2_NO_HAIRCUT = Decimal(1)
+A2_STALENESS = timedelta(hours=24)  # spec §4: fresh only when D - 24 hours < t_D <= D
+A2_INPUT_MISSING = "A2_INPUT_MISSING"
+A2_INPUT_STALE = "A2_INPUT_STALE"
+A2_INSUFFICIENT_HISTORY = "A2_INSUFFICIENT_HISTORY"
+A2_ZERO_VARIANCE = "A2_ZERO_VARIANCE"
+A2_REASONS = (A2_INPUT_MISSING, A2_INPUT_STALE, A2_INSUFFICIENT_HISTORY, A2_ZERO_VARIANCE)  # spec §6's order
+A2_RECORD_FIELD = "a2"  # a record of a run carrying A2 holds its state (spec §9); null where A2 is not evaluated
+A2_STATE_FIELDS = A1_STATE_FIELDS  # spec §9 asks of A2 what A1's spec asks of A1
+_FUNDING_OWNER_REASONS = {  # the owner's reason codes, as spec §6 names them
+    "FUNDING_HEALTH_INSUFFICIENT_HISTORY": A2_INSUFFICIENT_HISTORY,
+    "FUNDING_HEALTH_ZERO_VARIANCE": A2_ZERO_VARIANCE,
+}
+# the rows one owner call needs: those observed after t_D - 187 days. The history's earliest average, at
+# t_D - 180 days, is the mean of the rows of the 7 days before it (the review of A2's spec, 2026-12-07)
+A2_ROWS_DAYS = A2_HISTORY_DAYS + A2_AVERAGE_DAYS
+
+
+def a2_parameters() -> dict[str, Any]:
+    """A2's parameters (spec §11), as its configuration binds them."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        return {
+            "spec_version": A2_SPEC_VERSION,
+            "average_days": A2_AVERAGE_DAYS,
+            "history_days": A2_HISTORY_DAYS,
+            "minimum_history": A2_MINIMUM_HISTORY,
+            "threshold": str(A2_THRESHOLD),
+            "haircut": str(A2_HAIRCUT),
+            "staleness_hours": A2_STALENESS // timedelta(hours=1),
+            "rebalance_trigger": False,
+        }
+
+
+@dataclass(frozen=True)
+class A2State:
+    """A2 at one decision instant (spec §4-§6, §9): its multiplier, and why it dropped out when it did."""
+
+    multiplier: Decimal
+    zscore: Decimal | None
+    observation_time: datetime | None
+    history_count: int | None
+    reason: str | None
+
+    def as_record(self) -> dict[str, Any]:
+        with localcontext(core.NUMERIC_CONTEXT):
+            return {
+                "multiplier": _number(self.multiplier),
+                "zscore": _number(self.zscore),
+                "observation_time": _iso(self.observation_time),
+                "history_count": self.history_count,
+                "reason": self.reason,
+            }
+
+
+class _FundingRows:
+    """The funding rows in observation-time order, so each decision reads only the rows its z-score can reach."""
+
+    def __init__(self, rows: Sequence[FundingRate]) -> None:
+        if not isinstance(rows, Sequence) or any(type(row) is not FundingRate for row in rows):
+            raise TrendEngineRefused("ADDON_REFUSED", "A2 reads funding rows only (spec §3)")
+        self.rows = tuple(sorted(rows, key=lambda row: row.as_record()["observation_time"]))
+        self.times = [row.as_record()["observation_time"] for row in self.rows]
+        self.visible_from = min((max(row.observation_time, row.available_at) for row in self.rows), default=None)
+        # the latest availability among each row and every earlier one: when it is at or before D, D reads every
+        # row up to t_D, so the owner's outcome depends on t_D's row alone and is computed once for it
+        self.available_through = list(accumulate((row.available_at for row in self.rows), max))
+        self.outcomes: dict[int, tuple[Decimal | None, str | None, int]] = {}
+
+    def state(self, instant: datetime) -> A2State:
+        missing = A2State(A2_NO_HAIRCUT, None, None, None, A2_INPUT_MISSING)
+        if self.visible_from is None or instant < self.visible_from:
+            return missing  # spec §6: no funding row is available at or before D
+        # spec §4: t_D is the latest settlement at or before D among the rows available at D, fresh or not; a stale
+        # record still carries t_D, the history's count and z when §5 defines it (spec §6, §9)
+        high = bisect_right(self.times, instant)
+        index = high - 1
+        while index >= 0 and self.rows[index].available_at > instant:
+            index -= 1
+        if index < 0:  # unreachable: visible_from says a row is available at D
+            return missing
+        latest = self.rows[index].observation_time
+        whole = self.available_through[index] <= instant
+        outcome = self.outcomes.get(index) if whole else None
+        if outcome is None:
+            outcome = self._outcome(index, high, instant)
+            if whole:
+                self.outcomes[index] = outcome
+        zscore, reason, count = outcome
+        if not instant - A2_STALENESS < latest:  # spec §4: fresh only when D - 24 hours < t_D <= D
+            # spec §6: A2 drops out; the record keeps t_D, the history's count and z when §5 defines it (§9)
+            return A2State(A2_NO_HAIRCUT, zscore, latest, count, A2_INPUT_STALE)
+        if reason is not None:
+            return A2State(A2_NO_HAIRCUT, None, latest, count, reason)
+        multiplier = A2_HAIRCUT if zscore >= A2_THRESHOLD else A2_NO_HAIRCUT  # spec §2: the Decimal, as computed
+        return A2State(multiplier, zscore, latest, count, None)
+
+    def _outcome(self, index: int, high: int, instant: datetime) -> tuple[Decimal | None, str | None, int]:
+        """The owner's z-score at ``t_D``, its history's count and why it is undefined, if it is (spec §5-§6)."""
+
+        latest = self.rows[index].observation_time
+        # the owner averages each settlement's 7 days before it and reads the averages of [t_D - 180 days, t_D)
+        # and at t_D, so it needs the rows observed after t_D - 187 days; no later row is available at D
+        start = bisect_right(self.times, latest - timedelta(days=A2_ROWS_DAYS))
+        found = funding_health(
+            self.rows[start:high],
+            as_of=instant,
+            average_window_days=A2_AVERAGE_DAYS,
+            zscore_window_days=A2_HISTORY_DAYS,
+            min_zscore_observations=A2_MINIMUM_HISTORY,
+        )
+        if found.observation_time != latest:  # unreachable: the owner picks the latest observation available at D
+            raise TrendEngineRefused("ADDON_REFUSED", "the funding owner read another observation than A2's latest")
+        reasons = [_FUNDING_OWNER_REASONS[code] for code in found.reason_codes if code in _FUNDING_OWNER_REASONS]
+        if len(reasons) != len(found.reason_codes) or len(reasons) > 1:  # unreachable: the current average exists
+            raise TrendEngineRefused("ADDON_REFUSED", f"the funding owner gave reasons A2 does not name: {list(found.reason_codes)}")
+        zscore = found.funding_zscore
+        if reasons or zscore is None:
+            return None, reasons[0] if reasons else A2_ZERO_VARIANCE, found.history_observation_count
+        if self._constant_history(start, index, instant):
+            # spec §5: every 7-day average in H is exactly equal, so sd(H) = 0 and A2 drops out, though the owner's
+            # rounded arithmetic left the history a spread and gave a z (A1's form, chosen for A2 by the owner)
+            return None, A2_ZERO_VARIANCE, found.history_observation_count
+        return zscore, None, found.history_observation_count
+
+    def _constant_history(self, start: int, index: int, instant: datetime) -> bool:
+        """Whether every 7-day average in ``H`` is exactly equal (spec §5).
+
+        ``H`` is the owner's: one average per settlement time ``t`` in ``[t_D - 180 days, t_D)`` among the rows
+        available at ``D``, each the mean of the rates of those rows observed in ``(t - 7 days, t]``. Each mean is
+        taken here as an exact rational from the rates themselves, not from the owner's rounded averages (the review
+        of A2's spec), and the check stops at the first average that differs from the first one.
+        """
+
+        latest = self.times[index]
+        records = (self.rows[position].as_record() for position in range(start, index))
+        rows = [
+            (record["observation_time"], Fraction(record["funding_rate"]))
+            for record in records
+            if record["observation_time"] < latest and record["available_at"] <= instant
+        ]
+        times = [observed for observed, _ in rows]
+        sums = list(accumulate((rate for _, rate in rows), initial=Fraction(0)))
+        window = timedelta(days=A2_AVERAGE_DAYS)
+        low = latest - timedelta(days=A2_HISTORY_DAYS)
+        first: Fraction | None = None
+        for observed, _ in groupby(time for time in times if time >= low):
+            lower, upper = bisect_right(times, observed - window), bisect_right(times, observed)
+            mean = (sums[upper] - sums[lower]) / (upper - lower)
+            if first is None:
+                first = mean
+            elif mean != first:
+                return False
+        return True
+
+
+def a2_states(rows: Sequence[FundingRate], instants: Sequence[datetime]) -> dict[datetime, A2State]:
+    """A2's state at each decision instant (spec §3-§6), computed under the core's fixed numeric context.
+
+    The rows are the frozen dataset's funding rows, shared by every venue, so one evaluation serves every run of a
+    plan. Each state reads only rows available at its instant.
+    """
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        funding = _FundingRows(rows)
+        return {instant: funding.state(core.decision_instant(instant)) for instant in instants}
+
+
+def a2_state(rows: Sequence[FundingRate], instant: datetime) -> A2State:
+    """A2's state at one decision instant (spec §3-§6)."""
+
+    return a2_states(rows, (instant,))[instant]
+
+
+# each add-on's state type and the record field that carries it (spec A1 §9, spec A2 §9)
+ADDON_STATES: dict[str, tuple[type, str]] = {core.A1: (A1State, A1_RECORD_FIELD), core.A2: (A2State, A2_RECORD_FIELD)}
+
+
 class TrendEngineRefused(ValueError):
     """The engine refuses its inputs: a bar outside the window or its contract, or a cost profile it cannot use."""
 
@@ -496,11 +689,11 @@ class _Replay:
         profile: CostProfile,
         window: ReplayWindow,
         end: datetime,
-        addon_states: Mapping[datetime, A1State] | None = None,
+        addon_states: Mapping[datetime, A1State | A2State] | None = None,
     ) -> None:
         self.strategy = strategy
-        self.addon_states = addon_states  # RBT-104: A1's state at each decision instant, for a core carrying A1
-        self.record_fields = RECORD_FIELDS + ((A1_RECORD_FIELD,) if core.A1 in strategy.addons else ())
+        self.addon_states = addon_states  # RBT-104: the add-on's state at each decision instant, for a core carrying it
+        self.record_fields = RECORD_FIELDS + tuple(ADDON_STATES[addon][1] for addon in strategy.addons)
         self.parameters = parameters
         self.costs = profile.costs
         self.window = window
@@ -620,12 +813,14 @@ class _Replay:
             self.records.append(record)
             return
         multiplier = core.CORE_MULTIPLIER
-        if self.addon_states is not None:  # RBT-104, spec A1 §4: A1 is evaluated at each decision from the start
+        if self.addon_states is not None:  # RBT-104, specs A1 and A2 §4: evaluated at each decision from the start
+            (addon,) = self.strategy.addons
+            kind, field = ADDON_STATES[addon]
             state = self.addon_states.get(instant)
-            if type(state) is not A1State:
-                raise TrendEngineRefused("ADDON_REFUSED", f"A1 has no state at the decision instant {instant.isoformat()}")
+            if type(state) is not kind:
+                raise TrendEngineRefused("ADDON_REFUSED", f"{addon} has no state at the decision instant {instant.isoformat()}")
             multiplier = state.multiplier
-            record[A1_RECORD_FIELD] = state.as_record()
+            record[field] = state.as_record()
         decision = core.order_decision(
             self.strategy, signal, quantity=self.quantity, cash=self.cash, nav_stop=self.nav_stop, filled=self.filled, multiplier=multiplier
         )
@@ -656,19 +851,21 @@ def run_trend_backtest(
     cost_profile: CostProfile,
     parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS,
     window: ReplayWindow = DATA_WINDOW,
-    addon_states: Mapping[datetime, A1State] | None = None,
+    addon_states: Mapping[datetime, A1State | A2State] | None = None,
 ) -> EngineRun:
     """Replay one strategy on one venue's hourly series under one cost rung, to the window's end instant.
 
-    RBT-104: a core carrying A1 takes ``addon_states``, A1's state at every decision instant (:func:`a1_states`);
-    any other strategy takes none."""
+    RBT-104: a core carrying an add-on takes ``addon_states``, that add-on's state at every decision instant
+    (:func:`a1_states`, :func:`a2_states`); any other strategy takes none. A core carries at most one add-on."""
 
     with localcontext(core.NUMERIC_CONTEXT):
         replay_window = require_replay_window(window)  # the RBT-001 guard: prohibited, reserve and a shut holdout refuse
         if not isinstance(strategy, core.Strategy) or not isinstance(parameters, core.TrendCoreParameters):
             raise TrendEngineRefused("RUN_REFUSED", "a run takes a Strategy and TrendCoreParameters")
-        if (core.A1 in strategy.addons) != (addon_states is not None) or not (addon_states is None or isinstance(addon_states, Mapping)):
-            raise TrendEngineRefused("RUN_REFUSED", "a core carrying A1, and only one, takes A1's states")
+        if bool(strategy.addons) != (addon_states is not None) or not (addon_states is None or isinstance(addon_states, Mapping)):
+            raise TrendEngineRefused("RUN_REFUSED", "a core carrying an add-on, and only one, takes that add-on's states")
+        if len(strategy.addons) > 1:  # none has been kept, so each add-on is tested alone (policy V8 section 9)
+            raise TrendEngineRefused("RUN_REFUSED", "a core carries at most one add-on until one is kept")
         if not isinstance(cost_profile, CostProfile) or cost_profile.profile not in COST_PROFILES:
             raise TrendEngineRefused("RUN_REFUSED", "a run takes a resolved BTC-181 cost profile")
         cost_profile.as_record()  # the profile's own evidence checks

@@ -1224,7 +1224,10 @@ def test_the_frozen_dataset_is_loaded_through_the_existing_reader_under_rbt007s_
     monkeypatch.setattr(build, "frozen_rows", lambda stored_: "rows")
     monkeypatch.setattr(build, "load_build_evidence", lambda store: "evidence")
     extended = SimpleNamespace(futures_basis=("basis rows",), manifest_sha256="extended")  # RBT-104: A1's input
-    monkeypatch.setattr(build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"1"}, venues=venues, extended=extended))
+    shared = SimpleNamespace(funding_rates=("funding rows",), manifest_sha256="shared")  # RBT-104: A2's input
+    monkeypatch.setattr(
+        build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"1"}, venues=venues, extended=extended, shared=shared)
+    )
     loaded = tr.load_frozen_venue_bars("store")
     assert loaded.bars == {"BITSTAMP": ("BITSTAMP",), "COINBASE": ("COINBASE",), "BITFINEX": ("BITFINEX",)}
     assert loaded.identity() == {
@@ -1235,11 +1238,16 @@ def test_the_frozen_dataset_is_loaded_through_the_existing_reader_under_rbt007s_
     # RBT-104: the extended snapshot's basis rows, and a plan reading them binds that snapshot's manifest
     assert loaded.futures_basis == ("basis rows",)
     assert loaded.identity(basis=True) == {**loaded.identity(), "extended_manifest_sha256": "extended"}
+    # RBT-104: the shared snapshot's funding rows, and a plan reading them binds that snapshot's manifest
+    assert loaded.funding_rates == ("funding rows",)
+    assert loaded.identity(funding=True) == {**loaded.identity(), "shared_manifest_sha256": "shared"}
     monkeypatch.setattr(build, "dataset_index_bytes", lambda stored_, private_commit: b"another index")
     with pytest.raises(tr.TrendRunnerRefused, match="the public index is not the stored dataset's index"):
         tr.load_frozen_venue_bars("store")
     monkeypatch.setattr(build, "dataset_index_bytes", lambda stored_, private_commit: b"the index")
-    monkeypatch.setattr(build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"2"}, venues=venues, extended=extended))
+    monkeypatch.setattr(
+        build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"2"}, venues=venues, extended=extended, shared=shared)
+    )
     with pytest.raises(tr.TrendRunnerRefused, match="do not rebuild the stored manifests"):
         tr.load_frozen_venue_bars("store")
 

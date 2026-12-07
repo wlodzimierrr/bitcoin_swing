@@ -92,7 +92,8 @@ BENCHMARK_KINDS = (B1, B2, B3)
 # RBT-104: the add-ons a core may carry (Rulebook v2.0 §14), each a multiplier ``q_i ∈ [0, 1]`` whose owner lies
 # outside this module, which still reads only the venue's bars. The order is Rulebook v2.0 §14's.
 A1 = "A1"
-ADDONS = (A1,)
+A2 = "A2"
+ADDONS = (A1, A2)
 
 
 class TrendCoreRefused(ValueError):

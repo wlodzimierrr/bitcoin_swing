@@ -38,6 +38,12 @@ of each trial deflated by every trial of the ledger, the cross-venue dispersion
 and the core's go/no-go. It is private, in its own directory beside the plans,
 with a value-free public index; ``verify-report`` recomputes it in a fresh
 process and compares both byte for byte.
+
+**The add-on plans (RBT-104, V8 §9)** each compare the frozen core with the core
+plus one add-on on every venue and rung: A1, the futures-basis haircut, or A2,
+the funding-extreme haircut. A configuration carrying an add-on binds its
+approved spec file by sha256, and the plan's dataset identity binds the snapshot
+its add-on reads. Each plan gets an add-on report with its keep decision.
 """
 
 from __future__ import annotations
@@ -56,7 +62,7 @@ from typing import Any, NoReturn
 
 from btc_predictor.backtest.costs import BASE_PROFILE, COST_PROFILES, cost_profile
 from btc_predictor.data import OhlcvBar
-from btc_predictor.data.derivatives import FuturesBasis
+from btc_predictor.data.derivatives import FundingRate, FuturesBasis
 from btc_predictor.research_backtest import trend_core as core
 from btc_predictor.research_backtest import trend_engine as engine
 from btc_predictor.research_backtest import trend_metrics as metrics
@@ -94,6 +100,10 @@ ADDON_A1_PURPOSE = "ADDON_A1"
 # RBT-104: A1's spec, approved by the owner and reviewed before A1's first run; its configuration binds this digest
 A1_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a1_futures_basis_haircut_v1.md"
 A1_SPEC_SHA256 = "d3e85840866ad66d246e0add0ac405e4a6049ab3727e21c184463a64406aadb6"
+ADDON_A2_PURPOSE = "ADDON_A2"
+# RBT-104: A2's spec, approved by the owner and reviewed before A2's first run; its configuration binds this digest
+A2_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a2_funding_extreme_haircut_v1.md"
+A2_SPEC_SHA256 = "4e820d7962ec1832c2397076405b022685149efadfdfa1282fdccb40a5384fd5"
 
 COMPLETED = "COMPLETED"
 FAILED = "FAILED"
@@ -124,6 +134,38 @@ VENUE_IDS = tuple(venue.venue_id for venue in REPLAY_VENUES)
 METRIC_FIELDS = frozenset(("value", "reason", "count"))
 DECISION_RECORD_FIELDS = frozenset(engine.RECORD_FIELDS)
 A1_STATE_FIELDS = frozenset(engine.A1_STATE_FIELDS)
+A2_STATE_FIELDS = frozenset(engine.A2_STATE_FIELDS)
+
+
+@dataclass(frozen=True)
+class AddOn:
+    """RBT-104: what the runner needs of one add-on: the purpose of its configuration, its approved spec file and
+    digest, its parameters and the field its state takes in a run's records (policy V8 section 9)."""
+
+    addon: str
+    purpose: str
+    spec_path: Path
+    spec_sha256: str
+    parameters: Callable[[], dict[str, Any]]
+    record_field: str
+    state_fields: frozenset[str]
+
+    @property
+    def addons(self) -> tuple[str, ...]:
+        """The add-ons its configuration carries: itself alone."""
+
+        return (self.addon,)
+
+    def spec_record(self) -> dict[str, Any]:
+        """What its configuration's spec binds of it: its spec file, by digest, and its parameters."""
+
+        return {"addon": self.addon, "spec_file": self.spec_path.as_posix(), "spec_sha256": self.spec_sha256, "parameters": self.parameters()}
+
+
+ADDON_SPECS = {
+    core.A1: AddOn(core.A1, ADDON_A1_PURPOSE, A1_SPEC_PATH, A1_SPEC_SHA256, engine.a1_parameters, engine.A1_RECORD_FIELD, A1_STATE_FIELDS),
+    core.A2: AddOn(core.A2, ADDON_A2_PURPOSE, A2_SPEC_PATH, A2_SPEC_SHA256, engine.a2_parameters, engine.A2_RECORD_FIELD, A2_STATE_FIELDS),
+}
 SUB_RULE_FIELDS = frozenset(("lookback", "defined", "state", "entry_channel", "exit_channel", "changed"))
 FILL_FIELDS = frozenset(
     ("decision_instant", "bar_start", "side", "requested", "quantity", "reference_price", "price", "notional", "fee")
@@ -197,8 +239,9 @@ class Configuration:
             raise TrendRunnerRefused("PLAN_REFUSED", "exactly the benchmarks are B1-B3")
         if (self.compared_to is None) == (self.purpose == BENCHMARK_PURPOSE):
             raise TrendRunnerRefused("PLAN_REFUSED", "a benchmark, and only a benchmark, names the strategy it is compared with")
-        if type(self.addons) is not tuple or (self.addons != ()) != (self.purpose == ADDON_A1_PURPOSE) or self.addons not in ((), (core.A1,)):
-            raise TrendRunnerRefused("PLAN_REFUSED", "exactly A1's configuration carries A1, and nothing else carries an add-on")
+        carried = next((addon.addons for addon in ADDON_SPECS.values() if addon.purpose == self.purpose), ())
+        if type(self.addons) is not tuple or self.addons != carried:
+            raise TrendRunnerRefused("PLAN_REFUSED", "exactly an add-on's configuration carries that add-on, and nothing else carries one")
         if self.addons and self.kind != core.CORE:
             raise TrendRunnerRefused("PLAN_REFUSED", "only the core carries an add-on")
 
@@ -221,7 +264,7 @@ class Configuration:
             "compared_to": self.compared_to,
         }
         if self.addons:
-            spec["addons"] = [{"addon": core.A1, "spec_file": A1_SPEC_PATH.as_posix(), "spec_sha256": A1_SPEC_SHA256, "parameters": engine.a1_parameters()}]
+            spec["addons"] = [ADDON_SPECS[addon].spec_record() for addon in self.addons]
         return spec
 
     def spec_sha256(self) -> str:
@@ -247,6 +290,8 @@ SENSITIVITY_CONFIGURATIONS = tuple(
 )
 # RBT-104: the frozen core plus A1, compared with the frozen core alone, its baseline (policy V8 section 9)
 A1_CONFIGURATION = Configuration("CORE_A1", ADDON_A1_PURPOSE, core.CORE, addons=(core.A1,))
+# RBT-104: the frozen core plus A2, compared with the frozen core alone: A1 was not kept (spec A2 section 10)
+A2_CONFIGURATION = Configuration("CORE_A2", ADDON_A2_PURPOSE, core.CORE, addons=(core.A2,))
 
 
 @dataclass(frozen=True)
@@ -333,27 +378,42 @@ def development_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = C
     return tuple(runs)
 
 
-def a1_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
-    """RBT-104-A1's runs (spec section 10, policy V8 section 9): on each venue and rung, the baseline, the frozen core
-    alone, then the core plus A1. Both run over the whole data window; the keep decision compares them over A1's
-    comparison span."""
+def addon_plan(configuration: Configuration, venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """RBT-104's runs of one add-on (its spec's section 10, policy V8 section 9): on each venue and rung, the
+    baseline, the frozen core alone, then the core plus the add-on. Both run over the whole data window; the keep
+    decision compares them over the add-on's comparison span."""
 
     _check_venues_and_rungs(venues, rungs)
-    return tuple(PlannedRun(configuration, venue, rung) for venue in venues for rung in rungs for configuration in (CORE_CONFIGURATION, A1_CONFIGURATION))
+    return tuple(PlannedRun(planned, venue, rung) for venue in venues for rung in rungs for planned in (CORE_CONFIGURATION, configuration))
+
+
+def a1_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """RBT-104-A1's runs: the baseline and the core plus A1 on each venue and rung (:func:`addon_plan`)."""
+
+    return addon_plan(A1_CONFIGURATION, venues, rungs)
+
+
+def a2_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """RBT-104-A2's runs: the baseline and the core plus A2 on each venue and rung (:func:`addon_plan`)."""
+
+    return addon_plan(A2_CONFIGURATION, venues, rungs)
 
 
 DEVELOPMENT_PLAN = "development"
 A1_PLAN = "A1"
-PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN)
+A2_PLAN = "A2"
+PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN, A2_PLAN)
 
 
 def plan_of_kind(kind: str) -> tuple[PlannedRun, ...]:
-    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's (RBT-104)."""
+    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's or A2's (RBT-104)."""
 
     if kind == DEVELOPMENT_PLAN:
         return development_plan()
     if kind == A1_PLAN:
         return a1_plan()
+    if kind == A2_PLAN:
+        return a2_plan()
     raise TrendRunnerRefused("PLAN_REFUSED", f"unknown plan kind {kind!r}")
 
 
@@ -363,7 +423,9 @@ def stored_plan_kind(stored_entries: Any, plan_id: str) -> str:
     for kind in PLAN_KINDS:
         if stored_entries == _as_json([planned.as_record() for planned in plan_of_kind(kind)]):
             return kind
-    raise TrendRunnerRefused("PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, so nothing is verified, run or reported")
+    raise TrendRunnerRefused(
+        "PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, nor A2's plan, so nothing is verified, run or reported"
+    )
 
 
 def uses_basis(plan: Sequence[PlannedRun]) -> bool:
@@ -372,14 +434,28 @@ def uses_basis(plan: Sequence[PlannedRun]) -> bool:
     return any(core.A1 in planned.configuration.addons for planned in plan)
 
 
+def uses_funding(plan: Sequence[PlannedRun]) -> bool:
+    """Whether a plan reads the funding rates: a plan holding a configuration that carries A2."""
+
+    return any(core.A2 in planned.configuration.addons for planned in plan)
+
+
+def plan_identity(frozen: FrozenVenueBars, plan: Sequence[PlannedRun]) -> dict[str, Any]:
+    """The dataset identity a plan binds: what its add-ons read, and nothing more (:meth:`FrozenVenueBars.identity`)."""
+
+    return frozen.identity(basis=uses_basis(plan), funding=uses_funding(plan))
+
+
 def check_addon_specs(plan: Sequence[PlannedRun], repository: Path) -> None:
     """Every add-on spec a plan's configurations bind is the committed file, byte for byte (policy V8 section 9)."""
 
-    if not uses_basis(plan):
-        return
-    path = Path(repository) / A1_SPEC_PATH
-    if path.is_symlink() or not path.is_file() or sha256_hex(path.read_bytes()) != A1_SPEC_SHA256:
-        raise TrendRunnerRefused("SPEC_REFUSED", f"{A1_SPEC_PATH.as_posix()} is not A1's approved spec, sha256 {A1_SPEC_SHA256}")
+    for name in core.ADDONS:
+        if not any(name in planned.configuration.addons for planned in plan):
+            continue
+        addon = ADDON_SPECS[name]
+        path = Path(repository) / addon.spec_path
+        if path.is_symlink() or not path.is_file() or sha256_hex(path.read_bytes()) != addon.spec_sha256:
+            raise TrendRunnerRefused("SPEC_REFUSED", f"{addon.spec_path.as_posix()} is not {name}'s approved spec, sha256 {addon.spec_sha256}")
 
 
 # --- the frozen dataset ----------------------------------------------------------------------------------------
@@ -397,10 +473,14 @@ class FrozenVenueBars:
     # that snapshot's manifest digest, which a plan reading them binds
     futures_basis: tuple[FuturesBasis, ...] = ()
     extended_manifest_sha256: str | None = None
+    # RBT-104: the shared snapshot's funding rows, shared by every venue, and that snapshot's manifest digest, which
+    # a plan reading them binds (the review of A2's spec)
+    funding_rates: tuple[FundingRate, ...] = ()
+    shared_manifest_sha256: str | None = None
 
-    def identity(self, *, basis: bool = False) -> dict[str, Any]:
-        """The dataset a plan reads. A plan reading the basis also binds the extended snapshot's manifest; any other
-        plan's identity is exactly as before."""
+    def identity(self, *, basis: bool = False, funding: bool = False) -> dict[str, Any]:
+        """The dataset a plan reads. A plan reading the basis also binds the extended snapshot's manifest, and one
+        reading the funding rates the shared snapshot's; any other plan's identity is exactly as before."""
 
         identity = {
             "private_dataset_commit": self.private_commit,
@@ -411,6 +491,10 @@ class FrozenVenueBars:
             if self.extended_manifest_sha256 is None:
                 raise TrendRunnerRefused("DATASET_REFUSED", "the dataset has no extended snapshot, so A1 has no basis rows")
             identity["extended_manifest_sha256"] = self.extended_manifest_sha256
+        if funding:
+            if self.shared_manifest_sha256 is None:
+                raise TrendRunnerRefused("DATASET_REFUSED", "the dataset has no shared snapshot, so A2 has no funding rows")
+            identity["shared_manifest_sha256"] = self.shared_manifest_sha256
         return identity
 
 
@@ -434,6 +518,8 @@ def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
         sha256_hex(index_bytes),
         datasets.extended.futures_basis,
         datasets.extended.manifest_sha256,
+        datasets.shared.funding_rates,
+        datasets.shared.manifest_sha256,
     )
 
 
@@ -546,12 +632,16 @@ def execute_plan(
     core's span (§19), and is not run when ``ē`` is undefined, as when that core was refused (review F2).
     """
 
-    manifest, planned_bytes = planned_ledger(plan, frozen.identity(basis=uses_basis(plan)), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
+    manifest, planned_bytes = planned_ledger(plan, plan_identity(frozen, plan), plan_id=plan_id, ticket=ticket, code_commit=code_commit)
     planned_sha256 = sha256_hex(planned_bytes)
     files: dict[str, bytes] = {}
     completions: list[dict[str, Any]] = []
-    # RBT-104: A1's state at every decision instant, from the basis rows every venue shares, evaluated once
-    a1_states = engine.a1_states(frozen.futures_basis, DECISION_INSTANTS) if uses_basis(plan) else None
+    # RBT-104: each add-on's state at every decision instant, from the rows every venue shares, evaluated once: A1's
+    # from the basis, A2's from the funding rates
+    addon_states = {
+        core.A1: engine.a1_states(frozen.futures_basis, DECISION_INSTANTS) if uses_basis(plan) else None,
+        core.A2: engine.a2_states(frozen.funding_rates, DECISION_INSTANTS) if uses_funding(plan) else None,
+    }
 
     def complete(planned: PlannedRun, status: str, reason: str | None, result: bytes | None = None) -> None:
         digest = None if result is None else sha256_hex(result)
@@ -607,7 +697,7 @@ def execute_plan(
                 cost_profile=cost_profile(planned.rung),
                 parameters=configuration.parameters,
                 window=DATA_WINDOW,
-                addon_states=a1_states if core.A1 in configuration.addons else None,
+                addon_states=addon_states[configuration.addons[0]] if configuration.addons else None,
             )
         except (engine.TrendEngineRefused, core.TrendCoreRefused) as error:
             complete(planned, FAILED, error.code)
@@ -729,8 +819,10 @@ def _is_strategy_record(record: Mapping[str, Any]) -> bool:
     only for B3, and B3's a canonical decimal in ``[0, 1]``. B3's target is computed from its core's run, so only its
     form is checked here."""
 
-    if "addons" in record:  # RBT-104: a core carrying A1, named as the decision owner names it
-        return set(record) == {"kind", "constant_target", "addons"} and record == _as_json(core.Strategy(core.CORE, addons=(core.A1,)).as_record())
+    if "addons" in record:  # RBT-104: a core carrying one add-on, named as the decision owner names it
+        return set(record) == {"kind", "constant_target", "addons"} and any(
+            record == _as_json(core.Strategy(core.CORE, addons=(addon,)).as_record()) for addon in core.ADDONS
+        )
     if set(record) != {"kind", "constant_target"}:
         return False
     target = record["constant_target"]
@@ -820,17 +912,19 @@ def _is_engine_record(run: Mapping[str, Any], ladder: Sequence[int], addons: Seq
     instants and one record and one day end at each decision instant with the day it closes, and the field names of
     its records, sub-rules, fills, day ends and final state. Review V1: a record's sub-rules are one per planned
     ladder rung, in ladder order, each naming that rung's lookback, and its fill names its own decision instant.
-    RBT-104: a run of a core carrying A1 has A1's field in every record, null or with A1's state's field names.
-    Their values are its outputs, not checked here."""
+    RBT-104: a run of a core carrying an add-on has that add-on's field in every record, null or with its state's
+    field names. Their values are its outputs, not checked here."""
 
     records, day_ends = run["records"], run["day_ends"]
     if (run["first_instant"], run["last_instant"]) != (DECISION_DAYS[0][0], DECISION_DAYS[-1][0]):
         return False
-    fields = DECISION_RECORD_FIELDS | ({engine.A1_RECORD_FIELD} if core.A1 in addons else set())
+    carried = [ADDON_SPECS[addon] for addon in addons]
+    fields = DECISION_RECORD_FIELDS | {addon.record_field for addon in carried}
     if not _all_have_fields(records, fields) or not _all_have_fields(day_ends, DAY_END_FIELDS):
         return False
-    if core.A1 in addons and not all(record[engine.A1_RECORD_FIELD] is None or _has_fields(record[engine.A1_RECORD_FIELD], A1_STATE_FIELDS) for record in records):
-        return False
+    for addon in carried:
+        if not all(record[addon.record_field] is None or _has_fields(record[addon.record_field], addon.state_fields) for record in records):
+            return False
     if [(record["instant"], record["day"]) for record in records] != list(DECISION_DAYS):
         return False
     if [(point["instant"], point["day"]) for point in day_ends] != list(DECISION_DAYS):
@@ -1415,11 +1509,12 @@ def _stored_report_inputs(stored_report: bytes, plan_id: str) -> tuple[str, Any]
     return ticket, snapshot
 
 
-# --- RBT-104-A1: the add-on report and the keep decision (policy V8 section 9, spec A1 section 10) -------------------
+# --- RBT-104: the add-on report and the keep decision (policy V8 section 9, each add-on's spec section 10) ----------
 
 ADDON_REPORT_VERSION = "SWING_V2_0_ADDON_REPORT_V1"
 ADDON_REPORT_INDEX_VERSION = "SWING_V2_0_ADDON_REPORT_INDEX_V1"
 A1_REPORT_FILE = "a1_report.json"
+A2_REPORT_FILE = "a2_report.json"
 KEPT = "KEPT"
 NOT_KEPT = "NOT_KEPT"
 KEEP_CRITERION = (
@@ -1427,57 +1522,99 @@ KEEP_CRITERION = (
     "add-on's comparison span; a tie is not kept (policy V8 section 9)"
 )
 A1_NOT_DEFINED = "A1_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A1 defined and fresh: no comparison span
+A2_NOT_DEFINED = "A2_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A2 defined and fresh: no comparison span
 BASELINE = "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; no add-on has been kept (spec A1 section 10)"
+A2_BASELINE = (
+    "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; A1 was not kept, and no add-on has been kept "
+    "(spec A2 section 10)"
+)
+
+
+@dataclass(frozen=True)
+class AddOnPlan:
+    """RBT-104: one add-on's plan and report: its configuration, its report file, the reason a run without a
+    comparison span takes, and its baseline as its spec names it. Its plan is :func:`plan_of_kind`'s."""
+
+    addon: str
+    configuration: Configuration
+    report_file: str
+    not_defined: str
+    baseline: str
+
+
+ADDON_PLANS = {
+    A1_PLAN: AddOnPlan(core.A1, A1_CONFIGURATION, A1_REPORT_FILE, A1_NOT_DEFINED, BASELINE),
+    A2_PLAN: AddOnPlan(core.A2, A2_CONFIGURATION, A2_REPORT_FILE, A2_NOT_DEFINED, A2_BASELINE),
+}
+_ADDON_PLAN = {plan.addon: plan for plan in ADDON_PLANS.values()}
 
 
 def report_file_of_kind(kind: str) -> str:
     """The private report's file name for a plan of this kind."""
 
-    return {DEVELOPMENT_PLAN: REPORT_FILE, A1_PLAN: A1_REPORT_FILE}[kind]
+    return {DEVELOPMENT_PLAN: REPORT_FILE, **{name: plan.report_file for name, plan in ADDON_PLANS.items()}}[kind]
 
 
-def a1_comparison_start(result: Mapping[str, Any]) -> datetime | None:
-    """Spec A1 section 10: the first decision of a run carrying A1 at which A1 is defined and fresh. A1 is evaluated
-    only at decisions from the trading start (spec section 4), so that decision is never before it; ``None`` when there
-    is none."""
+def addon_comparison_start(result: Mapping[str, Any], addon: str) -> datetime | None:
+    """Each add-on's spec section 10: the first decision of a run carrying the add-on at which it is defined and
+    fresh. An add-on is evaluated only at decisions from the trading start (its spec's section 4), so that decision is
+    never before it; ``None`` when there is none."""
 
+    field = ADDON_SPECS[addon].record_field
     for record in result["run"]["records"]:
-        state = record[engine.A1_RECORD_FIELD]
+        state = record[field]
         if state is not None and state["reason"] is None:
             return datetime.fromisoformat(record["instant"])
     return None
 
 
-def a1_counts(result: Mapping[str, Any]) -> dict[str, Any]:
-    """A1's states over a run: how many decisions evaluated it, its multiplier at them, and why it dropped out."""
+def a1_comparison_start(result: Mapping[str, Any]) -> datetime | None:
+    """Spec A1 section 10: the first decision of a run carrying A1 at which A1 is defined and fresh."""
 
-    states = [record[engine.A1_RECORD_FIELD] for record in result["run"]["records"] if record[engine.A1_RECORD_FIELD] is not None]
+    return addon_comparison_start(result, core.A1)
+
+
+def addon_counts(result: Mapping[str, Any], addon: str) -> dict[str, Any]:
+    """An add-on's states over a run: how many decisions evaluated it, its multiplier at them, and why it dropped
+    out."""
+
+    field = ADDON_SPECS[addon].record_field
+    states = [record[field] for record in result["run"]["records"] if record[field] is not None]
     return {"evaluated": len(states), "multipliers": _counts([state["multiplier"] for state in states]), "reasons": _counts([state["reason"] for state in states])}
 
 
-def a1_comparison(results: Mapping[str, Mapping[str, Any] | None], venue: str, rung: str) -> dict[str, Any]:
-    """The baseline and the baseline plus A1 on one venue and rung, each run's Calmar over A1's comparison span: from
-    the later of its first decision with A1 defined and fresh and the baseline's trading start, to the window's end
-    (spec A1 section 10). An undefined Calmar or a missing result is not higher."""
+def a1_counts(result: Mapping[str, Any]) -> dict[str, Any]:
+    """A1's states over a run (:func:`addon_counts`)."""
 
+    return addon_counts(result, core.A1)
+
+
+def addon_comparison(results: Mapping[str, Mapping[str, Any] | None], venue: str, rung: str, addon: str) -> dict[str, Any]:
+    """The baseline and the baseline plus the add-on on one venue and rung, each run's Calmar over the add-on's
+    comparison span: from the later of its first decision with the add-on defined and fresh and the baseline's
+    trading start, to the window's end (the add-on's spec section 10). An undefined Calmar or a missing result is not
+    higher."""
+
+    plan = _ADDON_PLAN[addon]
     baseline = results.get(f"{CORE_CONFIGURATION.config_id}.{venue}.{rung}")
-    added = results.get(f"{A1_CONFIGURATION.config_id}.{venue}.{rung}")
+    added = results.get(f"{plan.configuration.config_id}.{venue}.{rung}")
+    carried = f"with_{addon.lower()}"
     record: dict[str, Any] = {
-        "venue": venue, "rung": rung, "first_instant": None, "last_instant": None, "baseline": None, "with_a1": None, "higher": False, "reason": None,
+        "venue": venue, "rung": rung, "first_instant": None, "last_instant": None, "baseline": None, carried: None, "higher": False, "reason": None,
     }
     if not baseline or not added or baseline["metrics"] is None or added["metrics"] is None:
         return {**record, "reason": NO_RESULT}
     started = baseline["run"]["trading_start"]
-    if added["run"]["trading_start"] != started:  # unreachable: A1 changes no signal, so not the trading start
-        raise TrendRunnerRefused("REPORT_REFUSED", f"the baseline and the baseline plus A1 on {venue} at {rung} start trading apart")
-    first = a1_comparison_start(added)
+    if added["run"]["trading_start"] != started:  # unreachable: an add-on changes no signal, so not the trading start
+        raise TrendRunnerRefused("REPORT_REFUSED", f"the baseline and the baseline plus {addon} on {venue} at {rung} start trading apart")
+    first = addon_comparison_start(added, addon)
     if first is None:
-        return {**record, "reason": A1_NOT_DEFINED}
+        return {**record, "reason": plan.not_defined}
     first = max(first, datetime.fromisoformat(started))
     last = datetime.fromisoformat(added["run"]["last_instant"])
     theirs = metrics.span_calmar(stored_day_ends(baseline), first, last)
     ours = metrics.span_calmar(stored_day_ends(added), first, last)
-    record.update(first_instant=first.isoformat(), last_instant=last.isoformat(), baseline=theirs, with_a1=ours)
+    record.update({"first_instant": first.isoformat(), "last_instant": last.isoformat(), "baseline": theirs, carried: ours})
     with localcontext(core.NUMERIC_CONTEXT):
         if ours["calmar"]["value"] is None or theirs["calmar"]["value"] is None:
             record["reason"] = CALMAR_UNDEFINED
@@ -1488,15 +1625,21 @@ def a1_comparison(results: Mapping[str, Mapping[str, Any] | None], venue: str, r
     return record
 
 
-def a1_keep(results: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
-    """Policy V8 section 9 applied to A1: ``KEPT`` only if the baseline plus A1 has a higher Calmar than the baseline
-    on all three venues at ``base``, over A1's comparison span. A tie is not kept."""
+def a1_comparison(results: Mapping[str, Mapping[str, Any] | None], venue: str, rung: str) -> dict[str, Any]:
+    """The baseline and the baseline plus A1 on one venue and rung (:func:`addon_comparison`)."""
 
-    venues = [a1_comparison(results, venue, BASE_PROFILE) for venue in VENUE_IDS]
+    return addon_comparison(results, venue, rung, core.A1)
+
+
+def addon_keep(results: Mapping[str, Mapping[str, Any] | None], addon: str) -> dict[str, Any]:
+    """Policy V8 section 9 applied to an add-on: ``KEPT`` only if the baseline plus the add-on has a higher Calmar than
+    the baseline on all three venues at ``base``, over the add-on's comparison span. A tie is not kept."""
+
+    venues = [addon_comparison(results, venue, BASE_PROFILE, addon) for venue in VENUE_IDS]
     return {
-        "addon": core.A1,
+        "addon": addon,
         "criterion": KEEP_CRITERION,
-        "baseline": BASELINE,
+        "baseline": _ADDON_PLAN[addon].baseline,
         "rung": BASE_PROFILE,
         "venues": venues,
         "decision": KEPT if all(record["higher"] for record in venues) else NOT_KEPT,
@@ -1504,28 +1647,36 @@ def a1_keep(results: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
     }
 
 
-def a1_report(
-    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
-) -> tuple[bytes, bytes]:
-    """RBT-104-A1's private report of one finished A1 plan (policy V8 section 9) and its value-free public index.
+def a1_keep(results: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
+    """Policy V8 section 9 applied to A1 (:func:`addon_keep`)."""
 
-    The plan must be A1's plan and finished, and each result must hold exactly the bytes its ledger names. The report
-    carries every run's §18 metrics with their counts, per-year and half-year results; A1's states over each run
-    carrying it; the DSR of each trial on each venue at ``base``, deflated by every trial in the ledger (V8 section 7);
-    the baseline and the baseline plus A1 compared over A1's comparison span on every venue and rung; and the keep
-    decision. Its ledger snapshot is RBT-103's (reviews F1 and N1): it reads finished plans only, and
-    ``verify-report`` remakes it from the snapshot it holds. It reads no dataset and runs nothing.
+    return addon_keep(results, core.A1)
+
+
+def addon_report(
+    kind: str, store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
+    """RBT-104's private report of one finished add-on plan (policy V8 section 9) and its value-free public index.
+
+    The plan must be the add-on's plan and finished, and each result must hold exactly the bytes its ledger names. The
+    report carries every run's §18 metrics with their counts, per-year and half-year results; the add-on's states over
+    each run carrying it; the DSR of each trial on each venue at ``base``, deflated by every trial in the ledger (V8
+    section 7); the baseline and the baseline plus the add-on compared over its comparison span on every venue and
+    rung; and the keep decision. Its ledger snapshot is RBT-103's (reviews F1 and N1): it reads finished plans only,
+    and ``verify-report`` remakes it from the snapshot it holds. It reads no dataset and runs nothing.
     """
 
+    plan_of = ADDON_PLANS[kind]
+    addon, spec = plan_of.addon, ADDON_SPECS[plan_of.addon]
     directory = plan_directory(store_root, plan_id)
     entries, summarized = _plan_entries(directory)
     if not summarized:
         raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is unfinished: it has no closing summary, so it is not reported")
-    plan = a1_plan()
+    plan = plan_of_kind(kind)
     planned_bytes = (directory / PLANNED_FILE).read_bytes()
     planned = json.loads(planned_bytes)
     if planned["entries"] != _as_json([run.as_record() for run in plan]):
-        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is not A1's plan, so it is not reported as A1's")
+        raise TrendRunnerRefused("REPORT_REFUSED", f"plan {plan_id} is not {addon}'s plan, so it is not reported as {addon}'s")
     results: dict[str, dict[str, Any] | None] = {}
     runs = []
     for entry in entries:
@@ -1534,8 +1685,8 @@ def a1_report(
         reason = _ledger_file(directory / completion_file(identifier), plan_id, f"completion of {identifier}")["reason"]
         results[identifier] = result
         run = _report_run(entry, reason, result)
-        if entry["config_id"] == A1_CONFIGURATION.config_id:
-            run["a1"] = None if result is None else a1_counts(result)
+        if entry["config_id"] == plan_of.configuration.config_id:
+            run[spec.record_field] = None if result is None else addon_counts(result, addon)
         runs.append(run)
     ledger = ledger_snapshot(_finished_ledger(store_root)) if snapshot is None else _held_snapshot(store_root, snapshot)
     if not any(record["plan_id"] == plan_id for record in ledger):
@@ -1553,7 +1704,7 @@ def a1_report(
         "code_commit": code_commit,
         "planned_sha256": sha256_hex(planned_bytes),
         "identity": planned["manifest"],
-        "addon": {"addon": core.A1, "spec_file": A1_SPEC_PATH.as_posix(), "spec_sha256": A1_SPEC_SHA256, "parameters": engine.a1_parameters()},
+        "addon": spec.spec_record(),
         "evidence_class": EVIDENCE_CLASS,
         "canonical_reference": CANONICAL_REFERENCE,
         "policy": core.POLICY_ID,
@@ -1565,8 +1716,8 @@ def a1_report(
         "counts": {"runs": len(runs), **_counts([run["status"] for run in runs])},
         "runs": runs,
         "deflated_sharpe_ratio": deflated,
-        "comparisons": [a1_comparison(results, venue, rung) for venue in VENUE_IDS for rung in COST_PROFILES],
-        "keep": a1_keep(results),
+        "comparisons": [addon_comparison(results, venue, rung, addon) for venue in VENUE_IDS for rung in COST_PROFILES],
+        "keep": addon_keep(results, addon),
     }
     report_bytes = canonical_json_bytes(report)
     index = {
@@ -1576,8 +1727,8 @@ def a1_report(
         "code_commit": code_commit,
         "plan_index": index_file(plan_id),
         "planned_sha256": report["planned_sha256"],
-        "addon": core.A1,
-        "addon_spec_sha256": A1_SPEC_SHA256,
+        "addon": addon,
+        "addon_spec_sha256": spec.spec_sha256,
         "evidence_class": EVIDENCE_CLASS,
         "canonical_reference": CANONICAL_REFERENCE,
         "policy": core.POLICY_ID,
@@ -1586,16 +1737,32 @@ def a1_report(
         "prohibited_uses": list(PROHIBITED_USES),
         "holdout": HOLDOUT_STATUS,
         "counts": {**report["counts"], "ledger_plans": len(report["ledger"]["plans"]), "trial_count": report["ledger"]["trial_count"]},
-        "files": {A1_REPORT_FILE: {"sha256": sha256_hex(report_bytes), "size": len(report_bytes)}},
+        "files": {plan_of.report_file: {"sha256": sha256_hex(report_bytes), "size": len(report_bytes)}},
         "private_repository_commit": None,
     }
     return report_bytes, canonical_json_bytes(index)
 
 
-def report_of_kind(kind: str) -> Callable[..., tuple[bytes, bytes]]:
-    """The report a plan of this kind gets: RBT-103's development report, or RBT-104-A1's add-on report."""
+def a1_report(
+    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
+    """RBT-104-A1's private report of one finished A1 plan and its value-free public index (:func:`addon_report`)."""
 
-    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report}[kind]
+    return addon_report(A1_PLAN, store_root, plan_id, ticket=ticket, code_commit=code_commit, snapshot=snapshot)
+
+
+def a2_report(
+    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
+    """RBT-104-A2's private report of one finished A2 plan and its value-free public index (:func:`addon_report`)."""
+
+    return addon_report(A2_PLAN, store_root, plan_id, ticket=ticket, code_commit=code_commit, snapshot=snapshot)
+
+
+def report_of_kind(kind: str) -> Callable[..., tuple[bytes, bytes]]:
+    """The report a plan of this kind gets: RBT-103's development report, or RBT-104's add-on report."""
+
+    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report, A2_PLAN: a2_report}[kind]
 
 
 def plan_kind_at(directory: Path, plan_id: str) -> str:
@@ -1620,7 +1787,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root")
     parser.add_argument("--plan-id", required=True)
     parser.add_argument("--ticket", default="RBT-103")
-    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1)")
+    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1 or A2)")
     args = parser.parse_args(argv)
     repository = build.PUBLIC_REPOSITORY
     try:
@@ -1657,7 +1824,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
                 raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} exists; a plan is never rerun or rewritten")
             check_addon_specs(plan, repository)  # RBT-104: the spec the plan binds is the committed, approved file
             frozen = load_frozen_venue_bars(store)
-            _, planned_bytes = planned_ledger(plan, frozen.identity(basis=uses_basis(plan)), plan_id=args.plan_id, ticket=args.ticket, code_commit=code)
+            _, planned_bytes = planned_ledger(plan, plan_identity(frozen, plan), plan_id=args.plan_id, ticket=args.ticket, code_commit=code)
             # V8 §7: every entry is written before any result exists
             publication.publish({PLANNED_FILE: planned_bytes}, {}, private=directory, repository=repository)
             out(f"plan {args.plan_id}: {len(plan)} entries written to the ledger before any run")
@@ -1683,12 +1850,12 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         planned_bytes = (directory / PLANNED_FILE).read_bytes()
         stored = json.loads(planned_bytes)
         # review R2: the stored plan must be one that would run, before the dataset is loaded (RBT-104: the
-        # development plan or A1's, whichever it holds exactly) ...
+        # development plan, A1's or A2's, whichever it holds exactly) ...
         plan = plan_of_kind(stored_plan_kind(stored["entries"], args.plan_id))
         check_addon_specs(plan, repository)
         frozen = load_frozen_venue_bars(store)
         # ... and its planned file, with its code commit, dataset identity and ticket, byte for byte before any run
-        _, expected = planned_ledger(plan, frozen.identity(basis=uses_basis(plan)), plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code)
+        _, expected = planned_ledger(plan, plan_identity(frozen, plan), plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code)
         if expected != planned_bytes:
             raise TrendRunnerRefused(
                 "PLAN_REFUSED", f"plan {args.plan_id} was planned under another code commit, dataset or ticket, so nothing is verified or run"
