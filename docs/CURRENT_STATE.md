@@ -1949,8 +1949,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       named limitation miscounts the settlements a 7-day window can hold.
       The reviewer also asks what establishes funding's eight-hour
       cadence, on which some of the spec's counts and dates rest.
-  - **Next:** the owner's ruling on F1 and the cadence. Any change to the
-    spec needs the owner's approval before A2's first run.
+    - **The owner ruled** the same day: fix both, then a re-review. F1's
+      count becomes 21 or 22, and one sentence states that the spec's
+      counts and dates assume an eight-hour cadence, which the public
+      record does not prove. The rule and its values are unchanged.
+  - **Next:** the two fixes, the spec's new sha256, then its independent
+    xHigh re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2835,12 +2839,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the review of RBT-104
-  add-on A2's spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme
-  haircut, against the core alone. The review PASSED WITH NON-BLOCKING
-  FINDINGS on 2026-12-07 (F1, P3). The owner approved the spec's form and
-  values on 2026-12-05; it was written on 2026-12-07. A1 is closed,
-  `NOT_KEPT`.
+- **Next EPIC Y action:** the fixes to RBT-104 add-on A2's spec,
+  `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme haircut, then its
+  independent xHigh re-review. The review PASSED WITH NON-BLOCKING
+  FINDINGS on 2026-12-07 (F1, P3), and the owner ruled the same day: fix
+  both, then a re-review. The owner approved the spec's form and values
+  on 2026-12-05; it was written on 2026-12-07. A1 is closed, `NOT_KEPT`.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
