@@ -184,10 +184,11 @@ history, which is half of A2's own window.
   and a value 8 hours old.
 - **One source for three venues.** The funding is Binance USDⓈ-M
   `BTCUSDT`'s. It is the same for the three spot venues.
-- **Overlapping averages.** Each 7-day average holds 21 settlements, and
-  the next one drops one and adds one. So the averages in `H` are far from
-  independent, and `z ≥ 2` does not mark the rarity it would among
-  independent values.
+- **Overlapping averages.** Nominally, each 7-day average holds 21
+  settlements, and the next one drops one and adds one. The partial first
+  averages and the millisecond stamps, below, are the exceptions. So the
+  averages in `H` are far from independent, and `z ≥ 2` does not mark the
+  rarity it would among independent values.
 - **Partial first-week averages.** Nothing before 2020 is read. So the
   averages at settlements before `2020-01-08 00:00` UTC hold fewer than 21
   settlements; the first holds one. They are in `H` at decisions until
