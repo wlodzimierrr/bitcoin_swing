@@ -1956,7 +1956,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The fixes** (`369f5a9`, `066dba0`, 2026-12-07) change only spec
       §12's wording. The spec's sha256 is now
       `38b08ee4757f349b36b82984d79c81475cf3450ae9b77954fcf94b27edd944e5`.
-  - **Next:** the spec's independent xHigh re-review.
+    - **The re-review PASSED WITH NON-BLOCKING FINDINGS** on 2026-12-07
+      at `2fa7697`, with two P3 findings in §12's explanations: R1, the
+      cadence limitation's list misses two items; R2, the overlapping
+      averages are described without their exceptions.
+  - **Next:** the owner's ruling on R1 and R2. Any change to the spec
+    needs the owner's approval before A2's first run.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2312,18 +2317,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
 - **Most recent completed review:** EPIC Y V2 RBT-104 add-on A2's spec
-  review, 2026-12-07.
+  re-review, 2026-12-07.
   - **Result:** independent xHigh PASS WITH NON-BLOCKING FINDINGS (Codex,
-    report-only) at `860f020`, with one P3 finding, F1: a named
-    limitation miscounts a 7-day window's settlements.
-  - **Checked:** completeness, exactness against `funding_health`,
-    determinacy, point in time, no tuning, implementability and the
-    record.
+    report-only) at `2fa7697`, with two P3 findings in spec §12's
+    explanations (R1, R2).
+  - **Checked:** F1 fixed as ruled; the cadence sentence; the spec's
+    hash, and every byte before §12 unchanged; the record.
   - **Holdout:** no holdout or prohibited-window exposure.
-- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A1's
-  re-check of the run, 2026-12-05: independent xHigh PASS WITH
-  NON-BLOCKING FINDINGS (Codex, report-only) at `c607fef`; its one P3 is
-  fixed in `49209ae`.
+- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A2's spec
+  review, 2026-12-07: independent xHigh PASS WITH NON-BLOCKING FINDINGS
+  (Codex, report-only) at `860f020`; its one P3, F1, is fixed in
+  `369f5a9`.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2841,13 +2845,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+- **Next EPIC Y action:** the owner's ruling on the re-review of RBT-104
   add-on A2's spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme
-  haircut, after its fixes (`369f5a9`, `066dba0`; sha256 now
-  `38b08ee4…44e5`). The review PASSED WITH NON-BLOCKING FINDINGS on
-  2026-12-07 (F1, P3), and the owner ruled the same day: fix both, then a
-  re-review. The owner approved the spec's form and values
-  on 2026-12-05; it was written on 2026-12-07. A1 is closed, `NOT_KEPT`.
+  haircut. The re-review PASSED WITH NON-BLOCKING FINDINGS on 2026-12-07
+  (R1, R2, P3, both in §12's explanations). The first review also PASSED
+  WITH NON-BLOCKING FINDINGS (F1, P3), fixed as the owner ruled
+  (`369f5a9`, `066dba0`; sha256 now `38b08ee4…44e5`). The owner approved
+  the spec's form and values on 2026-12-05; it was written on 2026-12-07.
+  A1 is closed, `NOT_KEPT`.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
