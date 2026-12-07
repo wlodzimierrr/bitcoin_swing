@@ -179,8 +179,9 @@ history, which is half of A2's own window.
 
 - **An assumed cadence.** The spec's counts and dates assume a
   settlement every 8 hours, which the public record does not prove: three
-  settlements a day, 21 in a 7-day window, about 540 in the history,
-  about 90 days, early July 2020 and a value 8 hours old.
+  settlements a day, 21 or 22 in a 7-day window, about 540 in the
+  history, about 90 days, the cutoff `2020-01-08 00:00`, early July 2020
+  and a value 8 hours old.
 - **One source for three venues.** The funding is Binance USDⓈ-M
   `BTCUSDT`'s. It is the same for the three spot venues.
 - **Overlapping averages.** Each 7-day average holds 21 settlements, and
