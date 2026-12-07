@@ -1970,8 +1970,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       - The core's and A1's synthetic outputs are byte-identical: 480
         files.
       - 42 of 42 mutants are killed.
-  - **Next:** the full suite, then A2's independent xHigh code review,
-    which also checks the spec's last two fixes.
+      - The full suite passed on 2026-12-07 at `c870627`: 9,496 passed,
+        3 skipped, 1 xfailed and 0 failed.
+  - **Next:** A2's independent xHigh code review, which also checks the
+    spec's last two fixes.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2855,9 +2857,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the full suite at RBT-104 add-on A2's code
-  (`2be8ed8`, the funding-extreme haircut), then its independent xHigh
-  review, which also checks the spec's last fixes. The spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, has sha256
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A2's code (`2be8ed8`, the funding-extreme haircut), which also checks
+  the spec's last fixes. The full suite passed at `c870627` (9,496
+  passed, 0 failed). The spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, has sha256
   `4e820d79…84fd5` after the fixes `4d00ca5` and `3266977`. Its re-review
   PASSED WITH NON-BLOCKING FINDINGS on 2026-12-07 (R1, R2, P3, both in
   §12's explanations), and the owner ruled the same day: fix both. The first review also PASSED
