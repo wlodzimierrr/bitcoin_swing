@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-05
+- **Last updated:** 2026-12-07
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1865,8 +1865,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
-  `TEST_TREND_CORE_ADDONS_V1`, add-on A1, the futures-basis haircut. The
-  owner approved A1's spec on 2026-12-04, before any A1 result existed:
+  `TEST_TREND_CORE_ADDONS_V1`, now at add-on A2 (below). Add-on A1, the
+  futures-basis haircut, is closed. The owner approved A1's spec on
+  2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
   - **The rule:** `q = 0.5` when the basis z-score against its own 180
     days is at least 2, whatever the basis's sign. It needs at least
@@ -1932,8 +1933,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **The re-check PASSED WITH NON-BLOCKING FINDINGS** on 2026-12-05 at
     `c607fef`: F1 is fixed, and one P3 omission in this summary's
     criterion is fixed in `49209ae`. **A1's sub-step is closed.**
-  - **Next:** A2's spec, the funding-extreme haircut, against the core
-    alone. The owner approves it before A2's first run.
+  - **A2, the funding-extreme haircut,** is tested against the core
+    alone. The owner approved its form and values on 2026-12-05, before
+    any A2 result existed. Its spec was written on 2026-12-07:
+    [`A2_FUNDING_EXTREME_HAIRCUT_V1`](strategy/swing_v2_0_addon_a2_funding_extreme_haircut_v1.md),
+    sha256
+    `4dd7329a2d398af455467bfec16fc41fe2346ea5c8785f17b2c6ccbf3b91cb74`.
+    - **The rule:** `q = 0.5` when the 7-day average funding's z-score
+      against its own 180 days is at least 2, whatever funding's sign. A
+      low extreme never cuts. It needs at least 270 averages, and a value
+      must be strictly less than 24 hours old. It has no rebalance
+      trigger of its own.
+  - **Next:** the independent xHigh review of A2's spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2817,9 +2828,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A2's spec, the funding-extreme
-  haircut, against the core alone. The owner approves it before A2's
-  first run. A1 is closed, `NOT_KEPT`.
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A2's spec, `A2_FUNDING_EXTREME_HAIRCUT_V1`, the funding-extreme haircut,
+  against the core alone. The owner approved its form and values on
+  2026-12-05; the spec was written on 2026-12-07. A1 is closed,
+  `NOT_KEPT`.
   A1's spec is final, in the
   [EPIC Y V2 track](execution/research_backtest_track_v2.md). The owner
   approved the spec on 2026-12-04. RBT-104 tests the add-ons A1-A5 one at
