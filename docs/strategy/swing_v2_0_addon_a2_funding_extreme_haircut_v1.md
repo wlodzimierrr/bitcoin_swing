@@ -192,8 +192,10 @@ history, which is half of A2's own window.
   - At a decision at `00:00` UTC, that instant's settlement is visible
     only when it is stamped exactly `00:00`. Otherwise the latest value is
     the settlement of `16:00` the day before, 8 hours old.
-  - Where the stamps 7 days apart differ in this offset, a 7-day window
-    can hold 20 or 22 settlements instead of 21.
+  - A 7-day window ends at a settlement `t` and covers
+    `(t − 7 days, t]`. When the settlement 7 days before `t` is stamped
+    further after its hour than `t` is, it falls inside the window. The
+    window then holds 22 settlements instead of 21.
 - **No interval normalization.** A2 averages the rates as settled, per
   settlement. It does not scale a rate by its `funding_interval_hours`.
 - **The evidence.** Rulebook v2.0 records that the published research
