@@ -41,10 +41,13 @@ process and compares both byte for byte.
 
 **The add-on plans (RBT-104, V8 §9)** each compare the frozen core with the core
 plus one add-on on every venue and rung: A1, the futures-basis haircut, A2,
-the funding-extreme haircut, or A3, the ETF-outflow haircut. A configuration
+the funding-extreme haircut, A3, the ETF-outflow haircut, or A4, the distant
+emergency stop. A configuration
 carrying an add-on binds its
 approved spec file by sha256, and the plan's dataset identity binds the snapshot
-its add-on reads. Each plan gets an add-on report with its keep decision.
+its add-on reads. A4 reads only the venue's own bars, through a run of the core
+alone on the same venue and rung, so its plan binds the venue manifests alone.
+Each plan gets an add-on report with its keep decision.
 """
 
 from __future__ import annotations
@@ -109,6 +112,10 @@ ADDON_A3_PURPOSE = "ADDON_A3"
 # RBT-104: A3's spec, approved by the owner and reviewed before A3's first run; its configuration binds this digest
 A3_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a3_etf_outflow_haircut_v1.md"
 A3_SPEC_SHA256 = "8c101f242801ee5ae86a0311a3134cd81aca144d0a6a0591e3b62fd5b36f5fda"
+ADDON_A4_PURPOSE = "ADDON_A4"
+# RBT-104: A4's spec, approved by the owner and reviewed before A4's first run; its configuration binds this digest
+A4_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a4_distant_emergency_stop_v1.md"
+A4_SPEC_SHA256 = "13d7e30523f752dfa77ce8d6164c9b5e6d544a82009a330587e593d20da08b75"
 
 COMPLETED = "COMPLETED"
 FAILED = "FAILED"
@@ -141,6 +148,7 @@ DECISION_RECORD_FIELDS = frozenset(engine.RECORD_FIELDS)
 A1_STATE_FIELDS = frozenset(engine.A1_STATE_FIELDS)
 A2_STATE_FIELDS = frozenset(engine.A2_STATE_FIELDS)
 A3_STATE_FIELDS = frozenset(engine.A3_STATE_FIELDS)
+A4_STATE_FIELDS = frozenset(engine.A4_STATE_FIELDS)
 
 
 @dataclass(frozen=True)
@@ -172,6 +180,7 @@ ADDON_SPECS = {
     core.A1: AddOn(core.A1, ADDON_A1_PURPOSE, A1_SPEC_PATH, A1_SPEC_SHA256, engine.a1_parameters, engine.A1_RECORD_FIELD, A1_STATE_FIELDS),
     core.A2: AddOn(core.A2, ADDON_A2_PURPOSE, A2_SPEC_PATH, A2_SPEC_SHA256, engine.a2_parameters, engine.A2_RECORD_FIELD, A2_STATE_FIELDS),
     core.A3: AddOn(core.A3, ADDON_A3_PURPOSE, A3_SPEC_PATH, A3_SPEC_SHA256, engine.a3_parameters, engine.A3_RECORD_FIELD, A3_STATE_FIELDS),
+    core.A4: AddOn(core.A4, ADDON_A4_PURPOSE, A4_SPEC_PATH, A4_SPEC_SHA256, engine.a4_parameters, engine.A4_RECORD_FIELD, A4_STATE_FIELDS),
 }
 SUB_RULE_FIELDS = frozenset(("lookback", "defined", "state", "entry_channel", "exit_channel", "changed"))
 FILL_FIELDS = frozenset(
@@ -301,6 +310,8 @@ A1_CONFIGURATION = Configuration("CORE_A1", ADDON_A1_PURPOSE, core.CORE, addons=
 A2_CONFIGURATION = Configuration("CORE_A2", ADDON_A2_PURPOSE, core.CORE, addons=(core.A2,))
 # RBT-104: the frozen core plus A3, compared with the frozen core alone: A1 and A2 were not kept (spec A3 section 10)
 A3_CONFIGURATION = Configuration("CORE_A3", ADDON_A3_PURPOSE, core.CORE, addons=(core.A3,))
+# RBT-104: the frozen core plus A4, compared with the frozen core alone: A1 to A3 were not kept (spec A4 section 9)
+A4_CONFIGURATION = Configuration("CORE_A4", ADDON_A4_PURPOSE, core.CORE, addons=(core.A4,))
 
 
 @dataclass(frozen=True)
@@ -414,15 +425,22 @@ def a3_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFI
     return addon_plan(A3_CONFIGURATION, venues, rungs)
 
 
+def a4_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """RBT-104-A4's runs: the baseline and the core plus A4 on each venue and rung (:func:`addon_plan`)."""
+
+    return addon_plan(A4_CONFIGURATION, venues, rungs)
+
+
 DEVELOPMENT_PLAN = "development"
 A1_PLAN = "A1"
 A2_PLAN = "A2"
 A3_PLAN = "A3"
-PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN, A2_PLAN, A3_PLAN)
+A4_PLAN = "A4"
+PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN, A2_PLAN, A3_PLAN, A4_PLAN)
 
 
 def plan_of_kind(kind: str) -> tuple[PlannedRun, ...]:
-    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's, A2's or A3's (RBT-104)."""
+    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's, A2's, A3's or A4's (RBT-104)."""
 
     if kind == DEVELOPMENT_PLAN:
         return development_plan()
@@ -432,6 +450,8 @@ def plan_of_kind(kind: str) -> tuple[PlannedRun, ...]:
         return a2_plan()
     if kind == A3_PLAN:
         return a3_plan()
+    if kind == A4_PLAN:
+        return a4_plan()
     raise TrendRunnerRefused("PLAN_REFUSED", f"unknown plan kind {kind!r}")
 
 
@@ -442,7 +462,7 @@ def stored_plan_kind(stored_entries: Any, plan_id: str) -> str:
         if stored_entries == _as_json([planned.as_record() for planned in plan_of_kind(kind)]):
             return kind
     raise TrendRunnerRefused(
-        "PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, nor A2's plan, nor A3's plan, so nothing is verified, run or reported"
+        "PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, nor A2's plan, nor A3's plan, nor A4's plan, so nothing is verified, run or reported"
     )
 
 
@@ -703,6 +723,25 @@ def execute_plan(
         ),
     }
 
+    def states_of(planned: PlannedRun) -> Mapping[datetime, Any] | None:
+        """The states of the add-on a configuration carries. A4's come from a run of the core alone on the same
+        venue and rung, with the same parameters: the core's own decisions there (spec A4 section 3)."""
+
+        configuration = planned.configuration
+        if not configuration.addons:
+            return None
+        (addon,) = configuration.addons
+        if addon != core.A4:
+            return addon_states[addon]
+        baseline = engine.run_trend_backtest(
+            frozen.bars[planned.venue],
+            strategy=core.CORE_STRATEGY,
+            cost_profile=cost_profile(planned.rung),
+            parameters=configuration.parameters,
+            window=DATA_WINDOW,
+        )
+        return engine.a4_states(baseline)
+
     def complete(planned: PlannedRun, status: str, reason: str | None, result: bytes | None = None) -> None:
         digest = None if result is None else sha256_hex(result)
         entry = {"entry_id": planned.entry_id, "status": status, "result_sha256": digest, "reason": reason}
@@ -757,7 +796,7 @@ def execute_plan(
                 cost_profile=cost_profile(planned.rung),
                 parameters=configuration.parameters,
                 window=DATA_WINDOW,
-                addon_states=addon_states[configuration.addons[0]] if configuration.addons else None,
+                addon_states=states_of(planned),
             )
         except (engine.TrendEngineRefused, core.TrendCoreRefused) as error:
             complete(planned, FAILED, error.code)
@@ -1576,6 +1615,7 @@ ADDON_REPORT_INDEX_VERSION = "SWING_V2_0_ADDON_REPORT_INDEX_V1"
 A1_REPORT_FILE = "a1_report.json"
 A2_REPORT_FILE = "a2_report.json"
 A3_REPORT_FILE = "a3_report.json"
+A4_REPORT_FILE = "a4_report.json"
 KEPT = "KEPT"
 NOT_KEPT = "NOT_KEPT"
 KEEP_CRITERION = (
@@ -1585,6 +1625,7 @@ KEEP_CRITERION = (
 A1_NOT_DEFINED = "A1_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A1 defined and fresh: no comparison span
 A2_NOT_DEFINED = "A2_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A2 defined and fresh: no comparison span
 A3_NOT_DEFINED = "A3_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A3 defined and fresh: no comparison span
+A4_NOT_DEFINED = "A4_NEVER_EVALUATED"  # no decision of the run evaluated A4, as without a trading start: no span
 BASELINE = "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; no add-on has been kept (spec A1 section 10)"
 A2_BASELINE = (
     "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; A1 was not kept, and no add-on has been kept "
@@ -1593,6 +1634,10 @@ A2_BASELINE = (
 A3_BASELINE = (
     "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; A1 and A2 were not kept, and no add-on has been "
     "kept (spec A3 section 10)"
+)
+A4_BASELINE = (
+    "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; A1, A2 and A3 were not kept, and no add-on has "
+    "been kept (spec A4 section 9)"
 )
 
 
@@ -1612,6 +1657,7 @@ ADDON_PLANS = {
     A1_PLAN: AddOnPlan(core.A1, A1_CONFIGURATION, A1_REPORT_FILE, A1_NOT_DEFINED, BASELINE),
     A2_PLAN: AddOnPlan(core.A2, A2_CONFIGURATION, A2_REPORT_FILE, A2_NOT_DEFINED, A2_BASELINE),
     A3_PLAN: AddOnPlan(core.A3, A3_CONFIGURATION, A3_REPORT_FILE, A3_NOT_DEFINED, A3_BASELINE),
+    A4_PLAN: AddOnPlan(core.A4, A4_CONFIGURATION, A4_REPORT_FILE, A4_NOT_DEFINED, A4_BASELINE),
 }
 _ADDON_PLAN = {plan.addon: plan for plan in ADDON_PLANS.values()}
 
@@ -1625,12 +1671,13 @@ def report_file_of_kind(kind: str) -> str:
 def addon_comparison_start(result: Mapping[str, Any], addon: str) -> datetime | None:
     """Each add-on's spec section 10: the first decision of a run carrying the add-on at which it is defined and
     fresh. An add-on is evaluated only at decisions from the trading start (its spec's section 4), so that decision is
-    never before it; ``None`` when there is none."""
+    never before it; ``None`` when there is none. A4 never drops out (spec A4 section 5): it is defined at every
+    decision that evaluates it (section 9)."""
 
     field = ADDON_SPECS[addon].record_field
     for record in result["run"]["records"]:
         state = record[field]
-        if state is not None and state["reason"] is None:
+        if state is not None and (addon == core.A4 or state["reason"] is None):
             return datetime.fromisoformat(record["instant"])
     return None
 
@@ -1643,10 +1690,12 @@ def a1_comparison_start(result: Mapping[str, Any]) -> datetime | None:
 
 def addon_counts(result: Mapping[str, Any], addon: str) -> dict[str, Any]:
     """An add-on's states over a run: how many decisions evaluated it, its multiplier at them, and why it dropped
-    out."""
+    out. A4 never drops out (spec A4 section 5), so its counts give its states instead (section 4)."""
 
     field = ADDON_SPECS[addon].record_field
     states = [record[field] for record in result["run"]["records"] if record[field] is not None]
+    if addon == core.A4:
+        return {"evaluated": len(states), "multipliers": _counts([state["multiplier"] for state in states]), "states": _counts([state["state"] for state in states])}
     return {"evaluated": len(states), "multipliers": _counts([state["multiplier"] for state in states]), "reasons": _counts([state["reason"] for state in states])}
 
 
@@ -1834,10 +1883,18 @@ def a3_report(
     return addon_report(A3_PLAN, store_root, plan_id, ticket=ticket, code_commit=code_commit, snapshot=snapshot)
 
 
+def a4_report(
+    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
+    """RBT-104-A4's private report of one finished A4 plan and its value-free public index (:func:`addon_report`)."""
+
+    return addon_report(A4_PLAN, store_root, plan_id, ticket=ticket, code_commit=code_commit, snapshot=snapshot)
+
+
 def report_of_kind(kind: str) -> Callable[..., tuple[bytes, bytes]]:
     """The report a plan of this kind gets: RBT-103's development report, or RBT-104's add-on report."""
 
-    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report, A2_PLAN: a2_report, A3_PLAN: a3_report}[kind]
+    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report, A2_PLAN: a2_report, A3_PLAN: a3_report, A4_PLAN: a4_report}[kind]
 
 
 def plan_kind_at(directory: Path, plan_id: str) -> str:
@@ -1862,7 +1919,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root")
     parser.add_argument("--plan-id", required=True)
     parser.add_argument("--ticket", default="RBT-103")
-    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1, A2 or A3)")
+    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1, A2, A3 or A4)")
     args = parser.parse_args(argv)
     repository = build.PUBLIC_REPOSITORY
     try:

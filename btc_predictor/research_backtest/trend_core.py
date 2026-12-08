@@ -94,7 +94,8 @@ BENCHMARK_KINDS = (B1, B2, B3)
 A1 = "A1"
 A2 = "A2"
 A3 = "A3"
-ADDONS = (A1, A2, A3)
+A4 = "A4"
+ADDONS = (A1, A2, A3, A4)
 
 
 class TrendCoreRefused(ValueError):

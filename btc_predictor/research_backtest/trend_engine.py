@@ -54,6 +54,14 @@ the Phase-1 owner ``five_day_etf_flow``, unchanged, over the funds launched by
 the window's first day, and computes the z-score of the latest due day's flow
 against the 180 days before it with the flow owner's z-score. It checks a
 constant history exactly, from the rows' own values, as A1 and A2 do.
+
+**RBT-104: add-on A4** (spec ``A4_DISTANT_EMERGENCY_STOP_V1``,
+``docs/strategy/swing_v2_0_addon_a4_distant_emergency_stop_v1.md``). Its owner,
+:func:`a4_states`, reads only the decision records of a run of the core alone
+on the venue: each decision's close, signal and sub-rule changes, as the
+decision owner computed them. It stops, with ``q = 0``, once the close is 25%
+or more below the highest close since the signal turned on, and lifts the stop
+at the next sub-rule breakout. Its state depends on the venue's closes alone.
 """
 
 from __future__ import annotations
@@ -682,11 +690,117 @@ def a3_state(rows: Sequence[EtfFlow], launches: Mapping[str, date], holidays: An
     return a3_states(rows, launches, holidays, (instant,))[instant]
 
 
-# each add-on's state type and the record field that carries it (spec A1 §9, spec A2 §9, spec A3 §9)
+# --- RBT-104: add-on A4, the distant emergency stop (spec A4_DISTANT_EMERGENCY_STOP_V1) ------------------------
+
+A4_SPEC_VERSION = "A4_DISTANT_EMERGENCY_STOP_V1"
+A4_STOP_FRACTION = Decimal("0.75")  # spec §4, §10: OWNER_FIXED 2026-12-08, a close at or below 75% of the peak stops
+A4_STOPPED_MULTIPLIER = Decimal(0)  # spec §2: q = 0 while stopped, 1 otherwise
+A4_OPEN_MULTIPLIER = Decimal(1)
+A4_NO_SIGNAL = "NO_SIGNAL"
+A4_ACTIVE = "ACTIVE"
+A4_STOPPED = "STOPPED"
+A4_STATES = (A4_NO_SIGNAL, A4_ACTIVE, A4_STOPPED)  # spec §4
+A4_RECORD_FIELD = "a4"  # a record of a run carrying A4 holds its state (spec §8); null where A4 is not evaluated
+A4_STATE_FIELDS = ("multiplier", "state", "episode_start", "peak", "stopped_on")  # spec §8; the dates are the closes'
+
+
+def a4_parameters() -> dict[str, Any]:
+    """A4's parameters (spec §10), as its configuration binds them."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        return {
+            "spec_version": A4_SPEC_VERSION,
+            "stop_fraction": str(A4_STOP_FRACTION),
+            "boundary": "INCLUSIVE",
+            "peak": "HIGHEST_CLOSE_SINCE_SIGNAL_ON_OR_REENTRY",
+            "peak_while_stopped": "FROZEN_AT_STOP",
+            "check": "DAILY_CLOSE_AT_DECISIONS",
+            "stopped_multiplier": str(A4_STOPPED_MULTIPLIER),
+            "reentry": "SUB_RULE_OUT_TO_IN",
+            "staleness": "NONE",
+            "rebalance_trigger": False,
+        }
+
+
+@dataclass(frozen=True)
+class A4State:
+    """A4 at one decision instant (spec §4, §8): its multiplier, its state, and its episode's start, peak and stop."""
+
+    multiplier: Decimal
+    state: str
+    episode_start: date | None
+    peak: Decimal | None
+    stopped_on: date | None
+
+    def as_record(self) -> dict[str, Any]:
+        with localcontext(core.NUMERIC_CONTEXT):
+            return {
+                "multiplier": _number(self.multiplier),
+                "state": self.state,
+                "episode_start": None if self.episode_start is None else self.episode_start.isoformat(),
+                "peak": _number(self.peak),
+                "stopped_on": None if self.stopped_on is None else self.stopped_on.isoformat(),
+            }
+
+
+def a4_states(run: EngineRun) -> dict[datetime, A4State]:
+    """A4's state at each decision of a run of the core alone (spec §3-§4), computed under the core's fixed numeric
+    context.
+
+    A4 reads only what the core reads at a decision, on the run's venue: the latest complete daily close, whether
+    each sub-rule changed and its state, and the signal ``s``, each from the run's own decision record, as the
+    decision owner wrote it. It reads no fill, holding, cost or NAV, so its state is a function of the venue's daily
+    closes alone. It is evaluated at each decision from the trading start; a day without a decision keeps it.
+    """
+
+    if type(run) is not EngineRun or run.strategy != core.CORE_STRATEGY:
+        raise TrendEngineRefused("ADDON_REFUSED", "A4 reads the decisions of a run of the core alone (spec A4 section 3)")
+    states: dict[datetime, A4State] = {}
+    if run.trading_start is None:
+        return states
+    with localcontext(core.NUMERIC_CONTEXT):
+        state, start, peak, stopped_on = A4_NO_SIGNAL, None, None, None  # spec §4: NO_SIGNAL before its first evaluation
+        for record in run.records:
+            instant = datetime.fromisoformat(record["instant"])
+            if instant < run.trading_start or record["outcome"] == core.NO_DECISION_INCOMPLETE_DAY:
+                continue  # spec §4: evaluated at the core's decisions from its trading start only
+            close = Decimal(record["close"])
+            day = date.fromisoformat(record["latest_bar_date"])  # the close's date, day D of the decision at D + 1
+            if state == A4_STOPPED:  # spec §4, step 1: only a breakout lifts the stop; P and the stop date stay
+                if any(rule["changed"] and rule["state"] == core.IN for rule in record["sub_rules"]):
+                    state, start, peak, stopped_on = A4_ACTIVE, day, close, None
+            elif Decimal(record["share"]) == 0:  # step 2: the signal is off
+                state, start, peak = A4_NO_SIGNAL, None, None
+            else:  # step 3: a new episode where the signal turns on, else the peak rises; then the stop is checked
+                if state == A4_NO_SIGNAL:
+                    start, peak = day, close
+                else:
+                    assert peak is not None
+                    peak = max(peak, close)
+                if close <= A4_STOP_FRACTION * peak:  # spec §4: 25% or more below the peak, the boundary included
+                    state, stopped_on = A4_STOPPED, day
+                else:
+                    state = A4_ACTIVE
+            multiplier = A4_STOPPED_MULTIPLIER if state == A4_STOPPED else A4_OPEN_MULTIPLIER
+            states[instant] = A4State(multiplier, state, start, peak, stopped_on)
+    return states
+
+
+def a4_state(run: EngineRun, instant: datetime) -> A4State:
+    """A4's state at one decision instant of a run of the core alone (spec §3-§4)."""
+
+    states = a4_states(run)
+    if instant not in states:
+        raise TrendEngineRefused("ADDON_REFUSED", f"A4 is not evaluated at {instant.isoformat()}: no decision from the trading start")
+    return states[instant]
+
+
+# each add-on's state type and the record field that carries it (spec A1 §9, spec A2 §9, spec A3 §9, spec A4 §8)
 ADDON_STATES: dict[str, tuple[type, str]] = {
     core.A1: (A1State, A1_RECORD_FIELD),
     core.A2: (A2State, A2_RECORD_FIELD),
     core.A3: (A3State, A3_RECORD_FIELD),
+    core.A4: (A4State, A4_RECORD_FIELD),
 }
 
 
@@ -909,7 +1023,7 @@ class _Replay:
         profile: CostProfile,
         window: ReplayWindow,
         end: datetime,
-        addon_states: Mapping[datetime, A1State | A2State | A3State] | None = None,
+        addon_states: Mapping[datetime, A1State | A2State | A3State | A4State] | None = None,
     ) -> None:
         self.strategy = strategy
         self.addon_states = addon_states  # RBT-104: the add-on's state at each decision instant, for a core carrying it
@@ -1033,7 +1147,7 @@ class _Replay:
             self.records.append(record)
             return
         multiplier = core.CORE_MULTIPLIER
-        if self.addon_states is not None:  # RBT-104, specs A1-A3 §4: evaluated at each decision from the start
+        if self.addon_states is not None:  # RBT-104, specs A1-A4 §4: evaluated at each decision from the start
             (addon,) = self.strategy.addons
             kind, field = ADDON_STATES[addon]
             state = self.addon_states.get(instant)
@@ -1071,12 +1185,13 @@ def run_trend_backtest(
     cost_profile: CostProfile,
     parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS,
     window: ReplayWindow = DATA_WINDOW,
-    addon_states: Mapping[datetime, A1State | A2State | A3State] | None = None,
+    addon_states: Mapping[datetime, A1State | A2State | A3State | A4State] | None = None,
 ) -> EngineRun:
     """Replay one strategy on one venue's hourly series under one cost rung, to the window's end instant.
 
     RBT-104: a core carrying an add-on takes ``addon_states``, that add-on's state at every decision instant
-    (:func:`a1_states`, :func:`a2_states`, :func:`a3_states`); any other strategy takes none. A core carries at most one add-on."""
+    (:func:`a1_states`, :func:`a2_states`, :func:`a3_states`, or :func:`a4_states` of a run of the core alone on the
+    same venue); any other strategy takes none. A core carries at most one add-on."""
 
     with localcontext(core.NUMERIC_CONTEXT):
         replay_window = require_replay_window(window)  # the RBT-001 guard: prohibited, reserve and a shut holdout refuse
