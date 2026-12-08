@@ -1867,7 +1867,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut, and
   A2, the funding-extreme haircut, are closed, both `NOT_KEPT` (below).
-  A3, the ETF-outflow haircut, is at its code's review. The owner
+  A3, the ETF-outflow haircut, is `NOT_KEPT`; its run is at its check. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2043,7 +2043,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       of 46 mutants are killed (the survivor is equivalent).
     - The full suite passed on 2026-12-08 at `b217039`: 9,530 passed,
       3 skipped, 1 xfailed and 0 failed.
-  - **Next:** A3's independent xHigh code re-review.
+    - **The re-review PASSED WITH NON-BLOCKING FINDINGS** on 2026-12-08
+      at `f2e70f3`: F1 is fixed as ruled, with no code defect. Its one
+      P3, a stale handoff sentence, is fixed in `3ab1734`.
+  - **The run** (plan `rbt104_a3_v1`, 2026-12-08) on the owner's PC, at
+    `f2e70f3`: 18 runs, all reproduced byte for byte, and the report,
+    reproduced too. The private files are committed as `4b62b09`.
+  - **A3: NOT_KEPT** under V8 §9. The public record states only the
+    decision and the criterion; the values stay private.
+  - **Next:** the independent xHigh check of A3's run, then A4's spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2399,18 +2407,20 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
 - **Most recent completed review:** EPIC Y V2 RBT-104 add-on A3's code
-  review, 2026-12-08.
-  - **Result:** independent xHigh FAIL (Codex, report-only) at `889cc71`,
-    with one P2 finding, F1: the owner's AUM sum taken over date-sorted
-    rows. The owner ruled the same day, and F1 is fixed in `3a394b5`.
-  - **Checked:** the spec clause by clause; the core's, A1's and A2's
-    synthetic outputs (733 files identical) and spec hashes; point in
-    time; the plan, ledger and recovery; the report; robustness and
-    speed; the tests, with an independent mutation round.
+  re-review, 2026-12-08.
+  - **Result:** independent xHigh PASS WITH NON-BLOCKING FINDINGS (Codex,
+    report-only) at `f2e70f3`. F1 is fixed as ruled, with no code
+    defect; the one P3, a stale handoff sentence, is fixed in `3ab1734`.
+  - **Checked:** F1 against the owner over whole series (3,864 calls);
+    the reuse; the core's, A1's and A2's synthetic outputs (733 files
+    identical) and spec hashes; point in time; speed; an independent
+    mutation round.
   - **Holdout:** no holdout or prohibited-window exposure.
-- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A3's spec
-  re-review, 2026-12-08: independent xHigh PASS (Codex, report-only) at
-  `17f93b6`, with no finding. The spec is final.
+- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A3's code
+  review, 2026-12-08: independent xHigh FAIL (Codex, report-only) at
+  `889cc71`, with one P2 finding, F1: the owner's AUM sum taken over
+  date-sorted rows. The owner ruled the same day, and F1 is fixed in
+  `3a394b5`.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2928,12 +2938,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
-  add-on A3's code (`7d2e02b`, the ETF-outflow haircut), after the fix of
-  F1 (`3a394b5`, as the owner ruled on 2026-12-08). The full suite passed
-  on 2026-12-08 at `b217039`: 9,530 passed, 0 failed. The review FAILED on 2026-12-08 at `889cc71` with F1
-  (P2, the owner's AUM sum taken over date-sorted rows). The full suite passed on 2026-12-08 at `487aa9e`: 9,529
-  passed, 0 failed.
+- **Next EPIC Y action:** the independent xHigh check of RBT-104 add-on
+  A3's run (plan `rbt104_a3_v1` at `f2e70f3`, private `4b62b09`), on a
+  value-free record. A3, the ETF-outflow haircut, is `NOT_KEPT`. Its code
+  (`7d2e02b`) review FAILED on 2026-12-08 with F1 (P2), fixed in
+  `3a394b5` as the owner ruled; the re-review PASSED WITH NON-BLOCKING
+  FINDINGS at `f2e70f3` (one P3, fixed in `3ab1734`). The full suite
+  passed at `b217039`: 9,530 passed, 0 failed. After the check comes A4's
+  spec, the distant emergency stop with its re-entry rule, whose form
+  and values the owner approves before its first run.
   The spec, `A3_ETF_OUTFLOW_HAIRCUT_V1`, is final: sha256
   `8c101f24…5fda`, after the fixes `c8631bd` and `caf89b7`; its re-review
   PASSED on 2026-12-08 with no finding. A3 is tested against the frozen
