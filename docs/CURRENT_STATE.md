@@ -2008,7 +2008,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       carry, not in V7 §4A. The reviewer asks whether that universe is
       A3's own choice, and whether a row dated on a closed day may supply
       a fund's AUM, as the unchanged owner lets it.
-  - **Next:** the owner's ruling on the review.
+    - **The owner ruled** the same day: keep the launch rule as A3's own,
+      owner-fixed, with its citations corrected; state that a closed-day
+      row can supply its fund's AUM, as the owner selects it; then a
+      re-review.
+  - **Next:** the fixes, then the spec's re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2892,10 +2896,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the review of RBT-104
-  add-on A3's spec, `A3_ETF_OUTFLOW_HAIRCUT_V1` (sha256 `194eb1df…fe29`),
-  against the frozen core alone. The review PASSED WITH NON-BLOCKING
-  FINDINGS on 2026-12-08 (F1, P3, the fund universe's authority). The owner approved its form and values
+- **Next EPIC Y action:** the fixes to RBT-104 add-on A3's spec,
+  `A3_ETF_OUTFLOW_HAIRCUT_V1` (sha256 `194eb1df…fe29`), then its
+  re-review. The review PASSED WITH NON-BLOCKING FINDINGS on 2026-12-08
+  (F1, P3, the fund universe's authority), and the owner ruled the same
+  day. A3 is tested against the frozen core alone. The owner approved its form and values
   on 2026-12-07, before any A3 result existed; it was written on
   2026-12-08. A2 is closed, `NOT_KEPT`: its
   run (plan `rbt104_a2_v1` at `5a9e8c9`, private `7428d25`) and the
