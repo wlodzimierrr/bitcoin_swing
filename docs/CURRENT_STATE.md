@@ -2031,7 +2031,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       owner, and the owner sums the funds' AUMs in the order it first
       meets them. In the 28-digit context that order can change the
       total's last digit, and so the haircut at `z = −2`.
-  - **Next:** the owner's ruling on F1, the fix, and A3's code re-review.
+    - **The owner ruled** the same day: the owner is given the rows in
+      their supplied order, with a date-sorted copy for searching only,
+      and a regression against the owner over the whole series.
+  - **Next:** the fix of F1, the full suite, and A3's code re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2916,10 +2919,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the finding of the
-  independent review of RBT-104 add-on A3's code (`7d2e02b`, the
-  ETF-outflow haircut), which FAILED on 2026-12-08 at `889cc71` with F1
-  (P2, the owner's AUM sum taken over date-sorted rows); then the fix and
+- **Next EPIC Y action:** the fix of F1 in RBT-104 add-on A3's code
+  (`7d2e02b`, the ETF-outflow haircut), as the owner ruled on 2026-12-08:
+  the independent review FAILED that day at `889cc71` with F1 (P2, the
+  owner's AUM sum taken over date-sorted rows). Then the full suite and
   the re-review. The full suite passed on 2026-12-08 at `487aa9e`: 9,529
   passed, 0 failed.
   The spec, `A3_ETF_OUTFLOW_HAIRCUT_V1`, is final: sha256
