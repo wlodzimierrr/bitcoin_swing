@@ -2083,7 +2083,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The fix** (`b80bfc7`, 2026-12-08) corrects §7. The spec's sha256
       is now
       `13d7e30523f752dfa77ce8d6164c9b5e6d544a82009a330587e593d20da08b75`.
-  - **Next:** the spec's independent re-review.
+    - **The second re-review PASSED** on 2026-12-08 at `6fcf380` with no
+      finding. The spec is final.
+  - **Next:** A4's code, then its independent xHigh code review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2439,18 +2441,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
 - **Most recent completed review:** EPIC Y V2 RBT-104 add-on A4's spec
-  re-review, 2026-12-08.
-  - **Result:** independent xHigh FAIL (Codex, report-only) at `2eebeb4`.
-    F1 is fixed; N1 (P2): the fixed §7 says the NAV stop prevents every
-    order, though a remaining holding is still sold. The owner ruled the
-    same day: correct §7, then re-review.
-  - **Checked:** F1 in every state; the wordings; the hash and the scope;
-    the first review's other conclusions; the record.
+  second re-review, 2026-12-08.
+  - **Result:** independent xHigh PASS (Codex, report-only) at `6fcf380`,
+    with no finding. The spec is final.
+  - **Checked:** N1's fix in every inherited case; the records; the hash
+    and the byte scope; the earlier reviews' conclusions.
   - **Holdout:** no holdout or prohibited-window exposure.
 - **Preceding completed review (EPIC Y V2):** RBT-104 add-on A4's spec
-  review, 2026-12-08: independent xHigh PASS WITH NON-BLOCKING FINDINGS
-  (Codex, report-only) at `3a6bd1c`, with one P3, F1: the peak while
-  stopped, fixed in `5bfabd0` as the owner ruled.
+  re-review, 2026-12-08: independent xHigh FAIL (Codex, report-only) at
+  `2eebeb4`, with N1 (P2), fixed in `b80bfc7` as the owner ruled.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2968,10 +2967,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
-  add-on A4's spec after the fix of N1 (`b80bfc7`, as the owner ruled on
-  2026-12-08). The previous re-review FAILED that day at `2eebeb4` with
-  N1 (P2: the fixed §7 said the NAV stop prevents every order). The first review PASSED WITH NON-BLOCKING FINDINGS,
+- **Next EPIC Y action:** RBT-104 add-on A4's code, then its independent
+  xHigh review. A4's spec is final: its second re-review PASSED on
+  2026-12-08 at `6fcf380` with no finding, after the fixes `5bfabd0`,
+  `40a8162` and `b80bfc7`. The code's tests include a re-entry with the
+  NAV stop in force, with and without a remaining holding. The first review PASSED WITH NON-BLOCKING FINDINGS,
   and its F1 is fixed. The spec is `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 now `13d7e305…8b75`),
   the distant emergency stop with its re-entry rule (Rulebook v2.0 §14).
   The owner approved its form and values on 2026-12-08, before any A4
