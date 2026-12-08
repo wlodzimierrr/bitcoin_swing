@@ -1867,7 +1867,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut, and
   A2, the funding-extreme haircut, are closed, both `NOT_KEPT` (below).
-  A3, the ETF-outflow haircut, is at its spec's review. The owner
+  A3, the ETF-outflow haircut, is at its code's review. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2024,7 +2024,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       - The core's, A1's and A2's synthetic outputs are byte-identical:
         536 digests.
       - 41 of 41 mutants are killed.
-  - **Next:** the full suite, then A3's independent xHigh code review.
+      - The full suite passed on 2026-12-08 at `487aa9e`: 9,529 passed,
+        3 skipped, 1 xfailed and 0 failed.
+  - **Next:** A3's independent xHigh code review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2908,8 +2910,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the full suite at RBT-104 add-on A3's code
-  (`7d2e02b`, the ETF-outflow haircut), then its independent xHigh review.
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A3's code (`7d2e02b`, the ETF-outflow haircut). The full suite passed
+  on 2026-12-08 at `487aa9e`: 9,529 passed, 0 failed.
   The spec, `A3_ETF_OUTFLOW_HAIRCUT_V1`, is final: sha256
   `8c101f24…5fda`, after the fixes `c8631bd` and `caf89b7`; its re-review
   PASSED on 2026-12-08 with no finding. A3 is tested against the frozen
