@@ -1867,7 +1867,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
   A2, the funding-extreme haircut, and A3, the ETF-outflow haircut, are
-  closed, all `NOT_KEPT` (below). A4's spec is next. The owner
+  closed, all `NOT_KEPT` (below). A4, the distant emergency stop, is at
+  its spec's review. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2054,9 +2055,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **The check of the run PASSED** on 2026-12-08 at `6b67f28` with no
     finding. **A3 is closed, `NOT_KEPT`.** The baseline for the next
     add-on stays the frozen core alone.
-  - **Next:** A4's spec, the distant emergency stop with its re-entry
-    rule (Rulebook v2.0 §14). The owner approves its form and values
-    before it is written.
+  - **A4, the distant emergency stop,** is tested against the core
+    alone. The owner approved its form and values on 2026-12-08, before
+    any A4 result existed:
+    [`A4_DISTANT_EMERGENCY_STOP_V1`](strategy/swing_v2_0_addon_a4_distant_emergency_stop_v1.md),
+    written the same day (sha256 `70369a13…5a03`).
+    - **The rule:** `q_A4 = 0`, a zero target, once the daily close is
+      25% or more below the highest close since the trend signal turned
+      on, until the next decision at which a sub-rule breaks out from
+      `OUT` to `IN`; the peak then restarts. Checked on the daily close
+      at decisions only. No rebalance trigger of its own. Its input is
+      the venue's closes alone, so it never drops out.
+  - **Next:** the independent xHigh review of A4's spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2941,10 +2951,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A4's spec, the distant
-  emergency stop with its re-entry rule (Rulebook v2.0 §14), whose form
-  and values the owner approves before it is written and before its
-  first run. A3, the ETF-outflow haircut, is closed, `NOT_KEPT`: its run
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A4's spec, `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 `70369a13…5a03`),
+  the distant emergency stop with its re-entry rule (Rulebook v2.0 §14).
+  The owner approved its form and values on 2026-12-08, before any A4
+  result existed. A3, the ETF-outflow haircut, is closed, `NOT_KEPT`: its run
   (plan `rbt104_a3_v1` at `f2e70f3`, private `4b62b09`) and the check of
   the run PASSED on 2026-12-08 with no finding. Its code review FAILED
   with F1 (P2), fixed in `3a394b5` as the owner ruled; the re-review
