@@ -2073,7 +2073,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The owner ruled** the same day: the peak is frozen at the stop,
       two wordings are tightened, and the spec is re-reviewed after the
       fix.
-  - **Next:** the fix of F1, then the spec's re-review.
+    - **The fixes** (`5bfabd0`, `40a8162`, 2026-12-08) freeze the peak
+      at the stop and tighten the two wordings. The spec's sha256 is now
+      `11aca4bc13f2cc29eae8f9108930bb7702d35033ac6c976d46725d9c99789c21`.
+  - **Next:** the spec's independent re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2956,12 +2959,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fix of F1 in RBT-104 add-on A4's spec, as
-  the owner ruled on 2026-12-08 (the peak frozen at the stop, two
-  wordings tightened), then the spec's re-review. The review PASSED WITH
-  NON-BLOCKING FINDINGS that day. The spec is
-  `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 `70369a13…5a03`), the distant
-  emergency stop with its re-entry rule (Rulebook v2.0 §14).
+- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+  add-on A4's spec, after the fixes `5bfabd0` and `40a8162` (the peak
+  frozen at the stop, two wordings tightened), as the owner ruled on
+  2026-12-08. The review PASSED WITH NON-BLOCKING FINDINGS that day. The
+  spec is `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 now `11aca4bc…9c21`),
+  the distant emergency stop with its re-entry rule (Rulebook v2.0 §14).
   The owner approved its form and values on 2026-12-08, before any A4
   result existed. A3, the ETF-outflow haircut, is closed, `NOT_KEPT`: its run
   (plan `rbt104_a3_v1` at `f2e70f3`, private `4b62b09`) and the check of
