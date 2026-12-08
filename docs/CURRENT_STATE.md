@@ -2034,7 +2034,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The owner ruled** the same day: the owner is given the rows in
       their supplied order, with a date-sorted copy for searching only,
       and a regression against the owner over the whole series.
-  - **Next:** the fix of F1, the full suite, and A3's code re-review.
+    - **The fix** (`3a394b5`, 2026-12-08): for each day, A3 gives the
+      owner the rows dated up to it in the order it was given them, so
+      the owner's sums are exactly those over the whole series. A
+      regression with the eleven documented funds checks each value, z
+      and the multiplier against the owner over the whole series. The
+      core's, A1's and A2's 536 synthetic digests are unchanged, and 45
+      of 46 mutants are killed (the survivor is equivalent).
+  - **Next:** the full suite at the fix's record, then A3's code
+    re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2919,11 +2927,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fix of F1 in RBT-104 add-on A3's code
-  (`7d2e02b`, the ETF-outflow haircut), as the owner ruled on 2026-12-08:
-  the independent review FAILED that day at `889cc71` with F1 (P2, the
-  owner's AUM sum taken over date-sorted rows). Then the full suite and
-  the re-review. The full suite passed on 2026-12-08 at `487aa9e`: 9,529
+- **Next EPIC Y action:** the full suite at the record of the fix of F1
+  in RBT-104 add-on A3's code (`7d2e02b`, the ETF-outflow haircut; fix
+  `3a394b5`, as the owner ruled on 2026-12-08), then the independent
+  xHigh re-review. The review FAILED on 2026-12-08 at `889cc71` with F1
+  (P2, the owner's AUM sum taken over date-sorted rows). The full suite passed on 2026-12-08 at `487aa9e`: 9,529
   passed, 0 failed.
   The spec, `A3_ETF_OUTFLOW_HAIRCUT_V1`, is final: sha256
   `8c101f24…5fda`, after the fixes `c8631bd` and `caf89b7`; its re-review

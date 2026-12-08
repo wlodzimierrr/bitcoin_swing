@@ -2128,7 +2128,7 @@ The fresh-process reproductions support the private files.
 
 ## RBT-104 — `TEST_TREND_CORE_ADDONS_V1`
 
-**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run FAILED 2026-12-05 (F1 P2, the public record's wording); the owner ruled the same day; fixed 2026-12-05 (785722c); the re-check PASSED WITH NON-BLOCKING FINDINGS 2026-12-05 (one P3, fixed in 49209ae); A1 closed, NOT_KEPT; A2's spec approved by the owner 2026-12-05 and written 2026-12-07 (sha256 4dd7329a…cb74); its independent review PASSED WITH NON-BLOCKING FINDINGS 2026-12-07 (F1 P3); the owner ruled the same day; fixed 2026-12-07 (369f5a9, 066dba0; spec sha256 now 38b08ee4…44e5); the re-review PASSED WITH NON-BLOCKING FINDINGS 2026-12-07 (R1, R2 P3); the owner ruled the same day; fixed 2026-12-07 (4d00ca5, 3266977; spec sha256 now 4e820d79…84fd5); A2's code implemented 2026-12-07 (2be8ed8); the full suite passed 2026-12-07 (9,496 passed, 0 failed); its independent review PASSED 2026-12-07 (no finding); run 2026-12-07 (plan rbt104_a2_v1, reproduced byte for byte); A2 NOT_KEPT; the check of the run PASSED 2026-12-07 (no finding); A2 closed, NOT_KEPT; A3's spec approved by the owner 2026-12-07 and written 2026-12-08 (sha256 194eb1df…fe29); its independent review PASSED WITH NON-BLOCKING FINDINGS 2026-12-08 (F1 P3); the owner ruled the same day; fixed 2026-12-08 (c8631bd, caf89b7; spec sha256 now 8c101f24…5fda); the re-review PASSED 2026-12-08 (no finding); A3's code implemented 2026-12-08 (7d2e02b); the full suite passed 2026-12-08 (9,529 passed, 0 failed); its independent review FAILED 2026-12-08 (F1 P2); the owner ruled the same day; next the fix, then the re-review`
+**Status:** `IN_PROGRESS — A1's spec approved by the owner 2026-12-04; its review FAILED 2026-12-04 (F1 P2, F2 P3); the owner ruled the same day; fixed 2026-12-05 (c3c0e0d, faf612c; spec sha256 now d3e85840…aadb6); re-review PASSED 2026-12-05 (no finding); A1's code implemented 2026-12-05 (1064620); the full suite passed 2026-12-05 (9,460 passed, 0 failed); its independent review FAILED 2026-12-05 (F1 P2, F2 P2); the owner ruled the same day; fixed 2026-12-05 (89b71fb, 616421a, e32bc94); the full suite passed 2026-12-05 (9,465 passed, 0 failed); the re-review PASSED 2026-12-05 (no finding); run 2026-12-05 (plan rbt104_a1_v1, reproduced byte for byte); A1 NOT_KEPT; the check of the run FAILED 2026-12-05 (F1 P2, the public record's wording); the owner ruled the same day; fixed 2026-12-05 (785722c); the re-check PASSED WITH NON-BLOCKING FINDINGS 2026-12-05 (one P3, fixed in 49209ae); A1 closed, NOT_KEPT; A2's spec approved by the owner 2026-12-05 and written 2026-12-07 (sha256 4dd7329a…cb74); its independent review PASSED WITH NON-BLOCKING FINDINGS 2026-12-07 (F1 P3); the owner ruled the same day; fixed 2026-12-07 (369f5a9, 066dba0; spec sha256 now 38b08ee4…44e5); the re-review PASSED WITH NON-BLOCKING FINDINGS 2026-12-07 (R1, R2 P3); the owner ruled the same day; fixed 2026-12-07 (4d00ca5, 3266977; spec sha256 now 4e820d79…84fd5); A2's code implemented 2026-12-07 (2be8ed8); the full suite passed 2026-12-07 (9,496 passed, 0 failed); its independent review PASSED 2026-12-07 (no finding); run 2026-12-07 (plan rbt104_a2_v1, reproduced byte for byte); A2 NOT_KEPT; the check of the run PASSED 2026-12-07 (no finding); A2 closed, NOT_KEPT; A3's spec approved by the owner 2026-12-07 and written 2026-12-08 (sha256 194eb1df…fe29); its independent review PASSED WITH NON-BLOCKING FINDINGS 2026-12-08 (F1 P3); the owner ruled the same day; fixed 2026-12-08 (c8631bd, caf89b7; spec sha256 now 8c101f24…5fda); the re-review PASSED 2026-12-08 (no finding); A3's code implemented 2026-12-08 (7d2e02b); the full suite passed 2026-12-08 (9,529 passed, 0 failed); its independent review FAILED 2026-12-08 (F1 P2); the owner ruled the same day; fixed 2026-12-08 (3a394b5); next the full suite, then the re-review`
 **Dependencies:** RBT-103 DONE with the core's go
 **Implementation effort:** high, per add-on
 **Review:** independent xHigh ticket review for each add-on's spec and code,
@@ -3648,9 +3648,12 @@ configuration, `data/` or `research_artifacts/` file changed.
 1. **What it reads.** Only `EtfFlow` rows, a map from each fund to its
    first US trading date, and the closures as dates. It refuses anything
    else, and any row of a fund without a launch date.
-2. **Ordering.** The rows are sorted by observation date once, keeping
-   their order within a date, so the owner's choice among a date's
-   revisions is the one it makes over the whole series.
+2. **Ordering.** (Updated by the code review's F1 fix.) The owner is
+   given the rows in the order A3 was given them. It sums the funds'
+   AUMs in the order it first meets them, and in the core's context that
+   order can change the sum's last digit, so only the given order yields
+   the owner's own value over the series. A copy sorted by observation
+   date serves only to find `t_D` and each day's availability.
 3. **The due date and `t_D`.**
    - `T*_D` is the latest US trading day on or before `D`'s date less two
      days: `00:00` UTC on `T + 2` is then at or before `D`. A US trading
@@ -3668,7 +3671,8 @@ configuration, `data/` or `research_artifacts/` file changed.
      would read an empty list as every fund.
    - Otherwise `five_day_etf_flow` is called unchanged with `as_of = D`,
      `end_date = T`, those funds and the closures, on the rows dated up to
-     `T`. The owner reads no later row.
+     `T`, in the order given. The owner skips every later row itself, so
+     the call is exactly one on the whole series.
    - The value is the owner's `normalized_flow` when it reports the window
      complete, and undefined otherwise.
 5. **The history and z.**
@@ -3726,8 +3730,10 @@ of the core, A1 or A2.
    owner's private helpers, imported unchanged, as `replay_inputs.py`
    already imports its row selection.
 
-**Tests.** 33 new tests in `test_research_backtest_trend_addon_a3.py`, all
-synthetic. They cover:
+**Tests.** 34 new tests in `test_research_backtest_trend_addon_a3.py`: 33
+with the code and one with the code review's F1 fix. All are synthetic;
+the F1 test also uses the documented fund launches and the closure table.
+They cover:
 - the rule at exactly `z = −2` and just above, a net inflow halved, and a
   high extreme that never cuts;
 - the minimum history at 61 and 62 values;
@@ -3748,6 +3754,11 @@ synthetic. They cover:
 - reuse only where every row up to a day is read, in any order;
 - parity with a hand-built reading through the owner over a whole
   irregular series, with every reason but zero variance;
+- the owner's AUM sum over the rows in their given order: the eleven
+  documented funds through the frozen codec and replay, with a fund
+  launched later and unequal AUMs, each value, z and the multiplier
+  against the owner over the whole series, and the same rows reversed
+  (review F1);
 - the input surface, the numeric context, and the parameters and spec
   file;
 - the engine's use of A3's states, and its refusals;
@@ -3919,6 +3930,74 @@ The report is kept at `/tmp/codex-rbt104/a3_code_review1_report.md`.
 - The Implementation Notes' account of parity is corrected. The full
   suite runs, then the independent re-review.
 
+### RBT-104-A3 code review fixes (2026-12-08)
+
+The fix follows the owner's ruling, in one commit. Only A3's state code
+and its tests change. No owner, spec, frozen module, configuration,
+`data/` or `research_artifacts/` file changed. No core, A1 or A2 run
+calls the changed code.
+
+- **F1 (`3a394b5`): the owner is given the rows in their supplied
+  order.**
+  - For each day `T`, A3 calls the owner on the rows dated up to `T`, in
+    the order A3 was given them. The owner skips every later row before
+    it keeps any, so its maps, and the order of its AUM sum, are exactly
+    those of a call on the whole series.
+  - The date-sorted copy remains for searching only: `t_D`, and whether
+    every row up to a day is available, for the reuse of its value.
+  - **The regression.** A new test builds the eleven documented funds,
+    each from its documented launch, on every US trading day of the
+    closure table to 2024-10-30, and reads them back through the frozen
+    dataset's codec and replay, which give them in fund and date order.
+    The preregistration's launch check accepts them. One fund holds
+    nearly all the AUM and two a sliver below the context's last digit,
+    so the AUM sum rounds in its last digit by an amount that depends on
+    where `BTC`, launched last, enters it. The test checks:
+    - that the order matters: some day's value differs over the rows
+      sorted by date;
+    - each value in `H` and at `t_D` against the owner over the whole
+      series as given;
+    - z and the multiplier: over the rows as given, z is just above −2,
+      so `q = 1`; over the same rows sorted by date or reversed, z is at
+      or below −2;
+    - that A3 given the rows reversed is the owner over that order, with
+      `q = 0.5`.
+
+    Run against the reviewed code, `889cc71`, the test fails at
+    2024-08-06, the first window with `BTC`.
+  - The existing whole-series parity test has two funds: a sum of two
+    AUMs rounds once, the same in either order, so it could not see F1.
+    It is unchanged and passes.
+  - The Implementation Notes' ordering item, the owner call's item and
+    the test account are corrected above.
+
+**Mutation testing of the fix.** The 41 earlier mutants apply unchanged,
+and 5 cover the fix:
+- the owner given the date-sorted rows, as before the fix;
+- the given order replaced by date order, or reversed;
+- the window's last day left out;
+- the owner given every row.
+
+The unmutated control passes, and all 45 behavior-changing mutants are
+killed. The last mutant survives, as expected: the owner skips the later
+rows itself, so giving it every row is equivalent. In the first attempt the harness's copy
+lacked the closure table, so the control failed; that attempt is
+discarded.
+
+**Validation of the fix (2026-12-08).**
+- **The trend test modules** hold 286 tests, 34 of them A3's. All pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check** pass.
+- **Parity.** The 536 digests of the core's, A1's and A2's synthetic
+  plans, reports and indexes are byte-identical to those under
+  `d1288b7`.
+- **Time.** On synthetic data of the real shape, A3's states at all
+  2,192 decision instants take about 3 seconds, as before.
+- `compileall` and `git diff --check` pass.
+- **The full suite** runs at the commit of this record. Its result is
+  recorded next.
+- **Nothing ran on real data.** No database was connected, no real ETF
+  flow value was read, and the holdout stays NOT COLLECTED.
+
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
 **Status:** `BLOCKED — waits for RBT-104`
@@ -3971,6 +4050,6 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-101 | `ADOPT_TREND_CORE_RULEBOOK_AND_POLICY_V8` | DONE (2026-12-01) — independent xHigh second re-review PASS (no finding); implementation `c41f209`; review FAIL (F1 P1, F2-F9 P2, F10-F11 P3), fixes `87d10fc`..`fd7f775`; re-review FAIL (N1-N3 P2, N4 P3), fixes `043d383`..`b634e5d`; owner rulings on both |
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
-| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); spec re-review PASS (no finding); A1's code implemented (`1064620`, 2026-12-05); code review FAIL (F1-F2 P2), fixes `89b71fb`, `616421a`, `e32bc94`, re-review PASS (no finding); run `rbt104_a1_v1` at `65055f6` (private `3a17a58`) reproduced byte for byte; A1 `NOT_KEPT`; run check FAIL (F1 P2), fix `785722c`, re-check PASS (one P3, fixed `49209ae`); A1 closed; A2's spec approved by the owner (2026-12-05), written 2026-12-07; spec review PASS WITH NON-BLOCKING FINDINGS (F1 P3); owner ruling; fixes `369f5a9`, `066dba0` (spec sha256 now `38b08ee4…44e5`); spec re-review PASS WITH NON-BLOCKING FINDINGS (R1, R2 P3); owner ruling; fixes `4d00ca5`, `3266977` (spec sha256 now `4e820d79…84fd5`); A2's code implemented (`2be8ed8`, 2026-12-07); full suite PASS (9,496 passed, 0 failed); code review PASS (no finding); run `rbt104_a2_v1` at `5a9e8c9` (private `7428d25`) reproduced byte for byte; A2 `NOT_KEPT`; run check PASS (no finding); A2 closed; A3's spec approved by the owner (2026-12-07), written 2026-12-08; spec review PASS WITH NON-BLOCKING FINDINGS (F1 P3); owner ruling; fixes `c8631bd`, `caf89b7` (spec sha256 now `8c101f24…5fda`); spec re-review PASS (no finding); A3's code implemented (`7d2e02b`, 2026-12-08); full suite PASS (9,529 passed, 0 failed); code review FAIL (F1 P2); owner ruling; next the fix, then the re-review |
+| RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | IN_PROGRESS — A1's spec approved by the owner (2026-12-04); spec review FAIL (F1 P2, F2 P3); owner ruling; fixes `c3c0e0d`, `faf612c` (2026-12-05); spec re-review PASS (no finding); A1's code implemented (`1064620`, 2026-12-05); code review FAIL (F1-F2 P2), fixes `89b71fb`, `616421a`, `e32bc94`, re-review PASS (no finding); run `rbt104_a1_v1` at `65055f6` (private `3a17a58`) reproduced byte for byte; A1 `NOT_KEPT`; run check FAIL (F1 P2), fix `785722c`, re-check PASS (one P3, fixed `49209ae`); A1 closed; A2's spec approved by the owner (2026-12-05), written 2026-12-07; spec review PASS WITH NON-BLOCKING FINDINGS (F1 P3); owner ruling; fixes `369f5a9`, `066dba0` (spec sha256 now `38b08ee4…44e5`); spec re-review PASS WITH NON-BLOCKING FINDINGS (R1, R2 P3); owner ruling; fixes `4d00ca5`, `3266977` (spec sha256 now `4e820d79…84fd5`); A2's code implemented (`2be8ed8`, 2026-12-07); full suite PASS (9,496 passed, 0 failed); code review PASS (no finding); run `rbt104_a2_v1` at `5a9e8c9` (private `7428d25`) reproduced byte for byte; A2 `NOT_KEPT`; run check PASS (no finding); A2 closed; A3's spec approved by the owner (2026-12-07), written 2026-12-08; spec review PASS WITH NON-BLOCKING FINDINGS (F1 P3); owner ruling; fixes `c8631bd`, `caf89b7` (spec sha256 now `8c101f24…5fda`); spec re-review PASS (no finding); A3's code implemented (`7d2e02b`, 2026-12-08); full suite PASS (9,529 passed, 0 failed); code review FAIL (F1 P2); owner ruling; fix `3a394b5`; next the full suite, then the re-review |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | BLOCKED — waits for RBT-104 |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
