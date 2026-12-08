@@ -2080,7 +2080,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       but N1 (P2): the fixed §7 says there is no order while the NAV
       stop is in force, though a remaining holding is still sold.
     - **The owner ruled** the same day: correct §7, then re-review.
-  - **Next:** the fix of N1, then the spec's re-review.
+    - **The fix** (`b80bfc7`, 2026-12-08) corrects §7. The spec's sha256
+      is now
+      `13d7e30523f752dfa77ce8d6164c9b5e6d544a82009a330587e593d20da08b75`.
+  - **Next:** the spec's independent re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2965,11 +2968,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fix of N1 in RBT-104 add-on A4's spec, as
-  the owner ruled on 2026-12-08, then another re-review. The re-review
-  FAILED that day at `2eebeb4` with N1 (P2: the fixed §7 says the NAV
-  stop prevents every order). The first review PASSED WITH NON-BLOCKING FINDINGS,
-  and its F1 is fixed. The spec is `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 now `11aca4bc…9c21`),
+- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+  add-on A4's spec after the fix of N1 (`b80bfc7`, as the owner ruled on
+  2026-12-08). The previous re-review FAILED that day at `2eebeb4` with
+  N1 (P2: the fixed §7 said the NAV stop prevents every order). The first review PASSED WITH NON-BLOCKING FINDINGS,
+  and its F1 is fixed. The spec is `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 now `13d7e305…8b75`),
   the distant emergency stop with its re-entry rule (Rulebook v2.0 §14).
   The owner approved its form and values on 2026-12-08, before any A4
   result existed. A3, the ETF-outflow haircut, is closed, `NOT_KEPT`: its run
