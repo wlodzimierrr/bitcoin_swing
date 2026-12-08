@@ -2402,7 +2402,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   review, 2026-12-08.
   - **Result:** independent xHigh FAIL (Codex, report-only) at `889cc71`,
     with one P2 finding, F1: the owner's AUM sum taken over date-sorted
-    rows. The owner's ruling is next.
+    rows. The owner ruled the same day, and F1 is fixed in `3a394b5`.
   - **Checked:** the spec clause by clause; the core's, A1's and A2's
     synthetic outputs (733 files identical) and spec hashes; point in
     time; the plan, ledger and recovery; the report; robustness and
