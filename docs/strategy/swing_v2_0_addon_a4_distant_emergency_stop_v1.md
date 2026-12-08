@@ -79,9 +79,12 @@ holding through. It never adds exposure.
   `s > 0` and A4 was in `NO_SIGNAL` at the previous evaluated decision,
   that is, where the trend signal turns on. Before its first evaluation,
   at the trading start, A4 counts as `NO_SIGNAL`, so an episode begins
-  there if `s > 0`. An episode also begins at a re-entry (below). The episode's *peak* `P` is the highest
-  complete daily close at the decisions from the episode's first decision
-  to the current one, both included.
+  there if `s > 0`. An episode also begins at a re-entry (below). While
+  the episode runs, its *peak* `P` is the highest complete daily close at
+  the decisions from the episode's first decision to the current one,
+  both included. The episode ends at a stop: `P` is then frozen at its
+  value at the stop, and nothing updates until a re-entry begins a new
+  episode (owner ruling, 2026-12-08).
 - **The stop.** At a decision where A4 is `ACTIVE` after updating `P`, A4
   stops when
 
@@ -102,11 +105,12 @@ holding through. It never adds exposure.
   at the previous evaluated decision:
   1. If A4 was `STOPPED`: when a sub-rule changes from `OUT` to `IN`, A4
      is `ACTIVE` in a new episode with `P = c_k`; otherwise it stays
-     `STOPPED`.
+     `STOPPED`, and the stopped episode's start, `P` and stop date stay
+     as they were.
   2. Otherwise, when `s = 0`, A4 is `NO_SIGNAL`.
   3. Otherwise, a new episode begins with `P = c_k` if A4 was
-     `NO_SIGNAL`. Else `P` becomes the larger of `P` and `c_k`. Then A4 is `STOPPED` if `c_k ≤ 0.75 × P`,
-     and `ACTIVE` otherwise.
+     `NO_SIGNAL`. Else `P` becomes the larger of `P` and `c_k`. Then A4
+     is `STOPPED` if `c_k ≤ 0.75 × P`, and `ACTIVE` otherwise.
 
   A new episode cannot stop at its first decision, since `c_k = P` there
   and closes are positive.
@@ -142,9 +146,11 @@ triggers cover A4's changes:
 Each decision record carries A4's state:
 - `q_A4`;
 - the state: `NO_SIGNAL`, `ACTIVE` or `STOPPED`;
-- for `ACTIVE` and `STOPPED`, the episode's first decision's close date
-  and its peak `P`;
-- for `STOPPED`, the date of the close at which A4 stopped.
+- for `ACTIVE`, the episode's first decision's close date and its peak
+  `P` so far;
+- for `STOPPED`, the stopped episode's first decision's close date, its
+  peak `P` at the stop, and the date of the close at which A4 stopped.
+  These stay unchanged until a re-entry.
 
 ## 9. The comparison
 
