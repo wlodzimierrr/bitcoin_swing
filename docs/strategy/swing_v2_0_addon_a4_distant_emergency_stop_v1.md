@@ -139,7 +139,10 @@ triggers cover A4's changes:
 - **A stop** sets `w* = 0`. Trigger 3 then sells the whole holding when
   `q > 0`.
 - **A re-entry** happens only at a decision where a sub-rule changes
-  state, which is trigger 1, so the order to the new `w*` is issued there.
+  state, which is trigger 1. The move to the new `w*` then follows §9 and
+  §10 as any order does: no order when `Δ = 0` or while the NAV stop is in
+  force, and a lapsed fill or a buy reduced or skipped for cash as they
+  define.
 
 ## 8. The decision record
 
@@ -202,9 +205,11 @@ tuned. A4 adds one free parameter, the distance.
 ## 11. Named limitations
 
 - **Daily closes only.** A fall within a day is seen only at its close,
-  and the sale fills at the next hourly open after the decision (Rulebook
-  v2.0 §10). The loss from the peak can therefore exceed 25% before the
-  sale, by the fall after the close.
+  and the sale fills at the open of the first hourly bar that starts at
+  or after the decision instant, normally the bar starting at it
+  (Rulebook v2.0 §10). The loss from the peak at the sale can therefore
+  exceed 25%: the close can already be well below 75% of the peak, and
+  the price can move again before that open.
 - **A fixed distance.** The same 25% applies in calm and volatile periods.
   At an annual volatility of 50%, the core's risk budget, 25% is about ten
   daily standard deviations; at 100%, about five.
