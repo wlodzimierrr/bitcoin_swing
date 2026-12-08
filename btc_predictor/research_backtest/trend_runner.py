@@ -40,8 +40,9 @@ with a value-free public index; ``verify-report`` recomputes it in a fresh
 process and compares both byte for byte.
 
 **The add-on plans (RBT-104, V8 §9)** each compare the frozen core with the core
-plus one add-on on every venue and rung: A1, the futures-basis haircut, or A2,
-the funding-extreme haircut. A configuration carrying an add-on binds its
+plus one add-on on every venue and rung: A1, the futures-basis haircut, A2,
+the funding-extreme haircut, or A3, the ETF-outflow haircut. A configuration
+carrying an add-on binds its
 approved spec file by sha256, and the plan's dataset identity binds the snapshot
 its add-on reads. Each plan gets an add-on report with its keep decision.
 """
@@ -61,7 +62,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from btc_predictor.backtest.costs import BASE_PROFILE, COST_PROFILES, cost_profile
-from btc_predictor.data import OhlcvBar
+from btc_predictor.data import EtfFlow, OhlcvBar
 from btc_predictor.data.derivatives import FundingRate, FuturesBasis
 from btc_predictor.research_backtest import trend_core as core
 from btc_predictor.research_backtest import trend_engine as engine
@@ -104,6 +105,10 @@ ADDON_A2_PURPOSE = "ADDON_A2"
 # RBT-104: A2's spec, approved by the owner and reviewed before A2's first run; its configuration binds this digest
 A2_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a2_funding_extreme_haircut_v1.md"
 A2_SPEC_SHA256 = "4e820d7962ec1832c2397076405b022685149efadfdfa1282fdccb40a5384fd5"
+ADDON_A3_PURPOSE = "ADDON_A3"
+# RBT-104: A3's spec, approved by the owner and reviewed before A3's first run; its configuration binds this digest
+A3_SPEC_PATH = Path("docs") / "strategy" / "swing_v2_0_addon_a3_etf_outflow_haircut_v1.md"
+A3_SPEC_SHA256 = "8c101f242801ee5ae86a0311a3134cd81aca144d0a6a0591e3b62fd5b36f5fda"
 
 COMPLETED = "COMPLETED"
 FAILED = "FAILED"
@@ -135,6 +140,7 @@ METRIC_FIELDS = frozenset(("value", "reason", "count"))
 DECISION_RECORD_FIELDS = frozenset(engine.RECORD_FIELDS)
 A1_STATE_FIELDS = frozenset(engine.A1_STATE_FIELDS)
 A2_STATE_FIELDS = frozenset(engine.A2_STATE_FIELDS)
+A3_STATE_FIELDS = frozenset(engine.A3_STATE_FIELDS)
 
 
 @dataclass(frozen=True)
@@ -165,6 +171,7 @@ class AddOn:
 ADDON_SPECS = {
     core.A1: AddOn(core.A1, ADDON_A1_PURPOSE, A1_SPEC_PATH, A1_SPEC_SHA256, engine.a1_parameters, engine.A1_RECORD_FIELD, A1_STATE_FIELDS),
     core.A2: AddOn(core.A2, ADDON_A2_PURPOSE, A2_SPEC_PATH, A2_SPEC_SHA256, engine.a2_parameters, engine.A2_RECORD_FIELD, A2_STATE_FIELDS),
+    core.A3: AddOn(core.A3, ADDON_A3_PURPOSE, A3_SPEC_PATH, A3_SPEC_SHA256, engine.a3_parameters, engine.A3_RECORD_FIELD, A3_STATE_FIELDS),
 }
 SUB_RULE_FIELDS = frozenset(("lookback", "defined", "state", "entry_channel", "exit_channel", "changed"))
 FILL_FIELDS = frozenset(
@@ -292,6 +299,8 @@ SENSITIVITY_CONFIGURATIONS = tuple(
 A1_CONFIGURATION = Configuration("CORE_A1", ADDON_A1_PURPOSE, core.CORE, addons=(core.A1,))
 # RBT-104: the frozen core plus A2, compared with the frozen core alone: A1 was not kept (spec A2 section 10)
 A2_CONFIGURATION = Configuration("CORE_A2", ADDON_A2_PURPOSE, core.CORE, addons=(core.A2,))
+# RBT-104: the frozen core plus A3, compared with the frozen core alone: A1 and A2 were not kept (spec A3 section 10)
+A3_CONFIGURATION = Configuration("CORE_A3", ADDON_A3_PURPOSE, core.CORE, addons=(core.A3,))
 
 
 @dataclass(frozen=True)
@@ -399,14 +408,21 @@ def a2_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFI
     return addon_plan(A2_CONFIGURATION, venues, rungs)
 
 
+def a3_plan(venues: Sequence[str] = VENUE_IDS, rungs: Sequence[str] = COST_PROFILES) -> tuple[PlannedRun, ...]:
+    """RBT-104-A3's runs: the baseline and the core plus A3 on each venue and rung (:func:`addon_plan`)."""
+
+    return addon_plan(A3_CONFIGURATION, venues, rungs)
+
+
 DEVELOPMENT_PLAN = "development"
 A1_PLAN = "A1"
 A2_PLAN = "A2"
-PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN, A2_PLAN)
+A3_PLAN = "A3"
+PLAN_KINDS = (DEVELOPMENT_PLAN, A1_PLAN, A2_PLAN, A3_PLAN)
 
 
 def plan_of_kind(kind: str) -> tuple[PlannedRun, ...]:
-    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's or A2's (RBT-104)."""
+    """The plan of a kind: V8 section 8's development plan (RBT-103), or A1's, A2's or A3's (RBT-104)."""
 
     if kind == DEVELOPMENT_PLAN:
         return development_plan()
@@ -414,6 +430,8 @@ def plan_of_kind(kind: str) -> tuple[PlannedRun, ...]:
         return a1_plan()
     if kind == A2_PLAN:
         return a2_plan()
+    if kind == A3_PLAN:
+        return a3_plan()
     raise TrendRunnerRefused("PLAN_REFUSED", f"unknown plan kind {kind!r}")
 
 
@@ -424,7 +442,7 @@ def stored_plan_kind(stored_entries: Any, plan_id: str) -> str:
         if stored_entries == _as_json([planned.as_record() for planned in plan_of_kind(kind)]):
             return kind
     raise TrendRunnerRefused(
-        "PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, nor A2's plan, so nothing is verified, run or reported"
+        "PLAN_REFUSED", f"plan {plan_id} is not the current development plan or A1's plan, nor A2's plan, nor A3's plan, so nothing is verified, run or reported"
     )
 
 
@@ -440,10 +458,16 @@ def uses_funding(plan: Sequence[PlannedRun]) -> bool:
     return any(core.A2 in planned.configuration.addons for planned in plan)
 
 
+def uses_etf_flows(plan: Sequence[PlannedRun]) -> bool:
+    """Whether a plan reads the ETF flows: a plan holding a configuration that carries A3."""
+
+    return any(core.A3 in planned.configuration.addons for planned in plan)
+
+
 def plan_identity(frozen: FrozenVenueBars, plan: Sequence[PlannedRun]) -> dict[str, Any]:
     """The dataset identity a plan binds: what its add-ons read, and nothing more (:meth:`FrozenVenueBars.identity`)."""
 
-    return frozen.identity(basis=uses_basis(plan), funding=uses_funding(plan))
+    return frozen.identity(basis=uses_basis(plan), funding=uses_funding(plan), etf=uses_etf_flows(plan))
 
 
 def check_addon_specs(plan: Sequence[PlannedRun], repository: Path) -> None:
@@ -477,10 +501,16 @@ class FrozenVenueBars:
     # a plan reading them binds (the review of A2's spec)
     funding_rates: tuple[FundingRate, ...] = ()
     shared_manifest_sha256: str | None = None
+    # RBT-104: the shared snapshot's ETF flow rows and the US market closures its manifest records, which its digest
+    # binds, and the digest of the frozen ETF input, which names each fund's launch evidence (spec A3 section 3)
+    etf_flows: tuple[EtfFlow, ...] = ()
+    etf_market_holidays: tuple[date, ...] | None = None
+    etf_input_sha256: str | None = None
 
-    def identity(self, *, basis: bool = False, funding: bool = False) -> dict[str, Any]:
+    def identity(self, *, basis: bool = False, funding: bool = False, etf: bool = False) -> dict[str, Any]:
         """The dataset a plan reads. A plan reading the basis also binds the extended snapshot's manifest, and one
-        reading the funding rates the shared snapshot's; any other plan's identity is exactly as before."""
+        reading the funding rates or the ETF flows the shared snapshot's; any other plan's identity is exactly as
+        before."""
 
         identity = {
             "private_dataset_commit": self.private_commit,
@@ -491,11 +521,32 @@ class FrozenVenueBars:
             if self.extended_manifest_sha256 is None:
                 raise TrendRunnerRefused("DATASET_REFUSED", "the dataset has no extended snapshot, so A1 has no basis rows")
             identity["extended_manifest_sha256"] = self.extended_manifest_sha256
-        if funding:
+        if funding or etf:
             if self.shared_manifest_sha256 is None:
-                raise TrendRunnerRefused("DATASET_REFUSED", "the dataset has no shared snapshot, so A2 has no funding rows")
+                reader = "A2 has no funding rows" if funding else "A3 has no ETF flow rows"
+                raise TrendRunnerRefused("DATASET_REFUSED", f"the dataset has no shared snapshot, so {reader}")
             identity["shared_manifest_sha256"] = self.shared_manifest_sha256
         return identity
+
+
+def etf_fund_launches(frozen: FrozenVenueBars) -> dict[str, date]:
+    """Spec A3 section 3: each fund's first US trading date, as EPIC Y V1's preregistration documents it with its
+    source, checked against the fund's first row (``preregistration.etf_fund_launches``, unchanged)."""
+
+    from btc_predictor.research_backtest import preregistration as prereg
+
+    if frozen.etf_input_sha256 is None:
+        raise TrendRunnerRefused("DATASET_REFUSED", "the dataset names no ETF input, so A3 has no fund launches")
+    launches = prereg.etf_fund_launches(frozen.etf_flows, evidence_sha256=frozen.etf_input_sha256)
+    return {launch.fund: launch.first_trading_date for launch in launches}
+
+
+def etf_market_holidays(frozen: FrozenVenueBars) -> tuple[date, ...]:
+    """Spec A3 section 3: the US market closures the frozen shared snapshot records."""
+
+    if frozen.etf_market_holidays is None:
+        raise TrendRunnerRefused("DATASET_REFUSED", "the shared snapshot records no US market closures, so A3 has no calendar")
+    return frozen.etf_market_holidays
 
 
 def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
@@ -511,6 +562,7 @@ def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
     datasets = build.build_replay_datasets(build.frozen_rows(stored), build.load_build_evidence(store))
     if datasets.manifests() != stored.manifests:
         raise TrendRunnerRefused("DATASET_REFUSED", "the frozen inputs do not rebuild the stored manifests")
+    holidays = datasets.shared.manifest["etf_market_holidays"]
     return FrozenVenueBars(
         {dataset.venue.venue_id: dataset.price_bars for dataset in datasets.venues},
         {dataset.venue.venue_id: dataset.manifest_sha256 for dataset in datasets.venues},
@@ -520,6 +572,9 @@ def load_frozen_venue_bars(store: Any) -> FrozenVenueBars:
         datasets.extended.manifest_sha256,
         datasets.shared.funding_rates,
         datasets.shared.manifest_sha256,
+        datasets.shared.etf_flows,
+        None if holidays is None else tuple(date.fromisoformat(day) for day in holidays),
+        stored.record["inputs"]["etf_flows"]["sha256"],
     )
 
 
@@ -637,10 +692,15 @@ def execute_plan(
     files: dict[str, bytes] = {}
     completions: list[dict[str, Any]] = []
     # RBT-104: each add-on's state at every decision instant, from the rows every venue shares, evaluated once: A1's
-    # from the basis, A2's from the funding rates
+    # from the basis, A2's from the funding rates, A3's from the ETF flows
     addon_states = {
         core.A1: engine.a1_states(frozen.futures_basis, DECISION_INSTANTS) if uses_basis(plan) else None,
         core.A2: engine.a2_states(frozen.funding_rates, DECISION_INSTANTS) if uses_funding(plan) else None,
+        core.A3: (
+            engine.a3_states(frozen.etf_flows, etf_fund_launches(frozen), etf_market_holidays(frozen), DECISION_INSTANTS)
+            if uses_etf_flows(plan)
+            else None
+        ),
     }
 
     def complete(planned: PlannedRun, status: str, reason: str | None, result: bytes | None = None) -> None:
@@ -1515,6 +1575,7 @@ ADDON_REPORT_VERSION = "SWING_V2_0_ADDON_REPORT_V1"
 ADDON_REPORT_INDEX_VERSION = "SWING_V2_0_ADDON_REPORT_INDEX_V1"
 A1_REPORT_FILE = "a1_report.json"
 A2_REPORT_FILE = "a2_report.json"
+A3_REPORT_FILE = "a3_report.json"
 KEPT = "KEPT"
 NOT_KEPT = "NOT_KEPT"
 KEEP_CRITERION = (
@@ -1523,10 +1584,15 @@ KEEP_CRITERION = (
 )
 A1_NOT_DEFINED = "A1_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A1 defined and fresh: no comparison span
 A2_NOT_DEFINED = "A2_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A2 defined and fresh: no comparison span
+A3_NOT_DEFINED = "A3_NEVER_DEFINED_AND_FRESH"  # no decision of the run had A3 defined and fresh: no comparison span
 BASELINE = "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; no add-on has been kept (spec A1 section 10)"
 A2_BASELINE = (
     "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; A1 was not kept, and no add-on has been kept "
     "(spec A2 section 10)"
+)
+A3_BASELINE = (
+    "the frozen core alone, swing_v2.0 at Rulebook v2.0's values; A1 and A2 were not kept, and no add-on has been "
+    "kept (spec A3 section 10)"
 )
 
 
@@ -1545,6 +1611,7 @@ class AddOnPlan:
 ADDON_PLANS = {
     A1_PLAN: AddOnPlan(core.A1, A1_CONFIGURATION, A1_REPORT_FILE, A1_NOT_DEFINED, BASELINE),
     A2_PLAN: AddOnPlan(core.A2, A2_CONFIGURATION, A2_REPORT_FILE, A2_NOT_DEFINED, A2_BASELINE),
+    A3_PLAN: AddOnPlan(core.A3, A3_CONFIGURATION, A3_REPORT_FILE, A3_NOT_DEFINED, A3_BASELINE),
 }
 _ADDON_PLAN = {plan.addon: plan for plan in ADDON_PLANS.values()}
 
@@ -1759,10 +1826,18 @@ def a2_report(
     return addon_report(A2_PLAN, store_root, plan_id, ticket=ticket, code_commit=code_commit, snapshot=snapshot)
 
 
+def a3_report(
+    store_root: Path, plan_id: str, *, ticket: str, code_commit: str, snapshot: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[bytes, bytes]:
+    """RBT-104-A3's private report of one finished A3 plan and its value-free public index (:func:`addon_report`)."""
+
+    return addon_report(A3_PLAN, store_root, plan_id, ticket=ticket, code_commit=code_commit, snapshot=snapshot)
+
+
 def report_of_kind(kind: str) -> Callable[..., tuple[bytes, bytes]]:
     """The report a plan of this kind gets: RBT-103's development report, or RBT-104's add-on report."""
 
-    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report, A2_PLAN: a2_report}[kind]
+    return {DEVELOPMENT_PLAN: development_report, A1_PLAN: a1_report, A2_PLAN: a2_report, A3_PLAN: a3_report}[kind]
 
 
 def plan_kind_at(directory: Path, plan_id: str) -> str:
@@ -1787,7 +1862,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root")
     parser.add_argument("--plan-id", required=True)
     parser.add_argument("--ticket", default="RBT-103")
-    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1 or A2)")
+    parser.add_argument("--plan-kind", choices=PLAN_KINDS, default=DEVELOPMENT_PLAN, help="run: the plan to write and run (RBT-104: A1, A2 or A3)")
     args = parser.parse_args(argv)
     repository = build.PUBLIC_REPOSITORY
     try:
@@ -1850,7 +1925,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         planned_bytes = (directory / PLANNED_FILE).read_bytes()
         stored = json.loads(planned_bytes)
         # review R2: the stored plan must be one that would run, before the dataset is loaded (RBT-104: the
-        # development plan, A1's or A2's, whichever it holds exactly) ...
+        # development plan, A1's, A2's or A3's, whichever it holds exactly) ...
         plan = plan_of_kind(stored_plan_kind(stored["entries"], args.plan_id))
         check_addon_specs(plan, repository)
         frozen = load_frozen_venue_bars(store)

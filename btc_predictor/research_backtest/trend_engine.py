@@ -45,6 +45,15 @@ that state. A run without an add-on records exactly as before.
 7-day average funding rate through the Phase-1 owner ``funding_health``,
 unchanged, and checks a constant history exactly, as A1 does. A core carries at
 most one add-on here: none has been kept, so each is tested alone.
+
+**RBT-104: add-on A3** (spec ``A3_ETF_OUTFLOW_HAIRCUT_V1``,
+``docs/strategy/swing_v2_0_addon_a3_etf_outflow_haircut_v1.md``). Its owner,
+:func:`a3_state`, reads only ETF flow rows, each fund's launch date and the US
+market closures. It takes the normalized 5-day flow of each US trading day from
+the Phase-1 owner ``five_day_etf_flow``, unchanged, over the funds launched by
+the window's first day, and computes the z-score of the latest due day's flow
+against the 180 days before it with the flow owner's z-score. It checks a
+constant history exactly, from the rows' own values, as A1 and A2 do.
 """
 
 from __future__ import annotations
@@ -60,8 +69,16 @@ from typing import Any
 
 from btc_predictor.backtest.costs import COST_PROFILES, CostProfile
 from btc_predictor.backtest.engine import validate_backtest_bars
-from btc_predictor.data import OhlcvBar
+from btc_predictor.data import EtfFlow, OhlcvBar
 from btc_predictor.data.derivatives import FundingRate, FuturesBasis
+from btc_predictor.features.flow import (
+    FIVE_DAY_ETF_FLOW_WINDOW_DAYS,
+    _latest_available_flows_by_fund_date,
+    _latest_aum_by_fund,
+    _latest_zscore,
+    _trailing_publication_dates,
+    five_day_etf_flow,
+)
 from btc_predictor.features.positioning import funding_health, futures_basis_health
 from btc_predictor.portfolio.account import BUY_SIDE, SELL_SIDE
 from btc_predictor.research_backtest import trend_core as core
@@ -466,8 +483,205 @@ def a2_state(rows: Sequence[FundingRate], instant: datetime) -> A2State:
     return a2_states(rows, (instant,))[instant]
 
 
-# each add-on's state type and the record field that carries it (spec A1 §9, spec A2 §9)
-ADDON_STATES: dict[str, tuple[type, str]] = {core.A1: (A1State, A1_RECORD_FIELD), core.A2: (A2State, A2_RECORD_FIELD)}
+# --- RBT-104: add-on A3, the ETF-outflow haircut (spec A3_ETF_OUTFLOW_HAIRCUT_V1) --------------------------------
+
+A3_SPEC_VERSION = "A3_ETF_OUTFLOW_HAIRCUT_V1"
+A3_WINDOW_DAYS = FIVE_DAY_ETF_FLOW_WINDOW_DAYS  # spec §3, §11: INHERITED, five_day_etf_flow's 5 US trading days
+A3_HISTORY_DAYS = 180  # spec §5, §11: OWNER_FIXED 2026-12-07, the US trading days T with t_D - 180 days <= T < t_D
+A3_MINIMUM_HISTORY = 62  # spec §5, §11: OWNER_FIXED 2026-12-07, about half the 120 to 126 trading days of a window
+A3_THRESHOLD = Decimal(-2)  # spec §2: q = 0.5 when z <= -2, whatever the flow's sign; a high extreme never cuts
+A3_HAIRCUT = Decimal("0.5")
+A3_NO_HAIRCUT = Decimal(1)
+A3_DUE_DAYS = 2  # spec §3-§4: US trading day T's flows are due at 00:00 UTC on T + 2 (V7 section 4, kept by V8)
+A3_INPUT_MISSING = "A3_INPUT_MISSING"
+A3_INPUT_STALE = "A3_INPUT_STALE"
+A3_WINDOW_INCOMPLETE = "A3_WINDOW_INCOMPLETE"
+A3_INSUFFICIENT_HISTORY = "A3_INSUFFICIENT_HISTORY"
+A3_ZERO_VARIANCE = "A3_ZERO_VARIANCE"
+A3_REASONS = (A3_INPUT_MISSING, A3_INPUT_STALE, A3_WINDOW_INCOMPLETE, A3_INSUFFICIENT_HISTORY, A3_ZERO_VARIANCE)  # §6
+A3_RECORD_FIELD = "a3"  # a record of a run carrying A3 holds its state (spec §9); null where A3 is not evaluated
+A3_STATE_FIELDS = ("multiplier", "zscore", "observation_date", "history_count", "reason")  # spec §9; t_D is a date
+
+
+def a3_parameters() -> dict[str, Any]:
+    """A3's parameters (spec §11), as its configuration binds them."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        return {
+            "spec_version": A3_SPEC_VERSION,
+            "window_days": A3_WINDOW_DAYS,
+            "history_days": A3_HISTORY_DAYS,
+            "minimum_history": A3_MINIMUM_HISTORY,
+            "threshold": str(A3_THRESHOLD),
+            "haircut": str(A3_HAIRCUT),
+            "due_days": A3_DUE_DAYS,
+            "staleness": "LATEST_DUE_DATE",
+            "fund_universe": "LAUNCHED_BY_WINDOW_FIRST_DAY",
+            "funds_excluded": [],
+            "rebalance_trigger": False,
+        }
+
+
+@dataclass(frozen=True)
+class A3State:
+    """A3 at one decision instant (spec §4-§6, §9): its multiplier, and why it dropped out when it did."""
+
+    multiplier: Decimal
+    zscore: Decimal | None
+    observation_date: date | None
+    history_count: int | None
+    reason: str | None
+
+    def as_record(self) -> dict[str, Any]:
+        with localcontext(core.NUMERIC_CONTEXT):
+            return {
+                "multiplier": _number(self.multiplier),
+                "zscore": _number(self.zscore),
+                "observation_date": None if self.observation_date is None else self.observation_date.isoformat(),
+                "history_count": self.history_count,
+                "reason": self.reason,
+            }
+
+
+class _EtfRows:
+    """The ETF flow rows in observation-date order, each fund's launch and the US market closures (spec §3).
+
+    A day's value is the owner's normalized 5-day flow ending that day, read at the decision instant. Once every row
+    dated up to that day is available, it is the same at every later instant, so it is computed once.
+    """
+
+    def __init__(self, rows: Sequence[EtfFlow], launches: Mapping[str, date], holidays: Any) -> None:
+        if not isinstance(rows, Sequence) or any(type(row) is not EtfFlow for row in rows):
+            raise TrendEngineRefused("ADDON_REFUSED", "A3 reads ETF flow rows only (spec §3)")
+        if not isinstance(launches, Mapping) or any(type(fund) is not str or type(day) is not date for fund, day in launches.items()):
+            raise TrendEngineRefused("ADDON_REFUSED", "A3's launches map each fund to its first US trading date (spec §3)")
+        if not isinstance(holidays, (tuple, frozenset)) or any(type(day) is not date for day in holidays):
+            raise TrendEngineRefused("ADDON_REFUSED", "A3's US market closures are dates (spec §3)")
+        unknown = sorted({row.fund for row in rows} - set(launches))
+        if unknown:
+            raise TrendEngineRefused("ADDON_REFUSED", f"ETF rows of funds without a documented launch: {unknown}")
+        # a stable sort: within a date the rows keep their order, so the owner's choice among them is unchanged
+        self.rows = tuple(sorted(rows, key=lambda row: row.observation_date))
+        self.dates = [row.observation_date for row in self.rows]
+        self.available_through = list(accumulate((row.as_record()["available_at"] for row in self.rows), max))
+        self.launches = dict(launches)
+        self.holidays = frozenset(holidays)
+        self.values: dict[date, tuple[Decimal | None, Fraction | None]] = {}
+
+    def trading(self, day: date) -> bool:
+        """A US trading day: a weekday the closure table does not mark closed (spec §3), as the owner counts them."""
+
+        return day.weekday() < 5 and day not in self.holidays
+
+    def state(self, instant: datetime) -> A3State:
+        # spec §4: T*_D, the latest US trading day whose flows are due by D: 00:00 UTC on T + 2 is at or before D
+        due = instant.date() - timedelta(days=A3_DUE_DAYS)
+        while not self.trading(due):
+            due -= timedelta(days=1)
+        # spec §4: t_D, the latest US trading day on or before T*_D for which some fund has a row available at D; a
+        # row dated on another day never sets it
+        index = bisect_right(self.dates, due) - 1
+        while index >= 0 and not (self.rows[index].as_record()["available_at"] <= instant and self.trading(self.dates[index])):
+            index -= 1
+        if index < 0:
+            return A3State(A3_NO_HAIRCUT, None, None, None, A3_INPUT_MISSING)  # spec §6: no such row is available
+        latest = self.dates[index]
+        current = self.value(latest, instant)[0]
+        # spec §5: H, the defined values of the US trading days T with t_D - 180 days <= T < t_D, none filled
+        history = []
+        day = latest - timedelta(days=A3_HISTORY_DAYS)
+        while day < latest:
+            if self.trading(day):
+                value = self.value(day, instant)
+                if value[0] is not None:
+                    history.append(value)
+            day += timedelta(days=1)
+        count = len(history)
+        zscore, reason = None, None
+        if current is None:
+            reason = A3_WINDOW_INCOMPLETE
+        elif count < A3_MINIMUM_HISTORY:
+            reason = A3_INSUFFICIENT_HISTORY
+        elif all(exact == history[0][1] for _, exact in history):
+            # spec §5: every value in H is exactly equal, as the exact ratio of its window's flow sum to its AUM sum,
+            # so sd(H) = 0 and A3 drops out, whatever rounding would give (A1's and A2's form)
+            reason = A3_ZERO_VARIANCE
+        else:
+            # spec §5: the population z-score, as the flow owner computes its z-scores, in the core's numeric context;
+            # it gives none when its computed spread is zero, and A3 then drops out too
+            zscore = _latest_zscore((*(value for value, _ in history), current), window=count, min_periods=A3_MINIMUM_HISTORY)
+            if zscore is None:
+                reason = A3_ZERO_VARIANCE
+        if latest < due:  # spec §4: fresh only when t_D = T*_D
+            # spec §6: A3 drops out; the record keeps t_D, the history's count and z when §5 defines it (§9)
+            return A3State(A3_NO_HAIRCUT, zscore, latest, count, A3_INPUT_STALE)
+        if reason is not None:
+            return A3State(A3_NO_HAIRCUT, None, latest, count, reason)
+        multiplier = A3_HAIRCUT if zscore <= A3_THRESHOLD else A3_NO_HAIRCUT  # spec §2: the Decimal, as computed
+        return A3State(multiplier, zscore, latest, count, None)
+
+    def value(self, day: date, instant: datetime) -> tuple[Decimal | None, Fraction | None]:
+        """The owner's normalized 5-day flow ending on ``day`` at ``instant``, and its exact ratio (spec §3, §5);
+        ``(None, None)`` when the owner reports the window incomplete or the window has no fund."""
+
+        high = bisect_right(self.dates, day)
+        whole = high == 0 or self.available_through[high - 1] <= instant
+        if whole and day in self.values:
+            return self.values[day]
+        window = _trailing_publication_dates(day, window_days=A3_WINDOW_DAYS, market_holidays=self.holidays)
+        # spec §3: the funds launched on or before the window's first day (V7 section 5's rule, A3's own)
+        funds = tuple(sorted(fund for fund, launch in self.launches.items() if launch <= window[0]))
+        found: tuple[Decimal | None, Fraction | None] = (None, None)
+        if funds:  # spec §3: a window before every launch has no fund; the owner would read no funds as every fund
+            rows = self.rows[:high]  # the owner reads no row dated after the window's end
+            result = five_day_etf_flow(rows, as_of=instant, funds=funds, market_holidays=self.holidays, end_date=day)
+            if result.included_observation_dates != window or result.funds != funds:  # unreachable: the owner's own
+                raise TrendEngineRefused("ADDON_REFUSED", f"the flow owner read another window than A3's for {day.isoformat()}")
+            if result.complete and result.normalized_flow is not None:
+                found = (result.normalized_flow, _exact_ratio(rows, instant, funds, day, window))
+        if whole:
+            self.values[day] = found
+        return found
+
+
+def _exact_ratio(rows: Sequence[EtfFlow], instant: datetime, funds: tuple[str, ...], day: date, window: tuple[date, ...]) -> Fraction:
+    """The window's flow sum over its AUM sum as an exact rational (spec §5), from the rows the owner itself keeps:
+    for each fund and date the latest revision available at ``instant``, and each fund's AUM from the latest such date
+    at or before ``day`` that gives one. Nothing rounds."""
+
+    kept = _latest_available_flows_by_fund_date(rows, as_of=instant, funds=funds, end_date=day)
+    flow = sum((Fraction(kept[(fund, observed)].flow_usd) for fund in funds for observed in window), Fraction(0))
+    aum = _latest_aum_by_fund(kept.values(), funds=funds, observation_date=day)
+    return flow / sum((Fraction(value) for value in aum.values()), Fraction(0))
+
+
+def a3_states(
+    rows: Sequence[EtfFlow], launches: Mapping[str, date], holidays: Any, instants: Sequence[datetime]
+) -> dict[datetime, A3State]:
+    """A3's state at each decision instant (spec §3-§6), computed under the core's fixed numeric context.
+
+    The rows are the frozen dataset's ETF flow rows, shared by every venue, so one evaluation serves every run of a
+    plan. ``launches`` maps each fund to its documented first US trading date, and ``holidays`` holds the US market
+    closures the frozen snapshot records. Each state reads only rows available at its instant.
+    """
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        flows = _EtfRows(rows, launches, holidays)
+        return {instant: flows.state(core.decision_instant(instant)) for instant in instants}
+
+
+def a3_state(rows: Sequence[EtfFlow], launches: Mapping[str, date], holidays: Any, instant: datetime) -> A3State:
+    """A3's state at one decision instant (spec §3-§6)."""
+
+    return a3_states(rows, launches, holidays, (instant,))[instant]
+
+
+# each add-on's state type and the record field that carries it (spec A1 §9, spec A2 §9, spec A3 §9)
+ADDON_STATES: dict[str, tuple[type, str]] = {
+    core.A1: (A1State, A1_RECORD_FIELD),
+    core.A2: (A2State, A2_RECORD_FIELD),
+    core.A3: (A3State, A3_RECORD_FIELD),
+}
 
 
 class TrendEngineRefused(ValueError):
@@ -689,7 +903,7 @@ class _Replay:
         profile: CostProfile,
         window: ReplayWindow,
         end: datetime,
-        addon_states: Mapping[datetime, A1State | A2State] | None = None,
+        addon_states: Mapping[datetime, A1State | A2State | A3State] | None = None,
     ) -> None:
         self.strategy = strategy
         self.addon_states = addon_states  # RBT-104: the add-on's state at each decision instant, for a core carrying it
@@ -813,7 +1027,7 @@ class _Replay:
             self.records.append(record)
             return
         multiplier = core.CORE_MULTIPLIER
-        if self.addon_states is not None:  # RBT-104, specs A1 and A2 §4: evaluated at each decision from the start
+        if self.addon_states is not None:  # RBT-104, specs A1-A3 §4: evaluated at each decision from the start
             (addon,) = self.strategy.addons
             kind, field = ADDON_STATES[addon]
             state = self.addon_states.get(instant)
@@ -851,12 +1065,12 @@ def run_trend_backtest(
     cost_profile: CostProfile,
     parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS,
     window: ReplayWindow = DATA_WINDOW,
-    addon_states: Mapping[datetime, A1State | A2State] | None = None,
+    addon_states: Mapping[datetime, A1State | A2State | A3State] | None = None,
 ) -> EngineRun:
     """Replay one strategy on one venue's hourly series under one cost rung, to the window's end instant.
 
     RBT-104: a core carrying an add-on takes ``addon_states``, that add-on's state at every decision instant
-    (:func:`a1_states`, :func:`a2_states`); any other strategy takes none. A core carries at most one add-on."""
+    (:func:`a1_states`, :func:`a2_states`, :func:`a3_states`); any other strategy takes none. A core carries at most one add-on."""
 
     with localcontext(core.NUMERIC_CONTEXT):
         replay_window = require_replay_window(window)  # the RBT-001 guard: prohibited, reserve and a shut holdout refuse

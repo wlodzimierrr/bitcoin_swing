@@ -93,7 +93,8 @@ BENCHMARK_KINDS = (B1, B2, B3)
 # outside this module, which still reads only the venue's bars. The order is Rulebook v2.0 §14's.
 A1 = "A1"
 A2 = "A2"
-ADDONS = (A1, A2)
+A3 = "A3"
+ADDONS = (A1, A2, A3)
 
 
 class TrendCoreRefused(ValueError):

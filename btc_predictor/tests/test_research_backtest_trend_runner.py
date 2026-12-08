@@ -1213,7 +1213,7 @@ def test_a_dirty_public_repository_refuses_before_anything_is_written(command_wo
 
 def test_the_frozen_dataset_is_loaded_through_the_existing_reader_under_rbt007s_checks(tmp_path, monkeypatch):
     venues = tuple(SimpleNamespace(venue=SimpleNamespace(venue_id=name), price_bars=(name,), manifest_sha256=name.lower()) for name in tr.VENUE_IDS)
-    stored = SimpleNamespace(manifests={"m": b"1"})
+    stored = SimpleNamespace(manifests={"m": b"1"}, record={"inputs": {"etf_flows": {"sha256": "e" * 64}}})  # RBT-104: A3's launch evidence
     index = tmp_path / build.INDEX_PATH
     index.parent.mkdir(parents=True)
     index.write_bytes(b"the index")
@@ -1224,7 +1224,9 @@ def test_the_frozen_dataset_is_loaded_through_the_existing_reader_under_rbt007s_
     monkeypatch.setattr(build, "frozen_rows", lambda stored_: "rows")
     monkeypatch.setattr(build, "load_build_evidence", lambda store: "evidence")
     extended = SimpleNamespace(futures_basis=("basis rows",), manifest_sha256="extended")  # RBT-104: A1's input
-    shared = SimpleNamespace(funding_rates=("funding rows",), manifest_sha256="shared")  # RBT-104: A2's input
+    shared = SimpleNamespace(  # RBT-104: A2's and A3's inputs
+        funding_rates=("funding rows",), manifest_sha256="shared", etf_flows=("etf rows",), manifest={"etf_market_holidays": ["2024-01-15"]}
+    )
     monkeypatch.setattr(
         build, "build_replay_datasets", lambda rows, evidence: SimpleNamespace(manifests=lambda: {"m": b"1"}, venues=venues, extended=extended, shared=shared)
     )
@@ -1241,6 +1243,10 @@ def test_the_frozen_dataset_is_loaded_through_the_existing_reader_under_rbt007s_
     # RBT-104: the shared snapshot's funding rows, and a plan reading them binds that snapshot's manifest
     assert loaded.funding_rates == ("funding rows",)
     assert loaded.identity(funding=True) == {**loaded.identity(), "shared_manifest_sha256": "shared"}
+    # RBT-104: the shared snapshot's ETF flow rows and the closures its manifest records, the ETF input's digest, and a
+    # plan reading them binds that snapshot's manifest
+    assert (loaded.etf_flows, loaded.etf_market_holidays, loaded.etf_input_sha256) == (("etf rows",), (date(2024, 1, 15),), "e" * 64)
+    assert loaded.identity(etf=True) == {**loaded.identity(), "shared_manifest_sha256": "shared"}
     monkeypatch.setattr(build, "dataset_index_bytes", lambda stored_, private_commit: b"another index")
     with pytest.raises(tr.TrendRunnerRefused, match="the public index is not the stored dataset's index"):
         tr.load_frozen_venue_bars("store")
