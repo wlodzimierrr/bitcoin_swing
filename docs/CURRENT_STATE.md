@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-07
+- **Last updated:** 2026-12-08
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1867,7 +1867,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut, and
   A2, the funding-extreme haircut, are closed, both `NOT_KEPT` (below).
-  Next is A3, the ETF-flow haircut. The owner approved A1's spec on
+  A3, the ETF-outflow haircut, is at its spec's review. The owner
+  approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
   - **The rule:** `q = 0.5` when the basis z-score against its own 180
@@ -1986,8 +1987,22 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     and no metric value. The next add-on's baseline stays the core alone.
   - **The check of the run PASSED** on 2026-12-07 at `ee535be` with no
     finding. **A2's sub-step is closed.**
-  - **Next:** A3's spec, the ETF-flow haircut, which the owner approves
-    before A3's first run.
+  - **A3, the ETF-outflow haircut,** is tested against the core alone.
+    The owner approved its form and values on 2026-12-07, before any A3
+    result existed. Its spec was written on 2026-12-08:
+    [`A3_ETF_OUTFLOW_HAIRCUT_V1`](strategy/swing_v2_0_addon_a3_etf_outflow_haircut_v1.md),
+    sha256
+    `194eb1dfeeeb3c83512163b32fc7d176c1e8121ee429c59c3d6492a65f25fe29`.
+    - **The rule:** `q = 0.5` when the z-score of the normalized 5-day ETF
+      flow, against its own 180 days, is at most −2, whatever the flow's
+      sign. A high extreme never cuts. It needs at least 62 values, and
+      the value must be the latest one due, at `T + 2 00:00` UTC. A
+      window missing any fund's row on any day drops A3 out. It has no
+      rebalance trigger of its own.
+    - **The fund universe** is policy V7 §4A's: each window counts the
+      funds launched on or before its first day.
+    - **The comparison span** starts on 2024-04-19 at the earliest.
+  - **Next:** the spec's independent xHigh review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2872,10 +2887,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A3's spec, the ETF-flow haircut
-  (Rulebook v2.0 §14), against the frozen core alone. The owner approves
-  its form and values before any A3 result exists, and it is written,
-  hashed and reviewed before A3's first run. A2 is closed, `NOT_KEPT`: its
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A3's spec, `A3_ETF_OUTFLOW_HAIRCUT_V1` (sha256 `194eb1df…fe29`),
+  against the frozen core alone. The owner approved its form and values
+  on 2026-12-07, before any A3 result existed; it was written on
+  2026-12-08. A2 is closed, `NOT_KEPT`: its
   run (plan `rbt104_a2_v1` at `5a9e8c9`, private `7428d25`) and the
   check of the run PASSED on 2026-12-07 with no finding. A1 is closed,
   `NOT_KEPT`.
