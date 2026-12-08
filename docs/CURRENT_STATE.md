@@ -2066,7 +2066,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       `OUT` to `IN`; the peak then restarts. Checked on the daily close
       at decisions only. No rebalance trigger of its own. Its input is
       the venue's closes alone, so it never drops out.
-  - **Next:** the independent xHigh review of A4's spec.
+    - **Its independent review PASSED WITH NON-BLOCKING FINDINGS** on
+      2026-12-08 at `3a6bd1c`. F1 (P3): the spec does not say whether the
+      peak keeps rising while A4 is stopped. It changes the record only,
+      not the trading.
+  - **Next:** the owner's ruling on F1, then the fix.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2421,19 +2425,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A3's check
-  of the run, 2026-12-08.
-  - **Result:** independent xHigh PASS (Codex, report-only) at `6b67f28`,
-    with no finding, on the value-free record. A3 is closed, `NOT_KEPT`.
-  - **Checked:** the code that ran; the plan rebuilt from the code; the
-    files, the private copy and the indexes, rebuilt byte for byte; the
-    dataset identity and the planned ledger; reproduction; the rulings;
-    the public scope value-free; point in time.
+- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A4's spec
+  review, 2026-12-08.
+  - **Result:** independent xHigh PASS WITH NON-BLOCKING FINDINGS (Codex,
+    report-only) at `3a6bd1c`, with one P3, F1: the peak while stopped.
+    The owner's ruling is next.
+  - **Checked:** completeness; the Rulebook; determinacy; point in time;
+    no tuning; the facts; implementability; the record.
   - **Holdout:** no holdout or prohibited-window exposure.
-- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A3's code
-  re-review, 2026-12-08: independent xHigh PASS WITH NON-BLOCKING
-  FINDINGS (Codex, report-only) at `f2e70f3`. F1 is fixed as ruled; the
-  one P3, a stale handoff sentence, is fixed in `3ab1734`.
+- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A3's check
+  of the run, 2026-12-08: independent xHigh PASS (Codex, report-only) at
+  `6b67f28`, with no finding. A3 is closed, `NOT_KEPT`.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2951,9 +2953,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
-  A4's spec, `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 `70369a13…5a03`),
-  the distant emergency stop with its re-entry rule (Rulebook v2.0 §14).
+- **Next EPIC Y action:** the owner's ruling on the review of RBT-104
+  add-on A4's spec, which PASSED WITH NON-BLOCKING FINDINGS on 2026-12-08
+  (F1 P3, the peak while stopped). The spec is
+  `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 `70369a13…5a03`), the distant
+  emergency stop with its re-entry rule (Rulebook v2.0 §14).
   The owner approved its form and values on 2026-12-08, before any A4
   result existed. A3, the ETF-outflow haircut, is closed, `NOT_KEPT`: its run
   (plan `rbt104_a3_v1` at `f2e70f3`, private `4b62b09`) and the check of
