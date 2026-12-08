@@ -2019,7 +2019,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       `8c101f242801ee5ae86a0311a3134cd81aca144d0a6a0591e3b62fd5b36f5fda`.
     - **The re-review PASSED** on 2026-12-08 at `17f93b6` with no
       finding. The spec is final.
-  - **Next:** A3's code, then its independent xHigh review.
+    - **A3's code** was implemented on 2026-12-08 (`7d2e02b`), in the
+      existing V2 modules, with 33 synthetic tests.
+      - The core's, A1's and A2's synthetic outputs are byte-identical:
+        536 digests.
+      - 41 of 41 mutants are killed.
+  - **Next:** the full suite, then A3's independent xHigh code review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2903,8 +2908,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A3's code, then its independent
-  xHigh review. The spec, `A3_ETF_OUTFLOW_HAIRCUT_V1`, is final: sha256
+- **Next EPIC Y action:** the full suite at RBT-104 add-on A3's code
+  (`7d2e02b`, the ETF-outflow haircut), then its independent xHigh review.
+  The spec, `A3_ETF_OUTFLOW_HAIRCUT_V1`, is final: sha256
   `8c101f24…5fda`, after the fixes `c8631bd` and `caf89b7`; its re-review
   PASSED on 2026-12-08 with no finding. A3 is tested against the frozen
   core alone. The owner approved its form and values
