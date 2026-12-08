@@ -544,10 +544,14 @@ class A3State:
 
 
 class _EtfRows:
-    """The ETF flow rows in observation-date order, each fund's launch and the US market closures (spec §3).
+    """The ETF flow rows, each fund's launch and the US market closures (spec §3).
 
     A day's value is the owner's normalized 5-day flow ending that day, read at the decision instant. Once every row
     dated up to that day is available, it is the same at every later instant, so it is computed once.
+
+    The owner is always given the rows in the order A3 was given them (review F1): it sums the funds' AUMs in the
+    order it first meets them, and in the fixed context that order can change the sum's last digit. A copy sorted by
+    observation date serves only to find rows and their availability.
     """
 
     def __init__(self, rows: Sequence[EtfFlow], launches: Mapping[str, date], holidays: Any) -> None:
@@ -560,8 +564,8 @@ class _EtfRows:
         unknown = sorted({row.fund for row in rows} - set(launches))
         if unknown:
             raise TrendEngineRefused("ADDON_REFUSED", f"ETF rows of funds without a documented launch: {unknown}")
-        # a stable sort: within a date the rows keep their order, so the owner's choice among them is unchanged
-        self.rows = tuple(sorted(rows, key=lambda row: row.observation_date))
+        self.given = tuple(rows)  # the order the owner reads them in (review F1)
+        self.rows = tuple(sorted(rows, key=lambda row: row.observation_date))  # for searching only
         self.dates = [row.observation_date for row in self.rows]
         self.available_through = list(accumulate((row.as_record()["available_at"] for row in self.rows), max))
         self.launches = dict(launches)
@@ -633,7 +637,9 @@ class _EtfRows:
         funds = tuple(sorted(fund for fund, launch in self.launches.items() if launch <= window[0]))
         found: tuple[Decimal | None, Fraction | None] = (None, None)
         if funds:  # spec §3: a window before every launch has no fund; the owner would read no funds as every fund
-            rows = self.rows[:high]  # the owner reads no row dated after the window's end
+            # the rows dated up to the window's end, in the order given: the owner skips every later row before it
+            # keeps any, so its maps and sums are exactly those of a call on the whole series (review F1)
+            rows = tuple(row for row in self.given if row.observation_date <= day)
             result = five_day_etf_flow(rows, as_of=instant, funds=funds, market_holidays=self.holidays, end_date=day)
             if result.included_observation_dates != window or result.funds != funds:  # unreachable: the owner's own
                 raise TrendEngineRefused("ADDON_REFUSED", f"the flow owner read another window than A3's for {day.isoformat()}")

@@ -1,7 +1,8 @@
 """RBT-104-A3: add-on A3, the ETF-outflow haircut (spec ``A3_ETF_OUTFLOW_HAIRCUT_V1``, policy V8 §9).
 
 Every test is synthetic: hand-built ETF flow rows, fund launches, closures and
-hourly bars, a throwaway store and a throwaway public tree. No real-data value is
+hourly bars, a throwaway store and a throwaway public tree. One test also uses the
+repository's documented fund launches and closure table. No real-data value is
 read or computed, no database or network is touched, and the holdout stays NOT
 COLLECTED.
 """
@@ -28,7 +29,9 @@ from btc_predictor.research_backtest import trend_core as tc
 from btc_predictor.research_backtest import trend_engine as te
 from btc_predictor.research_backtest import trend_publish as tp
 from btc_predictor.research_backtest import trend_runner as tr
-from btc_predictor.research_backtest.replay_inputs import DATA_WINDOW
+from btc_predictor.research.us_equity_market_closures import COVERAGE_END, COVERAGE_START, load_closures
+from btc_predictor.research_backtest.dataset_reader import SERIES_BY_NAME, sorted_records
+from btc_predictor.research_backtest.replay_inputs import DATA_WINDOW, _replay_etf_flows
 from btc_predictor.tests import test_research_backtest_trend_report as rr
 from btc_predictor.tests import test_research_backtest_trend_runner as rt
 from btc_predictor.tests.rbt102_trend_fixtures import D, hourly_series, utc
@@ -401,6 +404,74 @@ def test_a3_is_the_owners_flows_and_z_score_over_the_whole_series():
         halved += found[instant].multiplier == D("0.5")
     assert reasons == {None, te.A3_INPUT_MISSING, te.A3_INPUT_STALE, te.A3_WINDOW_INCOMPLETE, te.A3_INSUFFICIENT_HISTORY}
     assert halved >= 3
+
+
+FROZEN_T_D = date(2024, 10, 30)  # a Wednesday
+FROZEN_DECISION = utc(2024, 11, 1)  # Friday 00:00 UTC: Wednesday's flows are the latest due
+
+
+def frozen_order_rows():
+    """The eleven documented funds, each from its documented launch to 2024-10-30 on every US trading day of the
+    closure table, read back through the frozen dataset's codec and replay, which give them in fund and date order.
+
+    IBIT holds nearly all the AUM, ARKB and BTC a sliver below the context's last digit, and the rest none, so a
+    window's AUM sum rounds in its last digit, by an amount that depends on where BTC, launched last, enters the sum.
+    IBIT's flows alternate around a level, and its last flow puts the owner's z just above -2."""
+
+    closures = load_closures(COVERAGE_START, COVERAGE_END)
+    launches = {fund: documented[0] for fund, documented in prereg.DOCUMENTED_FIRST_TRADING_DATES.items()}
+    rows = []
+    for index, day in enumerate(trading_days(date(2024, 1, 11), FROZEN_T_D, closures)):
+        for fund, launch in launches.items():
+            if day < launch:
+                continue
+            aum = "1000000000000" if fund == "IBIT" else "0.0000000000000006" if fund in ("ARKB", "BTC") else "0"
+            flow = 10**12 + index % 2 * 10**11 if fund == "IBIT" else 0
+            if fund == "IBIT" and day == FROZEN_T_D:
+                flow = "950000000000.000000000000006"
+            rows.append(row(fund, day, flow, aum=aum))
+    series = SERIES_BY_NAME["etf_flows"]
+    stored = build.parse_input_file(series, build.input_file_bytes(series, sorted_records(series, rows)))
+    replayed, _ = _replay_etf_flows(stored, (), window=DATA_WINDOW)
+    return list(replayed), launches, tuple(sorted(closures))
+
+
+def test_a3_gives_the_owner_the_rows_in_their_order_so_its_aum_sum_rounds_as_over_the_whole_series():
+    # review F1: the owner sums the funds' AUMs in the order it first meets them, and in the fixed context that order
+    # can change the sum's last digit; A3 must be the owner over the series exactly as given
+    rows, launches, closures = frozen_order_rows()
+    assert {item.fund: item.first_trading_date for item in prereg.etf_fund_launches(rows, evidence_sha256="a" * 64)} == launches
+    by_date = sorted(rows, key=lambda item: item.observation_date)
+    # BTC, launched last, joins the windows within H
+    assert rows != by_date and max(launches.values()) == launches["BTC"] and FROZEN_T_D - 180 * DAY < launches["BTC"] < FROZEN_T_D
+    days = trading_days(FROZEN_T_D - 180 * DAY, FROZEN_T_D, closures)  # H, then t_D
+
+    def owner(series, day):
+        window = flow_owner._trailing_publication_dates(day, window_days=5, market_holidays=closures)
+        funds = tuple(sorted(fund for fund, launch in launches.items() if launch <= window[0]))
+        found = flow_owner.five_day_etf_flow(series, as_of=FROZEN_DECISION, funds=funds, market_holidays=closures, end_date=day)
+        assert found.complete
+        return found.normalized_flow
+
+    def owner_z(series):
+        return flow_owner._latest_zscore([owner(series, day) for day in days], window=len(days) - 1, min_periods=62)
+
+    with localcontext(tc.NUMERIC_CONTEXT):
+        flows = te._EtfRows(rows, launches, closures)
+        for day in days:  # each day's value is the owner's over the rows as given
+            assert flows.value(day, FROZEN_DECISION)[0] == owner(rows, day), day
+        assert any(owner(rows, day) != owner(by_date, day) for day in days)  # the order matters here
+        expected, sorted_z = owner_z(rows), owner_z(by_date)
+        reversed_rows = rows[::-1]
+        reversed_z = owner_z(reversed_rows)
+    # over the rows as given the owner's z is just above -2, so A3 keeps the target; over the same rows by date, or
+    # reversed, it is at or below -2
+    assert D(-2) < expected < D("-1.9999999999999999999999999")
+    assert sorted_z <= D(-2) and reversed_z <= D(-2)
+    assert te.a3_state(rows, launches, closures, FROZEN_DECISION) == te.A3State(D(1), expected, FROZEN_T_D, len(days) - 1, None)
+    # whatever the order A3 is given, it is the owner over that order
+    found = te.a3_state(reversed_rows, launches, closures, FROZEN_DECISION)
+    assert found == te.A3State(D("0.5"), reversed_z, FROZEN_T_D, len(days) - 1, None)
 
 
 def test_a3_reads_etf_rows_launches_and_closures_only():
