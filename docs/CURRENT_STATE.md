@@ -1868,7 +1868,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
   A2, the funding-extreme haircut, and A3, the ETF-outflow haircut, are
   closed, all `NOT_KEPT` (below). A4, the distant emergency stop, is at
-  its spec's review. The owner
+  its code's full suite and review. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2085,7 +2085,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       `13d7e30523f752dfa77ce8d6164c9b5e6d544a82009a330587e593d20da08b75`.
     - **The second re-review PASSED** on 2026-12-08 at `6fcf380` with no
       finding. The spec is final.
-  - **Next:** A4's code, then its independent xHigh code review.
+    - **A4's code** was implemented on 2026-12-08 (`886b64d`), in the
+      existing V2 modules, with 24 synthetic tests. Each `CORE_A4` entry
+      takes A4's states from a run of the core alone on its venue and
+      rung; the engine's decision loop is unchanged.
+      - The core's, A1's, A2's and A3's synthetic outputs are
+        byte-identical: 579 digests.
+      - 31 of 31 mutants are killed.
+  - **Next:** the full suite, then A4's independent xHigh code review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2967,8 +2974,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A4's code, then its independent
-  xHigh review. A4's spec is final: its second re-review PASSED on
+- **Next EPIC Y action:** the full suite at RBT-104 add-on A4's code
+  (`886b64d`, the distant emergency stop), then its independent xHigh
+  review. A4's spec is final: its second re-review PASSED on
   2026-12-08 at `6fcf380` with no finding, after the fixes `5bfabd0`,
   `40a8162` and `b80bfc7`. The code's tests include a re-entry with the
   NAV stop in force, with and without a remaining holding. The first review PASSED WITH NON-BLOCKING FINDINGS,
