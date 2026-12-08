@@ -10,8 +10,9 @@ file, written on 2026-12-08, records them.
 - Rulebook v2.0 §14, the add-on framework;
 - policy V8 §9, the add-on protocol, §4, availability, and §5, optional
   inputs;
-- policy V7 §4 and §4A, ETF flows' availability and fund universe, which
-  V8 §4 applies unchanged.
+- policy V7 §4, ETF flows' availability, which V8 §4 applies unchanged;
+- policy V7 §5's fund universe for ETF windows, which V8 does not carry
+  and A3 adopts as its own (owner ruling, 2026-12-08).
 
 This file is the spec that policy V8 §9 asks for. Its sha256 is entered in
 the research ledger, with A3's configuration, before A3's first run.
@@ -72,10 +73,12 @@ never on its level or sign:
   one (V7 §4, kept by V8 §4). At decision instant `D`, A3 reads only rows
   available at or before `D`. Where a fund and date have several
   revisions, the flow owner takes the latest one available at `D`.
-- **The fund universe** (V7 §4A, adopted verbatim). Each window passes the
-  funds whose first US trading date is on or before the window's first
-  day. No row before a fund's launch is ever invented. Every such fund
-  counts; none is excluded (owner ruling, 2026-12-07).
+- **The fund universe.** Each window passes the funds whose first US
+  trading date is on or before the window's first day. No row before a
+  fund's launch is ever invented.
+  - This is policy V7 §5's rule for EPIC Y V1. V8 does not carry it, so A3
+    adopts it as its own (owner ruling, 2026-12-08).
+  - Every such fund counts; none is excluded (owner ruling, 2026-12-07).
 - **The 5-day flow.** For a US trading day `T`, `x_T` is the normalized
   5-day flow `ETF_NORM_5D` of the Phase-1 owner `five_day_etf_flow`
   (`btc_predictor/features/flow.py`), reused unchanged. It is called with
@@ -212,7 +215,7 @@ Each decision record carries A3's state:
 | --- | --- | --- |
 | ETF flow series | the frozen dataset's CoinGlass rows: each fund's net flow and AUM per US trading date | `INHERITED` (RBT-003's frozen dataset) |
 | Availability | `00:00` UTC on `T + 2`, or the source's later time | `INHERITED` (V7 §4, kept by V8 §4) |
-| Fund universe | the funds launched on or before the window's first day | `INHERITED` (V7 §4A, adopted verbatim) |
+| Fund universe | the funds launched on or before the window's first day | `OWNER_FIXED` (2026-12-08): V7 §5's rule for EPIC Y V1 |
 | Funds excluded | none | `OWNER_FIXED` (2026-12-07) |
 | Market calendar | `US_EQUITY_MARKET_CLOSURE_TABLE_V1` | `INHERITED` (the frozen shared snapshot) |
 | Flow window | 5 US trading days | `INHERITED` (`five_day_etf_flow`) |

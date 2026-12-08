@@ -3431,8 +3431,10 @@ at the ETF flow values; only the public coverage dates were read.
 
 **Readings the spec makes,** all within Rulebook v2.0 §14 and policies V8
 §4 and §9:
-- **The fund universe** is policy V7 §4A's, which V8 §4 applies unchanged.
-  Each window passes the funds launched on or before its first day. The
+- **The fund universe** is policy V7 §5's rule for EPIC Y V1. V8 does not
+  carry it, so A3 adopts it as its own (owner ruling, 2026-12-08, on the
+  spec review's F1). Each window passes the funds launched on or before
+  its first day. The
   launch dates are those EPIC Y V1's preregistration documents with their
   sources, checked against each fund's first row. A window before every
   launch has no fund, so it is not defined. The owner is not called with

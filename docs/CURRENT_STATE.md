@@ -1999,8 +1999,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       the value must be the latest one due, at `T + 2 00:00` UTC. A
       window missing any fund's row on any day drops A3 out. It has no
       rebalance trigger of its own.
-    - **The fund universe** is policy V7 §4A's: each window counts the
-      funds launched on or before its first day.
+    - **The fund universe** is policy V7 §5's rule for EPIC Y V1, which
+      A3 adopts as its own: each window counts the funds launched on or
+      before its first day.
     - **The comparison span** starts on 2024-04-19 at the earliest.
     - **The spec's independent review PASSED WITH NON-BLOCKING
       FINDINGS** on 2026-12-08 at `83aee29`, with one P3 finding, F1: the
