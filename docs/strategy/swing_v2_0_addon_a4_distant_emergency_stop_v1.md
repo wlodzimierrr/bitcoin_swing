@@ -139,10 +139,13 @@ triggers cover A4's changes:
 - **A stop** sets `w* = 0`. Trigger 3 then sells the whole holding when
   `q > 0`.
 - **A re-entry** happens only at a decision where a sub-rule changes
-  state, which is trigger 1. The move to the new `w*` then follows §9 and
-  §10 as any order does: no order when `Δ = 0` or while the NAV stop is in
-  force, and a lapsed fill or a buy reduced or skipped for cash as they
-  define.
+  state, which is trigger 1. The move to the new `w*` then follows §8 to
+  §11 as any order does:
+  - no order when `Δ = 0`;
+  - while the NAV stop is in force, the target stays 0 and nothing is
+    bought, but any remaining holding is still sold;
+  - a fill can lapse, and a buy can be reduced or skipped for cash, as
+    they define.
 
 ## 8. The decision record
 
