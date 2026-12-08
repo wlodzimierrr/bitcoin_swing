@@ -2002,7 +2002,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The fund universe** is policy V7 §4A's: each window counts the
       funds launched on or before its first day.
     - **The comparison span** starts on 2024-04-19 at the earliest.
-  - **Next:** the spec's independent xHigh review.
+    - **The spec's independent review PASSED WITH NON-BLOCKING
+      FINDINGS** on 2026-12-08 at `83aee29`, with one P3 finding, F1: the
+      launch-based fund universe is in policy V7 §5, which V8 does not
+      carry, not in V7 §4A. The reviewer asks whether that universe is
+      A3's own choice, and whether a row dated on a closed day may supply
+      a fund's AUM, as the unchanged owner lets it.
+  - **Next:** the owner's ruling on the review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2357,19 +2363,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A2's check
-  of the run, 2026-12-07.
-  - **Result:** independent xHigh PASS (Codex, report-only) at `ee535be`,
-    with no finding.
-  - **Checked:** the code that ran; the plan, rebuilt from the code; the
-    files and the private copy; both indexes and the planned ledger,
-    rebuilt byte for byte; the dataset identity; reproduction; the
-    owner's rulings; value-free public files; point in time.
+- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A3's spec
+  review, 2026-12-08.
+  - **Result:** independent xHigh PASS WITH NON-BLOCKING FINDINGS (Codex,
+    report-only) at `83aee29`, with one P3 finding, F1: the fund
+    universe's authority is miscited.
+  - **Checked:** completeness; exactness against `five_day_etf_flow`;
+    determinacy; point in time; no tuning; the data and calendar facts;
+    implementability; the record.
   - **Holdout:** no holdout or prohibited-window exposure.
-- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A2's code
-  review, 2026-12-07: independent xHigh PASS (Codex, report-only) at
-  `5a9e8c9`, with no finding; it also confirmed the spec's fixes R1 and
-  R2.
+- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A2's check
+  of the run, 2026-12-07: independent xHigh PASS (Codex, report-only) at
+  `ee535be`, with no finding.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2887,9 +2892,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
-  A3's spec, `A3_ETF_OUTFLOW_HAIRCUT_V1` (sha256 `194eb1df…fe29`),
-  against the frozen core alone. The owner approved its form and values
+- **Next EPIC Y action:** the owner's ruling on the review of RBT-104
+  add-on A3's spec, `A3_ETF_OUTFLOW_HAIRCUT_V1` (sha256 `194eb1df…fe29`),
+  against the frozen core alone. The review PASSED WITH NON-BLOCKING
+  FINDINGS on 2026-12-08 (F1, P3, the fund universe's authority). The owner approved its form and values
   on 2026-12-07, before any A3 result existed; it was written on
   2026-12-08. A2 is closed, `NOT_KEPT`: its
   run (plan `rbt104_a2_v1` at `5a9e8c9`, private `7428d25`) and the
