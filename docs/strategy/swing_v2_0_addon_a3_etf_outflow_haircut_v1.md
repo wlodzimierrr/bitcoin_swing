@@ -103,7 +103,11 @@ never on its level or sign:
 - **The latest date.** `t_D` is the latest US trading day, on or before
   `T*_D`, for which some fund has a row available at `D`. A row dated on a
   day that is not a US trading day is never in a window and never sets
-  `t_D`. The value used is `x_{t_D}`.
+  `t_D`. It can still supply its fund's AUM (owner ruling, 2026-12-08).
+  The owner keeps, for each fund and date, the latest revision available
+  at `D`. It then takes each fund's AUM from the latest such date at or
+  before the window's end whose kept revision gives one. The value used
+  is `x_{t_D}`.
 - **Staleness bound: the latest due date.** The value is fresh only when
   `t_D = T*_D` (owner ruling, 2026-12-07).
   - When no fund's row for `T*_D` is available at `D`, the value is stale,
