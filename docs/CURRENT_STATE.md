@@ -2070,7 +2070,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       2026-12-08 at `3a6bd1c`. F1 (P3): the spec does not say whether the
       peak keeps rising while A4 is stopped. It changes the record only,
       not the trading.
-  - **Next:** the owner's ruling on F1, then the fix.
+    - **The owner ruled** the same day: the peak is frozen at the stop,
+      two wordings are tightened, and the spec is re-reviewed after the
+      fix.
+  - **Next:** the fix of F1, then the spec's re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2429,7 +2432,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   review, 2026-12-08.
   - **Result:** independent xHigh PASS WITH NON-BLOCKING FINDINGS (Codex,
     report-only) at `3a6bd1c`, with one P3, F1: the peak while stopped.
-    The owner's ruling is next.
+    The owner ruled the same day: the peak is frozen at the stop.
   - **Checked:** completeness; the Rulebook; determinacy; point in time;
     no tuning; the facts; implementability; the record.
   - **Holdout:** no holdout or prohibited-window exposure.
@@ -2953,9 +2956,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the review of RBT-104
-  add-on A4's spec, which PASSED WITH NON-BLOCKING FINDINGS on 2026-12-08
-  (F1 P3, the peak while stopped). The spec is
+- **Next EPIC Y action:** the fix of F1 in RBT-104 add-on A4's spec, as
+  the owner ruled on 2026-12-08 (the peak frozen at the stop, two
+  wordings tightened), then the spec's re-review. The review PASSED WITH
+  NON-BLOCKING FINDINGS that day. The spec is
   `A4_DISTANT_EMERGENCY_STOP_V1` (sha256 `70369a13…5a03`), the distant
   emergency stop with its re-entry rule (Rulebook v2.0 §14).
   The owner approved its form and values on 2026-12-08, before any A4
