@@ -1868,7 +1868,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
   A2, the funding-extreme haircut, A3, the ETF-outflow haircut, and A4,
   the distant emergency stop, are closed, all `NOT_KEPT` (below). A5,
-  adding to winners, is at its spec's review. The owner
+  adding to winners, is at its code. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2123,7 +2123,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **The fix** (`78e0c7f`, 2026-12-09) states the level test as the
       close's rise above the start close. The spec's sha256 is now
       `8cd23b53c0447993222e7fc26508ff8d754a50feed7b7f202e83b1dd6705d7a1`.
-  - **Next:** the spec's independent re-review.
+    - **The re-review PASSED** on 2026-12-09 at `606d937` with no
+      finding. The spec is final.
+  - **Next:** A5's code, then its independent xHigh code review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2479,17 +2481,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
 - **Most recent completed review:** EPIC Y V2 RBT-104 add-on A5's spec
-  review, 2026-12-09.
-  - **Result:** independent xHigh FAIL (Codex, report-only) at `deae5d2`,
-    with one P2 finding, F1: a tiny step can round a level to the start
-    close. The owner ruled the same day: one tranche at every start.
-  - **Checked:** completeness; the Rulebook and §14's exception;
-    determinacy; point in time; no tuning; the facts; implementability;
-    the record.
+  re-review, 2026-12-09.
+  - **Result:** independent xHigh PASS (Codex, report-only) at `606d937`,
+    with no finding. The spec is final.
+  - **Checked:** F1's fix against its counterexample, 15,000 exact cases
+    and the context's limits; the records; the hash and byte scope; the
+    first review's conclusions.
   - **Holdout:** no holdout or prohibited-window exposure.
-- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A4's check
-  of the run, 2026-12-09: independent xHigh PASS (Codex, report-only) at
-  `f790c2a`, with no finding. A4 is closed, `NOT_KEPT`.
+- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A5's spec
+  review, 2026-12-09: independent xHigh FAIL (Codex, report-only) at
+  `deae5d2`, with F1 (P2), fixed in `78e0c7f` as the owner ruled.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -3007,11 +3008,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
-  add-on A5's spec after the fix of F1 (`78e0c7f`, as the owner ruled on
-  2026-12-09: one tranche at every start). The review FAILED that day at
-  `deae5d2` with F1 (P2, a tiny step rounding a level to the start
-  close). The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
+- **Next EPIC Y action:** RBT-104 add-on A5's code, then its independent
+  xHigh review. A5's spec is final: its re-review PASSED on 2026-12-09 at
+  `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
   place of volatility sizing (Rulebook v2.0 §14). The owner
   approved its form and values on 2026-12-09, before any A5 result
