@@ -697,6 +697,32 @@ HOLDOUT_LAST_HOUR = HOLDOUT_WINDOW.end - timedelta(hours=1)
 HOLDOUT_LONGEST_GAP_HOURS = 23  # owner ruling on review 1 (2026-12-09): no run of 24 or more missing hours
 
 
+def holdout_marks(plan_id: str, planned: Any) -> tuple[bool, bool, bool]:
+    """RBT-105 re-review N3: a planned ledger's three marks of the holdout plan, from its planned file alone: its
+    manifest naming a window, which a data-window plan never does; its entries being the holdout plan's; and its id
+    being the holdout plan's (:data:`HOLDOUT_PLAN_ID`)."""
+
+    manifest = planned.get("manifest") if isinstance(planned, dict) else None
+    run = manifest.get("run") if isinstance(manifest, dict) else None
+    named = isinstance(run, dict) and run.get("window") is not None
+    entries = isinstance(planned, dict) and planned.get("entries") == _as_json([item.as_record() for item in holdout_plan()])
+    return named, entries, plan_id == HOLDOUT_PLAN_ID
+
+
+def holdout_ledger(plan_id: str, planned: Any) -> bool:
+    """RBT-105 re-review N3: whether a planned ledger is the holdout plan's, known from its planned file alone before
+    anything else of the plan is read. A ledger bearing any mark of the holdout plan is refused while the guard is
+    shut; with the guard lifted, it must bear every mark, the holdout window among them, or it is refused."""
+
+    marks = holdout_marks(plan_id, planned)
+    if not any(marks):
+        return False
+    require_holdout_open()  # before anything but its planned file is read (review F4, re-review N3)
+    if not all(marks) or manifest_window(planned["manifest"]) != HOLDOUT_WINDOW:
+        raise TrendRunnerRefused("LEDGER_REFUSED", f"plan {plan_id} bears some marks of the holdout plan but not all: its window, its entries and its id")
+    return True
+
+
 def load_holdout_bars(store_root: Path, frozen: FrozenVenueBars) -> FrozenVenueBars:
     """RBT-105 (owner rulings 2026-12-09, policy V8 section 12): each venue's development bars continued by its
     holdout bars, with each holdout input's file, digest and coverage in the identity.
@@ -1335,8 +1361,9 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     its digest record, published before it, names (review V1). Every result has its digest record, naming the digest
     its completion names; an entry without a result has none. A plan's closing summary, when present, must agree with
     the completions and complete every entry. A completion, a digest record or a result naming no planned entry
-    refuses. A holdout plan's ledger is refused while the guard is shut, before anything but its planned file is read
-    (RBT-105 review F4): every reader of a plan's entries or results comes through here.
+    refuses. A holdout plan's ledger, known by any of its marks (:func:`holdout_ledger`), is refused while the guard
+    is shut, before anything but its planned file is read (RBT-105 review F4, re-review N3): every reader of a plan's
+    entries or results comes through here.
     """
 
     entries: list[dict[str, Any]] = []
@@ -1349,9 +1376,7 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     planned = json.loads(planned_bytes)
     if planned.get("ledger_version") != LEDGER_VERSION or planned.get("plan_id") != directory.name:
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s planned file is not this ledger's")
-    manifest = planned.get("manifest")
-    if isinstance(manifest, dict) and isinstance(manifest.get("run"), dict) and manifest_window(manifest) == HOLDOUT_WINDOW:
-        require_holdout_open()  # RBT-105 review F4: no holdout result is read while the guard is shut
+    holdout_ledger(directory.name, planned)  # RBT-105 review F4, re-review N3: no holdout result read while the guard is shut
     planned_sha256 = sha256_hex(planned_bytes)
     identifiers = [entry["entry_id"] for entry in planned["entries"]]
     done: dict[str, dict[str, Any]] = {}
@@ -2494,9 +2519,10 @@ def freeze_record(
     plans_root = store_root / PRIVATE_LAYOUT
     kinds: dict[str, list[str]] = {}
     for directory in sorted(plans_root.iterdir()) if plans_root.is_dir() else ():
-        kind = plan_kind_at(directory, directory.name)  # its planned file alone (review F4)
-        if kind == HOLDOUT_PLAN:
+        planned_record = _ledger_file(directory / PLANNED_FILE, directory.name, "planned ledger")  # its planned file alone
+        if any(holdout_marks(directory.name, planned_record)):  # review F4, re-review N3
             raise TrendRunnerRefused("FREEZE_REFUSED", f"the store holds a holdout plan, {directory.name}, so the freeze is too late")
+        kind = plan_kind_at(directory, directory.name)
         if not _plan_entries(directory)[1]:
             raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {directory.name} is unfinished, so nothing is frozen")
         kinds.setdefault(kind, []).append(directory.name)
@@ -2669,9 +2695,9 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
                 raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} has a report; a report is never rewritten")
             if directory.is_symlink() or not directory.is_dir():
                 raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} does not exist, so it is not reported")
+            holdout = holdout_ledger(args.plan_id, _ledger_file(directory / PLANNED_FILE, args.plan_id, "planned ledger"))
             kind = plan_kind_at(directory, args.plan_id)  # RBT-104: the development report, or an add-on's
-            if kind == HOLDOUT_PLAN:
-                require_holdout_open()  # review F4: before its results or its stored report are read
+            if holdout:  # review F4, re-review N3: the guard, then the freeze and the sources, before any result is read
                 record, binding = holdout_freeze(store.root, repository)  # review F3: the frozen code reports it
                 planned_manifest = _ledger_file(directory / PLANNED_FILE, args.plan_id, "planned ledger").get("manifest")
                 dataset = planned_manifest.get("dataset") if isinstance(planned_manifest, dict) else None
@@ -2680,7 +2706,7 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             name, make = report_file_of_kind(kind), report_of_kind(kind)
             if args.command == "report":
                 report_bytes, index_bytes = make(store.root, args.plan_id, ticket=args.ticket, code_commit=code)
-                if kind == HOLDOUT_PLAN:
+                if holdout:
                     check_frozen_sources(record["code"]["sources"], "HOLDOUT_REFUSED")  # and nothing else loaded since
                 publication.publish({name: report_bytes}, {report_index_file(args.plan_id): index_bytes}, private=reports, repository=repository)
                 out(f"plan {args.plan_id}: {name} (private) and {report_index_file(args.plan_id)} (public) written")
@@ -2734,6 +2760,15 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             publication.publish(closing, {index_file(args.plan_id): index}, private=directory, repository=repository)
             out(f"plan {args.plan_id}: {len(files)} private files and {index_file(args.plan_id)} (public) written")
             return 0
+        # RBT-105 re-review N2, N3: a holdout plan is known from its planned file alone, and its guard, its freeze and
+        # the loaded sources are checked before anything else of it is read
+        planned_path = directory / PLANNED_FILE
+        holdout = (
+            directory.is_dir() and not directory.is_symlink() and planned_path.is_file() and not planned_path.is_symlink()
+            and holdout_ledger(args.plan_id, _ledger_file(planned_path, args.plan_id, "planned ledger"))
+        )
+        if holdout:
+            record, binding = holdout_freeze(store.root, repository)  # review F3
         # review N3: only a finished plan, whose ledger the reader accepts, is verified; an unfinished one refuses
         # before the dataset is loaded or anything runs, so no entry runs outside the ledger
         if not _plan_entries(directory)[1]:
@@ -2744,9 +2779,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         # development plan, A1's, A2's or A3's, whichever it holds exactly) ...
         kind = stored_plan_kind(stored["entries"], args.plan_id)
         plan, window = plan_of_kind(kind), window_of_kind(kind)
-        if window == HOLDOUT_WINDOW:
-            require_holdout_open()
-            record, binding = holdout_freeze(store.root, repository)  # review F3
+        if (window == HOLDOUT_WINDOW) != holdout:  # unreachable: a holdout ledger bears every mark
+            raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id}'s kind and its marks of the holdout plan disagree")
         check_addon_specs(plan, repository)
         frozen = load_frozen_venue_bars(store)
         if window == HOLDOUT_WINDOW:

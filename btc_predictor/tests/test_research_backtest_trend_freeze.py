@@ -301,6 +301,75 @@ def test_no_holdout_result_is_read_while_the_guard_is_shut(tmp_path, executed, r
     assert read_trap == []  # the holdout report reads nothing at all while the guard is shut
 
 
+def rebind_planned(directory, change):
+    """A planned file changed with its private bindings made to agree (re-review N3): every completion, digest record
+    and the closing summary name its new digest, so the private ledger alone would accept it."""
+
+    planned = json.loads((directory / tr.PLANNED_FILE).read_bytes())
+    change(planned)
+    data = tr.canonical_json_bytes(planned)
+    digest = hashlib.sha256(data).hexdigest()
+    (directory / tr.PLANNED_FILE).write_bytes(data)
+    for entry in planned["entries"]:
+        identifier = entry["entry_id"]
+        completion = directory / tr.completion_file(identifier)
+        if completion.exists():
+            record = json.loads(completion.read_bytes())
+            record["planned_sha256"] = digest
+            completion.write_bytes(tr.canonical_json_bytes(record))
+            if record["status"] == tr.COMPLETED:
+                (directory / tr.digest_file(identifier)).write_bytes(tr.digest_record(directory.name, digest, identifier, record["result_sha256"]))
+    completed = json.loads((directory / tr.COMPLETED_FILE).read_bytes())
+    completed["planned_sha256"] = digest
+    (directory / tr.COMPLETED_FILE).write_bytes(tr.canonical_json_bytes(completed))
+
+
+def test_a_holdout_ledger_is_known_by_any_of_its_marks_before_anything_else_is_read(tmp_path, executed, read_trap, monkeypatch):
+    """Re-review N3: a holdout ledger whose window was removed, its private bindings made to agree, is still known as
+    the holdout's, by its entries or its id, and refused while the guard is shut, its planned file alone read; with
+    the guard lifted, a ledger bearing some marks of the holdout plan but not all is refused."""
+
+    monkeypatch.setattr(tr, "holdout_plan", lambda: SMALL_HOLDOUT)
+    directory = stored_holdout_plan(tmp_path, executed)
+    rebind_planned(directory, lambda planned: planned["manifest"]["run"].pop("window"))
+    assert tr.holdout_marks("holdout_v1", json.loads((directory / tr.PLANNED_FILE).read_bytes())) == (False, True, False)
+    read_trap.clear()
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the holdout is shut"):
+        tr._plan_entries(directory)
+    assert [path for path in read_trap if directory in path.parents] == [directory / tr.PLANNED_FILE]
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    with pytest.raises(tr.TrendRunnerRefused, match="LEDGER_REFUSED: plan holdout_v1 bears some marks of the holdout plan but not all"):
+        tr._plan_entries(directory)
+    for plan_id, marks in (("holdout_v1", (True, True, False)), (tr.HOLDOUT_PLAN_ID, (True, True, True))):
+        planned = json.loads(tr.canonical_json_bytes({"manifest": {"run": {"window": replay_inputs.HOLDOUT_WINDOW.as_record()}}, "entries": [run.as_record() for run in SMALL_HOLDOUT]}))
+        assert tr.holdout_marks(plan_id, planned) == marks
+    assert tr.holdout_marks("dev_v1", {"manifest": {"run": {}}, "entries": []}) == (False, False, False)
+    assert tr.holdout_ledger("dev_v1", {"manifest": {"run": {}}, "entries": []}) is False
+    with pytest.raises(tr.TrendRunnerRefused, match="bears some marks of the holdout plan but not all"):
+        tr.holdout_ledger("dev_v1", {"manifest": {"run": {"window": replay_inputs.RESERVE_WINDOW.as_record()}}, "entries": []})
+
+
+def test_verify_reads_no_holdout_result_before_its_freeze_and_sources_are_checked(holdout_world, monkeypatch, read_trap, tmp_path):
+    """Re-review N2: with a module from outside the freeze already loaded, verify refuses having read the holdout
+    plan's planned file and nothing else of it."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    write_freeze(holdout_world)
+    plan_id = tr.HOLDOUT_PLAN_ID
+    assert command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)[0] == 0
+    stray = tmp_path / "stray.py"
+    stray.write_text("")
+    module = types.ModuleType("btc_predictor.stray")
+    module.__file__ = str(stray)
+    monkeypatch.setitem(sys.modules, "btc_predictor.stray", module)
+    directory = tr.plan_directory(holdout_world.store, plan_id)
+    for command_name in ("verify", "report"):
+        read_trap.clear()
+        status, lines = command(holdout_world, command_name, plan_id=plan_id)
+        assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1], (command_name, lines)
+        assert {path for path in read_trap if directory in path.parents} == {directory / tr.PLANNED_FILE}, command_name
+
+
 def test_a_holdout_run_is_refused_while_the_guard_is_shut(executed):
     joined, _ = executed
     with pytest.raises(replay_inputs.ReplayInputRefused, match="HOLDOUT_WINDOW_NOT_AUTHORIZED"):
