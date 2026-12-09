@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); next its independent review`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09, owner rulings on F3 and input completeness pending`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -5531,6 +5531,37 @@ reviewed commit, with no uncommitted tracked change:
 are then committed, and the private copy goes to the private repository's
 main branch.
 
+### RBT-105 code review 1 (2026-12-09): FAIL
+
+An independent Codex xHigh review of `5ef0241..30ac145` (the code
+`e3944a2`, the notes `5a29df9`, the suite record `30ac145`). It ran
+report-only, with synthetic data and no real-data exposure. It confirmed
+the classification, the continuous replay, the value-free indexes, the
+freeze's V8 §11 fields, and that the existing plans' bytes and checks are
+unchanged. It ran a full-size synthetic holdout plan (18 runs × 2,373
+decision days) in 55 s. Its findings, all CONFIRMED:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| F1 | P1 | The holdout loader passes the input rows to the engine as stored. The development bars are the replay copies that `replay_inputs` makes, with `ingested_at` set to the bar's close boundary. Rows written through the RBT-003 path keep their bulk ingestion time, so the engine would refuse every holdout run. |
+| F2 | P1 | The freeze trusts each report's GO or keep word once the report matches its public index. It does not check that the report still describes the stored ledger, nor the plan files against their public index. A changed private result, with its private digest chain updated, would still be frozen as GO. |
+| F3 | P1 | The holdout run does not read the freeze. It accepts any code commit and any warm-up dataset, and a second holdout plan under another id. Nothing binds the run to the frozen code while RBT-106's own commit lifts the guard. |
+| F4 | P1 | With the guard shut, `verify` reads holdout results before refusing, and `report` and `verify-report` of a holdout plan read and classify them. |
+| F5 | P2 | Only the comparison's Calmar spans the holdout. Each run's metrics in the holdout report still start at its trading start, so the other §18 metrics do not cover the holdout span that V8 §12 sets. |
+| F6 | P3 | The loader checks the canonical JSON but not the deterministic gzip, so a file compressed another way is accepted. |
+| F7 | P3 | The mutant recorded as equivalent, `run`'s early guard check, is not equivalent: without it the frozen dataset is read before the refusal. |
+| F8 | P3 | The holdout plan's public index keeps the development evidence wording. |
+
+Owner questions it raised:
+1. How should the holdout inputs show they are complete, with real gaps
+   kept as Rulebook v2.0 §12 keeps them, as against an incomplete export?
+2. What mechanism binds the frozen computation's commit to RBT-106's own
+   commit, which lifts the guard?
+
+**Disposition.** F1, F2 and F4-F8 are fixed within the existing authority
+as distinct commits. F3's binding and question 1 go to the owner. RBT-105
+stays IN_PROGRESS, and the freeze waits for the fixes and a re-review.
+
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
 **Status:** `BLOCKED — waits for RBT-105 (go only)`
@@ -5559,5 +5590,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); next its independent review |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); next the owner's rulings on F3 and input completeness, then the fixes |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
