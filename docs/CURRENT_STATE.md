@@ -1874,10 +1874,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **CR1:** fixed by writing the freeze through the V2 publisher, which
     carries the reviewed CR1-CR7 fixes; RBT-006's writer is not used;
   - **the candidate's gate:** RBT-103's GO, recorded for the identical
-    core after checking its identity.
+    core after checking its identity;
+  - **the holdout run's code:** written, tested and reviewed in RBT-105
+    and bound by the freeze, so RBT-106 only lifts the guard, collects,
+    runs once and records.
 
-  Next: the freeze's code, then its review, then the freeze itself,
-  before any 2026 observation is collected.
+  Next: the freeze's code with the holdout run's, then its review, then
+  the freeze itself, before any 2026 observation is collected.
 - **Last completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
