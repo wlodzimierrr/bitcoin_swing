@@ -1864,10 +1864,20 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none in EPIC Y V2. **RBT-105**
-  `FREEZE_TREND_CORE_AND_PREREGISTER_V1` is READY: it needs the owner's
-  rulings on the holdout classification rule and on the CR1 property of
-  RBT-006's freeze writer before its freeze.
+- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-105**
+  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`. The owner ruled on 2026-12-09,
+  before any RBT-105 code:
+  - **the holdout classification rule:** the go/no-go's test on the
+    holdout: supportive when the frozen core's Calmar beats B2's on all
+    three venues at `base`, contradictory when it is lower on all three,
+    inconclusive otherwise, including an undefined Calmar;
+  - **CR1:** fixed by writing the freeze through the V2 publisher, which
+    carries the reviewed CR1-CR7 fixes; RBT-006's writer is not used;
+  - **the candidate's gate:** RBT-103's GO, recorded for the identical
+    core after checking its identity.
+
+  Next: the freeze's code, then its review, then the freeze itself,
+  before any 2026 observation is collected.
 - **Last completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
@@ -3038,11 +3048,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next EPIC Y action:** **RBT-105**
-  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, READY: first the owner's rulings
-  on the holdout classification rule and on the CR1 property of RBT-006's
-  freeze writer; then the go/no-go on the candidate, the frozen core
-  alone (V8 §10), and the freeze before any 2026 observation is collected
-  (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, IN_PROGRESS: the owner's three
+  rulings are recorded (2026-12-09); next the freeze's code and its
+  independent review, then the freeze of the core alone before any 2026
+  observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in

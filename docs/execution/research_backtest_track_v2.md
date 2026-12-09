@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `READY — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1 and the candidate's gate recorded 2026-12-09; next the freeze's code`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -5340,6 +5340,36 @@ Acceptance criteria:
   - holdout procedure;
   - classification rule;
   - ledger state.
+
+### RBT-105 owner rulings (2026-12-09)
+
+Before any RBT-105 code, the owner chose the recommended option on each of
+three questions:
+1. **The holdout classification rule (V8 §11)** is the go/no-go's test on
+   the holdout. Over the holdout, `2026-01-01 00:00` to the holdout run's
+   end, at the `base` rung, the frozen candidate's Calmar (Rulebook v2.0
+   §18) is compared with B2's, volatility-scaled buy-and-hold, on each
+   venue:
+   - **supportive** when the candidate's Calmar is higher than B2's on
+     all three venues;
+   - **contradictory** when it is lower on all three;
+   - **inconclusive** otherwise: the venues split, a tie, or a Calmar
+     undefined on any venue, for example when the candidate holds no
+     position and so has no drawdown.
+2. **CR1: fixed by the V2 publisher.** The freeze is written through EPIC Y
+   V2's publisher, `trend_publish`, which carries the reviewed CR1 to CR7
+   fixes: both directories are checked again before the first write and at
+   the end. RBT-006's freeze writer, a frozen V1 module, is not used or
+   changed. This departs from V8 §11's wording that the freeze uses
+   RBT-006's writer, by this ruling, which §11 allows ("accept that
+   property or fix it, by an owner ruling").
+3. **The candidate's go/no-go (V8 §10, the second application)** is
+   RBT-103's GO, recorded for the identical candidate: no add-on was kept,
+   so the candidate is RBT-103's core, with the same code path, parameters,
+   data and window. RBT-105 records that GO, citing the stored plan
+   `rbt103_dev_v1` and its report, and checks the identity (the spec
+   hashes, the dataset and the decision path's code) rather than rerunning
+   the plan.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
@@ -5369,5 +5399,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | READY — RBT-104 DONE (2026-12-09), no add-on kept; the owner's rulings on the holdout classification rule and on CR1 come before the freeze |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; next the freeze's code |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
