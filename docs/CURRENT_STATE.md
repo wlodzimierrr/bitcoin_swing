@@ -1868,7 +1868,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
   A2, the funding-extreme haircut, A3, the ETF-outflow haircut, and A4,
   the distant emergency stop, are closed, all `NOT_KEPT` (below). A5,
-  adding to winners, is at its code. The owner
+  adding to winners, is at its code's full suite and review. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2125,7 +2125,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       `8cd23b53c0447993222e7fc26508ff8d754a50feed7b7f202e83b1dd6705d7a1`.
     - **The re-review PASSED** on 2026-12-09 at `606d937` with no
       finding. The spec is final.
-  - **Next:** A5's code, then its independent xHigh code review.
+    - **A5's code** was implemented on 2026-12-09 (`682f3c7`), in the
+      existing V2 modules, with 28 synthetic tests. The core's order rule
+      gained two arguments used only by a core carrying A5: its size in
+      place of `v` and its own trigger. A5's states come from a run of
+      the core alone on each entry's venue and rung, as A4's do.
+      - The core's and A1's to A4's synthetic outputs are byte-identical:
+        622 digests.
+      - 32 of 32 behavior-changing mutants are killed.
+  - **Next:** the full suite, then A5's independent xHigh code review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -3008,8 +3016,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A5's code, then its independent
-  xHigh review. A5's spec is final: its re-review PASSED on 2026-12-09 at
+- **Next EPIC Y action:** the full suite at RBT-104 add-on A5's code
+  (`682f3c7`, adding to winners in place of volatility sizing), then its
+  independent xHigh review. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
   place of volatility sizing (Rulebook v2.0 §14). The owner
