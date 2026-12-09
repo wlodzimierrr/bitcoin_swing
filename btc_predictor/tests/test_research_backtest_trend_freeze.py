@@ -675,15 +675,14 @@ def test_no_module_escapes_the_source_check_by_its_name(monkeypatch, tmp_path):
         tr.check_frozen_sources({**sources, relative: "0" * 64}, "HOLDOUT_REFUSED")
 
 
-def test_verify_report_checks_the_sources_after_making_the_report_again(holdout_world, monkeypatch, tmp_path):
-    """Re-review N4: a module loaded from outside the freeze while the report is made again stops verify-report, as
-    it stops report."""
+def test_report_and_verify_report_check_the_sources_after_making_the_report(holdout_world, monkeypatch, tmp_path):
+    """Re-review N4: a module loaded from outside the freeze while the report is made stops report before anything
+    is published, and stops verify-report."""
 
     monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
     write_freeze(holdout_world)
     plan_id = tr.HOLDOUT_PLAN_ID
     assert command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)[0] == 0
-    assert command(holdout_world, "report", plan_id=plan_id)[0] == 0
     real = tr.holdout_report
     stray = tmp_path / "stray.py"
     stray.write_text("")
@@ -695,6 +694,13 @@ def test_verify_report_checks_the_sources_after_making_the_report_again(holdout_
         monkeypatch.setitem(sys.modules, "btc_predictor.stray", module)
         return made
 
+    monkeypatch.setattr(tr, "holdout_report", loading)
+    status, lines = command(holdout_world, "report", plan_id=plan_id)
+    assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
+    assert not tr.report_directory(holdout_world.store, plan_id).exists()  # nothing published
+    monkeypatch.delitem(sys.modules, "btc_predictor.stray")
+    monkeypatch.setattr(tr, "holdout_report", real)
+    assert command(holdout_world, "report", plan_id=plan_id)[0] == 0
     monkeypatch.setattr(tr, "holdout_report", loading)
     status, lines = command(holdout_world, "verify-report", plan_id=plan_id)
     assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
