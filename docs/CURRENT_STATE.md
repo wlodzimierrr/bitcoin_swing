@@ -2118,7 +2118,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       one finding, F1 (P2): in the core's 28-digit context a tiny step
       can round a level to the start close, so an episode can begin with
       two tranches although the spec says one.
-  - **Next:** the owner's ruling on F1, the fix, and the re-review.
+    - **The owner ruled** the same day: one tranche at every start; the
+      level test is the close's rise above the start close.
+  - **Next:** the fix of F1, then the spec's re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2477,7 +2479,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   review, 2026-12-09.
   - **Result:** independent xHigh FAIL (Codex, report-only) at `deae5d2`,
     with one P2 finding, F1: a tiny step can round a level to the start
-    close. The owner's ruling is next.
+    close. The owner ruled the same day: one tranche at every start.
   - **Checked:** completeness; the Rulebook and §14's exception;
     determinacy; point in time; no tuning; the facts; implementability;
     the record.
@@ -3002,11 +3004,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the owner's ruling on the review of RBT-104
-  add-on A5's spec, which FAILED on 2026-12-09 at `deae5d2` with F1 (P2,
-  a tiny step rounding a level to the start close); then the fix and the
-  re-review. The spec is `A5_PYRAMID_SIZING_V1` (sha256 `3e18aee4…390c`), adding to
-  winners in place of volatility sizing (Rulebook v2.0 §14). The owner
+- **Next EPIC Y action:** the fix of F1 in RBT-104 add-on A5's spec, as
+  the owner ruled on 2026-12-09 (one tranche at every start), then the
+  re-review. The review FAILED that day at `deae5d2` with F1 (P2, a tiny
+  step rounding a level to the start close). The spec is
+  `A5_PYRAMID_SIZING_V1` (sha256 `3e18aee4…390c`), adding to winners in
+  place of volatility sizing (Rulebook v2.0 §14). The owner
   approved its form and values on 2026-12-09, before any A5 result
   existed. A4, the distant emergency stop, is closed, `NOT_KEPT`: its run
   (plan `rbt104_a4_v1` at `612e3cc`, private `0823656`) and the check of
