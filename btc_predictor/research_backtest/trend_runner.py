@@ -2291,6 +2291,20 @@ def _repository_file(repository: Path, path: Path) -> bytes:
     return file.read_bytes()
 
 
+def _check_plan_files(directory: Path, plan_id: str, index_bytes: bytes) -> None:
+    """RBT-105 review F2: a plan's stored files are exactly the files its public index names, byte for byte, so a
+    result changed since the plan was published refuses even with its private digest chain made to agree."""
+
+    try:
+        named = json.loads(index_bytes)["files"]
+        digests = {name: record["sha256"] for name, record in named.items()}
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {plan_id}'s public index is not a plan index") from error
+    held = sorted(path.name for path in directory.iterdir())
+    if held != sorted(digests) or any(sha256_hex(_file_bytes(directory / name, plan_id, name)) != digests[name] for name in held):
+        raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {plan_id}'s stored files are not the ones its public index names")
+
+
 def _core_run_digests(directory: Path, entries: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     """Each completed core run's engine record digest, by entry id: the run's own record, without its plan's ids."""
 
@@ -2318,7 +2332,9 @@ def freeze_record(
     It refuses unless the guard is shut and no holdout input is in the store; the store holds exactly one finished
     development plan and one finished plan of each add-on, none for the holdout, each with its report, whose bytes
     its public report index names; the development report's go/no-go is GO; and no add-on was kept, so the candidate
-    is the core alone. It checks the candidate's identity (owner ruling 2026-12-09): every core entry's spec hash is
+    is the core alone. Before it reads any report's word, it checks that the plan's stored files are exactly the
+    ones its public index names, and that the report is made again, byte for byte, from the stored ledger, with the
+    ticket, code commit and ledger snapshot it names (review F2). It checks the candidate's identity (owner ruling 2026-12-09): every core entry's spec hash is
     the frozen core's, and every completed core run's engine record is the same in every plan on its venue and rung,
     so the code each plan ran gave the identical core. It binds the code commit, the Rulebook and policy digests,
     the dataset, the ledger's state and trial count, the holdout plan and procedure, and the classification rule.
@@ -2350,12 +2366,18 @@ def freeze_record(
             raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {plan_id}'s core is not the frozen core")
         if {key: planned["manifest"]["dataset"].get(key) for key in frozen.identity()} != frozen.identity():
             raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {plan_id} did not read the frozen dataset")
+        index_bytes = _repository_file(repository, publication.PUBLIC_DIRECTORY / index_file(plan_id))
+        _check_plan_files(directory, plan_id, index_bytes)  # review F2
         report_bytes = _file_bytes(report_directory(store_root, plan_id) / report_file_of_kind(kind), plan_id, "report")
         report_index_bytes = _repository_file(repository, publication.PUBLIC_DIRECTORY / report_index_file(plan_id))
         named = json.loads(report_index_bytes)["files"][report_file_of_kind(kind)]["sha256"]
         if named != sha256_hex(report_bytes):
             raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {plan_id}'s report is not the one its public index names")
         report = json.loads(report_bytes)
+        report_ticket, snapshot = _stored_report_inputs(report_bytes, plan_id)
+        again = report_of_kind(kind)(store_root, plan_id, ticket=report_ticket, code_commit=report["code_commit"], snapshot=snapshot)
+        if again != (report_bytes, report_index_bytes):  # review F2: the report still describes the stored ledger
+            raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {plan_id}'s report is not made again from its stored ledger, so its word is not frozen")
         for entry_id, digest in _core_run_digests(directory, entries).items():
             core_runs.setdefault(entry_id, {})[plan_id] = digest
         ledger_plans.append(
@@ -2364,7 +2386,7 @@ def freeze_record(
                 "kind": kind,
                 "planned_sha256": sha256_hex(planned_bytes),
                 "completed_sha256": sha256_hex((directory / COMPLETED_FILE).read_bytes()),
-                "index_sha256": sha256_hex(_repository_file(repository, publication.PUBLIC_DIRECTORY / index_file(plan_id))),
+                "index_sha256": sha256_hex(index_bytes),
                 "report_sha256": sha256_hex(report_bytes),
                 "report_index_sha256": sha256_hex(report_index_bytes),
             }

@@ -364,11 +364,16 @@ SMALL_PLANS = {
 KINDS = (tr.A4_PLAN, tr.A5_PLAN)
 
 
-def patch_plans(patch):
+def patch_plans(patch, verdict=tr.GO, decision=tr.NOT_KEPT):
+    """The small plans in place of the real ones, and the go/no-go and keep words set, as the reports record them and
+    as the freeze makes them again (review F2)."""
+
     patch.setattr(tr, "CORE_CONFIGURATION", rt.SMALL_CORE)
     patch.setattr(tr, "development_plan", lambda venues=None: SMALL_DEV)
     patch.setattr(tr, "a4_plan", lambda: SMALL_PLANS[tr.A4_PLAN][1])
     patch.setattr(tr, "a5_plan", lambda: SMALL_PLANS[tr.A5_PLAN][1])
+    patch.setattr(tr, "go_no_go", lambda results: {"verdict": verdict})
+    patch.setattr(tr, "addon_keep", lambda results, addon: {"decision": decision})
 
 
 def write_store(root, repository, *, verdict=tr.GO, decision=tr.NOT_KEPT, data=rr.DATA, other=None):
@@ -380,9 +385,7 @@ def write_store(root, repository, *, verdict=tr.GO, decision=tr.NOT_KEPT, data=r
         (repository / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPOSITORY / path, repository / path)
     with pytest.MonkeyPatch.context() as patch:
-        patch_plans(patch)
-        patch.setattr(tr, "go_no_go", lambda results: {"verdict": verdict})
-        patch.setattr(tr, "addon_keep", lambda results, addon: {"decision": decision})
+        patch_plans(patch, verdict, decision)
         for kind, (plan_id, plan) in SMALL_PLANS.items():
             planned_bytes, files, completed = tr.execute_plan(plan, (other or {}).get(kind, data), plan_id=plan_id, ticket="RBT-104", code_commit=CODE)
             directory = tr.plan_directory(root, plan_id)
@@ -473,6 +476,52 @@ def test_the_freeze_needs_every_plan_finished_and_reported_as_its_index_names(wo
         freeze(world)
 
 
+def rewrite_result(directory, entry_id, change):
+    """A result changed with its private digest chain made to agree (review F2): its digest record, its completion and
+    the plan's closing summary name its new digest, so the private ledger alone accepts it."""
+
+    planned_sha256 = hashlib.sha256((directory / tr.PLANNED_FILE).read_bytes()).hexdigest()
+    result = json.loads((directory / tr.result_file(entry_id)).read_bytes())
+    change(result)
+    data = tr.canonical_json_bytes(result)
+    digest = hashlib.sha256(data).hexdigest()
+    (directory / tr.result_file(entry_id)).write_bytes(data)
+    (directory / tr.digest_file(entry_id)).write_bytes(tr.digest_record(directory.name, planned_sha256, entry_id, digest))
+    for path in (directory / tr.completion_file(entry_id), directory / tr.COMPLETED_FILE):
+        record = json.loads(path.read_bytes())
+        for item in record.get("entries", [record]):
+            if item["entry_id"] == entry_id:
+                item["result_sha256"] = digest
+        path.write_bytes(tr.canonical_json_bytes(record))
+
+
+def test_the_freeze_refuses_a_result_changed_since_its_plan_was_published(world):
+    directory = tr.plan_directory(world.store, "rbt103_dev_v1")
+    entry_id = next(planned.entry_id for planned in SMALL_DEV if planned.configuration.kind == tc.B2)
+    rewrite_result(directory, entry_id, lambda result: result["run"]["day_ends"][-1].update(nav=result["run"]["day_ends"][0]["nav"]))
+    entries, finished = tr._plan_entries(directory)
+    assert finished and tr._stored_result(directory, next(entry for entry in entries if entry["entry_id"] == entry_id))
+    with pytest.raises(tr.TrendRunnerRefused, match="plan rbt103_dev_v1's stored files are not the ones its public index names"):
+        freeze(world)
+
+
+def test_the_freeze_refuses_a_file_its_plans_public_index_does_not_name(world):
+    (tr.plan_directory(world.store, "rbt104_a4_v1") / "stray.json").write_bytes(b"{}")
+    with pytest.raises(tr.TrendRunnerRefused, match="plan rbt104_a4_v1's stored files are not the ones its public index names"):
+        freeze(world)
+
+
+def test_the_freeze_refuses_a_report_its_stored_ledger_no_longer_gives(world, monkeypatch):
+    """Review F2: a report matching its public index, but no longer what its stored ledger gives, is not frozen."""
+
+    monkeypatch.setattr(tr, "addon_keep", lambda results, addon: {"decision": tr.NOT_KEPT, "basis": "another ledger"})
+    with pytest.raises(tr.TrendRunnerRefused, match="plan rbt104_a4_v1's report is not made again from its stored ledger"):
+        freeze(world)
+    monkeypatch.setattr(tr, "go_no_go", lambda results: {"verdict": tr.GO, "basis": "another ledger"})
+    with pytest.raises(tr.TrendRunnerRefused, match="plan rbt103_dev_v1's report is not made again from its stored ledger"):
+        freeze(world)
+
+
 def test_the_freeze_refuses_a_holdout_plan_already_in_the_store(world, executed, monkeypatch):
     _, (planned_bytes, files, _) = executed
     directory = tr.plan_directory(world.store, "holdout_v1")
@@ -493,7 +542,7 @@ def test_the_freeze_refuses_a_no_go_or_a_kept_add_on(tmp_path):
         root = tmp_path / message[:10].replace(" ", "_")
         write_store(root / "store", root / "public", **kwargs)
         with pytest.MonkeyPatch.context() as patch:
-            patch_plans(patch)
+            patch_plans(patch, kwargs.get("verdict", tr.GO), kwargs.get("decision", tr.NOT_KEPT))
             with pytest.raises(tr.TrendRunnerRefused, match=message):
                 tr.freeze_record(root / "store", rr.DATA, freeze_id="f", ticket="RBT-105", code_commit=CODE, repository=root / "public", addon_kinds=KINDS)
 
