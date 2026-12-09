@@ -2120,7 +2120,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       two tranches although the spec says one.
     - **The owner ruled** the same day: one tranche at every start; the
       level test is the close's rise above the start close.
-  - **Next:** the fix of F1, then the spec's re-review.
+    - **The fix** (`78e0c7f`, 2026-12-09) states the level test as the
+      close's rise above the start close. The spec's sha256 is now
+      `8cd23b53c0447993222e7fc26508ff8d754a50feed7b7f202e83b1dd6705d7a1`.
+  - **Next:** the spec's independent re-review.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -3004,11 +3007,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the fix of F1 in RBT-104 add-on A5's spec, as
-  the owner ruled on 2026-12-09 (one tranche at every start), then the
-  re-review. The review FAILED that day at `deae5d2` with F1 (P2, a tiny
-  step rounding a level to the start close). The spec is
-  `A5_PYRAMID_SIZING_V1` (sha256 `3e18aee4…390c`), adding to winners in
+- **Next EPIC Y action:** the independent xHigh re-review of RBT-104
+  add-on A5's spec after the fix of F1 (`78e0c7f`, as the owner ruled on
+  2026-12-09: one tranche at every start). The review FAILED that day at
+  `deae5d2` with F1 (P2, a tiny step rounding a level to the start
+  close). The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
+  `8cd23b53…d7a1`), adding to winners in
   place of volatility sizing (Rulebook v2.0 §14). The owner
   approved its form and values on 2026-12-09, before any A5 result
   existed. A4, the distant emergency stop, is closed, `NOT_KEPT`: its run
