@@ -1867,8 +1867,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
   A2, the funding-extreme haircut, A3, the ETF-outflow haircut, and A4,
-  the distant emergency stop, are closed, all `NOT_KEPT` (below). A5's
-  spec is next. The owner
+  the distant emergency stop, are closed, all `NOT_KEPT` (below). A5,
+  adding to winners, is at its spec's review. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2104,9 +2104,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **The check of the run PASSED** on 2026-12-09 at `f790c2a` with no
     finding. **A4 is closed, `NOT_KEPT`.** The baseline for the next
     add-on stays the frozen core alone.
-  - **Next:** A5's spec, adding to winners compared with volatility
-    sizing (Rulebook v2.0 §14). The owner approves its form and values
-    before it is written.
+  - **A5, adding to winners in place of volatility sizing,** is tested
+    against the core alone. The owner approved its form and values on
+    2026-12-09, before any A5 result existed:
+    [`A5_PYRAMID_SIZING_V1`](strategy/swing_v2_0_addon_a5_pyramid_sizing_v1.md),
+    written the same day (sha256 `3e18aee4…390c`).
+    - **The rule:** while A5 is carried, the target is `s × n / 4` in
+      place of `s × v`: one tranche when the trend signal turns on, and
+      one more at each rise of 2 daily volatilities from that close, up
+      to 4. The tranches reset when the signal turns off. A tranche
+      earned triggers a rebalance. Its input is the venue's closes alone.
+  - **Next:** the independent xHigh review of A5's spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2990,10 +2998,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** RBT-104 add-on A5's spec, adding to winners
-  compared with volatility sizing (Rulebook v2.0 §14), whose form and
-  values the owner approves before it is written and before its first
-  run. A4, the distant emergency stop, is closed, `NOT_KEPT`: its run
+- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
+  A5's spec, `A5_PYRAMID_SIZING_V1` (sha256 `3e18aee4…390c`), adding to
+  winners in place of volatility sizing (Rulebook v2.0 §14). The owner
+  approved its form and values on 2026-12-09, before any A5 result
+  existed. A4, the distant emergency stop, is closed, `NOT_KEPT`: its run
   (plan `rbt104_a4_v1` at `612e3cc`, private `0823656`) and the check of
   the run PASSED on 2026-12-09 with no finding. A4's spec is final: its second re-review PASSED on
   2026-12-08 at `6fcf380` with no finding, after the fixes `5bfabd0`,
