@@ -57,6 +57,7 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -590,6 +591,8 @@ class FrozenVenueBars:
     # 12): its file, its digest and its coverage, the gap spans included (owner ruling on review 1, 2026-12-09); a
     # plan reading them binds them, and any other identity is exactly as before
     holdout_inputs: Mapping[str, Mapping[str, Any]] | None = None
+    # RBT-105 review F3 (owner ruling 2026-12-09): the freeze a holdout plan is bound to, its id and digest
+    freeze: Mapping[str, str] | None = None
 
     def identity(self, *, basis: bool = False, funding: bool = False, etf: bool = False) -> dict[str, Any]:
         """The dataset a plan reads. A plan reading the basis also binds the extended snapshot's manifest, and one
@@ -612,6 +615,8 @@ class FrozenVenueBars:
             identity["shared_manifest_sha256"] = self.shared_manifest_sha256
         if self.holdout_inputs is not None:
             identity["holdout_inputs"] = _as_json(dict(sorted(self.holdout_inputs.items())))
+        if self.freeze is not None:
+            identity["freeze"] = dict(sorted(self.freeze.items()))
         return identity
 
 
@@ -2261,13 +2266,140 @@ HOLDOUT_STEPS = (
     "RBT-106 lifts the RBT-001 guard, HOLDOUT_OPENING_AUTHORIZED, in its own reviewed commit",
     "it collects 2026-01-01 00:00 .. 2026-06-30 23:00 through the RBT-003 path, only the three venues' 1h series, "
     "since no add-on was kept, and puts each venue's series in the store as this record's holdout inputs name",
-    "it runs this record's holdout plan once, at this record's code commit and with the guard lifted, by "
-    "`run --plan-kind HOLDOUT`: the frozen candidate and B2 on three venues and three rungs, each replaying "
-    "continuously from the data window's start through the holdout window",
+    "it runs this record's holdout plan once, under the plan id this record names and with the guard lifted, by "
+    "`run --plan-kind HOLDOUT`, with every btc_predictor module it loads, and every other file this record names, "
+    "this record's frozen source, the guard line aside: the frozen candidate and B2 on three venues and three rungs, "
+    "each replaying continuously from the data window's start through the holdout window",
     "it reports the plan by `report`, measuring each run's day-end NAV from 2026-01-01 00:00, marked at that "
     "instant, and classifies the result by this record's rule",
     "it records the result, whatever it is; the holdout is then spent",
 )
+
+
+# RBT-105 review F3 (owner ruling 2026-12-09): the holdout run is bound to the frozen sources, the guard line aside
+FREEZE_ID = "rbt105_freeze_v1"  # the one freeze
+HOLDOUT_PLAN_ID = "rbt106_holdout_v1"  # the one holdout plan, which the freeze names
+GUARD_FILE = "btc_predictor/research_backtest/replay_inputs.py"
+GUARD_SHUT = "HOLDOUT_OPENING_AUTHORIZED = False"
+GUARD_LIFTED = "HOLDOUT_OPENING_AUTHORIZED = True"
+SOURCES_RULE = (
+    "every btc_predictor module the holdout run, its verify and its report load is its frozen source here, byte for "
+    "byte, and no module outside this record is loaded; every file here but the Python modules, such as the strategy "
+    "configuration the computation reads, is its frozen file; replay_inputs.py may differ only in its guard line, "
+    "HOLDOUT_OPENING_AUTHORIZED = False lifted to True (owner ruling on RBT-105 review 1, 2026-12-09)"
+)
+
+
+def code_root() -> Path:
+    """The directory holding the btc_predictor package this process runs."""
+
+    import btc_predictor
+
+    return Path(btc_predictor.__file__).resolve().parent.parent
+
+
+def _guard_shut(relative: str, data: bytes) -> bytes:
+    """A source's bytes with RBT-106's one permitted change undone: the guard line lifted back to shut."""
+
+    lifted = f"\n{GUARD_LIFTED}\n".encode()
+    if relative == GUARD_FILE and data.count(lifted) == 1:
+        return data.replace(lifted, f"\n{GUARD_SHUT}\n".encode())
+    return data
+
+
+def frozen_sources(root: Path | None = None) -> dict[str, str]:
+    """Every file of the btc_predictor package under ``root`` but the tests', by its path: its sha256, the guard line
+    as shut. The freeze records them (review F3)."""
+
+    root = code_root() if root is None else root
+    sources = {}
+    for path in sorted((root / "btc_predictor").rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if "__pycache__" in path.relative_to(root).parts or relative.startswith("btc_predictor/tests/") or path.is_symlink() or not path.is_file():
+            continue
+        sources[relative] = sha256_hex(_guard_shut(relative, path.read_bytes()))
+    return sources
+
+
+def check_frozen_sources(sources: Mapping[str, str], refusal: str) -> None:
+    """The owner's ruling on review 1 (F3): every btc_predictor module this process has loaded, the tests' aside, is
+    its frozen source, byte for byte, the guard line aside, and none outside the record is loaded; every other file
+    the record names is its frozen file, since the computation reads some, such as the strategy configuration."""
+
+    root = code_root()
+    for relative, digest in sorted(sources.items()):
+        if not relative.endswith(".py"):
+            path = root / relative
+            if path.is_symlink() or not path.is_file() or sha256_hex(path.read_bytes()) != digest:
+                raise TrendRunnerRefused(refusal, f"{relative} is not its frozen file")
+    for name, module in sorted(sys.modules.items()):
+        if module is None or (name != "btc_predictor" and not name.startswith("btc_predictor.")) or name == "btc_predictor.tests" or name.startswith("btc_predictor.tests."):
+            continue
+        file = getattr(module, "__file__", None)
+        if file is None:
+            raise TrendRunnerRefused(refusal, f"module {name} has no source file, so it is not a frozen source")
+        path = Path(file).resolve()
+        try:
+            relative = path.relative_to(root).as_posix()
+        except ValueError:
+            raise TrendRunnerRefused(refusal, f"module {name} is loaded from outside the frozen sources") from None
+        if relative not in sources or sha256_hex(_guard_shut(relative, path.read_bytes())) != sources[relative]:
+            raise TrendRunnerRefused(refusal, f"{relative} is not its frozen source")
+
+
+def holdout_freeze(store_root: Path, repository: Path) -> tuple[dict[str, Any], dict[str, str]]:
+    """The freeze a holdout plan is bound to (owner ruling on review 1, F3), read and checked before anything else.
+
+    Its public record, its digest file and its private copy must agree byte for byte, and it must freeze this holdout
+    run: the core alone as the candidate, this holdout plan under the plan id it names, the holdout window and the
+    classification rule. Every loaded btc_predictor module, and every other file it names, must be its frozen source,
+    the guard line aside. Returns the record and the binding, its id and digest, which the holdout plan's identity
+    carries.
+    """
+
+    public_directory = repository / publication.PUBLIC_DIRECTORY
+    paths = (public_directory / freeze_file(FREEZE_ID), public_directory / freeze_digest_file(FREEZE_ID), freeze_directory(store_root, FREEZE_ID) / FREEZE_FILE)
+    if any(path.is_symlink() or not path.is_file() for path in paths):
+        raise TrendRunnerRefused("HOLDOUT_REFUSED", f"there is no freeze {FREEZE_ID}, so the holdout does not run (policy V8 section 11)")
+    artifact, digest_line, private = (path.read_bytes() for path in paths)
+    if private != artifact or digest_line != f"{sha256_hex(artifact)}  {freeze_file(FREEZE_ID)}\n".encode():
+        raise TrendRunnerRefused("HOLDOUT_REFUSED", f"freeze {FREEZE_ID}'s public record, its digest and its private copy do not agree")
+    try:
+        record = json.loads(artifact)
+        named = (
+            record["freeze_version"],
+            record["freeze_id"],
+            record["candidate"]["spec_sha256"],
+            record["candidate"]["kept_addons"],
+            record["holdout"]["plan_id"],
+            record["holdout"]["window"],
+            record["holdout"]["entries"],
+            record["classification"]["rule"],
+        )
+        sources = record["code"]["sources"]
+    except (ValueError, TypeError, KeyError) as error:
+        raise TrendRunnerRefused("HOLDOUT_REFUSED", f"freeze {FREEZE_ID} is not a freeze record") from error
+    expected = (
+        FREEZE_VERSION,
+        FREEZE_ID,
+        CORE_CONFIGURATION.spec_sha256(),
+        [],
+        HOLDOUT_PLAN_ID,
+        _as_json(HOLDOUT_WINDOW.as_record()),
+        _as_json([planned.as_record() for planned in holdout_plan()]),
+        HOLDOUT_RULE,
+    )
+    if named != expected or not isinstance(sources, dict):
+        raise TrendRunnerRefused("HOLDOUT_REFUSED", f"freeze {FREEZE_ID} does not freeze this holdout run: its candidate, plan, window or rule differs")
+    check_frozen_sources(sources, "HOLDOUT_REFUSED")
+    return record, {"freeze_id": FREEZE_ID, "sha256": sha256_hex(artifact)}
+
+
+def check_warm_up(record: Mapping[str, Any], frozen: FrozenVenueBars) -> None:
+    """Review F3: the holdout's warm-up is the dataset the freeze binds."""
+
+    if record.get("dataset") != _as_json(frozen.identity()):
+        raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the warm-up dataset is not the one freeze {FREEZE_ID} binds")
 
 
 def freeze_directory(store_root: Path, freeze_id: str) -> Path:
@@ -2410,6 +2542,8 @@ def freeze_record(
             addons.append({"addon": spec.addon, "spec_file": spec.spec_path.as_posix(), "spec_sha256": spec.spec_sha256, "plan_id": plan_id, "decision": decision})
     if verdict != GO:
         raise TrendRunnerRefused("FREEZE_REFUSED", "the candidate's go/no-go is not GO, so nothing is frozen (policy V8 section 10)")
+    sources = frozen_sources()  # review F3: the code the holdout run must load, the guard line aside
+    check_frozen_sources(sources, "FREEZE_REFUSED")
     identity = []
     for entry_id, by_plan in sorted(core_runs.items()):
         if len(by_plan) != len(expected) or len(set(by_plan.values())) != 1:
@@ -2421,6 +2555,12 @@ def freeze_record(
         "ticket": ticket,
         "freeze_id": freeze_id,
         "code_commit": code_commit,
+        "code": {
+            "commit": code_commit,
+            "sources": sources,
+            "guard": {"file": GUARD_FILE, "shut": GUARD_SHUT, "lifted": GUARD_LIFTED},
+            "rule": SOURCES_RULE,
+        },
         "strategy_version": core.STRATEGY_VERSION,
         "rulebook": {"id": core.RULEBOOK_ID, "file": RULEBOOK_PATH.as_posix(), "sha256": sha256_hex(_repository_file(repository, RULEBOOK_PATH))},
         "policy": {"id": core.POLICY_ID, "file": POLICY_PATH.as_posix(), "sha256": sha256_hex(_repository_file(repository, POLICY_PATH))},
@@ -2447,6 +2587,7 @@ def freeze_record(
             "status": HOLDOUT_STATUS,
             "window": HOLDOUT_WINDOW.as_record(),
             "plan_kind": HOLDOUT_PLAN,
+            "plan_id": HOLDOUT_PLAN_ID,
             "entries": [planned.as_record() for planned in holdout_plan()],
             "metrics_from": HOLDOUT_START.isoformat(),
             "inputs": {
@@ -2490,6 +2631,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         code = build.code_commit(repository)
         store = EvidenceStore(args.store, public_repository=repository)
         if args.command in ("freeze", "verify-freeze"):  # RBT-105: the freeze, before any 2026 observation (V8 section 11)
+            if args.plan_id != FREEZE_ID:  # review F3: the holdout run reads the one freeze
+                raise TrendRunnerRefused("FREEZE_REFUSED", f"the freeze is {FREEZE_ID}")
             destination = freeze_directory(store.root, args.plan_id)
             if args.command == "freeze" and (destination.exists() or destination.is_symlink()):
                 raise TrendRunnerRefused("FREEZE_REFUSED", f"freeze {args.plan_id} exists; a freeze is never rewritten")
@@ -2520,9 +2663,16 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             kind = plan_kind_at(directory, args.plan_id)  # RBT-104: the development report, or an add-on's
             if kind == HOLDOUT_PLAN:
                 require_holdout_open()  # review F4: before its results or its stored report are read
+                record, binding = holdout_freeze(store.root, repository)  # review F3: the frozen code reports it
+                planned_manifest = _ledger_file(directory / PLANNED_FILE, args.plan_id, "planned ledger").get("manifest")
+                dataset = planned_manifest.get("dataset") if isinstance(planned_manifest, dict) else None
+                if not isinstance(dataset, dict) or dataset.get("freeze") != binding:
+                    raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} is not bound to freeze {FREEZE_ID} as it stands")
             name, make = report_file_of_kind(kind), report_of_kind(kind)
             if args.command == "report":
                 report_bytes, index_bytes = make(store.root, args.plan_id, ticket=args.ticket, code_commit=code)
+                if kind == HOLDOUT_PLAN:
+                    check_frozen_sources(record["code"]["sources"], "HOLDOUT_REFUSED")  # and nothing else loaded since
                 publication.publish({name: report_bytes}, {report_index_file(args.plan_id): index_bytes}, private=reports, repository=repository)
                 out(f"plan {args.plan_id}: {name} (private) and {report_index_file(args.plan_id)} (public) written")
                 return 0
@@ -2542,12 +2692,18 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             window = window_of_kind(args.plan_kind)  # RBT-105: the holdout plan's window
             if window == HOLDOUT_WINDOW:
                 require_holdout_open()  # before anything is read or written
+                if args.plan_id != HOLDOUT_PLAN_ID:  # review F3: the one holdout plan the freeze names
+                    raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout plan is {HOLDOUT_PLAN_ID}, as freeze {FREEZE_ID} names it")
+                record, binding = holdout_freeze(store.root, repository)  # the frozen code, before anything else is read
+                if (repository / publication.PUBLIC_DIRECTORY / index_file(args.plan_id)).exists():
+                    raise TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout is spent: its plan's public index exists (policy V8 section 12)")
             if directory.exists() or directory.is_symlink():
                 raise TrendRunnerRefused("PLAN_REFUSED", f"plan {args.plan_id} exists; a plan is never rerun or rewritten")
             check_addon_specs(plan, repository)  # RBT-104: the spec the plan binds is the committed, approved file
             frozen = load_frozen_venue_bars(store)
             if window == HOLDOUT_WINDOW:
-                frozen = load_holdout_bars(store.root, frozen)
+                check_warm_up(record, frozen)
+                frozen = replace(load_holdout_bars(store.root, frozen), freeze=binding)
             _, planned_bytes = planned_ledger(plan, plan_identity(frozen, plan), plan_id=args.plan_id, ticket=args.ticket, code_commit=code, window=window)
             # V8 §7: every entry is written before any result exists
             publication.publish({PLANNED_FILE: planned_bytes}, {}, private=directory, repository=repository)
@@ -2561,6 +2717,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             )
             if again != planned_bytes:  # unreachable: the plan, the dataset and the code are those just written
                 raise TrendRunnerRefused("PLAN_REFUSED", "the executed plan is not the plan written to the ledger")
+            if window == HOLDOUT_WINDOW:
+                check_frozen_sources(record["code"]["sources"], "HOLDOUT_REFUSED")  # and nothing else loaded since
             manifest = json.loads(files[MANIFEST_FILE])
             index = public_index(args.plan_id, args.ticket, planned_bytes, files, completed, manifest)
             closing = {name: files[name] for name in (COMPLETED_FILE, MANIFEST_FILE)}
@@ -2579,10 +2737,12 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
         plan, window = plan_of_kind(kind), window_of_kind(kind)
         if window == HOLDOUT_WINDOW:
             require_holdout_open()
+            record, binding = holdout_freeze(store.root, repository)  # review F3
         check_addon_specs(plan, repository)
         frozen = load_frozen_venue_bars(store)
         if window == HOLDOUT_WINDOW:
-            frozen = load_holdout_bars(store.root, frozen)
+            check_warm_up(record, frozen)
+            frozen = replace(load_holdout_bars(store.root, frozen), freeze=binding)
         # ... and its planned file, with its code commit, dataset identity and ticket, byte for byte before any run
         _, expected = planned_ledger(plan, plan_identity(frozen, plan), plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code, window=window)
         if expected != planned_bytes:
@@ -2590,6 +2750,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
                 "PLAN_REFUSED", f"plan {args.plan_id} was planned under another code commit, dataset or ticket, so nothing is verified or run"
             )
         again, files, _ = execute_plan(plan, frozen, plan_id=args.plan_id, ticket=stored["ticket"], code_commit=code, window=window)
+        if window == HOLDOUT_WINDOW:
+            check_frozen_sources(record["code"]["sources"], "HOLDOUT_REFUSED")
         stored = sorted(path.name for path in directory.iterdir())
         same = (
             again == planned_bytes

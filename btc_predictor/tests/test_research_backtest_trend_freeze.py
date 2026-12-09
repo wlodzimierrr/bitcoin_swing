@@ -347,6 +347,31 @@ def holdout_world(tmp_path, monkeypatch):
     return SimpleNamespace(public=public, store=store)
 
 
+def write_freeze(world, change=None, frozen=DEV):
+    """A freeze of the holdout run as this code would bind it (review F3), its public record, digest file and private
+    copy; ``change`` alters the record before it is written."""
+
+    record = {
+        "freeze_version": tr.FREEZE_VERSION,
+        "freeze_id": tr.FREEZE_ID,
+        "candidate": {"spec_sha256": tr.CORE_CONFIGURATION.spec_sha256(), "kept_addons": []},
+        "holdout": {"plan_id": tr.HOLDOUT_PLAN_ID, "window": replay_inputs.HOLDOUT_WINDOW.as_record(), "entries": [planned.as_record() for planned in tr.holdout_plan()]},
+        "classification": {"rule": tr.HOLDOUT_RULE},
+        "dataset": frozen.identity(),
+        "code": {"sources": tr.frozen_sources()},
+    }
+    if change is not None:
+        change(record)
+    artifact = tr.canonical_json_bytes(record)
+    public = world.public / tp.PUBLIC_DIRECTORY
+    (public / tr.freeze_file(tr.FREEZE_ID)).write_bytes(artifact)
+    (public / tr.freeze_digest_file(tr.FREEZE_ID)).write_bytes(f"{hashlib.sha256(artifact).hexdigest()}  {tr.freeze_file(tr.FREEZE_ID)}\n".encode())
+    private = tr.freeze_directory(world.store, tr.FREEZE_ID)
+    private.mkdir(parents=True, exist_ok=True)
+    (private / tr.FREEZE_FILE).write_bytes(artifact)
+    return {"freeze_id": tr.FREEZE_ID, "sha256": hashlib.sha256(artifact).hexdigest()}
+
+
 def command(world, *args, plan_id="holdout_v1"):
     lines: list[str] = []
     status = tr.main([*args, "--store", str(world.store), "--plan-id", plan_id, "--ticket", "RBT-106"], out=lines.append)
@@ -378,30 +403,143 @@ def test_the_holdout_plan_refuses_to_run_while_the_guard_is_shut_and_writes_noth
 
 def test_the_holdout_plan_runs_verifies_and_reports_once_the_guard_is_lifted(holdout_world, monkeypatch):
     monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
-    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT")
+    binding = write_freeze(holdout_world)
+    plan_id = tr.HOLDOUT_PLAN_ID
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)
     assert status == 0, lines
-    assert lines[0] == f"plan holdout_v1: {len(SMALL_HOLDOUT)} entries written to the ledger before any run"
-    status, lines = command(holdout_world, "verify")
-    assert (status, lines[-1]) == (0, f"plan holdout_v1: reproduced byte for byte ({3 * len(SMALL_HOLDOUT) + 3} files)")
-    status, lines = command(holdout_world, "report")
-    assert (status, lines[-1]) == (0, "plan holdout_v1: holdout_report.json (private) and holdout_v1_report_index.json (public) written")
-    status, lines = command(holdout_world, "verify-report")
-    assert (status, lines[-1]) == (0, "plan holdout_v1: report reproduced byte for byte")
-    report = json.loads((tr.report_directory(holdout_world.store, "holdout_v1") / tr.HOLDOUT_REPORT_FILE).read_bytes())
+    assert lines[0] == f"plan {plan_id}: {len(SMALL_HOLDOUT)} entries written to the ledger before any run"
+    planned = json.loads((tr.plan_directory(holdout_world.store, plan_id) / tr.PLANNED_FILE).read_bytes())
+    assert planned["manifest"]["dataset"]["freeze"] == binding  # review F3: the plan is bound to the freeze
+    status, lines = command(holdout_world, "verify", plan_id=plan_id)
+    assert (status, lines[-1]) == (0, f"plan {plan_id}: reproduced byte for byte ({3 * len(SMALL_HOLDOUT) + 3} files)")
+    status, lines = command(holdout_world, "report", plan_id=plan_id)
+    assert (status, lines[-1]) == (0, f"plan {plan_id}: holdout_report.json (private) and {plan_id}_report_index.json (public) written")
+    status, lines = command(holdout_world, "verify-report", plan_id=plan_id)
+    assert (status, lines[-1]) == (0, f"plan {plan_id}: report reproduced byte for byte")
+    report = json.loads((tr.report_directory(holdout_world.store, plan_id) / tr.HOLDOUT_REPORT_FILE).read_bytes())
     assert report["report_version"] == tr.HOLDOUT_REPORT_VERSION and report["holdout"] == tr.HOLDOUT_SPENT
     assert report["classification"]["label"] in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE)
     assert report["candidate"] == {"configuration": "CORE", "spec_sha256": tr.CORE_CONFIGURATION.spec_sha256(), "addons": []}
     assert len(report["comparisons"]) == 3 * len(tr.COST_PROFILES) and report["ledger"]["trial_count"] == 1
-    index = json.loads((holdout_world.public / tp.PUBLIC_DIRECTORY / "holdout_v1_report_index.json").read_bytes())
+    index = json.loads((holdout_world.public / tp.PUBLIC_DIRECTORY / f"{plan_id}_report_index.json").read_bytes())
     text = json.dumps(index)
     assert all(word not in text for word in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE, "calmar"))
-    assert index["files"][tr.HOLDOUT_REPORT_FILE]["sha256"] == hashlib.sha256((tr.report_directory(holdout_world.store, "holdout_v1") / tr.HOLDOUT_REPORT_FILE).read_bytes()).hexdigest()
+    assert index["files"][tr.HOLDOUT_REPORT_FILE]["sha256"] == hashlib.sha256((tr.report_directory(holdout_world.store, plan_id) / tr.HOLDOUT_REPORT_FILE).read_bytes()).hexdigest()
     rr.write_plan(holdout_world.store, "dev_v1", rt.small_plan(), DEV)
     with pytest.raises(tr.TrendRunnerRefused, match="is not the holdout plan"):
         tr.holdout_report(holdout_world.store, "dev_v1", ticket="RBT-106", code_commit=CODE)
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)  # the holdout runs once
+    assert status == 2 and "the holdout is spent: its plan's public index exists" in lines[-1]
+    held = tr.plan_directory(holdout_world.store, plan_id)
+    shutil.move(held, holdout_world.store / "set_aside")
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)  # even without its store copy
+    assert status == 2 and "the holdout is spent: its plan's public index exists" in lines[-1]
+    shutil.move(holdout_world.store / "set_aside", held)
+    index = holdout_world.public / tp.PUBLIC_DIRECTORY / tr.index_file(plan_id)
+    published = index.read_bytes()
+    index.unlink()  # as if the run had stopped before its index was published
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)
+    assert status == 2 and f"plan {plan_id} exists; a plan is never rerun or rewritten" in lines[-1]
+    index.write_bytes(published)
     monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)
-    status, lines = command(holdout_world, "verify")
+    status, lines = command(holdout_world, "verify", plan_id=plan_id)
     assert status == 2 and "HOLDOUT_REFUSED" in lines[-1]
+
+
+def test_the_holdout_runs_only_under_its_freeze_as_the_one_plan_it_names(holdout_world, monkeypatch):
+    """Review F3: no freeze, or the run under another plan id, and the holdout plan does not run; nothing is written."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=tr.HOLDOUT_PLAN_ID)
+    assert status == 2 and f"there is no freeze {tr.FREEZE_ID}, so the holdout does not run" in lines[-1]
+    write_freeze(holdout_world)
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id="holdout_v2")
+    assert status == 2 and f"the holdout plan is {tr.HOLDOUT_PLAN_ID}, as freeze {tr.FREEZE_ID} names it" in lines[-1]
+    assert not (holdout_world.store / tr.PRIVATE_LAYOUT).exists()
+
+
+def test_the_holdout_refuses_a_freeze_that_does_not_freeze_this_run(holdout_world, monkeypatch):
+    """Review F3: the freeze's copies must agree, and it must freeze this candidate, plan, window, rule and warm-up."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    public = holdout_world.public / tp.PUBLIC_DIRECTORY
+    cases = [
+        (lambda: (public / tr.freeze_digest_file(tr.FREEZE_ID)).write_bytes(b"0" * 64 + b"  x\n"), "do not agree"),
+        (lambda: (tr.freeze_directory(holdout_world.store, tr.FREEZE_ID) / tr.FREEZE_FILE).write_bytes(b"{}"), "do not agree"),
+        (lambda: None, None),
+    ]
+    for spoil, message in cases[:2]:
+        write_freeze(holdout_world)
+        spoil()
+        status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=tr.HOLDOUT_PLAN_ID)
+        assert status == 2 and message in lines[-1], lines
+    changes = {
+        "its candidate, plan, window or rule differs": [
+            lambda record: record["candidate"].update(spec_sha256="0" * 64),
+            lambda record: record["candidate"].update(kept_addons=["A4"]),
+            lambda record: record["holdout"].update(plan_id="holdout_v2"),
+            lambda record: record["holdout"]["entries"].pop(),
+            lambda record: record["classification"].update(rule="another rule"),
+            lambda record: record.update(freeze_version="another"),
+        ],
+        "is not a freeze record": [lambda record: record.pop("code")],
+        "the warm-up dataset is not the one freeze": [lambda record: record["dataset"].update(dataset_index_sha256="9" * 64)],
+    }
+    for message, spoilers in changes.items():
+        for spoil in spoilers:
+            write_freeze(holdout_world, spoil)
+            status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=tr.HOLDOUT_PLAN_ID)
+            assert status == 2 and message in lines[-1], (message, lines)
+    assert not (holdout_world.store / tr.PRIVATE_LAYOUT).exists()
+
+
+def test_the_holdout_runs_only_the_frozen_sources_the_guard_line_aside(holdout_world, monkeypatch):
+    """The owner's ruling on review 1 (F3): every loaded btc_predictor module is its frozen source, none outside the
+    freeze is loaded, every other file it names is its frozen file, and only the guard line may differ."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    cases = {
+        "btc_predictor/research_backtest/trend_core.py is not its frozen source": lambda record: record["code"]["sources"].update({"btc_predictor/research_backtest/trend_core.py": "0" * 64}),
+        "btc_predictor/research_backtest/trend_engine.py is not its frozen source": lambda record: record["code"]["sources"].pop("btc_predictor/research_backtest/trend_engine.py"),
+        "btc_predictor/config/strategy/default.toml is not its frozen file": lambda record: record["code"]["sources"].update({"btc_predictor/config/strategy/default.toml": "0" * 64}),
+        "btc_predictor/nowhere.toml is not its frozen file": lambda record: record["code"]["sources"].update({"btc_predictor/nowhere.toml": "0" * 64}),
+    }
+    for message, spoil in cases.items():
+        write_freeze(holdout_world, spoil)
+        status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=tr.HOLDOUT_PLAN_ID)
+        assert status == 2 and message in lines[-1], (message, lines)
+    assert not (holdout_world.store / tr.PRIVATE_LAYOUT).exists()
+    modules = {path: digest for path, digest in tr.frozen_sources(REPOSITORY).items() if path.endswith(".py")}
+    tr.check_frozen_sources(modules, "HOLDOUT_REFUSED")
+    monkeypatch.setattr(tr, "code_root", lambda: holdout_world.public)  # the modules loaded from elsewhere than its root
+    with pytest.raises(tr.TrendRunnerRefused, match="module btc_predictor is loaded from outside the frozen sources"):
+        tr.check_frozen_sources(modules, "HOLDOUT_REFUSED")
+
+
+def test_only_the_guard_line_may_differ_from_the_frozen_source():
+    shut = (REPOSITORY / tr.GUARD_FILE).read_bytes()
+    assert shut.count(b"\nHOLDOUT_OPENING_AUTHORIZED = False\n") == 1 and replay_inputs.HOLDOUT_OPENING_AUTHORIZED is False
+    lifted = shut.replace(b"\nHOLDOUT_OPENING_AUTHORIZED = False\n", b"\nHOLDOUT_OPENING_AUTHORIZED = True\n")
+    assert tr._guard_shut(tr.GUARD_FILE, lifted) == shut and tr._guard_shut(tr.GUARD_FILE, shut) == shut
+    assert tr._guard_shut("btc_predictor/research_backtest/trend_core.py", lifted) == lifted  # only in the guard's file
+    assert tr._guard_shut(tr.GUARD_FILE, lifted.replace(b"HOLDOUT_WINDOW", b"HOLDOUT_WINDOW_", 1)) != shut  # any other change stays
+    twice = lifted + b"\nHOLDOUT_OPENING_AUTHORIZED = True\n"
+    assert tr._guard_shut(tr.GUARD_FILE, twice) == twice  # the line lifted once, exactly
+    sources = tr.frozen_sources()
+    assert sources[tr.GUARD_FILE] == hashlib.sha256(shut).hexdigest() and not any(path.startswith("btc_predictor/tests/") for path in sources)
+    assert "btc_predictor/config/strategy/default.toml" in sources and all("__pycache__" not in path for path in sources)
+
+
+def test_a_holdout_report_needs_the_freeze_its_plan_is_bound_to(holdout_world, monkeypatch):
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    write_freeze(holdout_world)
+    plan_id = tr.HOLDOUT_PLAN_ID
+    assert command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)[0] == 0
+    write_freeze(holdout_world, lambda record: record.update(ticket="another"))  # a freeze the plan was not bound to
+    status, lines = command(holdout_world, "report", plan_id=plan_id)
+    assert status == 2 and f"plan {plan_id} is not bound to freeze {tr.FREEZE_ID} as it stands" in lines[-1]
+    status, lines = command(holdout_world, "verify", plan_id=plan_id)
+    assert (status, lines[-1]) == (2, f"refused: PLAN_REFUSED: plan {plan_id} was planned under another code commit, dataset or ticket, so nothing is verified or run")
 
 
 # --- the freeze (V8 §11; owner rulings 2026-12-09) ---------------------------------------------------------------
@@ -503,6 +641,11 @@ def test_the_freeze_binds_the_candidate_its_gate_the_ledger_and_the_holdout_proc
     assert holdout["inputs"]["files"] == {venue: tr.holdout_input_file(venue) for venue in tr.VENUE_IDS} and holdout["status"] == tr.HOLDOUT_STATUS
     assert record["classification"]["rule"] == tr.HOLDOUT_RULE and record["classification"]["compared_with"] == "B2"
     assert record["publisher"] == tr.PUBLISHER_RULING
+    # review F3: the sources the holdout run must load, the guard line aside, and the one holdout plan id
+    assert record["code"] == {
+        "commit": CODE, "sources": tr.frozen_sources(), "guard": {"file": tr.GUARD_FILE, "shut": tr.GUARD_SHUT, "lifted": tr.GUARD_LIFTED}, "rule": tr.SOURCES_RULE,
+    }
+    assert holdout["plan_id"] == tr.HOLDOUT_PLAN_ID
     assert '"value"' not in artifact.decode()  # value-free: digests, ids, rules and the public words only
 
 
@@ -654,3 +797,5 @@ def test_the_freeze_is_written_once_through_the_v2_publisher_and_reproduced(free
     assert (status, lines[-1]) == (1, "freeze rbt105_freeze_v1: NOT reproduced")
     with pytest.raises(tr.TrendRunnerRefused, match="the freeze id is a plain name"):
         tr.freeze_directory(freeze_world.store, "../x")
+    status, lines = command(freeze_world, "freeze", plan_id="rbt105_freeze_v2")  # review F3: the one freeze
+    assert (status, lines[-1]) == (2, f"refused: FREEZE_REFUSED: the freeze is {tr.FREEZE_ID}")
