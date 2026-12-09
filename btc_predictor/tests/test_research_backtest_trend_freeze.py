@@ -249,6 +249,43 @@ def test_the_holdout_plan_replays_each_run_from_the_data_window_through_the_hold
     assert not tr._is_planned_result(a_result, entries[SMALL_HOLDOUT[0].entry_id], {**planned["manifest"], "run": {k: v for k, v in planned["manifest"]["run"].items() if k != "window"}}, "holdout_v1")
 
 
+@pytest.fixture
+def read_trap(monkeypatch):
+    """Every file read through ``Path.read_bytes``, the runner's only reader, so a test can show what was read."""
+
+    read: list[Path] = []
+    real = Path.read_bytes
+
+    def trapped(self):
+        read.append(Path(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", trapped)
+    return read
+
+
+def stored_holdout_plan(store_root, executed, plan_id="holdout_v1"):
+    _, (planned_bytes, files, _) = executed
+    directory = tr.plan_directory(store_root, plan_id)
+    directory.mkdir(parents=True)
+    (directory / tr.PLANNED_FILE).write_bytes(planned_bytes)
+    for name, content in files.items():
+        (directory / name).write_bytes(content)
+    return directory
+
+
+def test_no_holdout_result_is_read_while_the_guard_is_shut(tmp_path, executed, read_trap):
+    """Review F4: a stored holdout plan's ledger, results and report are refused before anything but its planned file
+    is read, by every reader, while the guard is shut."""
+
+    directory = stored_holdout_plan(tmp_path, executed)
+    for read in (lambda: tr._plan_entries(directory), lambda: tr._finished_ledger(tmp_path), lambda: tr.holdout_report(tmp_path, "holdout_v1", ticket="RBT-106", code_commit=CODE)):
+        read_trap.clear()
+        with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the holdout is shut"):
+            read()
+        assert [path for path in read_trap if directory in path.parents] in ([], [directory / tr.PLANNED_FILE])
+
+
 def test_a_holdout_run_is_refused_while_the_guard_is_shut(executed):
     joined, _ = executed
     with pytest.raises(replay_inputs.ReplayInputRefused, match="HOLDOUT_WINDOW_NOT_AUTHORIZED"):
@@ -314,6 +351,23 @@ def command(world, *args, plan_id="holdout_v1"):
     lines: list[str] = []
     status = tr.main([*args, "--store", str(world.store), "--plan-id", plan_id, "--ticket", "RBT-106"], out=lines.append)
     return status, lines
+
+
+def test_the_command_line_reads_no_holdout_result_or_report_while_the_guard_is_shut(holdout_world, executed, read_trap):
+    """Review F4: ``verify``, ``report`` and ``verify-report`` of a stored holdout plan refuse while the guard is shut,
+    having read its planned file and nothing else of it, nor its stored report."""
+
+    directory = stored_holdout_plan(holdout_world.store, executed)
+    reports = tr.report_directory(holdout_world.store, "holdout_v1")
+    for command_name in ("verify", "report", "verify-report"):
+        if command_name == "verify-report":
+            reports.mkdir(parents=True)
+            (reports / tr.HOLDOUT_REPORT_FILE).write_bytes(b'{"ticket": "RBT-106", "ledger": {"entries": []}}')
+        read_trap.clear()
+        status, lines = command(holdout_world, command_name)
+        assert status == 2 and "HOLDOUT_REFUSED: the holdout is shut" in lines[-1], (command_name, lines)
+        held = [path for path in read_trap if directory in path.parents or reports in path.parents]
+        assert held in ([], [directory / tr.PLANNED_FILE]), (command_name, held)
 
 
 def test_the_holdout_plan_refuses_to_run_while_the_guard_is_shut_and_writes_nothing(holdout_world):
@@ -522,16 +576,13 @@ def test_the_freeze_refuses_a_report_its_stored_ledger_no_longer_gives(world, mo
         freeze(world)
 
 
-def test_the_freeze_refuses_a_holdout_plan_already_in_the_store(world, executed, monkeypatch):
-    _, (planned_bytes, files, _) = executed
-    directory = tr.plan_directory(world.store, "holdout_v1")
-    directory.mkdir(parents=True)
-    (directory / tr.PLANNED_FILE).write_bytes(planned_bytes)
-    for name, content in files.items():
-        (directory / name).write_bytes(content)
+def test_the_freeze_refuses_a_holdout_plan_already_in_the_store(world, executed, read_trap, monkeypatch):
+    directory = stored_holdout_plan(world.store, executed)
     monkeypatch.setattr(tr, "holdout_plan", lambda: SMALL_HOLDOUT)
-    with pytest.raises(tr.TrendRunnerRefused, match="FREEZE_REFUSED: the store must hold one finished plan of each .* and no holdout plan"):
+    read_trap.clear()
+    with pytest.raises(tr.TrendRunnerRefused, match="FREEZE_REFUSED: the store holds a holdout plan, holdout_v1, so the freeze is too late"):
         freeze(world)
+    assert [path for path in read_trap if directory in path.parents] == [directory / tr.PLANNED_FILE]  # review F4
 
 
 def test_the_freeze_refuses_a_no_go_or_a_kept_add_on(tmp_path):

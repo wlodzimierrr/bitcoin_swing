@@ -1322,7 +1322,8 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     its digest record, published before it, names (review V1). Every result has its digest record, naming the digest
     its completion names; an entry without a result has none. A plan's closing summary, when present, must agree with
     the completions and complete every entry. A completion, a digest record or a result naming no planned entry
-    refuses.
+    refuses. A holdout plan's ledger is refused while the guard is shut, before anything but its planned file is read
+    (RBT-105 review F4): every reader of a plan's entries or results comes through here.
     """
 
     entries: list[dict[str, Any]] = []
@@ -1335,6 +1336,9 @@ def _plan_entries(directory: Path) -> tuple[list[dict[str, Any]], bool]:
     planned = json.loads(planned_bytes)
     if planned.get("ledger_version") != LEDGER_VERSION or planned.get("plan_id") != directory.name:
         raise TrendRunnerRefused("LEDGER_REFUSED", f"{directory.name}'s planned file is not this ledger's")
+    manifest = planned.get("manifest")
+    if isinstance(manifest, dict) and isinstance(manifest.get("run"), dict) and manifest_window(manifest) == HOLDOUT_WINDOW:
+        require_holdout_open()  # RBT-105 review F4: no holdout result is read while the guard is shut
     planned_sha256 = sha256_hex(planned_bytes)
     identifiers = [entry["entry_id"] for entry in planned["entries"]]
     done: dict[str, dict[str, Any]] = {}
@@ -2159,9 +2163,11 @@ def holdout_report(
     The plan must be the holdout plan, on the holdout window, and finished, and each result must hold exactly the
     bytes its ledger names. The report carries every run's counts and metrics over its whole replay, the candidate and
     B2 compared over the holdout on every venue and rung, and the preregistered classification. Its ledger snapshot
-    is RBT-103's: the holdout plan adds no trial. It reads no dataset and runs nothing.
+    is RBT-103's: the holdout plan adds no trial. It reads no dataset and runs nothing, and nothing at all while the
+    guard is shut (review F4).
     """
 
+    require_holdout_open()
     directory = plan_directory(store_root, plan_id)
     entries, summarized = _plan_entries(directory)
     if not summarized:
@@ -2347,9 +2353,12 @@ def freeze_record(
     plans_root = store_root / PRIVATE_LAYOUT
     kinds: dict[str, list[str]] = {}
     for directory in sorted(plans_root.iterdir()) if plans_root.is_dir() else ():
+        kind = plan_kind_at(directory, directory.name)  # its planned file alone (review F4)
+        if kind == HOLDOUT_PLAN:
+            raise TrendRunnerRefused("FREEZE_REFUSED", f"the store holds a holdout plan, {directory.name}, so the freeze is too late")
         if not _plan_entries(directory)[1]:
             raise TrendRunnerRefused("FREEZE_REFUSED", f"plan {directory.name} is unfinished, so nothing is frozen")
-        kinds.setdefault(plan_kind_at(directory, directory.name), []).append(directory.name)
+        kinds.setdefault(kind, []).append(directory.name)
     expected = [DEVELOPMENT_PLAN, *addon_kinds]
     if sorted(kinds) != sorted(expected) or any(len(ids) != 1 for ids in kinds.values()):
         raise TrendRunnerRefused("FREEZE_REFUSED", f"the store must hold one finished plan of each of {expected}, and no holdout plan")
@@ -2509,6 +2518,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             if directory.is_symlink() or not directory.is_dir():
                 raise TrendRunnerRefused("REPORT_REFUSED", f"plan {args.plan_id} does not exist, so it is not reported")
             kind = plan_kind_at(directory, args.plan_id)  # RBT-104: the development report, or an add-on's
+            if kind == HOLDOUT_PLAN:
+                require_holdout_open()  # review F4: before its results or its stored report are read
             name, make = report_file_of_kind(kind), report_of_kind(kind)
             if args.command == "report":
                 report_bytes, index_bytes = make(store.root, args.plan_id, ticket=args.ticket, code_commit=code)
