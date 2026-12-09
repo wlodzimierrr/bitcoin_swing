@@ -86,9 +86,9 @@ def test_only_the_holdout_plans_ledger_names_its_window():
 
 
 def test_the_holdout_inputs_join_the_identity_only_when_read():
-    assert "holdout_input_sha256" not in rr.DATA.identity()
-    joined = replace(rr.DATA, holdout_input_sha256={"COINBASE": "b" * 64, "BITSTAMP": "a" * 64})
-    assert joined.identity() == {**rr.DATA.identity(), "holdout_input_sha256": {"BITSTAMP": "a" * 64, "COINBASE": "b" * 64}}
+    assert "holdout_inputs" not in rr.DATA.identity()
+    joined = replace(rr.DATA, holdout_inputs={"COINBASE": {"sha256": "b" * 64}, "BITSTAMP": {"sha256": "a" * 64}})
+    assert joined.identity() == {**rr.DATA.identity(), "holdout_inputs": {"BITSTAMP": {"sha256": "a" * 64}, "COINBASE": {"sha256": "b" * 64}}}
 
 
 # --- the guard and the holdout inputs ----------------------------------------------------------------------------
@@ -99,10 +99,18 @@ def dev_bars(venue_id, days=60):
     return tuple(hourly_series(rr.prices(days, phase, drift), venue=rr.VENUE_FIXTURES[venue_id]))
 
 
-def holdout_rows(venue_id, days=181, start=date(2026, 1, 1), level=150):
+INGESTED = datetime(2026, 7, 5, tzinfo=UTC)  # a bulk ingestion time, as the RBT-003 path stores each row's (review F1)
+
+
+def holdout_rows(venue_id, days=181, start=date(2026, 1, 1), level=150, missing=()):
     phase, drift = rr.SHAPES[venue_id]
     closes = [D(level) + price / 4 for price in rr.prices(days, phase, drift)]
-    return tuple(hourly_series(closes, start=start, venue=rr.VENUE_FIXTURES[venue_id]))
+    bars = hourly_series(closes, start=start, venue=rr.VENUE_FIXTURES[venue_id], missing_hours=missing)
+    return tuple(replace(bar, ingested_at=INGESTED) for bar in bars)
+
+
+def hours(first, count):
+    return [first + timedelta(hours=index) for index in range(count)]
 
 
 def holdout_bytes(venue_id, rows):
@@ -131,13 +139,24 @@ def test_the_holdout_stays_shut_until_the_guard_is_lifted(tmp_path):
         tr.load_holdout_bars(tmp_path, DEV)
 
 
-def test_the_holdout_inputs_continue_each_venues_development_bars(tmp_path, opened):
+def test_the_holdout_inputs_continue_each_venues_development_bars_as_replay_bars(tmp_path, opened):
     write_holdout_inputs(tmp_path)
     joined = tr.load_holdout_bars(tmp_path, DEV)
     for venue_id in tr.VENUE_IDS:
         data = (tmp_path / tr.HOLDOUT_INPUTS / tr.holdout_input_file(venue_id)).read_bytes()
-        assert joined.bars[venue_id] == DEV.bars[venue_id] + holdout_rows(venue_id)
-        assert joined.holdout_input_sha256[venue_id] == hashlib.sha256(data).hexdigest()
+        rows = holdout_rows(venue_id)
+        assert {row.ingested_at for row in rows} == {INGESTED}  # as stored
+        # review F1: each bar available at its close boundary, as the replay inputs make the development bars
+        assert joined.bars[venue_id] == DEV.bars[venue_id] + tuple(replace(row, ingested_at=row.timestamp + timedelta(hours=1)) for row in rows)
+        named = joined.holdout_inputs[venue_id]
+        assert (named["file"], named["sha256"]) == (tr.holdout_input_file(venue_id), hashlib.sha256(data).hexdigest())
+        assert named["coverage"] == {
+            "identity": dict(zip(("exchange", "symbol", "provider"), rr.VENUE_FIXTURES[venue_id], strict=True)) | {"timeframe": "1h"},
+            "record_count": 4344,
+            "first_observation": "2026-01-01T00:00:00+00:00",
+            "last_observation": "2026-06-30T23:00:00+00:00",
+            "gaps": {"method": "OWNER_BAR_GRID", "gap_count": 0, "missing_slot_count": 0, "off_grid_observation_count": 0, "not_evaluated_reason": None, "spans": []},
+        }
     assert tr.holdout_input_file("BITSTAMP") == "ohlcv_1h_bitstamp.json.gz"
     assert (joined.private_commit, joined.index_sha256, joined.venue_manifest_sha256) == (DEV.private_commit, DEV.index_sha256, DEV.venue_manifest_sha256)
 
@@ -146,24 +165,47 @@ def test_the_holdout_inputs_are_refused_unless_each_is_its_venues_holdout_series
     directory = write_holdout_inputs(tmp_path)
     name = tr.holdout_input_file("COINBASE")
     good = (directory / name).read_bytes()
+    first, last = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 6, 30, 23, tzinfo=UTC)
     cases = {
         "not in the store": None,
         "is not gzip": gzip.decompress(good),
+        "is not the deterministic gzip of its bytes": gzip.compress(gzip.decompress(good), compresslevel=1, mtime=0),  # review F6
         "holds a bar outside the holdout window": holdout_bytes("COINBASE", holdout_rows("COINBASE", days=3, start=date(2025, 12, 30))),
         "empty": holdout_bytes("COINBASE", ()),
+        # the owner's ruling on completeness (review 1): both ends present, and no run of 24 or more missing hours
+        "does not hold the holdout's first and last hour": holdout_bytes("COINBASE", holdout_rows("COINBASE", missing=[first])),
+        "does not hold the holdout's first and last hour ": holdout_bytes("COINBASE", holdout_rows("COINBASE", missing=[last])),
+        "misses 24 or more hours in a row": holdout_bytes("COINBASE", holdout_rows("COINBASE", missing=hours(datetime(2026, 3, 9, 7, tzinfo=UTC), 24))),
     }
     for message, data in cases.items():
         (directory / name).unlink(missing_ok=True)
         if data is not None:
             (directory / name).write_bytes(data)
-        with pytest.raises(tr.TrendRunnerRefused, match=message):
+        with pytest.raises(tr.TrendRunnerRefused, match=message.strip()):
             tr.load_holdout_bars(tmp_path, DEV)
-    (directory / name).write_bytes(gzip.compress(gzip.decompress(good) + b" "))  # not the canonical encoding
+    (directory / name).write_bytes(backfill.deterministic_gzip(gzip.decompress(good) + b" "))  # not the canonical encoding
     with pytest.raises(DatasetBuildRefused):
         tr.load_holdout_bars(tmp_path, DEV)
     (directory / name).write_bytes(holdout_bytes("COINBASE", holdout_rows("BITSTAMP")))  # another venue's bars, which the codec reads
     with pytest.raises(tr.TrendRunnerRefused, match="holds a bar of another series than its venue's"):
         tr.load_holdout_bars(tmp_path, DEV)
+
+
+def test_the_holdout_inputs_keep_gaps_shorter_than_a_day_and_record_them(tmp_path, opened):
+    """The owner's ruling on completeness (review 1): a gap of up to 23 hours is kept, as Rulebook v2.0 section 12
+    keeps gaps, and recorded in the identity as the dataset index records the development window's."""
+
+    hole = hours(datetime(2026, 3, 9, 7, tzinfo=UTC), 23)
+    write_holdout_inputs(tmp_path, {"COINBASE": holdout_rows("COINBASE", missing=[*hole, datetime(2026, 5, 2, 4, tzinfo=UTC)])})
+    joined = tr.load_holdout_bars(tmp_path, DEV)
+    gaps = joined.holdout_inputs["COINBASE"]["coverage"]["gaps"]
+    assert (gaps["gap_count"], gaps["missing_slot_count"]) == (2, 24) and joined.holdout_inputs["COINBASE"]["coverage"]["record_count"] == 4320
+    assert gaps["spans"] == [
+        {"first_missing": "2026-03-09T07:00:00+00:00", "last_missing": "2026-03-10T05:00:00+00:00", "missing_slots": 23},
+        {"first_missing": "2026-05-02T04:00:00+00:00", "last_missing": "2026-05-02T04:00:00+00:00", "missing_slots": 1},
+    ]
+    assert len(joined.bars["COINBASE"]) == len(DEV.bars["COINBASE"]) + 4320
+    assert joined.identity()["holdout_inputs"]["COINBASE"]["coverage"]["gaps"] == gaps
 
 
 # --- the holdout run on synthetic bars ---------------------------------------------------------------------------
@@ -190,7 +232,7 @@ def test_the_holdout_plan_replays_each_run_from_the_data_window_through_the_hold
     joined, (planned_bytes, files, completed) = executed
     planned = json.loads(planned_bytes)
     assert planned["manifest"]["run"]["window"] == replay_inputs.HOLDOUT_WINDOW.as_record()
-    assert planned["manifest"]["dataset"] == joined.identity() and "holdout_input_sha256" in planned["manifest"]["dataset"]
+    assert planned["manifest"]["dataset"] == joined.identity() and "holdout_inputs" in planned["manifest"]["dataset"]
     assert [entry["status"] for entry in completed["entries"]] == [tr.COMPLETED] * len(SMALL_HOLDOUT)
     entries = {entry["entry_id"]: entry for entry in planned["entries"]}
     for planned_run in SMALL_HOLDOUT:

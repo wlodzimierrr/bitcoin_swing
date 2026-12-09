@@ -60,7 +60,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, NoReturn
@@ -586,9 +586,10 @@ class FrozenVenueBars:
     etf_flows: tuple[EtfFlow, ...] = ()
     etf_market_holidays: tuple[date, ...] | None = None
     etf_input_sha256: str | None = None
-    # RBT-105: each venue's holdout input file's digest, once the holdout's bars continue the development bars
-    # (policy V8 section 12); a plan reading them binds them, and any other identity is exactly as before
-    holdout_input_sha256: Mapping[str, str] | None = None
+    # RBT-105: each venue's holdout input, once the holdout's bars continue the development bars (policy V8 section
+    # 12): its file, its digest and its coverage, the gap spans included (owner ruling on review 1, 2026-12-09); a
+    # plan reading them binds them, and any other identity is exactly as before
+    holdout_inputs: Mapping[str, Mapping[str, Any]] | None = None
 
     def identity(self, *, basis: bool = False, funding: bool = False, etf: bool = False) -> dict[str, Any]:
         """The dataset a plan reads. A plan reading the basis also binds the extended snapshot's manifest, and one
@@ -609,8 +610,8 @@ class FrozenVenueBars:
                 reader = "A2 has no funding rows" if funding else "A3 has no ETF flow rows"
                 raise TrendRunnerRefused("DATASET_REFUSED", f"the dataset has no shared snapshot, so {reader}")
             identity["shared_manifest_sha256"] = self.shared_manifest_sha256
-        if self.holdout_input_sha256 is not None:
-            identity["holdout_input_sha256"] = dict(sorted(self.holdout_input_sha256.items()))
+        if self.holdout_inputs is not None:
+            identity["holdout_inputs"] = _as_json(dict(sorted(self.holdout_inputs.items())))
         return identity
 
 
@@ -687,26 +688,39 @@ def require_holdout_open() -> None:
         raise TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout is shut: RBT-106 lifts the guard in its own reviewed commit (policy V8 section 12)")
 
 
+HOLDOUT_LAST_HOUR = HOLDOUT_WINDOW.end - timedelta(hours=1)
+HOLDOUT_LONGEST_GAP_HOURS = 23  # owner ruling on review 1 (2026-12-09): no run of 24 or more missing hours
+
+
 def load_holdout_bars(store_root: Path, frozen: FrozenVenueBars) -> FrozenVenueBars:
-    """RBT-105 (owner ruling 2026-12-09, policy V8 section 12): each venue's development bars continued by its
-    holdout bars, with each holdout input file's digest in the identity.
+    """RBT-105 (owner rulings 2026-12-09, policy V8 section 12): each venue's development bars continued by its
+    holdout bars, with each holdout input's file, digest and coverage in the identity.
 
     Refused while the guard is shut. Each venue's file must be its ``1h`` series in the frozen dataset's own encoding:
-    the canonical bytes of ``dataset_build.input_file_bytes``, compressed by its deterministic gzip, which
-    ``parse_input_file`` alone accepts. Every bar must be its venue's series, by the series' identity fields, which
-    the codec does not check, and lie in the holdout window, so the development bars stay the frozen dataset's. The
-    engine's replay then checks the series as it checks any.
+    the canonical bytes of ``dataset_build.input_file_bytes``, which ``parse_input_file`` alone accepts, compressed
+    by its deterministic gzip, exactly (review F6). Every bar must be its venue's series, by the series' identity
+    fields, which the codec does not check, and lie in the holdout window, so the development bars stay the frozen
+    dataset's.
+
+    The bars are then made replay bars exactly as RBT-001's replay inputs make the development bars (review F1):
+    each bar available at its close boundary, its stored ingestion time kept only in the file the digest binds, with
+    that owner's checks (``replay_inputs._replay_bar_series``). Its coverage is that owner's summary, as the dataset
+    index records the development window's. The owner's ruling on completeness (review 1): each venue holds the
+    holdout's first and last hour, with no run of 24 or more missing hours; shorter gaps are kept, as Rulebook v2.0
+    section 12 keeps them.
     """
 
     import gzip
 
     from btc_predictor.research_backtest import dataset_build as build
+    from btc_predictor.research_backtest import replay_inputs
+    from btc_predictor.research_backtest.backfill_run import deterministic_gzip
     from btc_predictor.research_backtest.dataset_reader import SERIES_BY_NAME
 
     require_holdout_open()
     directory = store_root / HOLDOUT_INPUTS
     bars: dict[str, tuple[OhlcvBar, ...]] = {}
-    digests: dict[str, str] = {}
+    inputs: dict[str, dict[str, Any]] = {}
     for venue in REPLAY_VENUES:
         name = holdout_input_file(venue.venue_id)
         path = directory / name
@@ -717,15 +731,31 @@ def load_holdout_bars(store_root: Path, frozen: FrozenVenueBars) -> FrozenVenueB
             canonical = gzip.decompress(data)
         except (OSError, EOFError) as error:
             raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout input {name} is not gzip") from error
+        if deterministic_gzip(canonical) != data:
+            raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout input {name} is not the deterministic gzip of its bytes")
         series = SERIES_BY_NAME[build.venue_series_name(venue)]
         rows = build.parse_input_file(series, canonical)
         if not rows or any(not HOLDOUT_WINDOW.contains(row.timestamp) for row in rows):
             raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout input {name} is empty or holds a bar outside the holdout window")
         if any(getattr(row, field) != value for row in rows for field, value in series.identity):  # the codec reads any venue's
             raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout input {name} holds a bar of another series than its venue's")
-        bars[venue.venue_id] = tuple(frozen.bars[venue.venue_id]) + tuple(rows)
-        digests[venue.venue_id] = sha256_hex(data)
-    return replace(frozen, bars=bars, holdout_input_sha256=digests)
+        replayed, _ = replay_inputs._replay_bar_series(
+            rows,
+            family=replay_inputs.REFERENCE_PRICE_FAMILY,
+            venue=venue,
+            window=HOLDOUT_WINDOW,
+            mixed_reason="MIXED_VENUE_SERIES_REFUSED",
+            allow_empty=False,
+        )
+        coverage = replay_inputs._bar_series_summary(replayed)
+        gaps = coverage["gaps"]
+        if (coverage["first_observation"], coverage["last_observation"]) != (HOLDOUT_WINDOW.start.isoformat(), HOLDOUT_LAST_HOUR.isoformat()):
+            raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout input {name} does not hold the holdout's first and last hour")
+        if gaps["not_evaluated_reason"] is not None or any(span["missing_slots"] > HOLDOUT_LONGEST_GAP_HOURS for span in gaps["spans"]):
+            raise TrendRunnerRefused("HOLDOUT_REFUSED", f"the holdout input {name} misses 24 or more hours in a row")
+        bars[venue.venue_id] = tuple(frozen.bars[venue.venue_id]) + replayed
+        inputs[venue.venue_id] = {"file": name, "sha256": sha256_hex(data), "coverage": coverage}
+    return replace(frozen, bars=bars, holdout_inputs=inputs)
 
 
 # --- one run, and the plan -----------------------------------------------------------------------------------
