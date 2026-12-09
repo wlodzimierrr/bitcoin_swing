@@ -2301,7 +2301,8 @@ HOLDOUT_STEPS = (
     "it collects 2026-01-01 00:00 .. 2026-06-30 23:00 through the RBT-003 path, only the three venues' 1h series, "
     "since no add-on was kept, and puts each venue's series in the store as this record's holdout inputs name",
     "it runs this record's holdout plan once, under the plan id this record names and with the guard lifted, by "
-    "`run --plan-kind HOLDOUT`, with every btc_predictor module it loads, and every other file this record names, "
+    "`run --plan-kind HOLDOUT`, launched as `python -B -X pycache_prefix=<a new, empty directory>` so that every "
+    "module runs from its source, with every btc_predictor module it loads, and every other file this record names, "
     "this record's frozen source, the guard line aside: the frozen candidate and B2 on three venues and three rungs, "
     "each replaying continuously from the data window's start through the holdout window",
     "it reports the plan by `report`, measuring each run's day-end NAV from 2026-01-01 00:00, marked at that "
@@ -2324,6 +2325,26 @@ SOURCES_RULE = (
     "in its guard line, HOLDOUT_OPENING_AUTHORIZED = False lifted to True (owner ruling on RBT-105 review 1, "
     "2026-12-09)"
 )
+
+
+SOURCE_LAUNCH = "python -B -X pycache_prefix=<a new, empty directory> -m btc_predictor.research_backtest.trend_runner"
+
+
+def require_source_execution(refusal: str) -> None:
+    """RBT-105 re-review N1: this process ran every module from its source, never from cached bytecode.
+
+    It writes no bytecode (``-B``), and its bytecode cache is a prefix directory that holds nothing (``-X
+    pycache_prefix``). The interpreter then reads cached bytecode only from that directory, never from the
+    ``__pycache__`` directories beside the sources; with nothing ever written there, nothing was read, so each module
+    ran from the source the check hashes. The freeze and the holdout commands are launched so (:data:`SOURCE_LAUNCH`).
+    """
+
+    prefix = sys.pycache_prefix
+    if not (sys.flags.dont_write_bytecode and sys.dont_write_bytecode) or prefix is None:
+        raise TrendRunnerRefused(refusal, f"this process may run cached bytecode, not its sources: launch it as {SOURCE_LAUNCH}")
+    directory = Path(prefix)
+    if directory.is_symlink() or not directory.is_dir() or any(directory.iterdir()):
+        raise TrendRunnerRefused(refusal, f"the bytecode cache prefix is not an empty directory: launch it as {SOURCE_LAUNCH}")
 
 
 def code_root() -> Path:
@@ -2363,6 +2384,7 @@ def check_frozen_sources(sources: Mapping[str, str], refusal: str) -> None:
     its frozen file, since the computation reads some, such as the strategy configuration. Re-review N5: the tests'
     modules are no exception, and a module loaded from the package's directory under another name is checked too."""
 
+    require_source_execution(refusal)  # re-review N1: the modules ran from the sources checked here
     root = code_root()
     package = root / "btc_predictor"
     for relative, digest in sorted(sources.items()):

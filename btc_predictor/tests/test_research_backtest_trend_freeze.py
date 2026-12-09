@@ -12,7 +12,9 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import shutil
+import subprocess
 import sys
 import types
 from dataclasses import replace
@@ -38,6 +40,17 @@ CODE = "c" * 40
 DAY = timedelta(days=1)
 VENUES = {venue.venue_id: venue for venue in tr.REPLAY_VENUES}
 SMALL_B2 = next(configuration for configuration in rt.SMALL_BENCHMARKS if configuration.kind == tc.B2)
+
+
+REAL_SOURCE_EXECUTION = tr.require_source_execution
+
+
+@pytest.fixture(autouse=True)
+def from_sources(monkeypatch):
+    """Pytest runs modules from rewritten and cached bytecode, so the check that a process ran every module from its
+    source (re-review N1) is lifted for these in-process tests; its own tests below use the real one."""
+
+    monkeypatch.setattr(tr, "require_source_execution", lambda refusal: None)
 
 
 @pytest.fixture
@@ -685,6 +698,75 @@ def test_verify_report_checks_the_sources_after_making_the_report_again(holdout_
     monkeypatch.setattr(tr, "holdout_report", loading)
     status, lines = command(holdout_world, "verify-report", plan_id=plan_id)
     assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
+
+
+def test_the_process_must_run_every_module_from_its_source(monkeypatch, tmp_path):
+    """Re-review N1: no bytecode written, and an empty bytecode cache prefix, or the binding refuses."""
+
+    empty = tmp_path / "prefix"
+    empty.mkdir()
+    monkeypatch.setattr(sys, "flags", types.SimpleNamespace(dont_write_bytecode=True))
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.setattr(sys, "pycache_prefix", str(empty))
+    REAL_SOURCE_EXECUTION("HOLDOUT_REFUSED")
+    held = tmp_path / "held"
+    held.mkdir()
+    (held / "stale.pyc").write_bytes(b"")
+    (tmp_path / "link").symlink_to(empty)
+    cases = [
+        ("flags", types.SimpleNamespace(dont_write_bytecode=False), "may run cached bytecode"),
+        ("dont_write_bytecode", False, "may run cached bytecode"),
+        ("pycache_prefix", None, "may run cached bytecode"),
+        ("pycache_prefix", str(tmp_path / "missing"), "is not an empty directory"),
+        ("pycache_prefix", str(held), "is not an empty directory"),
+        ("pycache_prefix", str(tmp_path / "link"), "is not an empty directory"),
+    ]
+    for name, value, message in cases:
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, name, value)
+            with pytest.raises(tr.TrendRunnerRefused, match=f"HOLDOUT_REFUSED: .*{message}"):
+                REAL_SOURCE_EXECUTION("HOLDOUT_REFUSED")
+    monkeypatch.setattr(tr, "require_source_execution", REAL_SOURCE_EXECUTION)
+    monkeypatch.setattr(sys, "pycache_prefix", None)
+    with pytest.raises(tr.TrendRunnerRefused, match="may run cached bytecode"):  # the binding checks it first
+        tr.check_frozen_sources(tr.frozen_sources(), "HOLDOUT_REFUSED")
+
+
+def test_a_forged_bytecode_cache_cannot_run_under_the_source_launch(tmp_path):
+    """Re-review N1, in real processes: a valid cached bytecode file with other code, beside an unchanged source,
+    runs in a plain process, which the binding refuses; launched as the binding requires, the source runs, and the
+    cache prefix stays empty."""
+
+    import py_compile
+
+    package = tmp_path / "forged" / "forged_pkg"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    source = package / "mod.py"
+    source.write_text("X = 2\n")
+    cached = Path(py_compile.compile(str(source), cfile=str(package / "__pycache__" / f"mod.{sys.implementation.cache_tag}.pyc")))
+    source.write_text("X = 1\n")  # the same size; its timestamp set back to the cache's, so the cache stays valid
+    stamp = int.from_bytes(cached.read_bytes()[8:12], "little")
+    os.utime(source, (stamp, stamp))
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    probe = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(tmp_path / 'forged')!r})\n"
+        "import forged_pkg.mod as forged\n"
+        "from btc_predictor.research_backtest import trend_runner as tr\n"
+        "try:\n"
+        "    tr.require_source_execution('HOLDOUT_REFUSED')\n"
+        "    print(forged.X, 'ran from its sources')\n"
+        "except tr.TrendRunnerRefused as error:\n"
+        "    print(forged.X, error)\n"
+    )
+    environment = {"PYTHONPATH": str(tr.code_root()), "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    plain = subprocess.run([sys.executable, "-c", probe], env=environment, capture_output=True, text=True, check=True)
+    assert plain.stdout.startswith("2 HOLDOUT_REFUSED: this process may run cached bytecode"), plain.stdout + plain.stderr
+    launched = subprocess.run([sys.executable, "-B", "-X", f"pycache_prefix={prefix}", "-c", probe], env=environment, capture_output=True, text=True, check=True)
+    assert launched.stdout == "1 ran from its sources\n", launched.stdout + launched.stderr
+    assert list(prefix.iterdir()) == []
 
 
 def test_only_the_guard_line_may_differ_from_the_frozen_source():
