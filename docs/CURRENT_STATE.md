@@ -1867,8 +1867,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
   A2, the funding-extreme haircut, and A3, the ETF-outflow haircut, are
-  closed, all `NOT_KEPT` (below). A4, the distant emergency stop, is at
-  its code's review. The owner
+  closed, all `NOT_KEPT` (below). A4, the distant emergency stop, is
+  `NOT_KEPT`; its run is at its check. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2094,7 +2094,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       - 31 of 31 mutants are killed.
       - The full suite passed on 2026-12-09 at `e90ea4f`: 9,554 passed,
         3 skipped, 1 xfailed and 0 failed.
-  - **Next:** A4's independent xHigh code review.
+    - **Its independent review PASSED** on 2026-12-09 at `612e3cc` with
+      no finding.
+  - **The run** (plan `rbt104_a4_v1`, 2026-12-09) on the owner's PC, at
+    `612e3cc`: 18 runs, all reproduced byte for byte, and the report,
+    reproduced too. The private files are committed as `0823656`.
+  - **A4: NOT_KEPT** under V8 §9. The public record states only the
+    decision and the criterion; the values stay private.
+  - **Next:** the independent xHigh check of A4's run, then A5's spec.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2449,16 +2456,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A4's spec
-  second re-review, 2026-12-08.
-  - **Result:** independent xHigh PASS (Codex, report-only) at `6fcf380`,
-    with no finding. The spec is final.
-  - **Checked:** N1's fix in every inherited case; the records; the hash
-    and the byte scope; the earlier reviews' conclusions.
+- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A4's code
+  review, 2026-12-09.
+  - **Result:** independent xHigh PASS (Codex, report-only) at `612e3cc`,
+    with no finding.
+  - **Checked:** the spec clause by clause; the core replay A4 reads; the
+    core's and A1's to A3's synthetic outputs (746 digests identical) and
+    spec hashes; point in time; the plan, ledger and recovery; the
+    report; robustness and speed; an independent mutation round.
   - **Holdout:** no holdout or prohibited-window exposure.
 - **Preceding completed review (EPIC Y V2):** RBT-104 add-on A4's spec
-  re-review, 2026-12-08: independent xHigh FAIL (Codex, report-only) at
-  `2eebeb4`, with N1 (P2), fixed in `b80bfc7` as the owner ruled.
+  second re-review, 2026-12-08: independent xHigh PASS (Codex,
+  report-only) at `6fcf380`, with no finding. The spec is final.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -2976,9 +2985,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh review of RBT-104 add-on
-  A4's code (`886b64d`, the distant emergency stop). The full suite
-  passed on 2026-12-09 at `e90ea4f`: 9,554 passed, 0 failed. A4's spec is final: its second re-review PASSED on
+- **Next EPIC Y action:** the independent xHigh check of RBT-104 add-on
+  A4's run (plan `rbt104_a4_v1` at `612e3cc`, private `0823656`), on a
+  value-free record. A4, the distant emergency stop, is `NOT_KEPT`. Its
+  code review PASSED on 2026-12-09 with no finding; the full suite passed
+  at `e90ea4f`: 9,554 passed, 0 failed. After the check comes A5's spec,
+  adding to winners compared with volatility sizing, whose form and
+  values the owner approves before its first run. A4's spec is final: its second re-review PASSED on
   2026-12-08 at `6fcf380` with no finding, after the fixes `5bfabd0`,
   `40a8162` and `b80bfc7`. The code's tests include a re-entry with the
   NAV stop in force, with and without a remaining holding. The first review PASSED WITH NON-BLOCKING FINDINGS,
