@@ -253,7 +253,7 @@ def test_the_holdout_plan_replays_each_run_from_the_data_window_through_the_hold
         assert measured["metrics"]["calmar"] == calmar["calmar"] and measured["metrics"]["maximum_drawdown"] == calmar["maximum_drawdown"]
         assert not tr._is_planned_result({**result, "metrics": {**measured, "first_instant": run["first_instant"]}}, entries[planned_run.entry_id], planned["manifest"], "holdout_v1")
     index = json.loads(tr.public_index("holdout_v1", "RBT-106", planned_bytes, files, completed, json.loads(files[tr.MANIFEST_FILE])))
-    assert index["holdout"] == tr.HOLDOUT_SPENT
+    assert (index["holdout"], index["evidence_status"]) == (tr.HOLDOUT_SPENT, tr.HOLDOUT_EVIDENCE)  # review F8
     a_result = json.loads(files[SMALL_HOLDOUT[0].result_file])
     assert not tr._is_planned_result(a_result, entries[SMALL_HOLDOUT[0].entry_id], {**planned["manifest"], "run": {k: v for k, v in planned["manifest"]["run"].items() if k != "window"}}, "holdout_v1")
 
@@ -404,8 +404,11 @@ def test_the_command_line_reads_no_holdout_result_or_report_while_the_guard_is_s
         assert held in ([], [directory / tr.PLANNED_FILE]), (command_name, held)
 
 
-def test_the_holdout_plan_refuses_to_run_while_the_guard_is_shut_and_writes_nothing(holdout_world):
+def test_the_holdout_plan_refuses_to_run_while_the_guard_is_shut_and_writes_nothing(holdout_world, monkeypatch):
+    loaded: list = []
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store: loaded.append(store))  # review F7: a dataset-read trap
     status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT")
+    assert loaded == []  # refused before the frozen dataset is read
     assert status == 2 and "HOLDOUT_REFUSED: the holdout is shut" in lines[-1]
     assert not (holdout_world.store / tr.PRIVATE_LAYOUT).exists() and list((holdout_world.public / tp.PUBLIC_DIRECTORY).iterdir()) == []
 

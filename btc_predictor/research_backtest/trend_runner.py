@@ -1038,7 +1038,8 @@ def public_index(plan_id: str, ticket: str, planned_bytes: bytes, files: Mapping
             "canonical_reference": CANONICAL_REFERENCE,
             "policy": core.POLICY_ID,
             "strategy_version": core.STRATEGY_VERSION,
-            "evidence_status": DEVELOPMENT_EVIDENCE,
+            # RBT-105 review F8: the holdout plan's index names the holdout's evidence status, not development's
+            "evidence_status": HOLDOUT_EVIDENCE if manifest_window(manifest) == HOLDOUT_WINDOW else DEVELOPMENT_EVIDENCE,
             "prohibited_uses": list(PROHIBITED_USES),
             "holdout": HOLDOUT_SPENT if manifest_window(manifest) == HOLDOUT_WINDOW else HOLDOUT_STATUS,
             "identity": {**dict(manifest["run"]), **dict(manifest["dataset"])},
