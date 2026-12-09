@@ -290,11 +290,15 @@ def test_no_holdout_result_is_read_while_the_guard_is_shut(tmp_path, executed, r
     is read, by every reader, while the guard is shut."""
 
     directory = stored_holdout_plan(tmp_path, executed)
-    for read in (lambda: tr._plan_entries(directory), lambda: tr._finished_ledger(tmp_path), lambda: tr.holdout_report(tmp_path, "holdout_v1", ticket="RBT-106", code_commit=CODE)):
+    for read in (lambda: tr._plan_entries(directory), lambda: tr._finished_ledger(tmp_path)):
         read_trap.clear()
         with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the holdout is shut"):
             read()
-        assert [path for path in read_trap if directory in path.parents] in ([], [directory / tr.PLANNED_FILE])
+        assert [path for path in read_trap if directory in path.parents] == [directory / tr.PLANNED_FILE]
+    read_trap.clear()
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the holdout is shut"):
+        tr.holdout_report(tmp_path, "holdout_v1", ticket="RBT-106", code_commit=CODE)
+    assert read_trap == []  # the holdout report reads nothing at all while the guard is shut
 
 
 def test_a_holdout_run_is_refused_while_the_guard_is_shut(executed):
