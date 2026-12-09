@@ -778,9 +778,13 @@ def run_result(
     manifest: Mapping[str, Any],
     matched: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One run's private result: its manifests, the engine's records, its counts and its §18 metrics."""
+    """One run's private result: its manifests, the engine's records, its counts and its §18 metrics.
+
+    The metrics span the run from its trading start; a holdout run's span the holdout, from its first instant, its
+    day-end NAV marked there (policy V8 section 12; RBT-105 review F5), with the episodes it carries in."""
 
     fills = [record["fill"]["outcome"] if record["fill"] else None for record in run.records]
+    measured_from = HOLDOUT_START if run.window == HOLDOUT_WINDOW else run.trading_start
     return {
         "result_version": RESULT_VERSION,
         "plan_id": plan_id,
@@ -802,7 +806,7 @@ def run_result(
         "matched_exposure": None if matched is None else dict(matched),
         "decision_counts": _counts([record["outcome"] for record in run.records]),
         "fill_counts": _counts(fills),
-        "metrics": None if run.trading_start is None else metrics.span_metrics(run, run.trading_start, run.last_instant),
+        "metrics": None if run.trading_start is None else metrics.span_metrics(run, measured_from, run.last_instant),
         "metrics_reason": NO_TRADING_START if run.trading_start is None else None,
         "run": run.as_record(),
     }
@@ -1178,7 +1182,7 @@ def _is_planned_result(result: Any, entry: Mapping[str, Any], manifest: Mapping[
         and isinstance(result["decision_counts"], dict)
         and isinstance(result["fill_counts"], dict)
         and (
-            (_is_metrics_record(metrics_record, versions["metrics_version"], days[-1][0]) and reason is None)
+            (_is_metrics_record(metrics_record, versions["metrics_version"], days[-1][0], HOLDOUT_START.isoformat() if planned_window == HOLDOUT_WINDOW else None) and reason is None)
             or (metrics_record is None and reason == NO_TRADING_START)
         )
     )
@@ -1241,13 +1245,16 @@ def _is_record_fill(fill: Any, instant: str) -> bool:
     return shaped and fill["decision_instant"] == instant
 
 
-def _is_metrics_record(record: Any, metrics_version: str, last: str = DECISION_DAYS[-1][0]) -> bool:
+def _is_metrics_record(record: Any, metrics_version: str, last: str = DECISION_DAYS[-1][0], first: str | None = None) -> bool:
     """Review U1: a metrics record's version, which the plan fixes, and its last instant, the window's end instant
-    through which every span is measured; and the field names of its metrics, trades, episodes and years."""
+    through which every span is measured; and the field names of its metrics, trades, episodes and years. RBT-105
+    review F5: a holdout run's metrics also start at the holdout's first instant."""
 
     if not _has_fields(record, METRICS_FIELDS):
         return False
     if (record["metrics_version"], record["last_instant"]) != (metrics_version, last):
+        return False
+    if first is not None and record["first_instant"] != first:
         return False
     named = record["metrics"]
     if not _has_fields(named, METRIC_NAMES) or not all(_has_fields(metric, METRIC_FIELDS) for metric in named.values()):
@@ -2166,8 +2173,9 @@ def holdout_report(
     """RBT-105's report of the one finished holdout plan (policy V8 section 12) and its value-free public index.
 
     The plan must be the holdout plan, on the holdout window, and finished, and each result must hold exactly the
-    bytes its ledger names. The report carries every run's counts and metrics over its whole replay, the candidate and
-    B2 compared over the holdout on every venue and rung, and the preregistered classification. Its ledger snapshot
+    bytes its ledger names. The report carries every run's counts over its whole replay and its §18 metrics and
+    half-year results over the holdout, from its first instant (review F5), the candidate and B2 compared over the
+    holdout on every venue and rung, and the preregistered classification. Its ledger snapshot
     is RBT-103's: the holdout plan adds no trial. It reads no dataset and runs nothing, and nothing at all while the
     guard is shut (review F4).
     """

@@ -243,6 +243,15 @@ def test_the_holdout_plan_replays_each_run_from_the_data_window_through_the_hold
         assert tr._is_planned_result(result, entries[planned_run.entry_id], planned["manifest"], "holdout_v1")
         holdout_days = [record for record in run["records"] if record["instant"] > "2026-01-01" and record["outcome"] != tc.NO_DECISION_INCOMPLETE_DAY]
         assert holdout_days  # the frozen core decides through the holdout, its state carried in
+        # review F5: every §18 metric spans the holdout, from its first instant, its NAV marked there (V8 §12)
+        measured = result["metrics"]
+        assert (measured["first_instant"], measured["last_instant"], measured["days"]) == ("2026-01-01T00:00:00+00:00", "2026-07-01T00:00:00+00:00", 181)
+        start = next(point for point in run["day_ends"] if point["instant"] == "2026-01-01T00:00:00+00:00")
+        assert measured["start_nav"] == start["nav"] and measured["end_nav"] == run["day_ends"][-1]["nav"]
+        assert [year["year"] for year in measured["per_year"]] == [2026]
+        calmar = tr.metrics.span_calmar(tr.stored_day_ends(result), tr.HOLDOUT_START, replay_inputs.HOLDOUT_WINDOW.end)
+        assert measured["metrics"]["calmar"] == calmar["calmar"] and measured["metrics"]["maximum_drawdown"] == calmar["maximum_drawdown"]
+        assert not tr._is_planned_result({**result, "metrics": {**measured, "first_instant": run["first_instant"]}}, entries[planned_run.entry_id], planned["manifest"], "holdout_v1")
     index = json.loads(tr.public_index("holdout_v1", "RBT-106", planned_bytes, files, completed, json.loads(files[tr.MANIFEST_FILE])))
     assert index["holdout"] == tr.HOLDOUT_SPENT
     a_result = json.loads(files[SMALL_HOLDOUT[0].result_file])
@@ -421,6 +430,8 @@ def test_the_holdout_plan_runs_verifies_and_reports_once_the_guard_is_lifted(hol
     assert report["classification"]["label"] in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE)
     assert report["candidate"] == {"configuration": "CORE", "spec_sha256": tr.CORE_CONFIGURATION.spec_sha256(), "addons": []}
     assert len(report["comparisons"]) == 3 * len(tr.COST_PROFILES) and report["ledger"]["trial_count"] == 1
+    for run in report["runs"]:  # review F5: each run's §18 metrics and half-years over the holdout
+        assert run["metrics"]["first_instant"] == "2026-01-01T00:00:00+00:00" and [half["half_year"] for half in run["half_years"]] == ["2026-H1"]
     index = json.loads((holdout_world.public / tp.PUBLIC_DIRECTORY / f"{plan_id}_report_index.json").read_bytes())
     text = json.dumps(index)
     assert all(word not in text for word in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE, "calmar"))
