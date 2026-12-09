@@ -5711,7 +5711,7 @@ differ.
    dataset index publishes the development window's: missing hours, never
    a price.
 
-**Tests.** 33 in `test_research_backtest_trend_freeze.py`, 13 added by the
+**Tests.** 32 in `test_research_backtest_trend_freeze.py`, 12 added by the
 fixes. They cover:
 - bulk-ingested inputs through loading, running, verifying and reporting;
 - the deterministic gzip;
