@@ -1887,9 +1887,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   killed. The full suite passed on 2026-12-09 at `5a29df9`: 9,602 passed,
   3 skipped, 1 xfailed and 0 failed. The code's independent review FAILED
   on 2026-12-09 with F1-F8: four P1, one P2, three P3. F1, F2 and F4-F8
-  are fixed within the existing authority. F3's binding of the holdout run
-  to the frozen code, and the holdout inputs' completeness, await the
-  owner. The freeze waits for the fixes and a re-review.
+  are fixed within the existing authority. On 2026-12-09 the owner ruled
+  the other two points:
+  - **F3:** the holdout run is bound to the frozen sources, with the guard
+    line aside.
+  - **Holdout inputs:** each venue's file must hold both ends and no
+    24-hour hole.
+
+  The freeze waits for the fixes and a re-review.
 - **Last completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
@@ -3063,9 +3068,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, IN_PROGRESS: the owner's rulings
   are recorded (2026-12-09) and the code is implemented (`e3944a2`); the
   full suite passed at `5a29df9` (9,602 passed, 0 failed); the code review
-  FAILED (F1-F8, 2026-12-09); next the owner's rulings on F3 and the holdout
-  inputs' completeness, the fixes and a re-review, then the freeze of the
-  core alone before any 2026 observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+  FAILED (F1-F8, 2026-12-09) and the owner ruled on F3 and the holdout
+  inputs' completeness; next the fixes and a re-review, then the freeze of
+  the core alone before any 2026 observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
