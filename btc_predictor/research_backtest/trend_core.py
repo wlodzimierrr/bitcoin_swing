@@ -95,7 +95,8 @@ A1 = "A1"
 A2 = "A2"
 A3 = "A3"
 A4 = "A4"
-ADDONS = (A1, A2, A3, A4)
+A5 = "A5"  # the one sizing alternative (§14): its size replaces v rather than multiplying the target
+ADDONS = (A1, A2, A3, A4, A5)
 
 
 class TrendCoreRefused(ValueError):
@@ -410,6 +411,8 @@ def order_decision(
     nav_stop: bool,
     filled: bool,
     multiplier: Decimal = CORE_MULTIPLIER,
+    size: Decimal | None = None,
+    addon_changed: bool = False,
 ) -> OrderDecision:
     """The order rule at a decision from the trading start (§8-§11, §19).
 
@@ -417,6 +420,10 @@ def order_decision(
     decision is zero or below, and stays (§11). ``filled`` is whether the strategy has had a fill, which ends a
     benchmark's first-order rule (§19). ``multiplier`` is ``Q``, the product of the core's add-on multipliers at
     this decision (§8, §14), each from its own owner: 1 for a strategy without an add-on, and in ``[0, 1]``.
+
+    RBT-104, add-on A5 (spec ``A5_PYRAMID_SIZING_V1`` §2, §7): for a core carrying A5, and only for one, ``size``
+    is A5's size fraction, which replaces ``v`` in the target, and ``addon_changed`` is A5's own state change, a
+    tranche earned, which §9 lets an add-on's spec add to trigger 1. Without them the rule is exactly as before.
     """
 
     with localcontext(NUMERIC_CONTEXT):
@@ -430,6 +437,12 @@ def order_decision(
             raise TrendCoreRefused("STATE_REFUSED", "an add-on multiplier Q lies in [0, 1]")
         if not strategy.addons and multiplier != CORE_MULTIPLIER:
             raise TrendCoreRefused("STATE_REFUSED", "a strategy without an add-on has Q = 1")
+        if type(addon_changed) is not bool:
+            raise TrendCoreRefused("STATE_REFUSED", "an add-on's own state change is a boolean")
+        if (A5 in strategy.addons) != (size is not None) or (addon_changed and A5 not in strategy.addons):
+            raise TrendCoreRefused("STATE_REFUSED", "a size in place of v, and an add-on's own state change, are A5's alone, and A5 gives both")
+        if size is not None and (type(size) is not Decimal or not size.is_finite() or not Decimal(0) <= size <= MAXIMUM_EXPOSURE):
+            raise TrendCoreRefused("STATE_REFUSED", "A5's size lies in [0, 1]")
         close = signal.close
         nav, stop, exposure = account_at(close, quantity=quantity, cash=cash, nav_stop=nav_stop)
         held = quantity
@@ -439,7 +452,7 @@ def order_decision(
         if stop:
             target = Decimal(0)
         elif strategy.kind == CORE:
-            target = share * scale * multiplier
+            target = share * (scale if size is None else size) * multiplier  # A5's size replaces v (§14)
         elif strategy.kind == B1:
             target = MAXIMUM_EXPOSURE
         elif strategy.kind == B2:
@@ -451,7 +464,7 @@ def order_decision(
         banded = exposure is not None and abs(target - exposure) >= BAND
         triggers: list[str] = []
         if strategy.kind == CORE:
-            if signal.changed:
+            if signal.changed or addon_changed:  # §9 trigger 1: a sub-rule's change, or A5's own (§14)
                 triggers.append(STATE_CHANGE)
             if banded:
                 triggers.append(BAND_TRIGGER)

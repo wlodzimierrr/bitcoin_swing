@@ -62,6 +62,15 @@ on the venue: each decision's close, signal and sub-rule changes, as the
 decision owner computed them. It stops, with ``q = 0``, once the close is 25%
 or more below the highest close since the signal turned on, and lifts the stop
 at the next sub-rule breakout. Its state depends on the venue's closes alone.
+
+**RBT-104: add-on A5** (spec ``A5_PYRAMID_SIZING_V1``,
+``docs/strategy/swing_v2_0_addon_a5_pyramid_sizing_v1.md``). Its owner,
+:func:`a5_states`, reads the same decision records as A4's: each decision's
+close, signal and volatility estimate. It is the one sizing alternative: its
+size ``n / 4``, one tranche when the signal turns on and one more at each rise
+of 2 daily volatilities from that close, replaces ``v`` in the target, and a
+tranche earned is a rebalance trigger, both through the decision owner's
+``order_decision``.
 """
 
 from __future__ import annotations
@@ -795,12 +804,121 @@ def a4_state(run: EngineRun, instant: datetime) -> A4State:
     return states[instant]
 
 
-# each add-on's state type and the record field that carries it (spec A1 §9, spec A2 §9, spec A3 §9, spec A4 §8)
+# --- RBT-104: add-on A5, adding to winners in place of volatility sizing (spec A5_PYRAMID_SIZING_V1) ------------
+
+A5_SPEC_VERSION = "A5_PYRAMID_SIZING_V1"
+A5_TRANCHES = 4  # spec §4, §10: OWNER_FIXED 2026-12-09, four equal tranches; the target is s × n / 4 in place of v
+A5_STEP_VOLATILITIES = Decimal(2)  # spec §4, §10: OWNER_FIXED 2026-12-09, a step of 2 daily volatilities, 2 × σ̂ / √365
+A5_NO_SIGNAL = "NO_SIGNAL"
+A5_ACTIVE = "ACTIVE"
+A5_STATES = (A5_NO_SIGNAL, A5_ACTIVE)  # spec §4
+A5_RECORD_FIELD = "a5"  # a record of a run carrying A5 holds its state (spec §8); null where A5 is not evaluated
+A5_STATE_FIELDS = ("state", "fraction", "tranches", "episode_start", "start_close", "step", "rose")  # spec §8
+
+
+def a5_parameters() -> dict[str, Any]:
+    """A5's parameters (spec §10), as its configuration binds them."""
+
+    with localcontext(core.NUMERIC_CONTEXT):
+        return {
+            "spec_version": A5_SPEC_VERSION,
+            "sizing": "S_TIMES_TRANCHES_OVER_4_IN_PLACE_OF_V",
+            "tranches": A5_TRANCHES,
+            "step_daily_volatilities": str(A5_STEP_VOLATILITIES),
+            "step_fixed": "AT_EPISODE_START",
+            "levels": "RISE_ABOVE_START_CLOSE_AT_LEAST_J_STEPS",
+            "boundary": "INCLUSIVE",
+            "tranches_kept": "UNTIL_SIGNAL_OFF",
+            "staleness": "NONE",
+            "rebalance_trigger": True,
+        }
+
+
+@dataclass(frozen=True)
+class A5State:
+    """A5 at one decision instant (spec §4, §8): its state, and in an episode its size fraction, tranches, start,
+    start close and step, and whether the tranches rose there."""
+
+    state: str
+    fraction: Decimal | None
+    tranches: int | None
+    episode_start: date | None
+    start_close: Decimal | None
+    step: Decimal | None
+    rose: bool | None
+
+    def as_record(self) -> dict[str, Any]:
+        with localcontext(core.NUMERIC_CONTEXT):
+            return {
+                "state": self.state,
+                "fraction": _number(self.fraction),
+                "tranches": self.tranches,
+                "episode_start": None if self.episode_start is None else self.episode_start.isoformat(),
+                "start_close": _number(self.start_close),
+                "step": _number(self.step),
+                "rose": self.rose,
+            }
+
+
+A5_OFF = A5State(A5_NO_SIGNAL, None, None, None, None, None, None)  # spec §8: no episode field without a signal
+
+
+def a5_states(run: EngineRun) -> dict[datetime, A5State]:
+    """A5's state at each decision of a run of the core alone (spec §3-§4), computed under the core's fixed numeric
+    context.
+
+    A5 reads only what the core reads at a decision, on the run's venue: the latest complete daily close, the signal
+    ``s`` and the volatility estimate ``σ̂``, each from the run's own decision record, as the decision owner wrote
+    it. It reads no fill, holding, cost or NAV, so its state is a function of the venue's daily closes alone. It is
+    evaluated at each decision from the trading start; a day without a decision keeps it.
+    """
+
+    if type(run) is not EngineRun or run.strategy != core.CORE_STRATEGY:
+        raise TrendEngineRefused("ADDON_REFUSED", "A5 reads the decisions of a run of the core alone (spec A5 section 3)")
+    states: dict[datetime, A5State] = {}
+    if run.trading_start is None:
+        return states
+    with localcontext(core.NUMERIC_CONTEXT):
+        root = Decimal(core.ANNUALIZATION_DAYS).sqrt()  # as the decision owner annualizes σ̂ (Rulebook v2.0 §7)
+        active, start, first, step, tranches = False, None, None, None, 0  # spec §4: NO_SIGNAL before its first evaluation
+        for record in run.records:
+            instant = datetime.fromisoformat(record["instant"])
+            if instant < run.trading_start or record["outcome"] == core.NO_DECISION_INCOMPLETE_DAY:
+                continue  # spec §4: evaluated at the core's decisions from its trading start only
+            if Decimal(record["share"]) == 0:  # spec §4, step 1: the signal is off, and any episode ends
+                active = False
+                states[instant] = A5_OFF
+                continue
+            close = Decimal(record["close"])
+            before = tranches
+            if not active:  # step 2: a new episode fixes c_0 and δ = 2 × σ̂ / √365, its first tranche earned
+                active, start, first, tranches = True, date.fromisoformat(record["latest_bar_date"]), close, 1
+                step = A5_STEP_VOLATILITIES * Decimal(record["volatility"]) / root
+                before = 1  # at the episode's first decision n rises only when more than the first tranche is earned
+            rise = close - first  # spec §4 (F1): the rise above c_0, exactly 0 at the episode's first decision
+            reached = sum(1 for level in range(1, A5_TRANCHES) if rise >= Decimal(level) * step * first)
+            tranches = max(tranches, 1 + reached)  # never falls within the episode; several levels at once earn all
+            fraction = Decimal(tranches) / A5_TRANCHES
+            states[instant] = A5State(A5_ACTIVE, fraction, tranches, start, first, step, tranches > before)
+    return states
+
+
+def a5_state(run: EngineRun, instant: datetime) -> A5State:
+    """A5's state at one decision instant of a run of the core alone (spec §3-§4)."""
+
+    states = a5_states(run)
+    if instant not in states:
+        raise TrendEngineRefused("ADDON_REFUSED", f"A5 is not evaluated at {instant.isoformat()}: no decision from the trading start")
+    return states[instant]
+
+
+# each add-on's state type and the record field that carries it (spec A1 §9, A2 §9, A3 §9, A4 §8, A5 §8)
 ADDON_STATES: dict[str, tuple[type, str]] = {
     core.A1: (A1State, A1_RECORD_FIELD),
     core.A2: (A2State, A2_RECORD_FIELD),
     core.A3: (A3State, A3_RECORD_FIELD),
     core.A4: (A4State, A4_RECORD_FIELD),
+    core.A5: (A5State, A5_RECORD_FIELD),
 }
 
 
@@ -1023,7 +1141,7 @@ class _Replay:
         profile: CostProfile,
         window: ReplayWindow,
         end: datetime,
-        addon_states: Mapping[datetime, A1State | A2State | A3State | A4State] | None = None,
+        addon_states: Mapping[datetime, A1State | A2State | A3State | A4State | A5State] | None = None,
     ) -> None:
         self.strategy = strategy
         self.addon_states = addon_states  # RBT-104: the add-on's state at each decision instant, for a core carrying it
@@ -1147,16 +1265,23 @@ class _Replay:
             self.records.append(record)
             return
         multiplier = core.CORE_MULTIPLIER
-        if self.addon_states is not None:  # RBT-104, specs A1-A4 §4: evaluated at each decision from the start
+        sizing: dict[str, Any] = {}
+        if self.addon_states is not None:  # RBT-104, specs A1-A5 §4: evaluated at each decision from the start
             (addon,) = self.strategy.addons
             kind, field = ADDON_STATES[addon]
             state = self.addon_states.get(instant)
             if type(state) is not kind:
                 raise TrendEngineRefused("ADDON_REFUSED", f"{addon} has no state at the decision instant {instant.isoformat()}")
-            multiplier = state.multiplier
+            if addon == core.A5:  # spec A5 §2, §7: its size replaces v, and a tranche earned is trigger 1
+                assert signal.share is not None
+                if (state.state == A5_ACTIVE) != (signal.share > 0):  # unreachable: both are the core's own signal
+                    raise TrendEngineRefused("ADDON_REFUSED", f"A5's state disagrees with the signal at {instant.isoformat()}")
+                sizing = {"size": Decimal(0) if state.fraction is None else state.fraction, "addon_changed": bool(state.rose)}
+            else:
+                multiplier = state.multiplier
             record[field] = state.as_record()
         decision = core.order_decision(
-            self.strategy, signal, quantity=self.quantity, cash=self.cash, nav_stop=self.nav_stop, filled=self.filled, multiplier=multiplier
+            self.strategy, signal, quantity=self.quantity, cash=self.cash, nav_stop=self.nav_stop, filled=self.filled, multiplier=multiplier, **sizing
         )
         self.nav_stop = decision.nav_stop
         record.update(
@@ -1185,13 +1310,13 @@ def run_trend_backtest(
     cost_profile: CostProfile,
     parameters: core.TrendCoreParameters = core.RULEBOOK_PARAMETERS,
     window: ReplayWindow = DATA_WINDOW,
-    addon_states: Mapping[datetime, A1State | A2State | A3State | A4State] | None = None,
+    addon_states: Mapping[datetime, A1State | A2State | A3State | A4State | A5State] | None = None,
 ) -> EngineRun:
     """Replay one strategy on one venue's hourly series under one cost rung, to the window's end instant.
 
     RBT-104: a core carrying an add-on takes ``addon_states``, that add-on's state at every decision instant
-    (:func:`a1_states`, :func:`a2_states`, :func:`a3_states`, or :func:`a4_states` of a run of the core alone on the
-    same venue); any other strategy takes none. A core carries at most one add-on."""
+    (:func:`a1_states`, :func:`a2_states`, :func:`a3_states`, or :func:`a4_states` or :func:`a5_states` of a run of
+    the core alone on the same venue); any other strategy takes none. A core carries at most one add-on."""
 
     with localcontext(core.NUMERIC_CONTEXT):
         replay_window = require_replay_window(window)  # the RBT-001 guard: prohibited, reserve and a shut holdout refuse
