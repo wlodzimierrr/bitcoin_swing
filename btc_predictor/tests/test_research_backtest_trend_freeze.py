@@ -1,0 +1,514 @@
+"""RBT-105: the freeze, the preregistration and the frozen holdout run (policy V8 sections 10-12; owner rulings
+2026-12-09).
+
+Every test is synthetic: hand-built hourly bars, including bars dated in 2026 made up for the tests, a throwaway
+store and a throwaway public tree. The RBT-001 guard is lifted only inside a test, by monkeypatch, for synthetic bars;
+the repository's guard stays shut. No real-data value is read or computed, no database or network is touched, and
+the holdout stays NOT COLLECTED.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import shutil
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from btc_predictor.research_backtest import backfill_run as backfill
+from btc_predictor.research_backtest import dataset_build as build
+from btc_predictor.research_backtest import replay_inputs
+from btc_predictor.research_backtest import trend_core as tc
+from btc_predictor.research_backtest import trend_publish as tp
+from btc_predictor.research_backtest import trend_runner as tr
+from btc_predictor.research_backtest.dataset_reader import SERIES_BY_NAME, DatasetBuildRefused, sorted_records
+from btc_predictor.tests import test_research_backtest_trend_report as rr
+from btc_predictor.tests import test_research_backtest_trend_runner as rt
+from btc_predictor.tests.rbt102_trend_fixtures import D, hourly_series
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+CODE = "c" * 40
+DAY = timedelta(days=1)
+VENUES = {venue.venue_id: venue for venue in tr.REPLAY_VENUES}
+SMALL_B2 = next(configuration for configuration in rt.SMALL_BENCHMARKS if configuration.kind == tc.B2)
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """The RBT-001 guard lifted for this test only, for synthetic 2026 bars."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+
+
+# --- the holdout plan and its window (V8 §12, owner rulings 2026-12-09) ------------------------------------------
+
+
+def test_the_holdout_plan_is_the_frozen_core_then_b2_on_every_venue_and_rung():
+    plan = tr.holdout_plan()
+    assert len(plan) == 18 and [planned.entry_id for planned in plan[:2]] == ["CORE.BITSTAMP.optimistic", "B2.BITSTAMP.optimistic"]
+    assert {planned.configuration for planned in plan} == {tr.CORE_CONFIGURATION, tr.B2_CONFIGURATION}
+    development = {planned.entry_id: planned.configuration.spec_sha256() for planned in tr.development_plan()}
+    assert all(development[planned.entry_id] == planned.configuration.spec_sha256() for planned in plan)  # the frozen specs
+    assert tr.window_of_kind(tr.HOLDOUT_PLAN) == replay_inputs.HOLDOUT_WINDOW
+    assert all(tr.window_of_kind(kind) == replay_inputs.DATA_WINDOW for kind in tr.PLAN_KINDS if kind != tr.HOLDOUT_PLAN)
+    assert tr.stored_plan_kind(tr._as_json([planned.as_record() for planned in plan]), "h") == tr.HOLDOUT_PLAN
+    with pytest.raises(tr.TrendRunnerRefused, match="nor A5's plan, nor the holdout plan"):
+        tr.stored_plan_kind(tr._as_json([planned.as_record() for planned in plan[:-1]]), "h")
+
+
+def test_a_holdout_run_continues_the_development_days_through_the_holdout():
+    days = tr.run_days(replay_inputs.HOLDOUT_WINDOW)
+    assert days[: len(tr.DECISION_DAYS)] == tr.DECISION_DAYS and tr.run_days() == tr.DECISION_DAYS
+    assert len(days) == len(tr.DECISION_DAYS) + 181 and days[-1] == ("2026-07-01T00:00:00+00:00", "2026-06-30")
+    for window in (replay_inputs.RESERVE_WINDOW, replay_inputs.PROHIBITED_WINDOW):
+        with pytest.raises(tr.TrendRunnerRefused, match="PLAN_REFUSED"):
+            tr.run_days(window)
+
+
+def test_only_the_holdout_plans_ledger_names_its_window():
+    identity = rr.DATA.identity()
+    _, plain = tr.planned_ledger(tr.development_plan(), identity, plan_id="p", ticket="RBT-105", code_commit=CODE)
+    _, default = tr.planned_ledger(tr.development_plan(), identity, plan_id="p", ticket="RBT-105", code_commit=CODE, window=replay_inputs.DATA_WINDOW)
+    assert plain == default and "window" not in json.loads(plain)["manifest"]["run"]
+    manifest, holdout = tr.planned_ledger(tr.holdout_plan(), identity, plan_id="h", ticket="RBT-106", code_commit=CODE, window=replay_inputs.HOLDOUT_WINDOW)
+    assert manifest["run"]["window"] == replay_inputs.HOLDOUT_WINDOW.as_record()
+    assert tr.manifest_window(json.loads(holdout)["manifest"]) == replay_inputs.HOLDOUT_WINDOW
+    assert tr.manifest_window(json.loads(plain)["manifest"]) == replay_inputs.DATA_WINDOW
+    with pytest.raises(tr.TrendRunnerRefused, match="PLAN_REFUSED"):
+        tr.planned_ledger(tr.holdout_plan(), identity, plan_id="h", ticket="RBT-106", code_commit=CODE, window=replay_inputs.RESERVE_WINDOW)
+    with pytest.raises(tr.TrendRunnerRefused, match="the data window or the holdout window"):
+        tr.manifest_window({"run": {"window": replay_inputs.RESERVE_WINDOW.as_record()}})
+
+
+def test_the_holdout_inputs_join_the_identity_only_when_read():
+    assert "holdout_input_sha256" not in rr.DATA.identity()
+    joined = replace(rr.DATA, holdout_input_sha256={"COINBASE": "b" * 64, "BITSTAMP": "a" * 64})
+    assert joined.identity() == {**rr.DATA.identity(), "holdout_input_sha256": {"BITSTAMP": "a" * 64, "COINBASE": "b" * 64}}
+
+
+# --- the guard and the holdout inputs ----------------------------------------------------------------------------
+
+
+def dev_bars(venue_id, days=60):
+    phase, drift = rr.SHAPES[venue_id]
+    return tuple(hourly_series(rr.prices(days, phase, drift), venue=rr.VENUE_FIXTURES[venue_id]))
+
+
+def holdout_rows(venue_id, days=181, start=date(2026, 1, 1), level=150):
+    phase, drift = rr.SHAPES[venue_id]
+    closes = [D(level) + price / 4 for price in rr.prices(days, phase, drift)]
+    return tuple(hourly_series(closes, start=start, venue=rr.VENUE_FIXTURES[venue_id]))
+
+
+def holdout_bytes(venue_id, rows):
+    series = SERIES_BY_NAME[build.venue_series_name(VENUES[venue_id])]
+    return backfill.deterministic_gzip(build.input_file_bytes(series, sorted_records(series, rows)))
+
+
+def write_holdout_inputs(store_root, rows_by_venue=None):
+    directory = store_root / tr.HOLDOUT_INPUTS
+    directory.mkdir(parents=True, exist_ok=True)
+    for venue_id in tr.VENUE_IDS:
+        rows = (rows_by_venue or {}).get(venue_id) or holdout_rows(venue_id)
+        (directory / tr.holdout_input_file(venue_id)).write_bytes(holdout_bytes(venue_id, rows))
+    return directory
+
+
+DEV = tr.FrozenVenueBars({venue: dev_bars(venue) for venue in tr.VENUE_IDS}, {venue: str(index) * 64 for index, venue in enumerate(tr.VENUE_IDS)}, "p" * 40, "i" * 64)
+
+
+def test_the_holdout_stays_shut_until_the_guard_is_lifted(tmp_path):
+    assert replay_inputs.HOLDOUT_OPENING_AUTHORIZED is False  # the repository's guard
+    write_holdout_inputs(tmp_path)
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the holdout is shut"):
+        tr.require_holdout_open()
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the holdout is shut"):
+        tr.load_holdout_bars(tmp_path, DEV)
+
+
+def test_the_holdout_inputs_continue_each_venues_development_bars(tmp_path, opened):
+    write_holdout_inputs(tmp_path)
+    joined = tr.load_holdout_bars(tmp_path, DEV)
+    for venue_id in tr.VENUE_IDS:
+        data = (tmp_path / tr.HOLDOUT_INPUTS / tr.holdout_input_file(venue_id)).read_bytes()
+        assert joined.bars[venue_id] == DEV.bars[venue_id] + holdout_rows(venue_id)
+        assert joined.holdout_input_sha256[venue_id] == hashlib.sha256(data).hexdigest()
+    assert tr.holdout_input_file("BITSTAMP") == "ohlcv_1h_bitstamp.json.gz"
+    assert (joined.private_commit, joined.index_sha256, joined.venue_manifest_sha256) == (DEV.private_commit, DEV.index_sha256, DEV.venue_manifest_sha256)
+
+
+def test_the_holdout_inputs_are_refused_unless_each_is_its_venues_holdout_series(tmp_path, opened):
+    directory = write_holdout_inputs(tmp_path)
+    name = tr.holdout_input_file("COINBASE")
+    good = (directory / name).read_bytes()
+    cases = {
+        "not in the store": None,
+        "is not gzip": gzip.decompress(good),
+        "holds a bar outside the holdout window": holdout_bytes("COINBASE", holdout_rows("COINBASE", days=3, start=date(2025, 12, 30))),
+        "empty": holdout_bytes("COINBASE", ()),
+    }
+    for message, data in cases.items():
+        (directory / name).unlink(missing_ok=True)
+        if data is not None:
+            (directory / name).write_bytes(data)
+        with pytest.raises(tr.TrendRunnerRefused, match=message):
+            tr.load_holdout_bars(tmp_path, DEV)
+    (directory / name).write_bytes(gzip.compress(gzip.decompress(good) + b" "))  # not the canonical encoding
+    with pytest.raises(DatasetBuildRefused):
+        tr.load_holdout_bars(tmp_path, DEV)
+    (directory / name).write_bytes(holdout_bytes("COINBASE", holdout_rows("BITSTAMP")))  # another venue's bars, which the codec reads
+    with pytest.raises(tr.TrendRunnerRefused, match="holds a bar of another series than its venue's"):
+        tr.load_holdout_bars(tmp_path, DEV)
+
+
+# --- the holdout run on synthetic bars ---------------------------------------------------------------------------
+
+SMALL_HOLDOUT = tuple(tr.PlannedRun(configuration, venue, rung) for venue in tr.VENUE_IDS for rung in ("base",) for configuration in (rt.SMALL_CORE, SMALL_B2))
+
+
+@pytest.fixture(scope="module")
+def holdout_store(tmp_path_factory):
+    root = tmp_path_factory.mktemp("holdout") / "store"
+    write_holdout_inputs(root)
+    return root
+
+
+@pytest.fixture(scope="module")
+def executed(holdout_store):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+        joined = tr.load_holdout_bars(holdout_store, DEV)
+        return joined, tr.execute_plan(SMALL_HOLDOUT, joined, plan_id="holdout_v1", ticket="RBT-106", code_commit=CODE, window=replay_inputs.HOLDOUT_WINDOW)
+
+
+def test_the_holdout_plan_replays_each_run_from_the_data_window_through_the_holdout(executed):
+    joined, (planned_bytes, files, completed) = executed
+    planned = json.loads(planned_bytes)
+    assert planned["manifest"]["run"]["window"] == replay_inputs.HOLDOUT_WINDOW.as_record()
+    assert planned["manifest"]["dataset"] == joined.identity() and "holdout_input_sha256" in planned["manifest"]["dataset"]
+    assert [entry["status"] for entry in completed["entries"]] == [tr.COMPLETED] * len(SMALL_HOLDOUT)
+    entries = {entry["entry_id"]: entry for entry in planned["entries"]}
+    for planned_run in SMALL_HOLDOUT:
+        result = json.loads(files[planned_run.result_file])
+        run = result["run"]
+        assert (run["first_instant"], run["last_instant"]) == (tr.run_days(replay_inputs.HOLDOUT_WINDOW)[0][0], "2026-07-01T00:00:00+00:00")
+        assert run["window"] == replay_inputs.HOLDOUT_WINDOW.as_record() == result["run_manifest"]["window"]
+        assert tr._is_planned_result(result, entries[planned_run.entry_id], planned["manifest"], "holdout_v1")
+        holdout_days = [record for record in run["records"] if record["instant"] > "2026-01-01" and record["outcome"] != tc.NO_DECISION_INCOMPLETE_DAY]
+        assert holdout_days  # the frozen core decides through the holdout, its state carried in
+    index = json.loads(tr.public_index("holdout_v1", "RBT-106", planned_bytes, files, completed, json.loads(files[tr.MANIFEST_FILE])))
+    assert index["holdout"] == tr.HOLDOUT_SPENT
+    a_result = json.loads(files[SMALL_HOLDOUT[0].result_file])
+    assert not tr._is_planned_result(a_result, entries[SMALL_HOLDOUT[0].entry_id], {**planned["manifest"], "run": {k: v for k, v in planned["manifest"]["run"].items() if k != "window"}}, "holdout_v1")
+
+
+def test_a_holdout_run_is_refused_while_the_guard_is_shut(executed):
+    joined, _ = executed
+    with pytest.raises(replay_inputs.ReplayInputRefused, match="HOLDOUT_WINDOW_NOT_AUTHORIZED"):
+        tr.execute_plan(SMALL_HOLDOUT[:1], joined, plan_id="holdout_v1", ticket="RBT-106", code_commit=CODE, window=replay_inputs.HOLDOUT_WINDOW)
+
+
+# --- the classification (owner ruling 2026-12-09) ----------------------------------------------------------------
+
+
+def test_the_classification_is_supportive_contradictory_or_inconclusive(executed, monkeypatch):
+    _, (_, files, _) = executed
+    results = {planned.entry_id: json.loads(files[planned.result_file]) for planned in SMALL_HOLDOUT}
+    navs = {identifier: tr.stored_day_ends(result).day_ends[-1].nav for identifier, result in results.items()}
+    assert len(set(navs.values())) == len(navs)
+    values: dict = {}
+
+    def fake(stored, first, last):
+        assert first == tr.HOLDOUT_START and last == replay_inputs.HOLDOUT_WINDOW.end
+        return {"first_instant": first.isoformat(), "last_instant": last.isoformat(), "cagr": None, "maximum_drawdown": None, "calmar": values[stored.day_ends[-1].nav]}
+
+    monkeypatch.setattr(tr.metrics, "span_calmar", fake)
+
+    def classify(candidate, b2):
+        values.clear()
+        for venue in tr.VENUE_IDS:
+            values[navs[f"CORE.{venue}.base"]] = {"value": candidate[venue], "reason": None if candidate[venue] else "X", "count": 1}
+            values[navs[f"B2.{venue}.base"]] = {"value": b2[venue], "reason": None if b2[venue] else "X", "count": 1}
+        return tr.holdout_classification(results)
+
+    ones = dict.fromkeys(tr.VENUE_IDS, "1")
+    supportive = classify(dict.fromkeys(tr.VENUE_IDS, "2"), ones)
+    assert supportive["label"] == tr.SUPPORTIVE and supportive["rule"] == tr.HOLDOUT_RULE and supportive["rung"] == "base"
+    assert [record["relation"] for record in supportive["venues"]] == [tr.HIGHER] * 3
+    assert supportive["venues"][0]["first_instant"] == "2026-01-01T00:00:00+00:00"
+    assert classify(dict.fromkeys(tr.VENUE_IDS, "0.5"), ones)["label"] == tr.CONTRADICTORY
+    split = classify({"BITSTAMP": "2", "COINBASE": "0.5", "BITFINEX": "2"}, ones)
+    assert split["label"] == tr.INCONCLUSIVE and [record["relation"] for record in split["venues"]] == [tr.HIGHER, tr.LOWER, tr.HIGHER]
+    tie = classify({"BITSTAMP": "2", "COINBASE": "1", "BITFINEX": "2"}, ones)
+    assert tie["label"] == tr.INCONCLUSIVE and tie["venues"][1]["relation"] == tr.TIED
+    undefined = classify({"BITSTAMP": "0.5", "COINBASE": None, "BITFINEX": "0.5"}, ones)  # e.g. no drawdown in cash
+    assert undefined["label"] == tr.INCONCLUSIVE and undefined["venues"][1]["relation"] == tr.CALMAR_UNDEFINED
+    classify(dict.fromkeys(tr.VENUE_IDS, "2"), ones)
+    assert tr.holdout_classification({**results, "B2.BITFINEX.base": None})["venues"][2]["relation"] == tr.NO_RESULT
+
+
+# --- the holdout report and the command line ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def holdout_world(tmp_path, monkeypatch):
+    public, store = tmp_path / "public", tmp_path / "store"
+    (public / tp.PUBLIC_DIRECTORY).mkdir(parents=True)
+    (store / ".git").mkdir(parents=True)
+    write_holdout_inputs(store)
+    monkeypatch.setattr(build, "PUBLIC_REPOSITORY", public)
+    monkeypatch.setattr(build, "code_commit", lambda repository: CODE)
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store_: DEV)
+    monkeypatch.setattr(tr, "holdout_plan", lambda: SMALL_HOLDOUT)
+    return SimpleNamespace(public=public, store=store)
+
+
+def command(world, *args, plan_id="holdout_v1"):
+    lines: list[str] = []
+    status = tr.main([*args, "--store", str(world.store), "--plan-id", plan_id, "--ticket", "RBT-106"], out=lines.append)
+    return status, lines
+
+
+def test_the_holdout_plan_refuses_to_run_while_the_guard_is_shut_and_writes_nothing(holdout_world):
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT")
+    assert status == 2 and "HOLDOUT_REFUSED: the holdout is shut" in lines[-1]
+    assert not (holdout_world.store / tr.PRIVATE_LAYOUT).exists() and list((holdout_world.public / tp.PUBLIC_DIRECTORY).iterdir()) == []
+
+
+def test_the_holdout_plan_runs_verifies_and_reports_once_the_guard_is_lifted(holdout_world, monkeypatch):
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT")
+    assert status == 0, lines
+    assert lines[0] == f"plan holdout_v1: {len(SMALL_HOLDOUT)} entries written to the ledger before any run"
+    status, lines = command(holdout_world, "verify")
+    assert (status, lines[-1]) == (0, f"plan holdout_v1: reproduced byte for byte ({3 * len(SMALL_HOLDOUT) + 3} files)")
+    status, lines = command(holdout_world, "report")
+    assert (status, lines[-1]) == (0, "plan holdout_v1: holdout_report.json (private) and holdout_v1_report_index.json (public) written")
+    status, lines = command(holdout_world, "verify-report")
+    assert (status, lines[-1]) == (0, "plan holdout_v1: report reproduced byte for byte")
+    report = json.loads((tr.report_directory(holdout_world.store, "holdout_v1") / tr.HOLDOUT_REPORT_FILE).read_bytes())
+    assert report["report_version"] == tr.HOLDOUT_REPORT_VERSION and report["holdout"] == tr.HOLDOUT_SPENT
+    assert report["classification"]["label"] in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE)
+    assert report["candidate"] == {"configuration": "CORE", "spec_sha256": tr.CORE_CONFIGURATION.spec_sha256(), "addons": []}
+    assert len(report["comparisons"]) == 3 * len(tr.COST_PROFILES) and report["ledger"]["trial_count"] == 1
+    index = json.loads((holdout_world.public / tp.PUBLIC_DIRECTORY / "holdout_v1_report_index.json").read_bytes())
+    text = json.dumps(index)
+    assert all(word not in text for word in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE, "calmar"))
+    assert index["files"][tr.HOLDOUT_REPORT_FILE]["sha256"] == hashlib.sha256((tr.report_directory(holdout_world.store, "holdout_v1") / tr.HOLDOUT_REPORT_FILE).read_bytes()).hexdigest()
+    rr.write_plan(holdout_world.store, "dev_v1", rt.small_plan(), DEV)
+    with pytest.raises(tr.TrendRunnerRefused, match="is not the holdout plan"):
+        tr.holdout_report(holdout_world.store, "dev_v1", ticket="RBT-106", code_commit=CODE)
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)
+    status, lines = command(holdout_world, "verify")
+    assert status == 2 and "HOLDOUT_REFUSED" in lines[-1]
+
+
+# --- the freeze (V8 §11; owner rulings 2026-12-09) ---------------------------------------------------------------
+
+SMALL_A4 = tr.Configuration("CORE_A4", tr.ADDON_A4_PURPOSE, tc.CORE, rt.SMALL, addons=(tc.A4,))
+SMALL_A5 = tr.Configuration("CORE_A5", tr.ADDON_A5_PURPOSE, tc.CORE, rt.SMALL, addons=(tc.A5,))
+RUNGS = ("base",)
+SMALL_DEV = rt.small_plan(tr.VENUE_IDS, RUNGS)
+SMALL_PLANS = {
+    tr.DEVELOPMENT_PLAN: ("rbt103_dev_v1", SMALL_DEV),
+    tr.A4_PLAN: ("rbt104_a4_v1", tuple(tr.PlannedRun(c, v, r) for v in tr.VENUE_IDS for r in RUNGS for c in (rt.SMALL_CORE, SMALL_A4))),
+    tr.A5_PLAN: ("rbt104_a5_v1", tuple(tr.PlannedRun(c, v, r) for v in tr.VENUE_IDS for r in RUNGS for c in (rt.SMALL_CORE, SMALL_A5))),
+}
+KINDS = (tr.A4_PLAN, tr.A5_PLAN)
+
+
+def patch_plans(patch):
+    patch.setattr(tr, "CORE_CONFIGURATION", rt.SMALL_CORE)
+    patch.setattr(tr, "development_plan", lambda venues=None: SMALL_DEV)
+    patch.setattr(tr, "a4_plan", lambda: SMALL_PLANS[tr.A4_PLAN][1])
+    patch.setattr(tr, "a5_plan", lambda: SMALL_PLANS[tr.A5_PLAN][1])
+
+
+def write_store(root, repository, *, verdict=tr.GO, decision=tr.NOT_KEPT, data=rr.DATA, other=None):
+    """A finished development plan and A4's and A5's, each with its report and public indexes, in a throwaway store and
+    public tree. The verdict and the keep decision are set through the report, as the report would record them."""
+
+    (repository / tp.PUBLIC_DIRECTORY).mkdir(parents=True, exist_ok=True)
+    for path in (tr.RULEBOOK_PATH, tr.POLICY_PATH):
+        (repository / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPOSITORY / path, repository / path)
+    with pytest.MonkeyPatch.context() as patch:
+        patch_plans(patch)
+        patch.setattr(tr, "go_no_go", lambda results: {"verdict": verdict})
+        patch.setattr(tr, "addon_keep", lambda results, addon: {"decision": decision})
+        for kind, (plan_id, plan) in SMALL_PLANS.items():
+            planned_bytes, files, completed = tr.execute_plan(plan, (other or {}).get(kind, data), plan_id=plan_id, ticket="RBT-104", code_commit=CODE)
+            directory = tr.plan_directory(root, plan_id)
+            directory.mkdir(parents=True)
+            (directory / tr.PLANNED_FILE).write_bytes(planned_bytes)
+            for name, content in files.items():
+                (directory / name).write_bytes(content)
+            manifest = json.loads(files[tr.MANIFEST_FILE])
+            (repository / tp.PUBLIC_DIRECTORY / tr.index_file(plan_id)).write_bytes(tr.public_index(plan_id, "RBT-104", planned_bytes, files, completed, manifest))
+        for kind, (plan_id, _) in SMALL_PLANS.items():
+            report_bytes, index_bytes = tr.report_of_kind(kind)(root, plan_id, ticket="RBT-104", code_commit=CODE)
+            reports = tr.report_directory(root, plan_id)
+            reports.mkdir(parents=True)
+            (reports / tr.report_file_of_kind(kind)).write_bytes(report_bytes)
+            (repository / tp.PUBLIC_DIRECTORY / tr.report_index_file(plan_id)).write_bytes(index_bytes)
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    base = tmp_path_factory.mktemp("freeze")
+    write_store(base / "store", base / "public")
+    return base
+
+
+@pytest.fixture
+def world(built, tmp_path, monkeypatch):
+    shutil.copytree(built, tmp_path / "w")
+    patch_plans(monkeypatch)
+    return SimpleNamespace(store=tmp_path / "w" / "store", public=tmp_path / "w" / "public")
+
+
+def freeze(world, frozen=rr.DATA, **kwargs):
+    kwargs.setdefault("addon_kinds", KINDS)
+    return tr.freeze_record(world.store, frozen, freeze_id="rbt105_freeze_v1", ticket="RBT-105", code_commit=CODE, repository=world.public, **kwargs)
+
+
+def test_the_freeze_binds_the_candidate_its_gate_the_ledger_and_the_holdout_procedure(world):
+    record, artifact = freeze(world)
+    assert artifact == tr.canonical_json_bytes(record) and record["freeze_version"] == tr.FREEZE_VERSION
+    assert (record["ticket"], record["freeze_id"], record["code_commit"]) == ("RBT-105", "rbt105_freeze_v1", CODE)
+    assert record["rulebook"]["sha256"] == hashlib.sha256((REPOSITORY / tr.RULEBOOK_PATH).read_bytes()).hexdigest()
+    assert record["policy"]["sha256"] == hashlib.sha256((REPOSITORY / tr.POLICY_PATH).read_bytes()).hexdigest()
+    assert record["candidate"] == {
+        "research_identifier": tc.STRATEGY_VERSION, "configuration": "CORE", "spec": rt.SMALL_CORE.spec(), "spec_sha256": rt.SMALL_CORE.spec_sha256(), "kept_addons": [],
+    }
+    gate = record["gate"]
+    assert (gate["verdict"], gate["ruling"], gate["plan_id"]) == (tr.GO, tr.GATE_RULING, "rbt103_dev_v1")
+    assert [item["entry_id"] for item in gate["identity"]] == sorted(f"CORE.{venue}.base" for venue in tr.VENUE_IDS)
+    assert all(item["plans"] == sorted(plan_id for plan_id, _ in SMALL_PLANS.values()) for item in gate["identity"])
+    assert [(item["addon"], item["decision"]) for item in record["addons"]] == [("A4", tr.NOT_KEPT), ("A5", tr.NOT_KEPT)]
+    assert record["dataset"] == rr.DATA.identity()
+    plans = record["ledger"]["plans"]
+    assert [item["kind"] for item in plans] == [tr.DEVELOPMENT_PLAN, *KINDS]
+    assert record["ledger"]["trial_count"] == tr.trial_count(tr.ledger_snapshot(tr._finished_ledger(world.store))) == 4
+    for item in plans:
+        assert item["index_sha256"] == hashlib.sha256((world.public / tp.PUBLIC_DIRECTORY / tr.index_file(item["plan_id"])).read_bytes()).hexdigest()
+        assert item["planned_sha256"] == hashlib.sha256((tr.plan_directory(world.store, item["plan_id"]) / tr.PLANNED_FILE).read_bytes()).hexdigest()
+    holdout = record["holdout"]
+    assert holdout["window"] == replay_inputs.HOLDOUT_WINDOW.as_record() and holdout["plan_kind"] == tr.HOLDOUT_PLAN
+    assert holdout["entries"] == tr._as_json([planned.as_record() for planned in tr.holdout_plan()]) and holdout["metrics_from"] == "2026-01-01T00:00:00+00:00"
+    assert holdout["inputs"]["files"] == {venue: tr.holdout_input_file(venue) for venue in tr.VENUE_IDS} and holdout["status"] == tr.HOLDOUT_STATUS
+    assert record["classification"]["rule"] == tr.HOLDOUT_RULE and record["classification"]["compared_with"] == "B2"
+    assert record["publisher"] == tr.PUBLISHER_RULING
+    assert '"value"' not in artifact.decode()  # value-free: digests, ids, rules and the public words only
+
+
+def test_the_freeze_comes_before_any_2026_observation(world, monkeypatch):
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    with pytest.raises(tr.TrendRunnerRefused, match="FREEZE_REFUSED: the freeze comes before any 2026 observation"):
+        freeze(world)
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)
+    write_holdout_inputs(world.store)
+    with pytest.raises(tr.TrendRunnerRefused, match="the freeze comes before any 2026 observation"):
+        freeze(world)
+
+
+def test_the_freeze_needs_every_plan_finished_and_reported_as_its_index_names(world):
+    with pytest.raises(tr.TrendRunnerRefused, match="the store must hold one finished plan of each"):
+        freeze(world, addon_kinds=(tr.A4_PLAN,))
+    index = world.public / tp.PUBLIC_DIRECTORY / tr.report_index_file("rbt104_a5_v1")
+    changed = json.loads(index.read_bytes())
+    changed["files"][tr.A5_REPORT_FILE]["sha256"] = "0" * 64
+    index.write_bytes(tr.canonical_json_bytes(changed))
+    with pytest.raises(tr.TrendRunnerRefused, match="rbt104_a5_v1's report is not the one its public index names"):
+        freeze(world)
+    (tr.plan_directory(world.store, "rbt104_a4_v1") / tr.COMPLETED_FILE).unlink()
+    with pytest.raises(tr.TrendRunnerRefused, match="plan rbt104_a4_v1 is unfinished"):
+        freeze(world)
+
+
+def test_the_freeze_refuses_a_holdout_plan_already_in_the_store(world, executed, monkeypatch):
+    _, (planned_bytes, files, _) = executed
+    directory = tr.plan_directory(world.store, "holdout_v1")
+    directory.mkdir(parents=True)
+    (directory / tr.PLANNED_FILE).write_bytes(planned_bytes)
+    for name, content in files.items():
+        (directory / name).write_bytes(content)
+    monkeypatch.setattr(tr, "holdout_plan", lambda: SMALL_HOLDOUT)
+    with pytest.raises(tr.TrendRunnerRefused, match="FREEZE_REFUSED: the store must hold one finished plan of each .* and no holdout plan"):
+        freeze(world)
+
+
+def test_the_freeze_refuses_a_no_go_or_a_kept_add_on(tmp_path):
+    for kwargs, message in (
+        ({"verdict": tr.NO_GO}, "the candidate's go/no-go is not GO"),
+        ({"decision": tr.KEPT}, "was kept, so the candidate is not the core alone"),
+    ):
+        root = tmp_path / message[:10].replace(" ", "_")
+        write_store(root / "store", root / "public", **kwargs)
+        with pytest.MonkeyPatch.context() as patch:
+            patch_plans(patch)
+            with pytest.raises(tr.TrendRunnerRefused, match=message):
+                tr.freeze_record(root / "store", rr.DATA, freeze_id="f", ticket="RBT-105", code_commit=CODE, repository=root / "public", addon_kinds=KINDS)
+
+
+def test_the_freeze_refuses_a_core_run_that_differs_between_plans(world, monkeypatch):
+    # a core differing between plans cannot even be reported, since the report reads the whole ledger and refuses
+    # disagreeing core results; the freeze checks the engine records themselves, all the same
+    with pytest.raises(tr.TrendRunnerRefused, match="the ledger holds two results of CORE"):
+        write_store(world.store.parent / "other" / "store", world.store.parent / "other" / "public", other={tr.A5_PLAN: replace(rr.DATA, bars={**rr.DATA.bars, "BITSTAMP": rr.DATA.bars["BITSTAMP"][:-48]})})
+    real = tr._core_run_digests
+
+    def altered(directory, entries):
+        digests = real(directory, entries)
+        return {key: "0" * 64 if directory.name == "rbt104_a5_v1" and key == "CORE.BITSTAMP.base" else value for key, value in digests.items()}
+
+    monkeypatch.setattr(tr, "_core_run_digests", altered)
+    with pytest.raises(tr.TrendRunnerRefused, match="CORE.BITSTAMP.base's engine record differs between plans"):
+        freeze(world)
+
+
+def test_the_freeze_refuses_another_dataset_or_another_core(world, monkeypatch):
+    with pytest.raises(tr.TrendRunnerRefused, match="did not read the frozen dataset"):
+        freeze(world, frozen=replace(rr.DATA, index_sha256="9" * 64))
+    monkeypatch.setattr(tr, "CORE_CONFIGURATION", tr.Configuration("CORE", tr.CORE_PURPOSE, tc.CORE, replace(rt.SMALL, sigma_star=D("0.40"))))
+    with pytest.raises(tr.TrendRunnerRefused, match="core is not the frozen core"):
+        freeze(world)
+
+
+@pytest.fixture
+def freeze_world(world, monkeypatch):
+    monkeypatch.setattr(build, "PUBLIC_REPOSITORY", world.public)
+    monkeypatch.setattr(build, "code_commit", lambda repository: CODE)
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store_: rr.DATA)
+    monkeypatch.setattr(tr, "freeze_record", lambda *args, **kwargs: REAL_FREEZE(*args, **{**kwargs, "addon_kinds": KINDS}))
+    (world.store / ".git").mkdir(exist_ok=True)
+    return world
+
+
+REAL_FREEZE = tr.freeze_record
+
+
+def test_the_freeze_is_written_once_through_the_v2_publisher_and_reproduced(freeze_world):
+    status, lines = command(freeze_world, "freeze", plan_id="rbt105_freeze_v1")
+    assert status == 0, lines
+    public = freeze_world.public / tp.PUBLIC_DIRECTORY
+    artifact = (public / "rbt105_freeze_v1.json").read_bytes()
+    digest = hashlib.sha256(artifact).hexdigest()
+    assert lines[-1] == f"freeze rbt105_freeze_v1: rbt105_freeze_v1.json (public) sha256 {digest} at code {CODE}"
+    assert (public / "rbt105_freeze_v1.sha256").read_bytes() == f"{digest}  rbt105_freeze_v1.json\n".encode()
+    assert (tr.freeze_directory(freeze_world.store, "rbt105_freeze_v1") / tr.FREEZE_FILE).read_bytes() == artifact
+    assert json.loads(artifact)["gate"]["verdict"] == tr.GO
+    status, lines = command(freeze_world, "verify-freeze", plan_id="rbt105_freeze_v1")
+    assert (status, lines[-1]) == (0, "freeze rbt105_freeze_v1: reproduced byte for byte")
+    status, lines = command(freeze_world, "freeze", plan_id="rbt105_freeze_v1")
+    assert status == 2 and "a freeze is never rewritten" in lines[-1]
+    (public / "rbt105_freeze_v1.sha256").write_bytes(b"x")
+    status, lines = command(freeze_world, "verify-freeze", plan_id="rbt105_freeze_v1")
+    assert (status, lines[-1]) == (1, "freeze rbt105_freeze_v1: NOT reproduced")
+    with pytest.raises(tr.TrendRunnerRefused, match="the freeze id is a plain name"):
+        tr.freeze_directory(freeze_world.store, "../x")
