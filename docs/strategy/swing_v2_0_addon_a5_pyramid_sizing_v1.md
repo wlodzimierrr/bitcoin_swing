@@ -94,14 +94,21 @@ trend begins, and a quarter more at each step up, to full size.
     about 6.3%.
 
   Neither changes during the episode.
-- **The tranches.** The levels of the episode are
+- **The tranches.** The episode has three levels, `j = 1, 2, 3`. A close
+  reaches level `j` when its rise above the start close is at least `j`
+  steps:
 
-  `L_j = c_0 × (1 + j × δ)`, for `j = 1, 2, 3`.
+  `c_k − c_0 ≥ j × δ × c_0`,
+
+  the boundary included. This is `c_k ≥ c_0 × (1 + j × δ)`, written so
+  that rounding never lets a positive step reach a level at the episode's
+  first decision, where `c_k − c_0 = 0` (owner ruling on the spec
+  review's F1, 2026-12-09).
 
   At each decision of the episode, `n` is 1 plus the number of levels the
-  close has reached at this or any earlier decision of the episode,
-  `c_k ≥ L_j`, the boundary included. So:
-  - `n = 1` at the episode's first decision, unless `δ = 0`;
+  close has reached at this or any earlier decision of the episode. So:
+  - `n = 1` at the episode's first decision whenever `δ > 0`, however
+    small;
   - `n` never falls within the episode, even when the close falls back
     below a level it reached, or when `s` falls without reaching 0;
   - a close that reaches several levels at once earns all of them;
@@ -111,17 +118,18 @@ trend begins, and a quarter more at each step up, to full size.
   at the episode's previous evaluated decision. At the episode's first
   decision it rises when more than the first tranche is earned there.
 
-  When `σ̂ = 0` at the episode's start, `δ = 0`: every level equals `c_0`,
-  and all four tranches are earned at the first decision.
+  When `σ̂ = 0` at the episode's start, `δ = 0`: every level is reached
+  at once, since `0 ≥ 0`, and all four tranches are earned at the first
+  decision.
 - **The order of the steps** at each evaluated decision, from A5's state
   at the previous evaluated decision:
   1. When `s = 0`, A5 is `NO_SIGNAL`, and any episode ends.
   2. Otherwise, a new episode begins if A5 was `NO_SIGNAL`, fixing `c_0`
      and `δ`. Then `n` counts the levels reached, as above, and A5 is
      `ACTIVE`.
-- **Arithmetic.** `δ`, the levels and the comparisons are computed in the
-  trend core's fixed numeric context, on the closes and `σ̂` as the core
-  computes them.
+- **Arithmetic.** `δ`, the rise `c_k − c_0`, the products `j × δ × c_0`
+  and the comparisons are computed in the trend core's fixed numeric
+  context, on the closes and `σ̂` as the core computes them.
 
 ## 5. Drop-out
 
@@ -214,7 +222,7 @@ recorded is A5's, `s × f`.
 | Step | 2 daily volatilities, `δ = 2 × σ̂ / √365` | `OWNER_FIXED` (2026-12-09) |
 | When the step is fixed | at the episode's first decision | `OWNER_FIXED` (2026-12-09) |
 | Episode | from the signal turning on until `s = 0`; tranches reset then | `OWNER_FIXED` (2026-12-09) |
-| Levels | `c_0 × (1 + j × δ)`, `j = 1, 2, 3` | `CONVENTION` (steps measured from the start close) |
+| Levels | reached when `c_k − c_0 ≥ j × δ × c_0`, `j = 1, 2, 3` | `CONVENTION` (steps measured from the start close); the form of the test `OWNER_FIXED` (2026-12-09, F1) |
 | Boundary | a close at exactly a level reaches it | `CONVENTION` (A1 to A4's thresholds include their boundary) |
 | Tranches kept within an episode | never removed until `s = 0` | `CONVENTION` (the classic rule: units are held until the exit) |
 | Own rebalance trigger | a tranche earned is trigger 1 | `OWNER_FIXED` (2026-12-09) |
