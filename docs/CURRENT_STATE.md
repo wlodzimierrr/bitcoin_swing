@@ -1864,11 +1864,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-104**
-  `TEST_TREND_CORE_ADDONS_V1`. Add-ons A1, the futures-basis haircut,
-  A2, the funding-extreme haircut, A3, the ETF-outflow haircut, and A4,
-  the distant emergency stop, are closed, all `NOT_KEPT` (below). A5,
-  adding to winners, is `NOT_KEPT`; its run is at its check. The owner
+- **Current IN_PROGRESS ticket:** none in EPIC Y V2. **RBT-105**
+  `FREEZE_TREND_CORE_AND_PREREGISTER_V1` is READY: it needs the owner's
+  rulings on the holdout classification rule and on the CR1 property of
+  RBT-006's freeze writer before its freeze.
+- **Last completed EPIC Y V2 ticket:** **RBT-104**
+  `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
+  the futures-basis haircut, A2, the funding-extreme haircut, A3, the
+  ETF-outflow haircut, A4, the distant emergency stop, and A5, adding to
+  winners, were tested one at a time and are all closed, `NOT_KEPT`
+  (below). The candidate is the frozen core alone. The owner
   approved A1's spec on
   2026-12-04, before any A1 result existed:
   [`A1_FUTURES_BASIS_HAIRCUT_V1`](strategy/swing_v2_0_addon_a1_futures_basis_haircut_v1.md).
@@ -2143,8 +2148,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **A5: NOT_KEPT** under V8 §9. The public record states only the
     decision and the criterion; the values stay private. No add-on of A1
     to A5 was kept, so the candidate is the frozen core alone.
-  - **Next:** the independent xHigh check of A5's run, then RBT-104's
-    close.
+  - **The check of the run PASSED** on 2026-12-09 at `fbd508f` with no
+    finding. **A5 is closed, `NOT_KEPT`.**
+  - **RBT-104 is DONE** (2026-12-09): every acceptance criterion holds
+    for each add-on, the ledger holds twelve trials, and the candidate
+    for RBT-105 is the frozen core alone.
 
   EPIC Y V2 **RBT-103**
   `DEVELOPMENT_BACKTEST_TREND_CORE_V1` closed **DONE** on 2026-12-04: the
@@ -2499,19 +2507,19 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A5's code
-  review, 2026-12-09.
-  - **Result:** independent xHigh PASS (Codex, report-only) at `2796d25`,
-    with no finding.
-  - **Checked:** the spec clause by clause; the order rule unchanged
-    without A5 (6,000 cases); the core replay A5 reads; the core's and
-    A1's to A4's synthetic outputs (484 digests identical) and spec
-    hashes; point in time; the plan, ledger, recovery and report;
-    robustness and speed; an independent mutation round.
+- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A5's check
+  of the run, 2026-12-09.
+  - **Result:** independent xHigh PASS (Codex, report-only) at `fbd508f`,
+    with no finding, on the value-free record. A5 is closed, `NOT_KEPT`,
+    and RBT-104 is DONE.
+  - **Checked:** the code that ran; the plan rebuilt from the code; the
+    files, the private copy and the indexes, rebuilt byte for byte; the
+    dataset identity and the planned ledger; reproduction; the rulings;
+    the public scope value-free; point in time.
   - **Holdout:** no holdout or prohibited-window exposure.
-- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A5's spec
-  re-review, 2026-12-09: independent xHigh PASS (Codex, report-only) at
-  `606d937`, with no finding. The spec is final.
+- **Preceding completed review (EPIC Y V2):** RBT-104 add-on A5's code
+  review, 2026-12-09: independent xHigh PASS (Codex, report-only) at
+  `2796d25`, with no finding.
 - **Preceding completed review (EPIC Y):** RBT-007A's V3 run check,
   2026-12-01, **independent xHigh PASS / DONE** (Codex, report-only) at
   `dd74a50`, with no finding:
@@ -3029,12 +3037,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** the independent xHigh check of RBT-104 add-on
-  A5's run (plan `rbt104_a5_v1` at `2796d25`, private `2f603af`), on a
-  value-free record. A5, adding to winners in place of volatility sizing,
-  is `NOT_KEPT`. Its code review PASSED on 2026-12-09 with no finding.
-  After the check, RBT-104 closes: A1 to A5 all tested, none kept, so the
-  candidate RBT-105 freezes is the frozen core alone. A5's spec is final: its re-review PASSED on 2026-12-09 at
+- **Next EPIC Y action:** **RBT-105**
+  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, READY: first the owner's rulings
+  on the holdout classification rule and on the CR1 property of RBT-006's
+  freeze writer; then the go/no-go on the candidate, the frozen core
+  alone (V8 §10), and the freeze before any 2026 observation is collected
+  (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+  kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
   place of volatility sizing (Rulebook v2.0 §14). The owner
