@@ -13,6 +13,8 @@ import gzip
 import hashlib
 import json
 import shutil
+import sys
+import types
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -528,6 +530,38 @@ def test_the_holdout_runs_only_the_frozen_sources_the_guard_line_aside(holdout_w
     monkeypatch.setattr(tr, "code_root", lambda: holdout_world.public)  # the modules loaded from elsewhere than its root
     with pytest.raises(tr.TrendRunnerRefused, match="module btc_predictor is loaded from outside the frozen sources"):
         tr.check_frozen_sources(modules, "HOLDOUT_REFUSED")
+
+
+def test_a_module_loaded_during_the_holdout_run_outside_the_freeze_refuses_before_the_plan_closes(holdout_world, monkeypatch, tmp_path):
+    """Review F3: the sources are checked again after the runs, so a module loaded meanwhile from outside the freeze
+    stops the plan before its closing summary or its public index is written; so does verify."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    write_freeze(holdout_world)
+    real = tr.execute_plan
+    stray = tmp_path / "stray.py"
+    stray.write_text("")
+
+    def loading(*args, **kwargs):
+        done = real(*args, **kwargs)
+        module = types.ModuleType("btc_predictor.stray")
+        module.__file__ = str(stray)
+        monkeypatch.setitem(sys.modules, "btc_predictor.stray", module)
+        return done
+
+    monkeypatch.setattr(tr, "execute_plan", loading)
+    plan_id = tr.HOLDOUT_PLAN_ID
+    status, lines = command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)
+    assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
+    assert not (tr.plan_directory(holdout_world.store, plan_id) / tr.COMPLETED_FILE).exists()
+    assert not (holdout_world.public / tp.PUBLIC_DIRECTORY / tr.index_file(plan_id)).exists()
+    monkeypatch.delitem(sys.modules, "btc_predictor.stray")
+    monkeypatch.setattr(tr, "execute_plan", real)
+    shutil.rmtree(tr.plan_directory(holdout_world.store, plan_id))
+    assert command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)[0] == 0
+    monkeypatch.setattr(tr, "execute_plan", loading)
+    status, lines = command(holdout_world, "verify", plan_id=plan_id)
+    assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
 
 
 def test_only_the_guard_line_may_differ_from_the_frozen_source():
