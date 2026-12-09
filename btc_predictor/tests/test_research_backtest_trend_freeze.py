@@ -637,6 +637,56 @@ def test_a_module_loaded_during_the_holdout_run_outside_the_freeze_refuses_befor
     assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
 
 
+def test_no_module_escapes_the_source_check_by_its_name(monkeypatch, tmp_path):
+    """Re-review N5: a module under the tests' name loaded from outside the package is refused, and a module loaded
+    from the package's directory under another name is checked as its file."""
+
+    sources = tr.frozen_sources()
+    tr.check_frozen_sources(sources, "HOLDOUT_REFUSED")
+    outside = tmp_path / "unrecorded_helper.py"
+    outside.write_text("")
+    module = types.ModuleType("btc_predictor.tests.unrecorded_helper")
+    module.__file__ = str(outside)
+    monkeypatch.setitem(sys.modules, "btc_predictor.tests.unrecorded_helper", module)
+    with pytest.raises(tr.TrendRunnerRefused, match="module btc_predictor.tests.unrecorded_helper is loaded from outside the frozen sources"):
+        tr.check_frozen_sources(sources, "HOLDOUT_REFUSED")
+    monkeypatch.delitem(sys.modules, "btc_predictor.tests.unrecorded_helper")
+    relative = "btc_predictor/db/migrations/versions/0001_bootstrap_migration_framework.py"  # a module never loaded here
+    assert not any(getattr(module, "__file__", None) == str(tr.code_root() / relative) for module in list(sys.modules.values()))
+    tr.check_frozen_sources({**sources, relative: "0" * 64}, "HOLDOUT_REFUSED")  # not loaded, so not checked
+    alias = types.ModuleType("renamed_module")  # loaded from the package's directory under another name
+    alias.__file__ = str(tr.code_root() / relative)
+    monkeypatch.setitem(sys.modules, "renamed_module", alias)
+    tr.check_frozen_sources(sources, "HOLDOUT_REFUSED")  # its frozen source
+    with pytest.raises(tr.TrendRunnerRefused, match=f"{relative} is not its frozen source"):
+        tr.check_frozen_sources({**sources, relative: "0" * 64}, "HOLDOUT_REFUSED")
+
+
+def test_verify_report_checks_the_sources_after_making_the_report_again(holdout_world, monkeypatch, tmp_path):
+    """Re-review N4: a module loaded from outside the freeze while the report is made again stops verify-report, as
+    it stops report."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    write_freeze(holdout_world)
+    plan_id = tr.HOLDOUT_PLAN_ID
+    assert command(holdout_world, "run", "--plan-kind", "HOLDOUT", plan_id=plan_id)[0] == 0
+    assert command(holdout_world, "report", plan_id=plan_id)[0] == 0
+    real = tr.holdout_report
+    stray = tmp_path / "stray.py"
+    stray.write_text("")
+
+    def loading(*args, **kwargs):
+        made = real(*args, **kwargs)
+        module = types.ModuleType("btc_predictor.stray")
+        module.__file__ = str(stray)
+        monkeypatch.setitem(sys.modules, "btc_predictor.stray", module)
+        return made
+
+    monkeypatch.setattr(tr, "holdout_report", loading)
+    status, lines = command(holdout_world, "verify-report", plan_id=plan_id)
+    assert status == 2 and "module btc_predictor.stray is loaded from outside the frozen sources" in lines[-1]
+
+
 def test_only_the_guard_line_may_differ_from_the_frozen_source():
     shut = (REPOSITORY / tr.GUARD_FILE).read_bytes()
     assert shut.count(b"\nHOLDOUT_OPENING_AUTHORIZED = False\n") == 1 and replay_inputs.HOLDOUT_OPENING_AUTHORIZED is False
@@ -647,7 +697,8 @@ def test_only_the_guard_line_may_differ_from_the_frozen_source():
     twice = lifted + b"\nHOLDOUT_OPENING_AUTHORIZED = True\n"
     assert tr._guard_shut(tr.GUARD_FILE, twice) == twice  # the line lifted once, exactly
     sources = tr.frozen_sources()
-    assert sources[tr.GUARD_FILE] == hashlib.sha256(shut).hexdigest() and not any(path.startswith("btc_predictor/tests/") for path in sources)
+    assert sources[tr.GUARD_FILE] == hashlib.sha256(shut).hexdigest()
+    assert "btc_predictor/tests/test_research_backtest_trend_freeze.py" in sources  # re-review N5: the tests too
     assert "btc_predictor/config/strategy/default.toml" in sources and all("__pycache__" not in path for path in sources)
 
 

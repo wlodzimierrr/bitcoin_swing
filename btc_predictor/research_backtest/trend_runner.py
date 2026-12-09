@@ -2317,10 +2317,12 @@ GUARD_FILE = "btc_predictor/research_backtest/replay_inputs.py"
 GUARD_SHUT = "HOLDOUT_OPENING_AUTHORIZED = False"
 GUARD_LIFTED = "HOLDOUT_OPENING_AUTHORIZED = True"
 SOURCES_RULE = (
-    "every btc_predictor module the holdout run, its verify and its report load is its frozen source here, byte for "
-    "byte, and no module outside this record is loaded; every file here but the Python modules, such as the strategy "
-    "configuration the computation reads, is its frozen file; replay_inputs.py may differ only in its guard line, "
-    "HOLDOUT_OPENING_AUTHORIZED = False lifted to True (owner ruling on RBT-105 review 1, 2026-12-09)"
+    "every file of the btc_predictor package, the tests included, is recorded here; every btc_predictor module the "
+    "holdout run, its verify and its report load, and every module loaded from the package's directory, is its frozen "
+    "source here, byte for byte, and no module outside this record is loaded; every file here but the Python modules, "
+    "such as the strategy configuration the computation reads, is its frozen file; replay_inputs.py may differ only "
+    "in its guard line, HOLDOUT_OPENING_AUTHORIZED = False lifted to True (owner ruling on RBT-105 review 1, "
+    "2026-12-09)"
 )
 
 
@@ -2342,34 +2344,39 @@ def _guard_shut(relative: str, data: bytes) -> bytes:
 
 
 def frozen_sources(root: Path | None = None) -> dict[str, str]:
-    """Every file of the btc_predictor package under ``root`` but the tests', by its path: its sha256, the guard line
-    as shut. The freeze records them (review F3)."""
+    """Every file of the btc_predictor package under ``root``, the tests included (re-review N5: the owner's ruling
+    names no exception), by its path: its sha256, the guard line as shut. The freeze records them (review F3)."""
 
     root = code_root() if root is None else root
     sources = {}
     for path in sorted((root / "btc_predictor").rglob("*")):
         relative = path.relative_to(root).as_posix()
-        if "__pycache__" in path.relative_to(root).parts or relative.startswith("btc_predictor/tests/") or path.is_symlink() or not path.is_file():
+        if "__pycache__" in path.relative_to(root).parts or path.is_symlink() or not path.is_file():
             continue
         sources[relative] = sha256_hex(_guard_shut(relative, path.read_bytes()))
     return sources
 
 
 def check_frozen_sources(sources: Mapping[str, str], refusal: str) -> None:
-    """The owner's ruling on review 1 (F3): every btc_predictor module this process has loaded, the tests' aside, is
-    its frozen source, byte for byte, the guard line aside, and none outside the record is loaded; every other file
-    the record names is its frozen file, since the computation reads some, such as the strategy configuration."""
+    """The owner's ruling on review 1 (F3): every btc_predictor module this process has loaded is its frozen source,
+    byte for byte, the guard line aside, and none outside the record is loaded; every other file the record names is
+    its frozen file, since the computation reads some, such as the strategy configuration. Re-review N5: the tests'
+    modules are no exception, and a module loaded from the package's directory under another name is checked too."""
 
     root = code_root()
+    package = root / "btc_predictor"
     for relative, digest in sorted(sources.items()):
         if not relative.endswith(".py"):
             path = root / relative
             if path.is_symlink() or not path.is_file() or sha256_hex(path.read_bytes()) != digest:
                 raise TrendRunnerRefused(refusal, f"{relative} is not its frozen file")
     for name, module in sorted(sys.modules.items()):
-        if module is None or (name != "btc_predictor" and not name.startswith("btc_predictor.")) or name == "btc_predictor.tests" or name.startswith("btc_predictor.tests."):
+        if module is None:
             continue
         file = getattr(module, "__file__", None)
+        named = name == "btc_predictor" or name.startswith("btc_predictor.")
+        if not named and (not isinstance(file, str) or package not in Path(file).resolve().parents):
+            continue
         if file is None:
             raise TrendRunnerRefused(refusal, f"module {name} has no source file, so it is not a frozen source")
         path = Path(file).resolve()
@@ -2715,6 +2722,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             stored_index = _file_bytes(repository / publication.PUBLIC_DIRECTORY / report_index_file(args.plan_id), args.plan_id, "report index")
             ticket, snapshot = _stored_report_inputs(stored_report, args.plan_id)
             report_bytes, index_bytes = make(store.root, args.plan_id, ticket=ticket, code_commit=code, snapshot=snapshot)
+            if holdout:  # re-review N4: and nothing else loaded since, as for report
+                check_frozen_sources(record["code"]["sources"], "HOLDOUT_REFUSED")
             same = (
                 report_bytes == stored_report
                 and index_bytes == stored_index
