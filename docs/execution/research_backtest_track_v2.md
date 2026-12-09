@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; next the freeze's code, with the holdout run's`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); next the full suite, then its independent review`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -5382,6 +5382,153 @@ holdout result is fixed before any 2026 observation exists. RBT-106 then
 only lifts the guard in its own reviewed commit, collects the data, runs
 once and records.
 
+### RBT-105 Implementation Notes (the code, before the freeze)
+
+**What was built (2026-12-09, `e3944a2`).** As the owner ruled, RBT-105
+writes the holdout run's code and the freeze, so everything that will
+compute and classify the holdout result is fixed before any 2026
+observation exists. All of it is in `trend_runner.py`, as additive code;
+no new production module was made, so RBT-007's frozen-code guard and
+RBT-007A's loaded-owner check stay unchanged. No owner, frozen EPIC Y V1
+module, configuration, `data/` or `research_artifacts/` file changed, and
+the decision owner and the engine are untouched.
+
+**The window (V8 §12).** Every run replays from the data window's start.
+A run on the holdout window, `HOLDOUT_WINDOW` (`2026-01-01 00:00` to
+`2026-07-01 00:00`), therefore continues the development window's days
+through the holdout's: its warm-up is the development window, and its
+sub-rule states and holding carry in. `run_days` gives a run's decision
+days, 2,373 on the holdout window. The planned ledger names a holdout
+plan's window; a plan on the data window names none, so its bytes and its
+structural checks are exactly as before (`manifest_window`).
+
+**The holdout plan (`run --plan-kind HOLDOUT`).**
+- **Its runs.** 18: on each venue and rung, the frozen candidate, `CORE`,
+  the core alone since no add-on was kept, then `B2`, the classification's
+  comparison. Both have the frozen specs, so the holdout adds no trial.
+- **Its inputs.** The frozen development bars, continued on each venue by
+  its holdout input file in the store,
+  `research_backtest_v2/holdout_inputs/<series>.json.gz`: the venue's `1h`
+  series in the frozen dataset's own encoding (`input_file_bytes`,
+  deterministic gzip), which RBT-106 writes through the RBT-003 path. The
+  loader refuses a missing or non-gzip file, any non-canonical bytes (the
+  codec's own check), a bar outside the holdout window, and a bar of
+  another series than the venue's, by the series' identity fields, which
+  the codec does not check. Each file's sha256 joins the plan's dataset
+  identity.
+- **The guard.** `run` and `verify` of the holdout plan refuse before
+  anything is read or written while `HOLDOUT_OPENING_AUTHORIZED` is false,
+  and the engine's replay refuses the holdout window again. RBT-106 lifts
+  the guard in its own reviewed commit.
+- **Its public index** names the holdout as spent.
+
+**The holdout report (`report` of the holdout plan).** From the stored
+results alone, like every report:
+- each run's counts and metrics over its whole replay;
+- the candidate and B2 compared on every venue and rung over the holdout:
+  each run's Calmar from `2026-01-01 00:00`, its day-end NAV marked there,
+  to the run's end, and whether the candidate's is higher, lower, tied,
+  undefined or missing;
+- **the classification**, by the owner's rule: `SUPPORTIVE` when higher on
+  all three venues at `base`, `CONTRADICTORY` when lower on all three,
+  `INCONCLUSIVE` otherwise;
+- its public index is value-free and names no label, as the add-ons'
+  indexes name no keep word.
+
+**The freeze (`freeze`, `verify-freeze`; V8 §11).** A value-free record,
+written through the V2 publisher as the owner ruled for CR1: privately in
+the store, `research_backtest_v2/freezes/<id>/freeze.json`, and publicly as
+`<id>.json` with `<id>.sha256`. It refuses:
+- once the guard is lifted or any holdout input is in the store: it comes
+  before any 2026 observation;
+- unless the store holds exactly one finished development plan and one
+  finished plan of each add-on, and no holdout plan;
+- unless each plan's report is the one its public report index names;
+- unless the development report's go/no-go is `GO`, the gate recorded for
+  the identical candidate (owner ruling);
+- if any add-on was kept: this freeze binds the core alone;
+- unless every plan read the frozen dataset and every core entry has the
+  frozen core's spec hash;
+- **unless every completed core run's engine record is the same in every
+  plan** on its venue and rung: the identity check the owner's ruling asks
+  for, which shows the code each plan ran gave the identical core.
+
+It binds the code commit, the Rulebook v2.0 and policy V8 digests, the
+candidate and its spec hash, the gate and the identity check's digests,
+each add-on's spec and keep word, the dataset identity, each plan's
+planned, completed, index and report digests with the trial count, the
+holdout window, plan, inputs and steps, the classification rule, and the
+publisher ruling. `verify-freeze` recomputes it in a fresh process and
+compares it, privately and publicly, byte for byte.
+
+**Readings the rulings leave to the implementation.**
+1. **B2 runs in the holdout plan** on every rung, though only `base`
+   classifies: the plan is the development plan's pairing, on three venues
+   and three rungs as V8 §12 asks.
+2. **The holdout's evidence status** is its own: the preregistered single
+   evaluation, non-certifying, after which the holdout is spent.
+3. **The label stays private** in the report, with only the rule public in
+   the freeze, as each keep word was; whether to publish it is for RBT-106.
+4. **The existing reports already guard the identity:** a ledger whose
+   core results disagree between plans is refused by every report, so a
+   differing core cannot even be reported. The freeze checks the engine
+   records themselves all the same.
+
+**Tests.** 20 new tests in `test_research_backtest_trend_freeze.py`, all
+synthetic. The guard is lifted only inside a test, by monkeypatch, for
+bars dated in 2026 made up for it; the repository's guard stays shut. They
+cover:
+- the holdout plan, its window, its days, and the frozen specs;
+- the planned ledger naming only the holdout plan's window, and its
+  refusals;
+- the identity joined by the holdout inputs only when read;
+- the guard refusing the plan, the loader and the engine;
+- the loader's continuation and its refusals, each;
+- a holdout plan run on synthetic bars through 2026-06-30, its structural
+  checks and its public index;
+- the classification's three labels, with a tie, a split, an undefined
+  Calmar and a missing result;
+- `run`, `verify`, `report` and `verify-report` of a holdout plan, refused
+  with the guard shut and reproduced with it lifted, with a value-free
+  index;
+- the freeze's record, each refusal, and `freeze` and `verify-freeze`
+  through the command line, written once and reproduced.
+
+**Mutation testing.** 34 mutants: the window's days, the ledger's window,
+`manifest_window`, the run's window, the checks' days, the plan kind's
+window and the identity; the plan's order and B2; the guard; the loader's
+window, identity, digest and continuation; the classification's start,
+tie and labels; the report's plan check and the index's holdout status;
+the freeze's guard and input checks, gate, keep word, identity check,
+dataset, core spec, report digest, finished plans and plan kinds, the
+command line's refusal to rewrite, `verify-freeze`'s digest file and the
+record. The tests kill all 33 behavior-changing mutants, and the control
+passes. The last, `run`'s own early guard check, survives as expected: the
+loader checks the guard again before reading anything.
+
+**No result changes.** Under `5ef0241`, the code before RBT-105, and under
+this code, 665 digests are byte-identical: the development plan on the
+eight synthetic datasets, A1's to A5's synthetic plans with their reports
+and indexes, and the planned ledgers of the real development and A1 to A5
+plans.
+
+**Validation (2026-12-09).**
+- **The trend test modules** hold 358 tests, 20 of them RBT-105's. All
+  pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check** pass.
+- **The full suite** runs at the commit of these notes. Its result is
+  recorded next.
+- `compileall` and `git diff --check` pass.
+- **Nothing ran on real data,** and no 2026 observation exists: the
+  holdout stays NOT COLLECTED.
+
+**How the freeze goes (after the code review).** On the owner's PC, at the
+reviewed commit, with no uncommitted tracked change:
+`freeze --store ~/backtest_evidence_v2_runs --plan-id rbt105_freeze_v1
+--ticket RBT-105`, then `verify-freeze`. The public record and its digest
+are then committed, and the private copy goes to the private repository's
+main branch.
+
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
 **Status:** `BLOCKED — waits for RBT-105 (go only)`
@@ -5410,5 +5557,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; next that code |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); next the full suite, then its independent review |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |

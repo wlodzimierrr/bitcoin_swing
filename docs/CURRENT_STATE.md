@@ -1879,8 +1879,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     and bound by the freeze, so RBT-106 only lifts the guard, collects,
     runs once and records.
 
-  Next: the freeze's code with the holdout run's, then its review, then
-  the freeze itself, before any 2026 observation is collected.
+  The code was implemented on 2026-12-09 (`e3944a2`), in `trend_runner.py`:
+  the holdout plan, refused until the guard is lifted, its inputs, its
+  report and classification, and the `freeze` and `verify-freeze`
+  commands, with 20 synthetic tests. The existing plans' 665 synthetic
+  digests are byte-identical, and 33 of 33 behavior-changing mutants are
+  killed. Next: the full suite, the code's independent review, then the
+  freeze itself, before any 2026 observation is collected.
 - **Last completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
@@ -3051,10 +3056,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next EPIC Y action:** **RBT-105**
-  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, IN_PROGRESS: the owner's three
-  rulings are recorded (2026-12-09); next the freeze's code and its
-  independent review, then the freeze of the core alone before any 2026
-  observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, IN_PROGRESS: the owner's rulings
+  are recorded (2026-12-09) and the code is implemented (`e3944a2`); next
+  the full suite and the code's independent xHigh review, then the freeze
+  of the core alone before any 2026 observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
