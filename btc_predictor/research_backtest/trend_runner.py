@@ -2330,13 +2330,26 @@ SOURCES_RULE = (
 SOURCE_LAUNCH = "python -B -X pycache_prefix=<a new, empty directory> -m btc_predictor.research_backtest.trend_runner"
 
 
-def require_source_execution(refusal: str) -> None:
-    """RBT-105 re-review N1: this process ran every module from its source, never from cached bytecode.
+RUNNER_MODULE = "btc_predictor.research_backtest.trend_runner"
 
-    It writes no bytecode (``-B``), and its bytecode cache is a prefix directory that holds nothing (``-X
-    pycache_prefix``). The interpreter then reads cached bytecode only from that directory, never from the
+
+def require_source_execution(refusal: str) -> None:
+    """RBT-105 re-reviews N1 and R1: this process ran every module from its source, never from bytecode alone: it is
+    launched so (:func:`require_source_launch`), and every module it holds came through a source, extension, builtin
+    or frozen loader from the interpreter's own libraries, the environment's or the package (:func:`require_source_loaders`).
+    The freeze and the holdout commands require it."""
+
+    require_source_launch(refusal)
+    require_source_loaders(refusal)
+
+
+def require_source_launch(refusal: str) -> None:
+    """RBT-105 re-review N1: the source loader read no cached bytecode.
+
+    The process writes no bytecode (``-B``), and its bytecode cache is a prefix directory that holds nothing (``-X
+    pycache_prefix``). The source loader then reads cached bytecode only from that directory, never from the
     ``__pycache__`` directories beside the sources; with nothing ever written there, nothing was read, so each module
-    ran from the source the check hashes. The freeze and the holdout commands are launched so (:data:`SOURCE_LAUNCH`).
+    it loaded ran from its source (:data:`SOURCE_LAUNCH`). Other loaders are :func:`require_source_loaders`'.
     """
 
     prefix = sys.pycache_prefix
@@ -2345,6 +2358,61 @@ def require_source_execution(refusal: str) -> None:
     directory = Path(prefix)
     if directory.is_symlink() or not directory.is_dir() or any(directory.iterdir()):
         raise TrendRunnerRefused(refusal, f"the bytecode cache prefix is not an empty directory: launch it as {SOURCE_LAUNCH}")
+
+
+def library_roots() -> tuple[Path, ...]:
+    """The directories a module may be loaded from besides the package: the interpreter's standard library and its
+    extensions, and the environment's installed packages (``sysconfig``'s stdlib, platstdlib, purelib and platlib)."""
+
+    import sysconfig
+
+    paths = sysconfig.get_paths()
+    return tuple(sorted({Path(paths[key]).resolve() for key in ("stdlib", "platstdlib", "purelib", "platlib") if paths.get(key)}))
+
+
+def require_source_loaders(refusal: str, modules: Mapping[str, Any] | None = None) -> None:
+    """RBT-105 re-review R1: every module this process holds was loaded from a source or an extension in the
+    interpreter's libraries, the environment's or the package, or is builtin or frozen into the interpreter.
+
+    The source launch stops only the source loader's caches. Any other loader, bytecode alone (a sourceless ``.pyc``)
+    or a zip on the import path, or any file elsewhere on it, could run other code for any module, a dependency such
+    as ``decimal`` among them, which the package's own check never sees. So each module's loader must be exactly the
+    source loader or the extension loader, with its file under those roots, or the builtin or frozen importer; a
+    namespace package's directories must lie under them; and a module with no spec must have no file either, as the
+    modules other modules make at run time have none. ``__main__`` must be this runner, launched by ``-m``.
+    """
+
+    from importlib.machinery import BuiltinImporter, ExtensionFileLoader, FrozenImporter, SourceFileLoader
+
+    roots = (*library_roots(), code_root() / "btc_predictor")
+
+    def within(path: Any) -> bool:
+        if not isinstance(path, str):
+            return False
+        resolved = Path(path).resolve()
+        return any(resolved == root or root in resolved.parents for root in roots)
+
+    for name, module in sorted((sys.modules if modules is None else modules).items()):
+        if module is None:
+            continue
+        spec = getattr(module, "__spec__", None)
+        if name == "__main__" and getattr(spec, "name", None) != RUNNER_MODULE:
+            raise TrendRunnerRefused(refusal, f"the process runs another program than this runner: launch it as {SOURCE_LAUNCH}")
+        if spec is None:
+            if getattr(module, "__file__", None) is not None:
+                raise TrendRunnerRefused(refusal, f"module {name} has a file but no spec, so how it was loaded is not known")
+            continue  # made at run time by a module already loaded, with no file of its own
+        loader, origin = spec.loader, spec.origin
+        if loader is BuiltinImporter or loader is FrozenImporter:
+            continue
+        if origin is None and spec.submodule_search_locations is not None:  # a namespace package: it runs nothing
+            if not all(within(location) for location in spec.submodule_search_locations):
+                raise TrendRunnerRefused(refusal, f"namespace package {name} lies outside the interpreter's and the environment's libraries and the package")
+            continue
+        if type(loader) not in (SourceFileLoader, ExtensionFileLoader):
+            raise TrendRunnerRefused(refusal, f"module {name} is run by {type(loader).__name__}, not from its source or an extension")
+        if not within(origin) or getattr(module, "__file__", origin) != origin:
+            raise TrendRunnerRefused(refusal, f"module {name} is loaded from outside the interpreter's and the environment's libraries and the package")
 
 
 def code_root() -> Path:
@@ -2692,6 +2760,10 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     args = parser.parse_args(argv)
     repository = build.PUBLIC_REPOSITORY
     try:
+        if args.command in ("freeze", "verify-freeze"):  # re-review R1: before anything is read
+            require_source_execution("FREEZE_REFUSED")
+        elif args.command == "run" and args.plan_kind == HOLDOUT_PLAN:
+            require_source_execution("HOLDOUT_REFUSED")
         code = build.code_commit(repository)
         store = EvidenceStore(args.store, public_repository=repository)
         if args.command in ("freeze", "verify-freeze"):  # RBT-105: the freeze, before any 2026 observation (V8 section 11)
