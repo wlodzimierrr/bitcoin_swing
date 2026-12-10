@@ -1923,8 +1923,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **Re-review 3** FAILED (2026-12-10) on S1-S2 (P1). Code already
     running in the process could defeat the in-process checks: a shadowed
     `sysconfig`, or altered module metadata. The fix contains the launch so
-    that no such code can be imported.
-  - **Next:** a fourth re-review, then the freeze.
+    that no such code can be imported (`b68968c`).
+    - **Launch:** `python -I -B -X pycache_prefix=<a new, empty directory>`.
+    - **The check requires** the isolation flags, an import path of the
+      interpreter's libraries and the environment's packages only, and
+      trusted finders and hooks.
+    - **Checks:** 381 trend tests pass, the 665 parity digests are
+      unchanged, and 112 of 112 mutants are killed.
+  - **Next:** the full suite and a fourth re-review, then the freeze.
 - **Last completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
@@ -3104,9 +3110,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   2026-12-09) and they are fixed (`865402a`..`c30ac39`); the full suite
   passed (9,620 passed, 0 failed); the second re-review FAILED (R1,
   2026-12-10) and it is fixed (`d9aeafa`); the full suite passed (9,623
-  passed, 0 failed); the third re-review FAILED (S1-S2, 2026-12-10); next
-  their fix and a fourth re-review, then the freeze of the core alone before
-  any 2026 observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+  passed, 0 failed); the third re-review FAILED (S1-S2, 2026-12-10) and
+  they are fixed (`b68968c`); next the full suite and a fourth re-review,
+  then the freeze of the core alone before any 2026 observation is
+  collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in

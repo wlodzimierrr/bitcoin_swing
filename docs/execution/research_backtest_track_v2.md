@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 2026-12-10, fixes next`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 2026-12-10, fixed b68968c (+ d51ac68, 1ced42e); next suite 5, then re-review 4`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -5531,10 +5531,10 @@ plans.
   holdout stays NOT COLLECTED.
 
 **How the freeze goes (after the code review).** On the owner's PC, at the
-reviewed commit, with no uncommitted tracked change, launched so that
-every module runs from its source (re-review N1):
-`python -B -X pycache_prefix=<a new, empty directory> -m
-btc_predictor.research_backtest.trend_runner freeze --store
+reviewed commit, with no uncommitted tracked change, launched contained so
+that no code from elsewhere can run and every module runs from its source
+(re-reviews N1, S1 and S2): `python -I -B -X pycache_prefix=<a new, empty
+directory> -m btc_predictor.research_backtest.trend_runner freeze --store
 ~/backtest_evidence_v2_runs --plan-id rbt105_freeze_v1 --ticket RBT-105`,
 then `verify-freeze` the same way with another new, empty directory. The public record and its digest
 are then committed, and the private copy goes to the private repository's
@@ -5973,6 +5973,10 @@ only those loaders and roots: a probe found 663 standard and installed
 modules from source, 39 extensions, 61 builtin, 19 frozen, 2 namespace
 packages and the package's own 139 modules.
 
+*Re-review 3 found these checks defeatable by code already running in the
+process. "RBT-105 re-review 3 fix", below, contains the launch so that none
+can be imported, and supersedes the roots taken from `sysconfig`.*
+
 **Readings.**
 1. **What the binding trusts:** the interpreter, and its standard library's
    and the environment's own files, as found at the check. They are not
@@ -6048,6 +6052,104 @@ both CONFIRMED:
 RBT-105 stays IN_PROGRESS, and the freeze waits for the fix and a fourth
 re-review.
 
+### RBT-105 re-review 3 fix (2026-12-10)
+
+Within the binding as ruled, its own commits: `b68968c`, the fix, and
+`d51ac68` and `1ced42e`, tests.
+
+**S1 and S2: a contained launch.** A check made in a process can be
+defeated by code already running in it: a shadowed `sysconfig` naming its
+own directory trusted (S1), or altered module metadata, a false builtin
+claim, a finder's altered loader, or a module removed after use (S2). The
+defense is that no such code can be imported at all.
+
+**The launch.** The freeze, `verify-freeze` and the holdout commands are
+launched as `python -I -B -X pycache_prefix=<a new, empty directory> -m
+btc_predictor.research_backtest.trend_runner`. Isolated mode (`-I`)
+ignores every `PYTHON*` environment variable and the user site, and puts
+neither the working directory nor a script's directory on the import path.
+The package is imported through the environment's editable install, whose
+finder maps only `btc_predictor` to the repository.
+
+**The containment check, before the others (`require_contained_launch`).**
+It requires:
+- the isolation flags (isolated, ignore environment, no user site, safe
+  path);
+- an import path holding only the interpreter's standard library and
+  extensions and the environment's installed packages, plus the editable
+  install's hook entry. These come from the interpreter's own prefixes and
+  version (`interpreter_roots`), never from `sysconfig` or any other module
+  on the import path.
+- finders, path hooks and cached finders that are the interpreter's,
+  frozen or builtin, or the environment's, by the module defining each.
+
+**The module check (R1), tightened (S2).** A module claiming to be builtin
+or frozen must be. A source or extension loader must be unaltered: its
+instance holds only its name and path, and the path is the module's file.
+Its roots are `interpreter_roots` and the package.
+
+**Readings.**
+1. **What the binding establishes:** under the contained launch, no code
+   but the interpreter's, its standard library's, the environment's
+   installed packages' (with what their `.pth` files and the editable
+   finder install) and the package's can be imported into the process. Each
+   module is checked as R1 asks, and the package's files byte for byte.
+2. **What it trusts:** the interpreter and those files of the standard
+   library and the environment, as found, unpinned. Code there could defeat
+   any check made in the process. Pinning them would need its own ruling;
+   none asks for it.
+3. **The checks read the process's own state** (flags, import path,
+   modules and their metadata). Under the contained launch only trusted
+   code could have changed it.
+4. **In a real launch the editable finder imports the repository's
+   package.** So the mutation harness's copies are exercised by the
+   in-process tests, not by the real launches. The in-process tests cover
+   each check, and each of the three parts of the combined check.
+
+**Tests.** 43 in `test_research_backtest_trend_freeze.py`, 2 new and 2
+reworked. They cover:
+- real launches: a plain one, one without `-I` with a zip on
+  `PYTHONPATH`, and one without the bytecode flags, each refused;
+- contained launches with a forged `decimal` by zip or bytecode alone on
+  `PYTHONPATH`, and a shadowing `sysconfig` and `decimal` in the working
+  directory, none of which reaches the process, which passes;
+- the containment check under each missing flag, an extra import path
+  entry (a directory, the working directory, the repository), a foreign
+  finder, hook or cached finder, and a finder from a module falsely
+  claiming to be builtin or frozen;
+- false builtin and frozen claims, and an altered loader instance;
+- the combined check making each of its three checks.
+
+**Mutation testing, round 5.** 112 mutants: round 4's 97, the builtin and
+frozen mutant split into its two claims, and 15 new ones. The new ones
+cover:
+- the combined check's containment part;
+- the flags;
+- the editable entry;
+- the import path;
+- finders, hooks and cached finders;
+- `_defined_in`'s frozen, builtin and file branches;
+- the roots;
+- the loader-instance check.
+
+Two first survived: the combined check without its launch part, and
+without its loader part. The real launches now import the repository's
+package, not the harness's copy, so a composition test was added, and
+both are killed. The tests kill all 112, and the control passes.
+
+**No result changes.** Under `5ef0241` and under this fix, the same 665
+digests are byte-identical.
+
+**Validation (2026-12-10).**
+- **The twelve trend test modules:** 380 tests pass in the chain, and the
+  composition test passes; 381 in all.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check** pass.
+- `compileall` and `git diff --check` pass.
+- **The full suite** runs at the commit of these notes. Its result is
+  recorded next.
+- **Nothing ran on real data,** and no 2026 observation exists: the
+  holdout stays NOT COLLECTED.
+
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
 **Status:** `BLOCKED — waits for RBT-105 (go only)`
@@ -6076,5 +6178,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); full suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 (2026-12-10); next their fix and a fourth re-review |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); full suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 (2026-12-10); fixed (`b68968c`, `d51ac68`, `1ced42e`); next the full suite, then a fourth re-review |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
