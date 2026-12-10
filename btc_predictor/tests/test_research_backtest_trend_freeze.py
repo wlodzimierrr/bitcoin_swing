@@ -855,6 +855,31 @@ def test_every_module_must_come_from_its_source_an_extension_or_the_interpreter(
         tr.require_source_loaders("HOLDOUT_REFUSED", {**held, "json": moved})
 
 
+def test_the_holdout_run_and_the_freeze_check_their_sources_before_anything_is_read(holdout_world, monkeypatch, read_trap):
+    """Re-review R1: the holdout run, the freeze and verify-freeze check that every module ran from its source before
+    they read anything, the freeze record included."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", True)
+    write_freeze(holdout_world)
+    checked: list[str] = []
+
+    def refusing(refusal):
+        checked.append(refusal)
+        raise tr.TrendRunnerRefused(refusal, "probe: not run from its sources")
+
+    monkeypatch.setattr(tr, "require_source_execution", refusing)
+    for args, refusal, plan_id in (
+        (("run", "--plan-kind", "HOLDOUT"), "HOLDOUT_REFUSED", tr.HOLDOUT_PLAN_ID),
+        (("freeze",), "FREEZE_REFUSED", tr.FREEZE_ID),
+        (("verify-freeze",), "FREEZE_REFUSED", tr.FREEZE_ID),
+    ):
+        read_trap.clear()
+        status, lines = command(holdout_world, *args, plan_id=plan_id)
+        assert (status, lines[-1]) == (2, f"refused: {refusal}: probe: not run from its sources"), lines
+        assert not [path for path in read_trap if holdout_world.store in path.parents or holdout_world.public in path.parents], args
+    assert checked == ["HOLDOUT_REFUSED", "FREEZE_REFUSED", "FREEZE_REFUSED"]
+
+
 def test_only_the_guard_line_may_differ_from_the_frozen_source():
     shut = (REPOSITORY / tr.GUARD_FILE).read_bytes()
     assert shut.count(b"\nHOLDOUT_OPENING_AUTHORIZED = False\n") == 1 and replay_inputs.HOLDOUT_OPENING_AUTHORIZED is False
