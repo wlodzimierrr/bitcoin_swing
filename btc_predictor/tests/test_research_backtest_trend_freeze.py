@@ -849,6 +849,17 @@ def test_the_launch_must_be_contained_to_the_interpreter_the_environment_and_the
     for change, message in zip(cases, messages, strict=True):
         with pytest.raises(tr.TrendRunnerRefused, match=f"HOLDOUT_REFUSED: .*{message}"):
             tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, **change})
+    import importlib.util
+
+    for importer in (BuiltinImporter, FrozenImporter):  # a finder from a module falsely claiming the interpreter's
+        module = types.ModuleType(f"claims_{importer.__name__}")
+        module.__spec__ = importlib.util.spec_from_loader(module.__name__, importer)
+        claimed = type("Claimed", (), {"__module__": module.__name__, "find_spec": lambda self, *args: None})
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(sys.modules, module.__name__, module)
+            assert not tr._defined_in(claimed(), (stdlib, site))
+            with pytest.raises(tr.TrendRunnerRefused, match="import finder"):
+                tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, "meta_path": [claimed(), *meta]})
 
 
 def test_every_module_must_come_from_its_source_an_extension_or_the_interpreter(tmp_path, monkeypatch):
