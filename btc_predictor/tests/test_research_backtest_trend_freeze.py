@@ -817,6 +817,20 @@ def test_only_the_contained_source_launch_passes_and_nothing_from_elsewhere_reac
         assert not any(words in passed for words in SOURCE_REFUSALS) and "shadowed sysconfig" not in passed, passed
 
 
+def test_the_source_check_requires_containment_the_source_launch_and_the_loaders_each(monkeypatch):
+    """Re-reviews N1, R1, S1 and S2: each of the three checks is made; this pytest process fails each in turn."""
+
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the process is not isolated"):
+        REAL_SOURCE_EXECUTION("HOLDOUT_REFUSED")
+    monkeypatch.setattr(tr, "require_contained_launch", lambda refusal: None)
+    monkeypatch.setattr(sys, "pycache_prefix", None)
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: this process may run cached bytecode"):
+        REAL_SOURCE_EXECUTION("HOLDOUT_REFUSED")
+    monkeypatch.setattr(tr, "require_source_launch", lambda refusal: None)
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the process runs another program than this runner"):
+        REAL_SOURCE_EXECUTION("HOLDOUT_REFUSED")  # pytest's own __main__, among its rewritten modules
+
+
 def test_the_launch_must_be_contained_to_the_interpreter_the_environment_and_the_package(tmp_path):
     """Re-reviews S1 and S2: isolated, with an import path, finders, path hooks and cached finders that are the
     interpreter's or the environment's alone."""
