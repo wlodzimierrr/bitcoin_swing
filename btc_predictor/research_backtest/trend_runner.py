@@ -2401,9 +2401,14 @@ def require_contained_launch(
     (:func:`interpreter_roots`), and the hook entry of the environment's editable install, through which the package
     is imported. Its finders, path hooks and cached finders are the interpreter's or the environment's. What this
     trusts is the interpreter and the files of its standard library and of the environment, as found; code there
-    could defeat any check made in the process."""
+    could defeat any check made in the process.
 
-    from importlib.machinery import BuiltinImporter, FrozenImporter, PathFinder
+    Re-review 4's T1: the hook entry is a relative name, so a directory of that name in the working directory would
+    make it a directory on the import path, which the standard directory finder reads. Nothing of that name may be
+    in the working directory, and the finder cached for the entry may not be the directory or zip finder."""
+
+    import zipimport
+    from importlib.machinery import BuiltinImporter, FileFinder, FrozenImporter, PathFinder
 
     flags = sys.flags if flags is None else flags
     if not (flags.isolated and flags.ignore_environment and flags.no_user_site and flags.safe_path):
@@ -2413,6 +2418,8 @@ def require_contained_launch(
     entries = {zipped, stdlib, (stdlib / "lib-dynload").resolve(), site}
     for entry in sys.path if path is None else path:
         if isinstance(entry, str) and EDITABLE_PATH_HOOK.fullmatch(entry):
+            if Path(entry).exists() or Path(entry).is_symlink():  # re-review 4 (T1)
+                raise TrendRunnerRefused(refusal, f"the working directory holds {entry!r}, which would put a directory of that name on the import path")
             continue
         if not isinstance(entry, str) or not entry or Path(entry).resolve() not in entries:
             raise TrendRunnerRefused(refusal, f"the import path holds {entry!r}, outside the interpreter's libraries and the environment's installed packages")
@@ -2426,6 +2433,8 @@ def require_contained_launch(
     for entry, finder in (sys.path_importer_cache if importer_cache is None else importer_cache).items():
         if finder is not None and not _defined_in(finder, roots):
             raise TrendRunnerRefused(refusal, f"the finder cached for {entry!r} is not the interpreter's or the environment's")
+        if isinstance(entry, str) and EDITABLE_PATH_HOOK.fullmatch(entry) and isinstance(finder, (FileFinder, zipimport.zipimporter)):
+            raise TrendRunnerRefused(refusal, f"the editable hook's entry {entry!r} is read as a directory or a zip, not by the environment's editable finder")
 
 
 def require_source_launch(refusal: str) -> None:

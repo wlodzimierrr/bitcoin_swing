@@ -815,6 +815,10 @@ def test_only_the_contained_source_launch_passes_and_nothing_from_elsewhere_reac
     for shadow in (archive, sourceless, None):
         passed = launch_runner(tmp_path, CONTAINED, shadow=shadow, cwd=shadowed)
         assert not any(words in passed for words in SOURCE_REFUSALS) and "shadowed sysconfig" not in passed, passed
+    hook_entry = next(entry for entry in sys.path if tr.EDITABLE_PATH_HOOK.fullmatch(str(entry)))
+    (shadowed / hook_entry).mkdir()  # re-review 4 (T1): a directory named like the editable hook's entry
+    (shadowed / hook_entry / "outside_import.py").write_text("VALUE = 1\n")
+    assert "refused: FREEZE_REFUSED: the working directory holds" in launch_runner(tmp_path, CONTAINED, cwd=shadowed)
 
 
 def test_the_source_check_requires_containment_the_source_launch_and_the_loaders_each(monkeypatch):
@@ -863,6 +867,17 @@ def test_the_launch_must_be_contained_to_the_interpreter_the_environment_and_the
     for change, message in zip(cases, messages, strict=True):
         with pytest.raises(tr.TrendRunnerRefused, match=f"HOLDOUT_REFUSED: .*{message}"):
             tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, **change})
+    hook_entry = path[-1]  # re-review 4 (T1): the editable hook's entry is a relative name
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(tmp_path)
+        tr.require_contained_launch("HOLDOUT_REFUSED", **contained)
+        for make in (lambda entry: (tmp_path / entry).mkdir(), lambda entry: (tmp_path / entry).write_text("")):
+            make(hook_entry)
+            with pytest.raises(tr.TrendRunnerRefused, match="the working directory holds '__editable__.*', which would put a directory of that name on the import path"):
+                tr.require_contained_launch("HOLDOUT_REFUSED", **contained)
+            shutil.rmtree(tmp_path / hook_entry) if (tmp_path / hook_entry).is_dir() else (tmp_path / hook_entry).unlink()
+        with pytest.raises(tr.TrendRunnerRefused, match="the editable hook's entry '__editable__.*' is read as a directory or a zip"):
+            tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, "importer_cache": {**cache, hook_entry: FileFinder(str(tmp_path))}})
     import importlib.util
 
     for importer in (BuiltinImporter, FrozenImporter):  # a finder from a module falsely claiming the interpreter's
