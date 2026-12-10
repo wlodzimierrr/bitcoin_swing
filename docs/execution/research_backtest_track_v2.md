@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fix next`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; next suite 4, then re-review 3`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -5857,10 +5857,12 @@ differ.
   refused.
 
 **Readings.**
-1. **The source launch covers every module the process runs,** the
-   standard library and the installed packages too, since none can read a
-   cache. A process launched that way imports the runner in about two
-   seconds.
+1. **The source launch stops only the source loader's caches.** The claim
+   first written here, that it covers every module, the standard library
+   and the installed packages included, was false: other loaders can still
+   run bytecode. Re-review 2's R1 found it, and "RBT-105 re-review 2 fix",
+   below, corrects it. A process launched so imports the runner in about
+   two seconds.
 2. **The in-process tests lift the source-launch check,** since pytest runs
    rewritten and cached bytecode. Its own tests use the real check: under
    patched interpreter flags, and in real child processes with a forged
@@ -5868,8 +5870,9 @@ differ.
    refuses. Under the required launch the source runs, and the prefix stays
    empty.
 3. **A checker run from forged bytecode** could defeat any check made
-   within its own process. The launch itself is the defense: under it, no
-   module, the checker included, can come from a cache.
+   within its own process. The launch itself and the loader check below are
+   the defense: under them, no module, the checker included, can come from
+   bytecode alone.
 
 **Tests.** 38 in `test_research_backtest_trend_freeze.py`, 6 added by these
 fixes. They cover:
@@ -5935,6 +5938,91 @@ that.
 RBT-105 stays IN_PROGRESS, and the freeze waits for the fix and a third
 re-review.
 
+### RBT-105 re-review 2 fix (2026-12-10)
+
+Within the binding as ruled, its own commits: `d9aeafa`, the fix, and
+`35aa3f2`, its test.
+
+**R1: every module from its source, an extension or the interpreter.** The
+source launch stops only the source loader's caches. Bytecode alone (a
+sourceless `.pyc`), or a module in a zip on the import path, could still run
+other code for any module, a dependency such as `decimal` among them, which
+the package's own check never sees.
+
+The binding therefore now also requires, of every module the process holds,
+one of these (`require_source_loaders`):
+- **Loaded from a file:** by exactly the source loader or the extension
+  loader, with the module's file under one of these roots:
+  - the interpreter's standard library and its extensions;
+  - the environment's installed packages (`sysconfig`'s stdlib,
+    platstdlib, purelib and platlib);
+  - the package.
+
+  The module's `__file__` must be that file.
+- **Built in:** builtin or frozen into the interpreter.
+- **A namespace package** lying under those roots: it runs nothing.
+- **Made at run time** with neither a spec nor a file, as Cython,
+  `pyexpat` and `typing` make some.
+
+`__main__` must be this runner, launched by `-m`.
+
+**When it is checked.** The freeze, `verify-freeze` and the holdout run
+check it first, before anything is read. The binding checks it again
+wherever it checks the sources. In this environment a source launch holds
+only those loaders and roots: a probe found 663 standard and installed
+modules from source, 39 extensions, 61 builtin, 19 frozen, 2 namespace
+packages and the package's own 139 modules.
+
+**Readings.**
+1. **What the binding trusts:** the interpreter, and its standard library's
+   and the environment's own files, as found at the check. They are not
+   recorded or pinned by version. It refuses any module loaded from
+   anywhere else, or from bytecode alone. Pinning the interpreter's and the
+   installed packages' versions would need its own ruling, and none asks
+   for it.
+2. **The check sees the process's state, not its history.** A flag changed
+   and restored at run time could only be changed by code in the process,
+   and every module in the process is checked as above.
+
+**Tests.** 41 in `test_research_backtest_trend_freeze.py`, 3 added or
+reworked. They cover:
+- each loader and place, with modules made from a zip, a sourceless file,
+  a file outside, a file without a spec, a namespace package outside, a
+  foreign `__main__` and a moved `__file__`;
+- real `-m` launches with `decimal` shadowed by bytecode alone or by a zip,
+  each refused before anything is read;
+- a plain launch, refused;
+- the required launch, passing.
+
+A read trap shows that the holdout run, the freeze and `verify-freeze`
+check before any read.
+
+**Mutation testing, round 4.** 97 mutants: round 3's 86 and 11 new ones.
+The new ones cover:
+- each half of the combined check;
+- the early checks of the freeze and the holdout run;
+- the `__main__` rule;
+- spec-less modules with a file;
+- builtin and frozen;
+- namespace packages;
+- the loader types;
+- the roots;
+- the `__file__` match.
+
+The tests kill all 97, and the control passes.
+
+**No result changes.** Under `5ef0241` and under this fix, the same 665
+digests are byte-identical.
+
+**Validation (2026-12-10).**
+- **The twelve trend test modules:** 379 tests, all pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check** pass.
+- `compileall` and `git diff --check` pass.
+- **The full suite** runs at the commit of these notes. Its result is
+  recorded next.
+- **Nothing ran on real data,** and no 2026 observation exists: the
+  holdout stays NOT COLLECTED.
+
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
 **Status:** `BLOCKED — waits for RBT-105 (go only)`
@@ -5963,5 +6051,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); next its fix and a third re-review |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); next the full suite, then a third re-review |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
