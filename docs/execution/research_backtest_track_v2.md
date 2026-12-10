@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 2026-12-10, fixed b68968c (+ d51ac68, 1ced42e); suite 5 PASS (9,625 passed, 0 failed); next re-review 4`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 2026-12-10, fixed b68968c (+ d51ac68, 1ced42e); suite 5 PASS (9,625 passed, 0 failed); re-review 4 INCOMPLETE (service flag), T1 found 2026-12-10, fix next`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -6151,6 +6151,42 @@ digests are byte-identical.
 - **Nothing ran on real data,** and no 2026 observation exists: the
   holdout stays NOT COLLECTED.
 
+### RBT-105 code re-review 4 (2026-12-10): INCOMPLETE, one finding
+
+The Codex xHigh fourth re-review of `289a769..064b872` ran report-only, with
+synthetic data and no real-data exposure. The reviewing service stopped the
+session near its end with a content flag, so it wrote no report. Its log
+records what it had established. This record takes the results from that
+log, and the one finding was reproduced independently.
+
+**Established before it stopped:**
+- **S1 and S2, under the contained launch.** Each was excluded or refused:
+  - a `decimal` and a `sysconfig` from the working directory, a zip or
+    bytecode alone, none of which reached the process;
+  - an invented builtin, an altered source loader, a foreign finder, a
+    `.pth`-added path and its module, a forced shadowed `sysconfig`, and an
+    extension from elsewhere, each refused.
+- **Its two history cases** passed only because its own probe admitted
+  foreign code into the process after startup. That is code in the
+  process, which the notes state the checks cannot see.
+- **Data-window parity:** 297 synthetic files and their structural
+  decisions were identical across the six plans, and an old report was made
+  again.
+- **The regression tests:** each of the fourteen checks of the fix
+  (composition, flags, path, finders, hooks, cached finders, claims, loader
+  instance, roots) failed its regression when removed.
+
+**Finding T1 (P1), CONFIRMED.** The editable install's hook entry on the
+import path, `__editable__.<project>.finder.__path_hook__`, is a relative
+name. If a directory of that name is in the working directory, the
+standard directory finder takes the entry, and code there can be imported
+into a contained launch. The containment check passes, because the entry
+matches the hook's pattern and the cached finder is the interpreter's.
+
+**Disposition.** Fixed within the binding as ruled, as a distinct commit.
+The next review starts a new session. RBT-105 stays IN_PROGRESS, and the
+freeze waits for the fix and that review.
+
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
 **Status:** `BLOCKED — waits for RBT-105 (go only)`
@@ -6179,5 +6215,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); full suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 (2026-12-10); fixed (`b68968c`, `d51ac68`, `1ced42e`); full suite 5 PASS (9,625 passed, 0 failed); next a fourth re-review |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); full suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 (2026-12-10); fixed (`b68968c`, `d51ac68`, `1ced42e`); full suite 5 PASS (9,625 passed, 0 failed); re-review 4 INCOMPLETE with finding T1 (2026-12-10); next its fix and a new review |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
