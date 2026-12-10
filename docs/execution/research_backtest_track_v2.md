@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixes next`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; next suite 3, then re-review 2`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -5531,9 +5531,12 @@ plans.
   holdout stays NOT COLLECTED.
 
 **How the freeze goes (after the code review).** On the owner's PC, at the
-reviewed commit, with no uncommitted tracked change:
-`freeze --store ~/backtest_evidence_v2_runs --plan-id rbt105_freeze_v1
---ticket RBT-105`, then `verify-freeze`. The public record and its digest
+reviewed commit, with no uncommitted tracked change, launched so that
+every module runs from its source (re-review N1):
+`python -B -X pycache_prefix=<a new, empty directory> -m
+btc_predictor.research_backtest.trend_runner freeze --store
+~/backtest_evidence_v2_runs --plan-id rbt105_freeze_v1 --ticket RBT-105`,
+then `verify-freeze` the same way with another new, empty directory. The public record and its digest
 are then committed, and the private copy goes to the private repository's
 main branch.
 
@@ -5593,6 +5596,11 @@ stays IN_PROGRESS, and the freeze waits for the fixes and a re-review.
    - A day-long hole blocks the holdout until the owner rules.
 
 ### RBT-105 review 1 fixes (2026-12-09)
+
+*Re-review 1 found the binding and the guard's reach still incomplete.
+"RBT-105 re-review 1 fixes", below, supersedes this section on the binding's
+scope (the tests included), on execution from source, and on how a holdout
+plan is known.*
 
 Each fix is its own commit, after the owner's rulings (`01a7bc2`):
 
@@ -5795,6 +5803,112 @@ the check cover every `btc_predictor` file and module, the tests
 included. RBT-105 stays IN_PROGRESS, and the freeze waits for the fixes
 and a second re-review.
 
+### RBT-105 re-review 1 fixes (2026-12-09)
+
+Within the owner's rulings as they stand, each its own commit:
+
+| Finding | Commits | Fix |
+| --- | --- | --- |
+| N2, N3 | `865402a` | A holdout plan is known from its planned file alone, by any of three marks, and checked before any result is read. |
+| N4, N5 | `870d108`, `c30ac39` | `verify-report` checks the sources after re-making the report. The binding covers the whole package, the tests included, with no exception by name. |
+| N1 | `5092489` | The binding requires every module to have run from its source, never from cached bytecode. |
+
+**The code as it now stands.** It supersedes the earlier notes where they
+differ.
+- **How a holdout plan is known (N3).** A planned ledger bears three marks
+  of the holdout plan: its manifest names a window, which a data-window plan
+  never does; its entries are the holdout plan's; its id is
+  `rbt106_holdout_v1`.
+  - Any mark refuses the ledger while the guard is shut, before anything
+    but its planned file is read.
+  - With the guard lifted, a ledger bearing some marks but not all, or a
+    window other than the holdout's, is refused.
+  - The ledger reader, `verify`, `report`, `verify-report` and the freeze
+    all decide by these marks. A holdout ledger whose window was removed,
+    with its private bindings made to agree, is therefore refused.
+- **The order of the checks (N2, N4).** `verify`, `report` and
+  `verify-report` know a holdout plan from its planned file alone. They
+  check the guard, then the freeze and the loaded sources, before anything
+  else of the plan is read. `run`, `verify`, `report` and `verify-report`
+  each check the sources again after their work, before publishing or
+  answering.
+- **The binding's scope (N5).** The owner's ruling names no exception.
+  - **The record:** every file of the `btc_predictor` package, the tests
+    included: 451 files.
+  - **The check:** it exempts no module by its name. A module under the
+    tests' name loaded from outside the package is refused. A module loaded
+    from the package's directory under another name is checked as its file.
+  - **In a real holdout run** no test module is loaded. The test modules a
+    pytest process loads must match the record like any other.
+- **Execution from source (N1).** Hashing a module's file does not show
+  that the module ran it: a valid cached bytecode file with other code
+  beside an unchanged source runs in its place. The binding therefore
+  first requires:
+  - the process writes no bytecode (`-B`);
+  - its bytecode cache is a prefix directory that holds nothing
+    (`-X pycache_prefix`).
+
+  The interpreter then reads cached bytecode only from that directory,
+  never from the `__pycache__` directories, and since nothing is written
+  there, nothing was read. So every module ran from the source the check
+  hashes. The freeze, `verify-freeze` and the holdout commands are
+  launched as `python -B -X pycache_prefix=<a new, empty directory> -m
+  btc_predictor.research_backtest.trend_runner`. A plain process is
+  refused.
+
+**Readings.**
+1. **The source launch covers every module the process runs,** the
+   standard library and the installed packages too, since none can read a
+   cache. A process launched that way imports the runner in about two
+   seconds.
+2. **The in-process tests lift the source-launch check,** since pytest runs
+   rewritten and cached bytecode. Its own tests use the real check: under
+   patched interpreter flags, and in real child processes with a forged
+   cache. A forged cache runs in a plain process, which the binding
+   refuses. Under the required launch the source runs, and the prefix stays
+   empty.
+3. **A checker run from forged bytecode** could defeat any check made
+   within its own process. The launch itself is the defense: under it, no
+   module, the checker included, can come from a cache.
+
+**Tests.** 38 in `test_research_backtest_trend_freeze.py`, 6 added by these
+fixes. They cover:
+- a holdout ledger with its window removed, its bindings made to agree;
+- the marks themselves;
+- verify and report with a stray module already loaded, behind read traps;
+- `report` and `verify-report` with a module loaded while the report is
+  made;
+- a module under the tests' name from outside, and a module renamed from
+  inside the package;
+- the source-launch check under patched flags and in real processes with a
+  forged cache.
+
+**Mutation testing, round 3.** 86 mutants: round 2's 69, their patterns
+updated where the fixes changed the code, and 17 new ones. The new ones
+cover:
+- each mark;
+- the marks' guard and their all-marks rule;
+- the freeze's marks check;
+- `verify`'s early freeze check;
+- the final source checks of `report` and `verify-report`;
+- the tests left out of the record or exempted by name;
+- modules by location;
+- the source-launch check and each of its conditions.
+
+The tests kill all 86, and the control passes.
+
+**No result changes.** Under `5ef0241` and under these fixes, the same 665
+digests are byte-identical.
+
+**Validation (2026-12-10).**
+- **The twelve trend test modules:** 376 tests, all pass.
+- **RBT-007's frozen-code guard and RBT-007A's loaded-owner check** pass.
+- `compileall` and `git diff --check` pass.
+- **The full suite** runs at the commit of these notes. Its result is
+  recorded next.
+- **Nothing ran on real data,** and no 2026 observation exists: the
+  holdout stays NOT COLLECTED.
+
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
 **Status:** `BLOCKED — waits for RBT-105 (go only)`
@@ -5823,5 +5937,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); next the fixes and a second re-review |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; next the full suite, then a second re-review |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
