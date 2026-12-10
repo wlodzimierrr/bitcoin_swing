@@ -2301,8 +2301,9 @@ HOLDOUT_STEPS = (
     "it collects 2026-01-01 00:00 .. 2026-06-30 23:00 through the RBT-003 path, only the three venues' 1h series, "
     "since no add-on was kept, and puts each venue's series in the store as this record's holdout inputs name",
     "it runs this record's holdout plan once, under the plan id this record names and with the guard lifted, by "
-    "`run --plan-kind HOLDOUT`, launched as `python -B -X pycache_prefix=<a new, empty directory>` so that every "
-    "module runs from its source, with every btc_predictor module it loads, and every other file this record names, "
+    "`run --plan-kind HOLDOUT`, launched as `python -I -B -X pycache_prefix=<a new, empty directory>` so that no "
+    "code from elsewhere can run and every module runs from its source, with every btc_predictor module it loads, "
+    "and every other file this record names, "
     "this record's frozen source, the guard line aside: the frozen candidate and B2 on three venues and three rungs, "
     "each replaying continuously from the data window's start through the holdout window",
     "it reports the plan by `report`, measuring each run's day-end NAV from 2026-01-01 00:00, marked at that "
@@ -2327,20 +2328,104 @@ SOURCES_RULE = (
 )
 
 
-SOURCE_LAUNCH = "python -B -X pycache_prefix=<a new, empty directory> -m btc_predictor.research_backtest.trend_runner"
+SOURCE_LAUNCH = "python -I -B -X pycache_prefix=<a new, empty directory> -m btc_predictor.research_backtest.trend_runner"
+# the hook entry an editable install of the environment puts on the import path (setuptools' editable finder)
+EDITABLE_PATH_HOOK = re.compile(r"__editable__\.[A-Za-z0-9_.-]+\.finder\.__path_hook__")
 
 
 RUNNER_MODULE = "btc_predictor.research_backtest.trend_runner"
 
 
 def require_source_execution(refusal: str) -> None:
-    """RBT-105 re-reviews N1 and R1: this process ran every module from its source, never from bytecode alone: it is
-    launched so (:func:`require_source_launch`), and every module it holds came through a source, extension, builtin
-    or frozen loader from the interpreter's own libraries, the environment's or the package (:func:`require_source_loaders`).
-    The freeze and the holdout commands require it."""
+    """RBT-105 re-reviews N1, R1, S1 and S2: this process can hold no code but the interpreter's, the environment's
+    installed packages' and the package's (:func:`require_contained_launch`), it ran every module from its source,
+    never from cached bytecode (:func:`require_source_launch`), and every module it holds came through a source,
+    extension, builtin or frozen loader from those places (:func:`require_source_loaders`). The freeze and the holdout
+    commands require it, launched as :data:`SOURCE_LAUNCH`."""
 
+    require_contained_launch(refusal)
     require_source_launch(refusal)
     require_source_loaders(refusal)
+
+
+def interpreter_roots() -> tuple[Path, Path]:
+    """The interpreter's standard library, its extensions included, and the environment's installed packages, from the
+    prefixes and the version the interpreter itself set at startup, never from a module on the import path, which
+    could be shadowed (re-review S1)."""
+
+    version = f"python{sys.version_info[0]}.{sys.version_info[1]}"
+    return (Path(sys.base_prefix) / "lib" / version).resolve(), (Path(sys.prefix) / "lib" / version / "site-packages").resolve()
+
+
+def _within(path: Any, roots: Sequence[Path]) -> bool:
+    if not isinstance(path, str):
+        return False
+    resolved = Path(path).resolve()
+    return any(resolved == root or root in resolved.parents for root in roots)
+
+
+def _defined_in(obj: Any, roots: Sequence[Path]) -> bool:
+    """Whether an import finder or hook is defined in the interpreter, frozen or builtin, or in a module from ``roots``."""
+
+    import _imp
+    import types
+    from importlib.machinery import BuiltinImporter, FrozenImporter
+
+    name = obj.__module__ if isinstance(obj, (type, types.FunctionType, types.MethodType)) else type(obj).__module__
+    spec = getattr(sys.modules.get(name) if isinstance(name, str) else None, "__spec__", None)
+    if spec is None:
+        return False
+    if spec.loader is FrozenImporter:
+        return bool(_imp.is_frozen(spec.name))
+    if spec.loader is BuiltinImporter:
+        return spec.name in sys.builtin_module_names
+    return _within(spec.origin, roots)
+
+
+def require_contained_launch(
+    refusal: str,
+    *,
+    flags: Any = None,
+    path: Sequence[Any] | None = None,
+    meta_path: Sequence[Any] | None = None,
+    path_hooks: Sequence[Any] | None = None,
+    importer_cache: Mapping[Any, Any] | None = None,
+) -> None:
+    """RBT-105 re-reviews S1 and S2: no code but the interpreter's, the environment's installed packages' and the
+    package's could be imported into this process, so none could run in it to change the modules, their metadata or
+    the import machinery the other checks read.
+
+    The process runs isolated (``-I``): no ``PYTHON*`` environment variable, no user site, and neither the working
+    directory nor a script's directory on the import path. Its import path holds only the interpreter's standard
+    library and extensions and the environment's installed packages, by the interpreter's own prefixes
+    (:func:`interpreter_roots`), and the hook entry of the environment's editable install, through which the package
+    is imported. Its finders, path hooks and cached finders are the interpreter's or the environment's. What this
+    trusts is the interpreter and the files of its standard library and of the environment, as found; code there
+    could defeat any check made in the process."""
+
+    from importlib.machinery import BuiltinImporter, FrozenImporter, PathFinder
+
+    flags = sys.flags if flags is None else flags
+    if not (flags.isolated and flags.ignore_environment and flags.no_user_site and flags.safe_path):
+        raise TrendRunnerRefused(refusal, f"the process is not isolated, so code from outside the interpreter, the environment and the package could run in it: launch it as {SOURCE_LAUNCH}")
+    stdlib, site = interpreter_roots()
+    zipped = (Path(sys.base_prefix) / "lib" / f"python{sys.version_info[0]}{sys.version_info[1]}.zip").resolve()
+    entries = {zipped, stdlib, (stdlib / "lib-dynload").resolve(), site}
+    for entry in sys.path if path is None else path:
+        if isinstance(entry, str) and EDITABLE_PATH_HOOK.fullmatch(entry):
+            continue
+        if not isinstance(entry, str) or not entry or Path(entry).resolve() not in entries:
+            raise TrendRunnerRefused(refusal, f"the import path holds {entry!r}, outside the interpreter's libraries and the environment's installed packages")
+    roots = (stdlib, site)
+    for finder in sys.meta_path if meta_path is None else meta_path:
+        if not any(finder is known for known in (BuiltinImporter, FrozenImporter, PathFinder)) and not _defined_in(finder, roots):
+            raise TrendRunnerRefused(refusal, f"an import finder, {finder!r}, is not the interpreter's or the environment's")
+    for hook in sys.path_hooks if path_hooks is None else path_hooks:
+        if not _defined_in(hook, roots):
+            raise TrendRunnerRefused(refusal, f"an import path hook, {hook!r}, is not the interpreter's or the environment's")
+    for entry, finder in (sys.path_importer_cache if importer_cache is None else importer_cache).items():
+        if finder is not None and not _defined_in(finder, roots):
+            raise TrendRunnerRefused(refusal, f"the finder cached for {entry!r} is not the interpreter's or the environment's")
 
 
 def require_source_launch(refusal: str) -> None:
@@ -2360,16 +2445,6 @@ def require_source_launch(refusal: str) -> None:
         raise TrendRunnerRefused(refusal, f"the bytecode cache prefix is not an empty directory: launch it as {SOURCE_LAUNCH}")
 
 
-def library_roots() -> tuple[Path, ...]:
-    """The directories a module may be loaded from besides the package: the interpreter's standard library and its
-    extensions, and the environment's installed packages (``sysconfig``'s stdlib, platstdlib, purelib and platlib)."""
-
-    import sysconfig
-
-    paths = sysconfig.get_paths()
-    return tuple(sorted({Path(paths[key]).resolve() for key in ("stdlib", "platstdlib", "purelib", "platlib") if paths.get(key)}))
-
-
 def require_source_loaders(refusal: str, modules: Mapping[str, Any] | None = None) -> None:
     """RBT-105 re-review R1: every module this process holds was loaded from a source or an extension in the
     interpreter's libraries, the environment's or the package, or is builtin or frozen into the interpreter.
@@ -2377,20 +2452,20 @@ def require_source_loaders(refusal: str, modules: Mapping[str, Any] | None = Non
     The source launch stops only the source loader's caches. Any other loader, bytecode alone (a sourceless ``.pyc``)
     or a zip on the import path, or any file elsewhere on it, could run other code for any module, a dependency such
     as ``decimal`` among them, which the package's own check never sees. So each module's loader must be exactly the
-    source loader or the extension loader, with its file under those roots, or the builtin or frozen importer; a
-    namespace package's directories must lie under them; and a module with no spec must have no file either, as the
-    modules other modules make at run time have none. ``__main__`` must be this runner, launched by ``-m``.
+    source loader or the extension loader, unaltered, with its file under those roots, or the builtin or frozen
+    importer for a module that is builtin or frozen; a namespace package's directories must lie under them; and a
+    module with no spec must have no file either, as the modules other modules make at run time have none.
+    ``__main__`` must be this runner, launched by ``-m``. Re-review S2: these read a module's own metadata, which only
+    code in the process could change; :func:`require_contained_launch` shows none but the trusted could run there.
     """
 
+    import _imp
     from importlib.machinery import BuiltinImporter, ExtensionFileLoader, FrozenImporter, SourceFileLoader
 
-    roots = (*library_roots(), code_root() / "btc_predictor")
+    roots = (*interpreter_roots(), code_root() / "btc_predictor")
 
     def within(path: Any) -> bool:
-        if not isinstance(path, str):
-            return False
-        resolved = Path(path).resolve()
-        return any(resolved == root or root in resolved.parents for root in roots)
+        return _within(path, roots)
 
     for name, module in sorted((sys.modules if modules is None else modules).items()):
         if module is None:
@@ -2403,7 +2478,13 @@ def require_source_loaders(refusal: str, modules: Mapping[str, Any] | None = Non
                 raise TrendRunnerRefused(refusal, f"module {name} has a file but no spec, so how it was loaded is not known")
             continue  # made at run time by a module already loaded, with no file of its own
         loader, origin = spec.loader, spec.origin
-        if loader is BuiltinImporter or loader is FrozenImporter:
+        if loader is BuiltinImporter:
+            if spec.name not in sys.builtin_module_names:
+                raise TrendRunnerRefused(refusal, f"module {name} claims to be builtin but is not")
+            continue
+        if loader is FrozenImporter:
+            if not _imp.is_frozen(spec.name):
+                raise TrendRunnerRefused(refusal, f"module {name} claims to be frozen but is not")
             continue
         if origin is None and spec.submodule_search_locations is not None:  # a namespace package: it runs nothing
             if not all(within(location) for location in spec.submodule_search_locations):
@@ -2411,6 +2492,8 @@ def require_source_loaders(refusal: str, modules: Mapping[str, Any] | None = Non
             continue
         if type(loader) not in (SourceFileLoader, ExtensionFileLoader):
             raise TrendRunnerRefused(refusal, f"module {name} is run by {type(loader).__name__}, not from its source or an extension")
+        if set(vars(loader)) != {"name", "path"} or loader.path != origin:  # re-review S2: an instance's own get_code
+            raise TrendRunnerRefused(refusal, f"module {name}'s loader is altered, so what it ran is not known")
         if not within(origin) or getattr(module, "__file__", origin) != origin:
             raise TrendRunnerRefused(refusal, f"module {name} is loaded from outside the interpreter's and the environment's libraries and the package")
 

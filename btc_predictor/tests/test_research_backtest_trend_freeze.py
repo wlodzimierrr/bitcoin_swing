@@ -711,6 +711,7 @@ def test_the_process_must_run_every_module_from_its_source(monkeypatch, tmp_path
 
     empty = tmp_path / "prefix"
     empty.mkdir()
+    real_flags = sys.flags
     monkeypatch.setattr(sys, "flags", types.SimpleNamespace(dont_write_bytecode=True))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     monkeypatch.setattr(sys, "pycache_prefix", str(empty))
@@ -733,8 +734,8 @@ def test_the_process_must_run_every_module_from_its_source(monkeypatch, tmp_path
             with pytest.raises(tr.TrendRunnerRefused, match=f"HOLDOUT_REFUSED: .*{message}"):
                 tr.require_source_launch("HOLDOUT_REFUSED")
     monkeypatch.setattr(tr, "require_source_execution", REAL_SOURCE_EXECUTION)
-    monkeypatch.setattr(sys, "pycache_prefix", None)
-    with pytest.raises(tr.TrendRunnerRefused, match="may run cached bytecode"):  # the binding checks it first
+    monkeypatch.setattr(sys, "flags", real_flags)  # this pytest process is not isolated
+    with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the process is not isolated"):  # the binding checks it first
         tr.check_frozen_sources(tr.frozen_sources(), "HOLDOUT_REFUSED")
 
 
@@ -764,26 +765,32 @@ def test_a_forged_bytecode_cache_cannot_run_under_the_source_launch(tmp_path):
     assert list(prefix.iterdir()) == []
 
 
-def launch_runner(tmp_path, *, launch=True, shadow=None):
-    """The runner launched in a real process, as ``verify-freeze`` on an empty store, with ``shadow`` first on the
-    import path; its last line, which says whether the source checks passed before anything was read."""
+def launch_runner(tmp_path, flags, *, shadow=None, cwd=None):
+    """The runner launched in a real process with these interpreter flags, as ``verify-freeze`` on an empty store, run
+    from ``cwd`` (by default ``tmp_path``) with ``shadow`` first on ``PYTHONPATH``; its last line, which says whether
+    the source checks passed before anything was read."""
 
     prefix = tmp_path / f"prefix_{len(list(tmp_path.glob('prefix_*')))}"
     prefix.mkdir()
-    flags = ["-B", "-X", f"pycache_prefix={prefix}"] if launch else []
+    launched = [arg.replace("PREFIX", str(prefix)) for arg in flags]
     path = os.pathsep.join([*([str(shadow)] if shadow else []), str(tr.code_root())])
     done = subprocess.run(
-        [sys.executable, *flags, "-m", tr.RUNNER_MODULE, "verify-freeze", "--store", str(tmp_path / "store"), "--plan-id", tr.FREEZE_ID],
-        cwd=tmp_path, env={"PYTHONPATH": path, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}, capture_output=True, text=True,
+        [sys.executable, *launched, "-m", tr.RUNNER_MODULE, "verify-freeze", "--store", str(tmp_path / "store"), "--plan-id", tr.FREEZE_ID],
+        cwd=cwd or tmp_path, env={"PYTHONPATH": path, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}, capture_output=True, text=True,
     )
     assert list(prefix.iterdir()) == []
     return (done.stdout.strip().splitlines() or [""])[-1] + done.stderr
 
 
-def test_the_runner_refuses_a_dependency_run_from_bytecode_alone_or_a_zip(tmp_path):
-    """Re-review R1, in real ``-m`` launches: a dependency shadowed by bytecode alone, or by a module in a zip, first
-    on the import path, is refused before anything is read; launched plainly, the process is refused too; launched as
-    required with no shadow, the source checks pass."""
+CONTAINED = ["-I", "-B", "-X", "pycache_prefix=PREFIX"]
+SOURCE_REFUSALS = ("not isolated", "cached bytecode", "is run by", "is loaded from outside", "another program", "no spec", "claims to be", "is altered", "import path holds", "import finder", "path hook", "finder cached")
+
+
+def test_only_the_contained_source_launch_passes_and_nothing_from_elsewhere_reaches_it(tmp_path):
+    """Re-reviews R1 and S1, in real ``-m`` launches. A ``decimal`` shadowed by bytecode alone or by a zip, or a
+    ``sysconfig`` that would name its own directory trusted, first on the import path or in the working directory,
+    cannot reach a contained launch, which passes the source checks. Every other launch is refused before anything is
+    read."""
 
     import py_compile
     import zipfile
@@ -796,12 +803,52 @@ def test_the_runner_refuses_a_dependency_run_from_bytecode_alone_or_a_zip(tmp_pa
     archive = tmp_path / "forged.zip"
     with zipfile.ZipFile(archive, "w") as written:
         written.writestr("decimal.py", forged)
-    assert "refused: FREEZE_REFUSED: module decimal is run by SourcelessFileLoader, not from its source or an extension" in launch_runner(tmp_path, shadow=sourceless)
-    assert "refused: FREEZE_REFUSED: module decimal is run by zipimporter, not from its source or an extension" in launch_runner(tmp_path, shadow=archive)
-    plain = launch_runner(tmp_path, launch=False)
-    assert "refused: FREEZE_REFUSED: this process may run cached bytecode, not its sources" in plain
-    passed = launch_runner(tmp_path)
-    assert not any(words in passed for words in ("cached bytecode", "is run by", "is loaded from outside", "another program", "no spec")), passed
+    shadowed = tmp_path / "shadowed"  # a working directory holding a decimal and a sysconfig of its own
+    shadowed.mkdir()
+    (shadowed / "decimal.py").write_text(forged)
+    (shadowed / "sysconfig.py").write_text("raise SystemExit('a shadowed sysconfig ran')\n")
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    assert "refused: FREEZE_REFUSED: the process is not isolated" in launch_runner(tmp_path, [], cwd=clean)
+    assert "refused: FREEZE_REFUSED: the process is not isolated" in launch_runner(tmp_path, ["-B", "-X", "pycache_prefix=PREFIX"], shadow=archive, cwd=clean)
+    assert "refused: FREEZE_REFUSED: this process may run cached bytecode, not its sources" in launch_runner(tmp_path, ["-I"], cwd=clean)
+    for shadow in (archive, sourceless, None):
+        passed = launch_runner(tmp_path, CONTAINED, shadow=shadow, cwd=shadowed)
+        assert not any(words in passed for words in SOURCE_REFUSALS) and "shadowed sysconfig" not in passed, passed
+
+
+def test_the_launch_must_be_contained_to_the_interpreter_the_environment_and_the_package(tmp_path):
+    """Re-reviews S1 and S2: isolated, with an import path, finders, path hooks and cached finders that are the
+    interpreter's or the environment's alone."""
+
+    from importlib.machinery import BuiltinImporter, FileFinder, FrozenImporter, PathFinder
+
+    stdlib, site = tr.interpreter_roots()
+    isolated = types.SimpleNamespace(isolated=1, ignore_environment=1, no_user_site=1, safe_path=1)
+    path = [str(stdlib), str(stdlib / "lib-dynload"), str(site), "__editable__.bitcoin_swing_predictor-0.1.0.finder.__path_hook__"]
+    meta = [BuiltinImporter, FrozenImporter, PathFinder]
+    hooks = [hook for hook in sys.path_hooks if tr._defined_in(hook, (stdlib, site))]
+    cache = {str(stdlib): FileFinder(str(stdlib)), "gone": None}
+    contained = {"flags": isolated, "path": path, "meta_path": meta, "path_hooks": hooks, "importer_cache": cache}
+    tr.require_contained_launch("HOLDOUT_REFUSED", **contained)
+
+    class Elsewhere:  # defined in this test module, inside the package, neither the interpreter's nor the environment's
+        def find_spec(self, *args):
+            return None
+
+    cases = [
+        *({"flags": types.SimpleNamespace(**{**vars(isolated), flag: 0})} for flag in vars(isolated)),
+        {"path": [*path, str(tmp_path)]},
+        {"path": ["", *path]},
+        {"path": [str(tr.code_root()), *path]},
+        {"meta_path": [Elsewhere(), *meta]},
+        {"path_hooks": [*hooks, lambda entry: None]},
+        {"importer_cache": {**cache, str(tmp_path): Elsewhere()}},
+    ]
+    messages = ["not isolated"] * 4 + ["import path holds"] * 3 + ["import finder", "import path hook", "finder cached"]
+    for change, message in zip(cases, messages, strict=True):
+        with pytest.raises(tr.TrendRunnerRefused, match=f"HOLDOUT_REFUSED: .*{message}"):
+            tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, **change})
 
 
 def test_every_module_must_come_from_its_source_an_extension_or_the_interpreter(tmp_path, monkeypatch):
@@ -848,6 +895,21 @@ def test_every_module_must_come_from_its_source_an_extension_or_the_interpreter(
     elsewhere = types.ModuleType("__main__")
     with pytest.raises(tr.TrendRunnerRefused, match="the process runs another program than this runner"):
         tr.require_source_loaders("HOLDOUT_REFUSED", {**held, "__main__": elsewhere})
+    from importlib.machinery import BuiltinImporter, FrozenImporter, SourceFileLoader
+
+    for importer, kind in ((BuiltinImporter, "builtin"), (FrozenImporter, "frozen")):  # re-review S2: claims checked
+        claimed = types.ModuleType("invented")
+        claimed.__spec__ = importlib.util.spec_from_loader("invented", importer)
+        with pytest.raises(tr.TrendRunnerRefused, match=f"module invented claims to be {kind} but is not"):
+            tr.require_source_loaders("HOLDOUT_REFUSED", {**held, "invented": claimed})
+    real = sys.modules["btc_predictor.research_backtest.trend_core"]
+    altered = SourceFileLoader(real.__spec__.name, real.__spec__.origin)
+    altered.get_code = lambda name: None  # re-review S2: an exact source loader whose instance runs other code
+    disguised = types.ModuleType(real.__spec__.name)
+    disguised.__spec__ = importlib.util.spec_from_file_location(real.__spec__.name, real.__spec__.origin, loader=altered)
+    disguised.__file__ = real.__spec__.origin
+    with pytest.raises(tr.TrendRunnerRefused, match="module btc_predictor.research_backtest.trend_core's loader is altered"):
+        tr.require_source_loaders("HOLDOUT_REFUSED", {**held, real.__spec__.name: disguised})
     moved = types.ModuleType("json")
     moved.__spec__ = sys.modules["json"].__spec__
     moved.__file__ = str(tmp_path / "outside.py")  # a file other than the one its spec loaded
