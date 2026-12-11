@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-09
+- **Last updated:** 2026-12-11
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1864,9 +1864,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-105**
-  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`. The owner ruled on 2026-12-09,
-  before any RBT-105 code:
+- **Current IN_PROGRESS ticket:** none. The next ticket is EPIC Y V2
+  **RBT-106** `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, READY.
+- **Last completed EPIC Y V2 ticket:** **RBT-105**
+  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
+  The owner ruled on 2026-12-09, before any RBT-105 code:
   - **the holdout classification rule:** the go/no-go's test on the
     holdout: supportive when the frozen core's Calmar beats B2's on all
     three venues at `base`, contradictory when it is lower on all three,
@@ -1970,8 +1972,19 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - **Contents:** the gate is `GO`, with the identical core across the six
       plans, all five add-ons are `NOT_KEPT`, the trial count is 12, and it
       holds 452 source digests.
-  - **Next:** the freeze's independent check, then RBT-105's close.
-- **Last completed EPIC Y V2 ticket:** **RBT-104**
+  - **The freeze's independent check** PASSED WITH NON-BLOCKING FINDINGS
+    (2026-12-11). Everything public matches the reviewed code and
+    evidence.
+    - **Its one P3:** the record's holdout step omits `trend_launch.sh`.
+      The record cannot change, so the docs and RBT-106 state that the
+      launcher, bound byte for byte, governs every launch.
+    - **RBT-105 closed DONE on 2026-12-11.**
+  - **Until RBT-106 runs:** no `btc_predictor` module the holdout run loads
+    may change, nor any non-Python `btc_predictor` file (the configuration
+    and the tests' fixtures included), or the frozen binding refuses the
+    run. The one exception is the guard line. New files the run never
+    loads may be added.
+- **Earlier completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
   ETF-outflow haircut, A4, the distant emergency stop, and A5, adding to
@@ -3140,27 +3153,21 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
-- **Next EPIC Y action:** **RBT-105**
-  `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, IN_PROGRESS: the owner's rulings
-  are recorded (2026-12-09) and the code is implemented (`e3944a2`); the
-  full suite passed at `5a29df9` (9,602 passed, 0 failed); the code review
-  FAILED (F1-F8, 2026-12-09), the owner ruled on F3 and the holdout inputs'
-  completeness, and the fixes are in (`3a560b3`..`408abb3`); the full
-  suite passed (9,614 passed, 0 failed); the re-review FAILED (N1-N5,
-  2026-12-09) and they are fixed (`865402a`..`c30ac39`); the full suite
-  passed (9,620 passed, 0 failed); the second re-review FAILED (R1,
-  2026-12-10) and it is fixed (`d9aeafa`); the full suite passed (9,623
-  passed, 0 failed); the third re-review FAILED (S1-S2, 2026-12-10) and
-  they are fixed (`b68968c`); the full suite passed (9,625 passed, 0
-  failed); the fourth re-review stopped incomplete with finding T1
-  (2026-12-10), now fixed (`774241c`); the full suite passed (9,625 passed,
-  0 failed); review 5 FAILED on one P1 (2026-12-11), fixed by
-  `trend_launch.sh` (`d02bec2`); the full suite passed (9,626 passed, 0
-  failed); the re-review PASSED with P3s L1-L3 (2026-12-11), fixed
-  (`4f7319c`, suite 9,627 passed), and the focused check PASSED; the freeze
-  of the core alone was made on 2026-12-11 (`rbt105_freeze_v1`, sha256
-  `300bdbda…d61a`, code `0351834`, private `891227a`), before any 2026
-  observation; next its independent check, then RBT-105's close. RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+- **Next EPIC Y action:** **RBT-106**
+  `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, READY.
+  - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
+    was made at code `0351834` by `trend_launch.sh`, before any 2026
+    observation:
+    - public record sha256 `300bdbda…d61a`;
+    - private copy `891227a`;
+    - reproduced by `verify-freeze`;
+    - its independent check PASSED with one P3, clarified in the docs.
+  - **RBT-106 runs the frozen holdout plan once:**
+    - launched by `trend_launch.sh`, under plan id `rbt106_holdout_v1`;
+    - after lifting the guard in its own reviewed commit;
+    - after collecting the 2026-H1 inputs in modules the run never loads.
+
+    How to collect is its first design decision, for the owner. RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
