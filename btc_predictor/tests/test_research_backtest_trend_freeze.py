@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -857,10 +858,36 @@ def test_the_launcher_starts_the_runner_where_nothing_can_be_read_before_its_che
     )
     said = launched.stdout + launched.stderr
     assert not marker.exists(), said
-    assert said.startswith("refused: ") and not any(words in said for words in SOURCE_REFUSALS), said  # past the source checks
+    # review L3: the runner itself was reached and answered, past the source checks: its own refusal of the empty
+    # store or of the working tree, in its own form, never the launcher's
+    last = (launched.stdout.strip().splitlines() or [""])[-1]
+    assert launched.returncode == 2 and re.fullmatch(r"refused: [A-Z][A-Z0-9_]*: .+", last), said
+    assert not any(words in said for words in SOURCE_REFUSALS), said
     assert sorted(path.name for path in tmp_path.iterdir() if path.name.startswith("trend-")) == []  # its directories removed
     unprivileged = subprocess.run(["bash", str(launcher), "verify-freeze"], cwd=planted, env=environment, capture_output=True, text=True)
     assert unprivileged.returncode == 2 and "so bash runs privileged (-p) from its first line" in unprivileged.stderr
+
+
+def test_the_launcher_makes_its_directories_under_an_absolute_root_and_always_removes_them(tmp_path):
+    """Reviews L1 and L2: a relative TMPDIR is refused before anything is made; and when the second directory cannot
+    be made, the first is removed, the cleanup being registered before either is made."""
+
+    launcher = tr.code_root() / "btc_predictor" / "research_backtest" / "trend_launch.sh"
+    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TREND_PYTHON": sys.executable}
+    relative = tmp_path / "relative"
+    relative.mkdir()
+    done = subprocess.run([str(launcher), "verify-freeze"], cwd=tmp_path, env={**environment, "TMPDIR": "relative"}, capture_output=True, text=True)
+    assert done.returncode == 2 and "refused: TMPDIR must be an absolute path" in done.stderr and list(relative.iterdir()) == []
+    failing = tmp_path / "failing_launch.sh"  # the launcher, its second directory made to fail
+    text = launcher.read_text()
+    second = 'cache="$(command -p mktemp -d "$temporary/trend-pycache-XXXXXXXX")"'
+    assert text.count(second) == 1
+    failing.write_text(text.replace(second, 'cache="$(command -p false)"'))
+    failing.chmod(0o755)
+    root = tmp_path / "root"
+    root.mkdir()
+    done = subprocess.run([str(failing), "verify-freeze"], cwd=tmp_path, env={**environment, "TMPDIR": str(root)}, capture_output=True, text=True)
+    assert done.returncode != 0 and list(root.iterdir()) == [], (done.stdout, done.stderr)
 
 
 def test_the_source_check_requires_containment_the_source_launch_and_the_loaders_each(monkeypatch):

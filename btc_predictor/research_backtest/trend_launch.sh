@@ -46,9 +46,21 @@ set -euo pipefail
 repository="$(cd -- "$(command -p dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 python="${TREND_PYTHON:-$repository/.venv312/bin/python}"
 fixed_path="$(command -p getconf PATH)"
-work="$(command -p mktemp -d "${TMPDIR:-/tmp}/trend-work-XXXXXXXX")"
-cache="$(command -p mktemp -d "${TMPDIR:-/tmp}/trend-pycache-XXXXXXXX")"
-trap 'command -p rm -rf -- "$work" "$cache"' EXIT
+# review L1: the directories are made under an absolute TMPDIR, since the launch changes directory
+temporary="${TMPDIR:-/tmp}"
+case "$temporary" in
+    /*) ;;
+    *)
+        printf 'refused: TMPDIR must be an absolute path, since the launch changes directory\n' >&2
+        exit 2
+        ;;
+esac
+# review L2: the cleanup is registered before either directory is made, and removes whichever exists
+work=""
+cache=""
+trap 'command -p rm -rf -- ${work:+"$work"} ${cache:+"$cache"}' EXIT
+work="$(command -p mktemp -d "$temporary/trend-work-XXXXXXXX")"
+cache="$(command -p mktemp -d "$temporary/trend-pycache-XXXXXXXX")"
 
 variables=("PATH=$fixed_path" "GIT_CONFIG_NOSYSTEM=1" "GIT_CONFIG_GLOBAL=/dev/null")
 for name in LANG LC_ALL TMPDIR; do
