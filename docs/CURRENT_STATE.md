@@ -1938,7 +1938,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     within the binding as ruled (`774241c`).
     - **Checks:** 381 trend tests pass, the 665 parity digests are
       unchanged, and 115 of 115 mutants are killed.
-  - **Next:** the full suite and a new review, then the freeze.
+  - **Full suite 6:** passed at `67dfee7` (9,625 passed, 0 failed,
+    2026-12-11).
+  - **Next:** a new review, then the freeze.
 - **Last completed EPIC Y V2 ticket:** **RBT-104**
   `TEST_TREND_CORE_ADDONS_V1`, closed **DONE** on 2026-12-09. Add-ons A1,
   the futures-basis haircut, A2, the funding-extreme haircut, A3, the
@@ -3121,9 +3123,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   passed, 0 failed); the third re-review FAILED (S1-S2, 2026-12-10) and
   they are fixed (`b68968c`); the full suite passed (9,625 passed, 0
   failed); the fourth re-review stopped incomplete with finding T1
-  (2026-12-10), now fixed (`774241c`); next the full suite and a new
-  review, then the freeze of the core alone before any 2026 observation is
-  collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+  (2026-12-10), now fixed (`774241c`); the full suite passed (9,625 passed,
+  0 failed); next a new review, then the freeze of the core alone before
+  any 2026 observation is collected (V8 §11). RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
