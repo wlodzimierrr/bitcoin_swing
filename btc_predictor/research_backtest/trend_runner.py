@@ -2328,7 +2328,10 @@ SOURCES_RULE = (
 )
 
 
-SOURCE_LAUNCH = "python -I -B -X pycache_prefix=<a new, empty directory> -m btc_predictor.research_backtest.trend_runner"
+SOURCE_LAUNCH = (
+    "btc_predictor/research_backtest/trend_launch.sh, which starts python -I -B -X pycache_prefix=<a new, empty "
+    "directory> -m btc_predictor.research_backtest.trend_runner in a new, empty working directory"
+)
 # the hook entry an editable install of the environment puts on the import path (setuptools' editable finder)
 EDITABLE_PATH_HOOK = re.compile(r"__editable__\.[A-Za-z0-9_.-]+\.finder\.__path_hook__")
 
@@ -2390,6 +2393,7 @@ def require_contained_launch(
     meta_path: Sequence[Any] | None = None,
     path_hooks: Sequence[Any] | None = None,
     importer_cache: Mapping[Any, Any] | None = None,
+    cwd: Path | None = None,
 ) -> None:
     """RBT-105 re-reviews S1 and S2: no code but the interpreter's, the environment's installed packages' and the
     package's could be imported into this process, so none could run in it to change the modules, their metadata or
@@ -2403,9 +2407,11 @@ def require_contained_launch(
     trusts is the interpreter and the files of its standard library and of the environment, as found; code there
     could defeat any check made in the process.
 
-    Re-review 4's T1: the hook entry is a relative name, so a directory of that name in the working directory would
-    make it a directory on the import path, which the standard directory finder reads. Nothing of that name may be
-    in the working directory, and the finder cached for the entry may not be the directory or zip finder."""
+    Re-review 4's T1 and review 5: the hook entry is a relative name, so a directory of that name in the working
+    directory would make it a directory on the import path, which the standard directory finder reads, and it could
+    supply the package itself before this check runs. The launch therefore starts in a new, empty working directory
+    (``trend_launch.sh``); here the working directory must still be empty, and the finder cached for the entry may
+    not be the directory or zip finder."""
 
     import zipimport
     from importlib.machinery import BuiltinImporter, FileFinder, FrozenImporter, PathFinder
@@ -2413,13 +2419,17 @@ def require_contained_launch(
     flags = sys.flags if flags is None else flags
     if not (flags.isolated and flags.ignore_environment and flags.no_user_site and flags.safe_path):
         raise TrendRunnerRefused(refusal, f"the process is not isolated, so code from outside the interpreter, the environment and the package could run in it: launch it as {SOURCE_LAUNCH}")
+    try:  # review 5: nothing in the working directory could be read through the editable hook's relative entry
+        held = any((Path.cwd() if cwd is None else Path(cwd)).iterdir())
+    except OSError:
+        held = True
+    if held:
+        raise TrendRunnerRefused(refusal, f"the working directory is not a new, empty directory, so a name on the import path could be read from it: launch it with {SOURCE_LAUNCH}")
     stdlib, site = interpreter_roots()
     zipped = (Path(sys.base_prefix) / "lib" / f"python{sys.version_info[0]}{sys.version_info[1]}.zip").resolve()
     entries = {zipped, stdlib, (stdlib / "lib-dynload").resolve(), site}
     for entry in sys.path if path is None else path:
-        if isinstance(entry, str) and EDITABLE_PATH_HOOK.fullmatch(entry):
-            if Path(entry).exists() or Path(entry).is_symlink():  # re-review 4 (T1)
-                raise TrendRunnerRefused(refusal, f"the working directory holds {entry!r}, which would put a directory of that name on the import path")
+        if isinstance(entry, str) and EDITABLE_PATH_HOOK.fullmatch(entry):  # the empty working directory holds no such name
             continue
         if not isinstance(entry, str) or not entry or Path(entry).resolve() not in entries:
             raise TrendRunnerRefused(refusal, f"the import path holds {entry!r}, outside the interpreter's libraries and the environment's installed packages")

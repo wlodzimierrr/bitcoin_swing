@@ -767,23 +767,29 @@ def test_a_forged_bytecode_cache_cannot_run_under_the_source_launch(tmp_path):
 
 def launch_runner(tmp_path, flags, *, shadow=None, cwd=None):
     """The runner launched in a real process with these interpreter flags, as ``verify-freeze`` on an empty store, run
-    from ``cwd`` (by default ``tmp_path``) with ``shadow`` first on ``PYTHONPATH``; its last line, which says whether
-    the source checks passed before anything was read."""
+    from ``cwd`` (by default a new, empty directory) with ``shadow`` first on ``PYTHONPATH``; its last line, which says
+    whether the source checks passed before anything was read."""
 
     prefix = tmp_path / f"prefix_{len(list(tmp_path.glob('prefix_*')))}"
     prefix.mkdir()
+    if cwd is None:
+        cwd = tmp_path / f"work_{len(list(tmp_path.glob('work_*')))}"
+        cwd.mkdir()
     launched = [arg.replace("PREFIX", str(prefix)) for arg in flags]
     path = os.pathsep.join([*([str(shadow)] if shadow else []), str(tr.code_root())])
     done = subprocess.run(
         [sys.executable, *launched, "-m", tr.RUNNER_MODULE, "verify-freeze", "--store", str(tmp_path / "store"), "--plan-id", tr.FREEZE_ID],
-        cwd=cwd or tmp_path, env={"PYTHONPATH": path, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}, capture_output=True, text=True,
+        cwd=cwd, env={"PYTHONPATH": path, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}, capture_output=True, text=True,
     )
     assert list(prefix.iterdir()) == []
     return (done.stdout.strip().splitlines() or [""])[-1] + done.stderr
 
 
 CONTAINED = ["-I", "-B", "-X", "pycache_prefix=PREFIX"]
-SOURCE_REFUSALS = ("not isolated", "cached bytecode", "is run by", "is loaded from outside", "another program", "no spec", "claims to be", "is altered", "import path holds", "import finder", "path hook", "finder cached")
+SOURCE_REFUSALS = (
+    "not isolated", "working directory", "cached bytecode", "is run by", "is loaded from outside", "another program", "no spec",
+    "claims to be", "is altered", "import path holds", "import finder", "path hook", "finder cached", "editable hook",
+)
 
 
 def test_only_the_contained_source_launch_passes_and_nothing_from_elsewhere_reaches_it(tmp_path):
@@ -813,12 +819,48 @@ def test_only_the_contained_source_launch_passes_and_nothing_from_elsewhere_reac
     assert "refused: FREEZE_REFUSED: the process is not isolated" in launch_runner(tmp_path, ["-B", "-X", "pycache_prefix=PREFIX"], shadow=archive, cwd=clean)
     assert "refused: FREEZE_REFUSED: this process may run cached bytecode, not its sources" in launch_runner(tmp_path, ["-I"], cwd=clean)
     for shadow in (archive, sourceless, None):
-        passed = launch_runner(tmp_path, CONTAINED, shadow=shadow, cwd=shadowed)
+        passed = launch_runner(tmp_path, CONTAINED, shadow=shadow)
         assert not any(words in passed for words in SOURCE_REFUSALS) and "shadowed sysconfig" not in passed, passed
+    refused = launch_runner(tmp_path, CONTAINED, cwd=shadowed)  # review 5: a working directory holding anything
+    assert "refused: FREEZE_REFUSED: the working directory is not a new, empty directory" in refused and "shadowed sysconfig" not in refused
     hook_entry = next(entry for entry in sys.path if tr.EDITABLE_PATH_HOOK.fullmatch(str(entry)))
-    (shadowed / hook_entry).mkdir()  # re-review 4 (T1): a directory named like the editable hook's entry
-    (shadowed / hook_entry / "outside_import.py").write_text("VALUE = 1\n")
-    assert "refused: FREEZE_REFUSED: the working directory holds" in launch_runner(tmp_path, CONTAINED, cwd=shadowed)
+    hooked = tmp_path / "hooked"
+    (hooked / hook_entry).mkdir(parents=True)  # re-review 4 (T1): a directory named like the editable hook's entry
+    (hooked / hook_entry / "outside_import.py").write_text("VALUE = 1\n")
+    assert "refused: FREEZE_REFUSED: the working directory is not a new, empty directory" in launch_runner(tmp_path, CONTAINED, cwd=hooked)
+
+
+def test_the_launcher_starts_the_runner_where_nothing_can_be_read_before_its_checks(tmp_path):
+    """Review 5, in real launches: a directory named like the editable hook's entry, holding a package of the same
+    name, is read before any check of the runner when Python starts in that working directory, which no check made
+    in the process can prevent. Started by ``trend_launch.sh`` from that same directory, Python starts in a new,
+    empty one: the planted package never runs, and the source checks pass. Started unprivileged, the launcher refuses."""
+
+    hook_entry = next(entry for entry in sys.path if tr.EDITABLE_PATH_HOOK.fullmatch(str(entry)))
+    planted = tmp_path / "planted"
+    marker = tmp_path / "planted_package_ran"
+    (planted / hook_entry / "btc_predictor").mkdir(parents=True)
+    (planted / hook_entry / "btc_predictor" / "__init__.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    subprocess.run(  # the hazard: Python started in that directory runs the planted package before anything else
+        [sys.executable, "-I", "-B", "-X", f"pycache_prefix={prefix}", "-m", tr.RUNNER_MODULE, "verify-freeze", "--store", str(tmp_path / "store"), "--plan-id", tr.FREEZE_ID],
+        cwd=planted, env=environment, capture_output=True, text=True,
+    )
+    assert marker.exists()
+    marker.unlink()
+    launcher = tr.code_root() / "btc_predictor" / "research_backtest" / "trend_launch.sh"
+    launched = subprocess.run(
+        [str(launcher), "verify-freeze", "--store", str(tmp_path / "store"), "--plan-id", tr.FREEZE_ID],
+        cwd=planted, env={**environment, "TREND_PYTHON": sys.executable, "TMPDIR": str(tmp_path)}, capture_output=True, text=True,
+    )
+    said = launched.stdout + launched.stderr
+    assert not marker.exists(), said
+    assert said.startswith("refused: ") and not any(words in said for words in SOURCE_REFUSALS), said  # past the source checks
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name.startswith("trend-")) == []  # its directories removed
+    unprivileged = subprocess.run(["bash", str(launcher), "verify-freeze"], cwd=planted, env=environment, capture_output=True, text=True)
+    assert unprivileged.returncode == 2 and "so bash runs privileged (-p) from its first line" in unprivileged.stderr
 
 
 def test_the_source_check_requires_containment_the_source_launch_and_the_loaders_each(monkeypatch):
@@ -847,7 +889,9 @@ def test_the_launch_must_be_contained_to_the_interpreter_the_environment_and_the
     meta = [BuiltinImporter, FrozenImporter, PathFinder]
     hooks = [hook for hook in sys.path_hooks if tr._defined_in(hook, (stdlib, site))]
     cache = {str(stdlib): FileFinder(str(stdlib)), "gone": None}
-    contained = {"flags": isolated, "path": path, "meta_path": meta, "path_hooks": hooks, "importer_cache": cache}
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    contained = {"flags": isolated, "path": path, "meta_path": meta, "path_hooks": hooks, "importer_cache": cache, "cwd": empty}
     tr.require_contained_launch("HOLDOUT_REFUSED", **contained)
 
     class Elsewhere:  # defined in this test module, inside the package, neither the interpreter's nor the environment's
@@ -867,17 +911,17 @@ def test_the_launch_must_be_contained_to_the_interpreter_the_environment_and_the
     for change, message in zip(cases, messages, strict=True):
         with pytest.raises(tr.TrendRunnerRefused, match=f"HOLDOUT_REFUSED: .*{message}"):
             tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, **change})
-    hook_entry = path[-1]  # re-review 4 (T1): the editable hook's entry is a relative name
-    with pytest.MonkeyPatch.context() as patch:
-        patch.chdir(tmp_path)
-        tr.require_contained_launch("HOLDOUT_REFUSED", **contained)
-        for make in (lambda entry: (tmp_path / entry).mkdir(), lambda entry: (tmp_path / entry).write_text("")):
-            make(hook_entry)
-            with pytest.raises(tr.TrendRunnerRefused, match="the working directory holds '__editable__.*', which would put a directory of that name on the import path"):
-                tr.require_contained_launch("HOLDOUT_REFUSED", **contained)
-            shutil.rmtree(tmp_path / hook_entry) if (tmp_path / hook_entry).is_dir() else (tmp_path / hook_entry).unlink()
-        with pytest.raises(tr.TrendRunnerRefused, match="the editable hook's entry '__editable__.*' is read as a directory or a zip"):
-            tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, "importer_cache": {**cache, hook_entry: FileFinder(str(tmp_path))}})
+    hook_entry = path[-1]  # re-review 4 (T1), review 5: the editable hook's entry is a relative name
+    for name, make in (("named", lambda where: (where / hook_entry).mkdir()), ("file", lambda where: (where / "any.txt").write_text(""))):
+        held = tmp_path / name
+        held.mkdir()
+        make(held)
+        with pytest.raises(tr.TrendRunnerRefused, match="HOLDOUT_REFUSED: the working directory is not a new, empty directory"):
+            tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, "cwd": held})
+    with pytest.raises(tr.TrendRunnerRefused, match="the working directory is not a new, empty directory"):
+        tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, "cwd": tmp_path / "gone"})
+    with pytest.raises(tr.TrendRunnerRefused, match="the editable hook's entry '__editable__.*' is read as a directory or a zip"):
+        tr.require_contained_launch("HOLDOUT_REFUSED", **{**contained, "importer_cache": {**cache, hook_entry: FileFinder(str(tmp_path))}})
     import importlib.util
 
     for importer in (BuiltinImporter, FrozenImporter):  # a finder from a module falsely claiming the interpreter's
