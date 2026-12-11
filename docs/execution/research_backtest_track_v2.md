@@ -5318,7 +5318,7 @@ candidate (V8 §10).
 
 ## RBT-105 — `FREEZE_TREND_CORE_AND_PREREGISTER_V1`
 
-**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 2026-12-10, fixed b68968c (+ d51ac68, 1ced42e); suite 5 PASS (9,625 passed, 0 failed); re-review 4 INCOMPLETE (service flag), T1 found 2026-12-10, fixed 774241c; suite 6 PASS (9,625 passed, 0 failed); review 5 FAIL (bootstrap before the check) 2026-12-11, fixed d02bec2 (trend_launch.sh); suite 7 PASS (9,626 passed, 0 failed); re-review 5 PASS w/ P3 L1-L3 2026-12-11, fixed 4f7319c, suite 8 PASS (9,627 passed, 0 failed); next a focused check, then the freeze`
+**Status:** `IN_PROGRESS — RBT-104 DONE 2026-12-09, with no add-on kept: the candidate is the frozen core alone; the owner's rulings on the holdout classification rule, CR1, the candidate's gate and the holdout run's code recorded 2026-12-09; the code implemented 2026-12-09 (e3944a2); the full suite passed 2026-12-09 (9,602 passed, 0 failed); code review 1 FAIL F1-F8 2026-12-09; owner ruled 2026-12-09: frozen sources guard aside, ends present no 24h hole; fixes 3a560b3-408abb3; suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 2026-12-09, fixed 865402a-c30ac39; suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 2026-12-10, fixed d9aeafa+35aa3f2; suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 2026-12-10, fixed b68968c (+ d51ac68, 1ced42e); suite 5 PASS (9,625 passed, 0 failed); re-review 4 INCOMPLETE (service flag), T1 found 2026-12-10, fixed 774241c; suite 6 PASS (9,625 passed, 0 failed); review 5 FAIL (bootstrap before the check) 2026-12-11, fixed d02bec2 (trend_launch.sh); suite 7 PASS (9,626 passed, 0 failed); re-review 5 PASS w/ P3 L1-L3 2026-12-11, fixed 4f7319c, suite 8 PASS (9,627 passed, 0 failed); focused check PASS w/ P3 (notes) fixed; next the freeze`
 **Dependencies:** RBT-104 DONE, or stopped early by the owner
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -6299,7 +6299,7 @@ It follows RBT-007's reviewed `runner_launch.sh`:
 - Python starts isolated (`-I`), writing no bytecode (`-B`), with a new,
   empty private bytecode cache (`-X pycache_prefix`), in a new, empty
   working directory made for the launch. Both directories are removed
-  when it ends.
+  when it ends, whenever the file system allows their removal.
 - `TREND_PYTHON` names the interpreter; the default is the repository's
   `.venv312`. The store is given as an absolute path.
 
@@ -6424,8 +6424,10 @@ Its own commit: `4f7319c`.
   ...`), with exit status 2. A launch the shell refuses no longer passes
   it.
 
-The earlier notes' statement that both directories are removed when the
-launch ends now holds in every case.
+With L2, the directories made are removed when the launch ends, however
+it ends, whenever the file system allows their removal. If the removal
+itself is refused, for example by a read-only parent, they remain, and the
+launcher exits 1 (the focused check of L1-L3).
 
 **Tests.** 45 in `test_research_backtest_trend_freeze.py`, one new: a
 relative `TMPDIR` is refused with nothing made, and a second directory
@@ -6448,6 +6450,33 @@ The tests kill all 8, and the control passes.
 - **No result change:** the runner's code is unchanged by these fixes.
 - **Nothing ran on real data,** and no 2026 observation exists: the
   holdout stays NOT COLLECTED.
+
+### RBT-105 focused check of L1-L3 (2026-12-11): PASS WITH NON-BLOCKING FINDINGS
+
+The Codex xHigh check of `6402133..9d2048e`, in review 5's session,
+report-only, with synthetic data and no real-data exposure.
+
+**L1, L2 and L3 are closed.**
+- **L1:** a relative `TMPDIR` is refused, with nothing made.
+- **L2:** a failing second allocation keeps its exit status, and the
+  first directory is removed.
+- **L3:** the strengthened test fails for a launcher without `-p`.
+
+Each regression fails without its fix. Under `set -u` the cleanup omits
+unset directories and keeps paths with spaces and brackets intact, and
+exit statuses 0, 2 and an injected 37 are kept.
+
+**The scope:** the diff touches only the launcher, the freeze tests, the
+track and `CURRENT_STATE.md`. The earlier conclusions stand, and the freeze
+instructions are correct and value-free.
+
+**Finding (P3), CONFIRMED.** The notes said the directories are removed
+"in every case". When the file system refuses their removal (a read-only
+parent), they remain and the launcher exits 1. This predates L2. The notes
+are corrected; the launcher is unchanged.
+
+**No owner question.** The code review of RBT-105 is complete. The freeze
+comes next.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
@@ -6477,5 +6506,5 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-102 | `IMPLEMENT_TREND_CORE_V1` | DONE (2026-12-03) — independent xHigh sixth re-review PASS (no finding); implemented 2026-12-02 (`4f8e3ae`; guard rulings `7979e47`, `f3764ea`); review FAIL 2026-12-02 (F1-F4 P2, F5 P3); fixes `8bc6f91`..`1db7f53` validated; re-review FAIL 2026-12-02 (N1-N3 P2, N4 P3); fixes `1d4026d`..`0d78c99` validated; second re-review FAIL 2026-12-02 (R1-R2 P2); fixes `54b1f34`, `e82b040` validated; third re-review FAIL 2026-12-03 (T1 P2); fix `ff5d59a` validated; fourth re-review FAIL 2026-12-03 (U1 P2); fix `586788f` validated; fifth re-review FAIL 2026-12-03 (V1 P2); fix `d365ff8` validated; owner rulings on each |
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
-| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); full suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 (2026-12-10); fixed (`b68968c`, `d51ac68`, `1ced42e`); full suite 5 PASS (9,625 passed, 0 failed); re-review 4 INCOMPLETE with finding T1 (2026-12-10); fixed (`774241c`); full suite 6 PASS (9,625 passed, 0 failed); review 5 FAIL, one P1 (2026-12-11); fixed (`d02bec2`, `trend_launch.sh`); full suite 7 PASS (9,626 passed, 0 failed); re-review 5 PASS with P3 L1-L3 (2026-12-11); fixed (`4f7319c`), full suite 8 PASS (9,627 passed, 0 failed); next a focused check of the fixes, then the freeze |
+| RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | IN_PROGRESS — owner rulings 2026-12-09: the holdout classified by Calmar against B2 on all three venues at `base`; CR1 fixed by freezing through the V2 publisher; the candidate's gate is RBT-103's GO for the identical core; RBT-105 writes and freezes the holdout run's code; the code implemented (`e3944a2`, 2026-12-09); full suite PASS (9,602 passed, 0 failed); code review 1 FAIL F1-F8 (2026-12-09); owner rulings recorded (frozen sources, guard aside; ends present, no 24-hour hole); fixes `3a560b3`..`408abb3`; full suite 2 PASS (9,614 passed, 0 failed); re-review 1 FAIL N1-N5 (2026-12-09); fixes `865402a`..`c30ac39`; full suite 3 PASS (9,620 passed, 0 failed); re-review 2 FAIL R1 (2026-12-10); fixed (`d9aeafa`, `35aa3f2`); full suite 4 PASS (9,623 passed, 0 failed); re-review 3 FAIL S1-S2 (2026-12-10); fixed (`b68968c`, `d51ac68`, `1ced42e`); full suite 5 PASS (9,625 passed, 0 failed); re-review 4 INCOMPLETE with finding T1 (2026-12-10); fixed (`774241c`); full suite 6 PASS (9,625 passed, 0 failed); review 5 FAIL, one P1 (2026-12-11); fixed (`d02bec2`, `trend_launch.sh`); full suite 7 PASS (9,626 passed, 0 failed); re-review 5 PASS with P3 L1-L3 (2026-12-11); fixed (`4f7319c`), full suite 8 PASS (9,627 passed, 0 failed); focused check PASS with a P3 on the notes, corrected (2026-12-11); next the freeze |
 | RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | BLOCKED — waits for RBT-105 (go only) |
