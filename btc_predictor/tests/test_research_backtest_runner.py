@@ -348,7 +348,26 @@ def test_the_loaded_repository_code_is_the_frozen_commit(preregistration):
     assert set(_POST_FREEZE_MODULES) <= set(paths)
     for path in _POST_FREEZE_MODULES:  # absent from the frozen commit, never a frozen module set aside
         assert subprocess.run(["git", "cat-file", "-e", f"{commit}:{path}"], cwd=REPOSITORY, capture_output=True).returncode != 0, path
-    assert rn.frozen_code_mismatches(REPOSITORY, commit, [path for path in paths if path not in _POST_FREEZE_MODULES]) == []
+    # RBT-106 lifted the holdout guard, the one line it changes in replay_inputs.py, until its close re-shuts it (owner
+    # ruling 2026-12-12): while it is lifted, that file alone differs from the frozen commit, by that line alone, so the
+    # runner refuses to run on exactly it
+    mismatches = rn.frozen_code_mismatches(REPOSITORY, commit, [path for path in paths if path not in _POST_FREEZE_MODULES])
+    assert mismatches == ([GUARD_FILE] if _guard_lifted() else [])
+    if mismatches:
+        assert _guard_shut_bytes() == subprocess.run(["git", "show", f"{commit}:{GUARD_FILE}"], cwd=REPOSITORY, capture_output=True, check=True).stdout
+
+
+GUARD_FILE = "btc_predictor/research_backtest/replay_inputs.py"
+
+
+def _guard_lifted():
+    return b"\nHOLDOUT_OPENING_AUTHORIZED = True\n" in (REPOSITORY / GUARD_FILE).read_bytes()
+
+
+def _guard_shut_bytes():
+    data = (REPOSITORY / GUARD_FILE).read_bytes()
+    assert data.count(b"\nHOLDOUT_OPENING_AUTHORIZED = True\n") == 1
+    return data.replace(b"\nHOLDOUT_OPENING_AUTHORIZED = True\n", b"\nHOLDOUT_OPENING_AUTHORIZED = False\n")
 
 
 def _module(name, origin, loader_type=None, cached=None):
