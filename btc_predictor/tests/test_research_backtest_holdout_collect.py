@@ -235,6 +235,15 @@ def test_a_completed_collection_is_skipped_and_the_sources_are_registered_only_w
 # --- the refusals ---------------------------------------------------------------------------------------------------
 
 
+def test_the_collection_writes_only_to_the_holdout_evidence_store(tmp_path):
+    root = tmp_path / "plain"
+    (root / ".git").mkdir(parents=True)
+    api = VenueApi()
+    with pytest.raises(hc.BackfillRefused, match="writes its evidence to the holdout evidence store"):
+        hc.collect(context(api, run.EvidenceStore(root, public_repository=REPOSITORY), HoldoutDatabase()))
+    assert api.urls == [] and not (root / "research_backtest_v1").exists()
+
+
 def test_nothing_is_collected_or_read_while_the_guard_is_shut(tmp_path, monkeypatch):
     monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)
     api, database = VenueApi(), HoldoutDatabase()
@@ -367,8 +376,9 @@ def world(collected, tmp_path, monkeypatch):
     monkeypatch.setattr(build, "PUBLIC_REPOSITORY", public)
     monkeypatch.setattr(build, "code_commit", lambda repository: CODE)
     monkeypatch.setattr(build, "read_only_connection", database.connect)
-    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store: ft.DEV)
-    return SimpleNamespace(root=root, database=database)
+    stores: list[Any] = []
+    monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store: stores.append(store) or ft.DEV)
+    return SimpleNamespace(root=root, database=database, stores=stores)
 
 
 def command(world, *args):
@@ -383,7 +393,10 @@ def test_build_writes_the_inputs_once_and_verify_reproduces_them(world):
     staged = world.root / tr.HOLDOUT_INPUTS
     assert sorted(path.name for path in staged.iterdir()) == sorted([*(tr.holdout_input_file(v) for v in tr.VENUE_IDS), hc.COLLECTION_FILE])
     assert lines[-1].startswith("holdout inputs: 3 files and COLLECTION.json written, collection record sha256 ")
-    assert json.loads((staged / hc.COLLECTION_FILE).read_bytes())["code_commit"] == CODE
+    record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())
+    assert record["code_commit"] == CODE and record["venues"]["COINBASE"]["coverage"]["gaps"]["missing_slot_count"] == 3  # the loader's coverage
+    # the frozen development bars are loaded through RBT-003's own store, whose base holds the dataset's evidence
+    assert [type(store) for store in world.stores] == [run.EvidenceStore] and world.stores[0].root == world.root
     assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
     status, lines = command(world, "build")
     assert status == 2 and "a build is never rewritten" in lines[-1]
