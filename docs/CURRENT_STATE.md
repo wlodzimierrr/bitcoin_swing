@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-11
+- **Last updated:** 2026-12-12
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1864,8 +1864,21 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none. The next ticket is EPIC Y V2
-  **RBT-106** `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, READY.
+- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-106**
+  `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`. The owner ruled on 2026-12-12,
+  before any RBT-106 code:
+  - **Collection:** through the RBT-003 path extended to the holdout, in a
+    new module the run never loads. Bars come from BTC-020's venue
+    providers through RBT-003's logged fetcher, bounded to the holdout,
+    and are persisted by `collect_btc_ohlcv`. They are read back
+    holdout-bounded and written as the holdout input files. Bitstamp's host
+    is added to RBT-003's transport allowlist.
+  - **The public word:** the classification word is published with the
+    rule only.
+  - **Missing hours:** re-requested once.
+
+  Next: the code (guard lift, collection), its review, then the collection,
+  the one run and the record.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3154,7 +3167,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   prerequisite. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next EPIC Y action:** **RBT-106**
-  `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, READY.
+  `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, IN_PROGRESS: the owner's rulings
+  on the collection, the public word and missing hours are recorded
+  (2026-12-12); next its code.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:

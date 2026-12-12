@@ -6605,7 +6605,7 @@ New files the run never loads may be added.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
-**Status:** `READY — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run`
+**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; next its code`
 **Dependencies:** RBT-105 DONE with a go
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -6643,6 +6643,46 @@ Acceptance criteria, as in policy V8 §12:
   on RBT-105's code review 1 says. How to collect, and the collection's
   own evidence, are this ticket's first design decisions.
 
+### RBT-106 owner rulings (2026-12-12)
+
+Before any RBT-106 code, the owner chose the recommended option on each of
+three questions.
+
+**Collection: the RBT-003 path, extended to the holdout window.** The
+research database held no 2026 bar at RBT-002's census, and every
+collection module the frozen holdout run loads is bound to the data window
+and may not change. So the collection goes in a new module the run never
+loads, through the route the development bars took:
+- **Fetching:** BTC-020's unchanged venue providers for Bitstamp, Coinbase
+  and Bitfinex, read through RBT-003's logged backfill fetcher. Every
+  response is kept as evidence in the store, and a requester bounded to
+  the holdout window, `2026-01-01 00:00` .. `2026-06-30 23:00`, refuses
+  any candle outside it.
+- **Persisting:** into `raw.btc_ohlcv`, through BTC-020's insert-only
+  `collect_btc_ohlcv`.
+- **Reading back:** bounded to the holdout window, written as the three
+  holdout input files in the frozen encoding the freeze names
+  (`research_backtest_v2/holdout_inputs/<series>.json.gz`).
+- **Bitstamp's host:** `www.bitstamp.net` is added to RBT-003's transport
+  allowlist, `backfill_transport.ALLOWED_HOSTS`. That is a one-line edit to
+  a frozen EPIC Y V1 module the holdout run never loads, by this ruling
+  under V8 §14.
+
+**The classification word is published, with the rule only.** As with the
+GO and each add-on's keep word, the public record states only the word
+(`SUPPORTIVE`, `CONTRADICTORY` or `INCONCLUSIVE`) and the preregistered
+rule. It never states a per-venue outcome or any value. Values stay
+private and are told to the owner in chat.
+
+**Missing hours are re-requested once,** as RBT-003's ruling 15 did for
+the development bars. Every hour missing from a venue's first collection is
+requested once more from its venue. An hour still missing stays a
+preserved gap, and the completeness ruling then applies: both ends present,
+no 24-hour hole.
+
+The guard is lifted in RBT-106's own reviewed commit, before the collection
+runs (V8 §12). Everything is launched as RBT-105's freeze binds.
+
 ## Next EPIC Y V2 tasks
 
 | ticket | task | status |
@@ -6652,4 +6692,4 @@ Acceptance criteria, as in policy V8 §12:
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | DONE (2026-12-11) — freeze `rbt105_freeze_v1` made before any 2026 observation, at code `0351834` by `trend_launch.sh` (public record sha256 `300bdbda…d61a`, private `891227a`), reproduced by `verify-freeze`; its independent check PASS WITH NON-BLOCKING FINDINGS (P3 clarified); owner rulings 2026-12-09 on the classification (Calmar against B2 on all three venues at `base`), CR1 (the V2 publisher), the gate (RBT-103's GO for the identical core), the holdout code (written and frozen here), the binding (frozen sources, guard aside) and the inputs' completeness; code review 1 FAIL, re-reviews 1-4 FAIL, review 5 FAIL, re-review 5 PASS with P3s, each fixed as its own commit; last full suite 9,627 passed, 0 failed |
-| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | READY — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`: launched by `trend_launch.sh`, its loaded sources frozen, the guard lifted in its own reviewed commit, the collection in modules the run never loads |
+| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`; owner rulings 2026-12-12: the collection through the RBT-003 path extended to the holdout (Bitstamp's host allowed), the classification word published with the rule only, missing hours re-requested once; next its code |
