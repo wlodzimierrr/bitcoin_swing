@@ -297,6 +297,15 @@ def test_a_venue_whose_holdout_window_already_holds_rows_is_refused(tmp_path):
     assert len(database.held(spec)) == 1  # nothing else persisted
 
 
+def test_a_request_outside_the_holdout_window_is_refused_before_any_request():
+    api = VenueApi()
+    fetcher = hc.Fetcher(api, run.RetrievalLog(), lambda: AT)
+    for first, last in ((datetime(2025, 12, 31, 23, tzinfo=UTC), hc.FIRST_HOUR), (hc.LAST_HOUR, hc.END), (hc.LAST_HOUR, hc.FIRST_HOUR)):
+        with pytest.raises(hc.BackfillRefused, match="REQUEST_OUTSIDE_DATA_WINDOW: coinbase holdout: .* is not inside the holdout window|COINBASE holdout: .* is not inside the holdout window"):
+            hc.read_hours(fetcher, "coinbase", ((first, last),), "holdout")
+    assert api.urls == []
+
+
 def test_a_re_request_needs_its_venues_first_collection(tmp_path):
     store, database = evidence_store(tmp_path), HoldoutDatabase()
     with hc.registered_sources():

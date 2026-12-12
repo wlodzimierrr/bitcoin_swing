@@ -515,7 +515,8 @@ def test_the_transport_allows_the_two_candle_hosts(url: str) -> None:
         "https://api.pro.coinbase.com/products/BTC-USD/candles",
         "https://api.bitfinex.com/v2/candles/trade:1h:tBTCUSD/hist",
         "https://api-pub.bitfinex.com:8443/v2/candles/trade:1h:tBTCUSD/hist",
-        "https://www.bitstamp.net/api/v2/ohlc/btcusd/",
+        "http://www.bitstamp.net/api/v2/ohlc/btcusd/",
+        "https://bitstamp.net/api/v2/ohlc/btcusd/",
     ],
 )
 def test_the_transport_still_refuses_every_other_host(url: str) -> None:
@@ -523,7 +524,8 @@ def test_the_transport_still_refuses_every_other_host(url: str) -> None:
         raise AssertionError("connected")
 
     refused("PROVIDER_REQUEST_MISMATCH", transport_module.UrllibTransport(opener=opener, sleep=lambda seconds: None), url, {})
-    assert transport_module.ALLOWED_HOSTS >= {"api.exchange.coinbase.com", "api-pub.bitfinex.com"} and len(transport_module.ALLOWED_HOSTS) == 8
+    # the owner's ruling on RBT-106 (2026-12-12) adds BTC-020's Bitstamp host, for the holdout's bars, and nothing else
+    assert transport_module.ALLOWED_HOSTS >= {"api.exchange.coinbase.com", "api-pub.bitfinex.com", "www.bitstamp.net"} and len(transport_module.ALLOWED_HOSTS) == 9
 
 
 @pytest.mark.parametrize(
