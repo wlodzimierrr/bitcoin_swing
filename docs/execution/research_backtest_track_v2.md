@@ -6605,7 +6605,7 @@ New files the run never loads may be added.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
-**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; next its code`
+**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); next the full suite and the code's review`
 **Dependencies:** RBT-105 DONE with a go
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -6705,6 +6705,156 @@ committed evidence is untouched.
 - **Afterwards:** re-running the holdout plan's `verify` or `report` would
   need the guard lifted again, by a ruling.
 
+### RBT-106 Implementation Notes (the code, before the collection)
+
+**The code (2026-12-12).**
+- **The main commit, `43b068b`:**
+  - the guard lift;
+  - the allowlist entry;
+  - the new module `btc_predictor/research_backtest/holdout_collect.py`;
+  - the guard-dependent tests.
+- **Further tests:** `7243145` and `7c30844`.
+- **The V1 tests under the ruling above:** `3c1d834`.
+
+**The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
+lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
+its sources. Checked against the freeze record itself:
+- every `btc_predictor` module the holdout run loads, and every
+  non-Python file, still matches it, the guard line normalized;
+- the only other files differing are `backfill_transport.py` and the new
+  module, and the run loads neither.
+
+**The allowlist (owner ruling).** `www.bitstamp.net` is added to
+`backfill_transport.ALLOWED_HOSTS`, in a frozen V1 module the holdout run
+never loads. Its test now pins nine hosts, with Bitstamp's other spellings
+still refused.
+
+**The collection (`holdout_collect`; owner rulings).**
+- **Who loads it.** The holdout run never imports it; a subprocess test
+  confirms the run's process loads neither it nor the transport. It reuses
+  RBT-003's and BTC-020's modules by import, unchanged.
+- **The run machinery.** RBT-003's machinery, with its unit markers,
+  resume, retrieval log and persistence transaction, takes this module's
+  two sources (`ohlcv-holdout`, `ohlcv-holdout-missing-hours`). It takes
+  them from `backfill_run.SOURCES`, for the length of a collection only.
+  The evidence lies in the store under
+  `research_backtest_v2/holdout_collection`, never in RBT-003's own
+  layout.
+- **Fetching.** BTC-020's providers for Bitstamp, Coinbase and Bitfinex
+  read every page through RBT-003's logged fetcher. A requester bounded to
+  `2026-01-01 00:00` .. `2026-06-30 23:00` checks each venue's shape:
+  - Bitstamp's object, `data.ohlc` with ten-digit second epochs as text;
+  - Coinbase's and Bitfinex's lists, with their epochs.
+
+  It refuses, never filters, any candle outside the window. Every value
+  must be one `raw.btc_ohlcv` holds exactly. A request outside the window
+  is refused before it is made.
+- **Persisting.** Into `raw.btc_ohlcv` through BTC-020's insert-only
+  `collect_btc_ohlcv`, with one bulk ingestion time. Before it persists, a
+  venue's holdout window must hold exactly the rows expected: none before
+  the first collection, the first collection's rows before the re-request.
+  So every row there was collected here, and the rows read back are the
+  rows collected.
+- **The re-request (owner ruling).** Each venue's missing hours, from its
+  first collection's summary, are requested once, one adapter call per run
+  of hours. A still-missing hour stays a preserved gap.
+- **The read-back (`build`).** One read-only, repeatable-read transaction
+  (`dataset_build.read_only_connection`). It requires:
+  - each venue's bars read back are exactly the hours its two units
+    returned;
+  - no other series has a row in the holdout window.
+
+  The three holdout input files are written in the frozen encoding
+  (`input_file_bytes`, deterministic gzip), as the freeze names them.
+  Before anything is written, the holdout run's own loader reads them
+  with the frozen development bars, in a throwaway copy: its encoding,
+  venue, window and completeness checks, and its coverage.
+- **The record.** A value-free collection record, `COLLECTION.json`,
+  written once with the files through the V2 publisher. It holds the
+  window, each venue's file, digest, size and rows, its coverage with its
+  gap spans, and its two units' counts, still-missing hours and DONE
+  digests. `verify` reads back again and compares byte for byte.
+- **The frozen development bars** load through RBT-003's own evidence
+  store, whose `base` holds the dataset's build evidence.
+- **The guard.** Every command refuses while the guard is shut.
+
+**Readings.**
+1. **The refusal codes.** The adapters' refusals keep RBT-003's closed
+   reason codes (`OBSERVATION_OUTSIDE_DATA_WINDOW`,
+   `REQUEST_OUTSIDE_DATA_WINDOW`), whose messages name the holdout window.
+   Adding codes would change `backfill_sources`, which the run loads.
+2. **Private functions reused.** A few private functions of the frozen
+   `backfill_ohlcv` (its epoch parsers and decoding context) are reused,
+   never changed.
+3. **The re-request's input.** It reads the missing hours from the first
+   collection's DONE-bound summary. It needs that unit complete; a
+   persisting re-request then checks the rows held.
+
+**The tests.**
+- **`test_research_backtest_holdout_collect.py`, 23 tests.** They use a
+  canned venue API answering BTC-020's own adapters' URLs, and a fake
+  `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
+  - the whole route, with a Coinbase gap re-requested and still missing;
+  - the evidence and its layout;
+  - skipping and the sources' registration;
+  - the guard;
+  - the store;
+  - candles outside the window, on each venue;
+  - Bitstamp's shapes;
+  - a window already holding rows;
+  - the re-request's order;
+  - a collection without persistence;
+  - the frozen encoding and the loader's acceptance with gaps;
+  - the read-back's refusals;
+  - `build`, `verify` and their refusals;
+  - the binding.
+- **The guard-dependent tests** of RBT-001, the engine, the dataset build
+  and RBT-105 set the shut guard themselves, or pin the lifted one. The
+  freeze tests start shut. The V1 frozen-code tests follow the ruling.
+
+**Mutation testing.** 25 mutants of `holdout_collect.py` cover:
+- the window bounds and the request bound;
+- Bitstamp's shape checks;
+- the requester's candle check;
+- the rows held before persisting, at both units;
+- the missing hours and the persisted check;
+- the sources' registration and removal;
+- the store's layout and the store check;
+- the guard;
+- the read-only and other-series checks;
+- the hours read back and the encoding;
+- `build`'s refusal to rewrite and `verify`'s comparison;
+- the command line's guard;
+- the loader's coverage;
+- the frozen bars' store.
+
+The tests kill all 25, and the control passes. One first survived, the
+request bound, until a direct test was added.
+
+**Validation (2026-12-12).**
+- **The regressions** pass: the trend modules, the collection, RBT-003's
+  backfill and dataset build, and RBT-001's replay inputs.
+- **RBT-007's and RBT-007A's frozen-code checks** pass, in their
+  open-period form.
+- `compileall` and `git diff --check` pass.
+- **The full suite** runs at the commit of these notes. Its result is
+  recorded next.
+- **Nothing was fetched or read:** no 2026 observation exists yet.
+
+**What follows the review, on the owner's PC.**
+1. `python -m btc_predictor.research_backtest.holdout_collect collect
+   --store /home/wlodzimierrr/backtest_evidence_v2_runs`, with the
+   research database's write credentials in the environment.
+2. `build`, then `verify`.
+3. `btc_predictor/research_backtest/trend_launch.sh run --plan-kind
+   HOLDOUT --store /home/wlodzimierrr/backtest_evidence_v2_runs --plan-id
+   rbt106_holdout_v1 --ticket RBT-106`.
+4. `verify`, `report` and `verify-report`, launched the same way.
+5. The record, with the classification word published with the rule
+   only, and the private copy committed.
+6. The run's independent check.
+7. The guard re-shut, and RBT-106 closed.
+
 ## Next EPIC Y V2 tasks
 
 | ticket | task | status |
@@ -6714,4 +6864,4 @@ committed evidence is untouched.
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | DONE (2026-12-11) — freeze `rbt105_freeze_v1` made before any 2026 observation, at code `0351834` by `trend_launch.sh` (public record sha256 `300bdbda…d61a`, private `891227a`), reproduced by `verify-freeze`; its independent check PASS WITH NON-BLOCKING FINDINGS (P3 clarified); owner rulings 2026-12-09 on the classification (Calmar against B2 on all three venues at `base`), CR1 (the V2 publisher), the gate (RBT-103's GO for the identical core), the holdout code (written and frozen here), the binding (frozen sources, guard aside) and the inputs' completeness; code review 1 FAIL, re-reviews 1-4 FAIL, review 5 FAIL, re-review 5 PASS with P3s, each fixed as its own commit; last full suite 9,627 passed, 0 failed |
-| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`; owner rulings 2026-12-12: the collection through the RBT-003 path extended to the holdout (Bitstamp's host allowed), the classification word published with the rule only, missing hours re-requested once; next its code |
+| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`; owner rulings 2026-12-12: the collection through the RBT-003 path extended to the holdout (Bitstamp's host allowed), the classification word published with the rule only, missing hours re-requested once; the code implemented (`43b068b`, the guard lifted); owner ruling: the guard re-shut at RBT-106's close; next the full suite and the code's review |

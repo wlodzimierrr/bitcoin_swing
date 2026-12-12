@@ -1877,8 +1877,20 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     rule only.
   - **Missing hours:** re-requested once.
 
-  Next: the code (guard lift, collection), its review, then the collection,
-  the one run and the record.
+  The code was implemented on 2026-12-12 (`43b068b`, tests `7243145`,
+  `7c30844`, `3c1d834`).
+  - **The guard** is lifted, the one line the freeze allows. The holdout
+    run's loaded sources still match the freeze record.
+  - **The collection** lives in the new `holdout_collect.py`, which the run
+    never loads.
+  - **Bitstamp's host** is allowed.
+  - **Checks:** 25 of 25 mutants are killed.
+  - **The owner ruled on 2026-12-12** that the guard is re-shut at RBT-106's
+    close, so RBT-007's and RBT-007A's V1 checks, which refuse while it is
+    lifted, work again.
+
+  Next: the full suite, the code's review, then the collection, the one run
+  and the record.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3169,7 +3181,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Next EPIC Y action:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, IN_PROGRESS: the owner's rulings
   on the collection, the public word and missing hours are recorded
-  (2026-12-12); next its code.
+  (2026-12-12); the code is implemented (`43b068b`, the guard lifted) and
+  the guard is to be re-shut at the close; next the full suite and the
+  code's review.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
