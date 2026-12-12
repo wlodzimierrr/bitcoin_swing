@@ -6683,6 +6683,28 @@ no 24-hour hole.
 The guard is lifted in RBT-106's own reviewed commit, before the collection
 runs (V8 §12). Everything is launched as RBT-105's freeze binds.
 
+### RBT-106 owner ruling on the V1 frozen-code checks (2026-12-12)
+
+**The consequence.** Lifting the guard changes `replay_inputs.py`. RBT-007's
+V1 runner and RBT-007A's diagnosis check at run time that every V1 module
+they load is byte-identical to RBT-006's preregistered commit `2be45ad`.
+So while the guard is lifted, both V1 commands refuse to run
+(`FROZEN_CODE_REFUSED`), and their two frozen-code tests failed. V1's
+committed evidence is untouched.
+
+**The ruling: re-shut the guard at RBT-106's close.**
+- **While the holdout is open:** the two V1 tests expect exactly this
+  state. The only frozen file that differs is `replay_inputs.py`, by its
+  guard line alone, and the V1 checks refuse on exactly that file.
+- **At RBT-106's close:** once the holdout run, its report and its record
+  are made and verified, a final commit sets the guard back to `False`.
+  That restores `replay_inputs.py` to its frozen bytes, and the two V1
+  tests to their exact form.
+- **The effect:** the V1 commands work again, and the spent holdout is
+  shut to every other version.
+- **Afterwards:** re-running the holdout plan's `verify` or `report` would
+  need the guard lifted again, by a ruling.
+
 ## Next EPIC Y V2 tasks
 
 | ticket | task | status |
