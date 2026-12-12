@@ -54,6 +54,14 @@ def from_sources(monkeypatch):
     monkeypatch.setattr(tr, "require_source_execution", lambda refusal: None)
 
 
+@pytest.fixture(autouse=True)
+def shut_by_default(monkeypatch):
+    """RBT-106 lifted the repository's guard; these tests of RBT-105's code start with it shut, as RBT-105 wrote and
+    froze it, and lift it themselves where they test the lifted guard."""
+
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)
+
+
 @pytest.fixture
 def opened(monkeypatch):
     """The RBT-001 guard lifted for this test only, for synthetic 2026 bars."""
@@ -1054,9 +1062,11 @@ def test_the_holdout_run_and_the_freeze_check_their_sources_before_anything_is_r
 
 
 def test_only_the_guard_line_may_differ_from_the_frozen_source():
-    shut = (REPOSITORY / tr.GUARD_FILE).read_bytes()
-    assert shut.count(b"\nHOLDOUT_OPENING_AUTHORIZED = False\n") == 1 and replay_inputs.HOLDOUT_OPENING_AUTHORIZED is False
-    lifted = shut.replace(b"\nHOLDOUT_OPENING_AUTHORIZED = False\n", b"\nHOLDOUT_OPENING_AUTHORIZED = True\n")
+    lifted = (REPOSITORY / tr.GUARD_FILE).read_bytes()  # RBT-106 lifted the guard line, its one permitted change
+    assert lifted.count(b"\nHOLDOUT_OPENING_AUTHORIZED = True\n") == 1
+    shut = lifted.replace(b"\nHOLDOUT_OPENING_AUTHORIZED = True\n", b"\nHOLDOUT_OPENING_AUTHORIZED = False\n")
+    frozen = json.loads((REPOSITORY / "backtest_evidence" / "research_backtest_v2" / f"{tr.FREEZE_ID}.json").read_bytes())
+    assert frozen["code"]["sources"][tr.GUARD_FILE] == hashlib.sha256(shut).hexdigest()  # as RBT-105's freeze records it
     assert tr._guard_shut(tr.GUARD_FILE, lifted) == shut and tr._guard_shut(tr.GUARD_FILE, shut) == shut
     assert tr._guard_shut("btc_predictor/research_backtest/trend_core.py", lifted) == lifted  # only in the guard's file
     assert tr._guard_shut(tr.GUARD_FILE, lifted.replace(b"HOLDOUT_WINDOW", b"HOLDOUT_WINDOW_", 1)) != shut  # any other change stays

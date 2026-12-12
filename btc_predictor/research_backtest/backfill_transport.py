@@ -43,6 +43,7 @@ ALLOWED_HOSTS = frozenset(
         "api.tardis.dev",
         "api.exchange.coinbase.com",  # owner Part B ruling 15: the BTC-020 adapters' hosts
         "api-pub.bitfinex.com",
+        "www.bitstamp.net",  # owner ruling on RBT-106 (2026-12-12): BTC-020's Bitstamp adapter, for the holdout's bars
     }
 )
 USER_AGENT = "bitcoin-swing-research/1.0"

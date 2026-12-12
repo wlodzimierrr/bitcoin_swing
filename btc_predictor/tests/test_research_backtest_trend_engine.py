@@ -227,8 +227,8 @@ def test_no_bar_outside_the_data_window_is_accepted():
             run([*bars, outside], B1)
 
 
-def test_the_holdout_stays_shut_and_the_prohibited_and_reserve_windows_refuse():
-    assert replay_inputs.HOLDOUT_OPENING_AUTHORIZED is False
+def test_the_holdout_stays_shut_and_the_prohibited_and_reserve_windows_refuse(monkeypatch):
+    monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)  # the shut guard, as before RBT-106 lifted it
     bars = hourly_series([100] * 5)
     for window, code in ((HOLDOUT_WINDOW, "HOLDOUT_WINDOW_NOT_AUTHORIZED"), (PROHIBITED_WINDOW, "PROHIBITED_WINDOW_REFUSED"), (RESERVE_WINDOW, "RESERVE_WINDOW_REFUSED")):
         with pytest.raises(ReplayInputRefused, match=code):
