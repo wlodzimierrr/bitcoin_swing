@@ -603,6 +603,81 @@ def test_a_short_journal_write_is_completed_and_a_failed_one_refuses_the_attempt
         hc.collect(context(VenueApi(), store, HoldoutDatabase()))
 
 
+def test_rows_another_writer_inserted_after_an_intent_are_never_adopted(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = hc.collect_btc_ohlcv
+
+    def stopping(*args: Any, **kwargs: Any) -> Any:
+        raise KeyboardInterrupt  # after the intent is synced, before the first insert
+
+    monkeypatch.setattr(hc, "collect_btc_ohlcv", stopping)
+    first = run.RunContext(transport=VenueApi(), store=store, clock=lambda: AT, connect=database.connect, out=lambda line: None)
+    with pytest.raises(KeyboardInterrupt):
+        hc.collect(first)
+    assert (store.base / hc.INTENTS / f"{hc.SOURCE}.bitfinex.json").is_file() and database.held(hc.VENUES["bitfinex"]) == []
+    monkeypatch.setattr(hc, "collect_btc_ohlcv", real)
+    other = run.RunContext(transport=VenueApi(), store=evidence_store(tmp_path / "other"), clock=lambda: AT + HOUR, connect=database.connect, out=lambda line: None)
+    assert hc.collect(other)[0].status == "DONE"  # another writer inserts the same bars, at its own ingestion instant
+    retry = run.RunContext(transport=VenueApi(), store=store, clock=lambda: AT + 2 * HOUR, connect=database.connect, out=lambda line: None)
+    reports = hc.collect(retry)
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED")
+    assert "holdout rows are not the ones this collection expects before it persists" in reports[0].detail
+
+
+def test_an_answer_from_another_url_is_refused_by_the_transport_unread(tmp_path):
+    api, read = VenueApi(), []
+
+    class Elsewhere(HttpAnswer):
+        def read(self) -> bytes:
+            read.append(self.url)
+            return super().read()
+
+    def opener(request: Any, timeout: float) -> HttpAnswer:
+        answer = api(request.full_url, {})
+        if api.unit(request.full_url) == "bitfinex":
+            return Elsewhere(answer.status, "https://api-pub.bitfinex.com/elsewhere", answer.body)
+        return HttpAnswer(answer.status, request.full_url, answer.body)
+
+    store = evidence_store(tmp_path)
+    reports = hc.collect(context(backfill_transport.UrllibTransport(opener=opener, sleep=lambda seconds: None), store, HoldoutDatabase()))
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "REFUSED")] and "a redirect is never followed" in reports[0].detail
+    journal = journal_of(store, hc.SOURCE, "bitfinex", 0)
+    assert journal[1]["answered_by_another_url"] is True and "sha256" not in journal[1] and read == []  # never read
+
+
+def test_a_build_under_a_restrictive_umask_still_verifies(world):
+    previous = os.umask(0o077)
+    try:
+        assert command(world, "build")[0] == 0
+    finally:
+        os.umask(previous)
+    staged = world.root / tr.HOLDOUT_INPUTS
+    assert {(path.stat().st_mode & 0o777) for path in staged.iterdir()} == {0o444} and staged.stat().st_mode & 0o777 == 0o555
+    assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
+
+
+def test_a_unit_whose_last_journal_line_failed_stays_visible_to_the_retry_and_the_build(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = hc.AttemptJournal.close
+
+    def failing(self, outcome: str, detail: str = "") -> None:
+        if (self.source, self.unit, outcome) == (hc.SOURCE, "bitfinex", "DONE"):
+            raise run.BackfillRefused("PROVIDER_RESPONSE_REFUSED", "the attempt's journal could not be written")
+        real(self, outcome, detail)
+
+    monkeypatch.setattr(hc.AttemptJournal, "close", failing)
+    with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be written"):
+        hc.collect(context(VenueApi(), store, database))
+    monkeypatch.setattr(hc.AttemptJournal, "close", real)
+    assert store.done(hc.SOURCE, "bitfinex") is not None and not hc.journal_completes(store, hc.SOURCE, "bitfinex")
+    reports = hc.collect(context(VenueApi(), store, database))  # the retry skips the done unit, and refuses it
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "has no whole journal" in reports[0].detail
+    reports = hc.collect(context(VenueApi(), store, database), stop_on_refusal=False)
+    assert {(report.source, report.unit): report.status for report in reports}[(hc.SOURCE, "bitstamp")] == "DONE"
+    with pytest.raises(tr.TrendRunnerRefused, match="ohlcv-holdout bitfinex: its completing attempt has no whole journal"):
+        hc.holdout_files(store, database)
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -976,23 +1051,33 @@ def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_s
     with pytest.raises(tr.TrendRunnerRefused, match="is not the one its results make at this code commit"):
         hc.holdout_record(world.root, world.public, collection, CODE, ticket="RBT-999")  # a report of another ticket
     real = hc._open_store_directory
+    destination = world.root / hc.RECORD_LAYOUT
 
-    def swapped_after_opening(root: Path, parts: Any) -> int:  # re-review 2 (D2): the parent becomes a link once opened
-        descriptor = real(root, parts)
-        held = root.joinpath(*parts)
-        held.rename(held.with_name(held.name + "_moved"))
-        held.symlink_to(outside, target_is_directory=True)
-        return descriptor
+    def moved_once_opened(place: Path, link: bool) -> Any:  # re-reviews 2 and 3 (D2): the parent moves once opened
+        calls = {"n": 0}
 
-    monkeypatch.setattr(hc, "_open_store_directory", swapped_after_opening)
+        def opening(root: Path, parts: Any, *, create: bool = True) -> int:
+            descriptor = real(root, parts, create=create)
+            calls["n"] += 1
+            if calls["n"] == 1:
+                destination.rename(place)
+                if link:
+                    destination.symlink_to(outside, target_is_directory=True)
+            return descriptor
+
+        return opening
+
+    for place, link in ((destination.with_name(destination.name + "_moved"), True), (tmp_path / "away", False)):
+        monkeypatch.setattr(hc, "_open_store_directory", moved_once_opened(place, link))
+        status, lines = command(world, "record")
+        monkeypatch.setattr(hc, "_open_store_directory", real)
+        assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
+        assert list(place.iterdir()) == [] and list(outside.iterdir()) == []  # what was written is removed
+        if link:
+            destination.unlink()
+        place.rename(destination)
     status, lines = command(world, "record")
-    monkeypatch.setattr(hc, "_open_store_directory", real)
     assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is {word}")
-    assert list(outside.iterdir()) == []  # written through the descriptor, inside the store
-    moved = world.root / hc.RECORD_LAYOUT.parent / (hc.RECORD_LAYOUT.name + "_moved")
-    assert [item.name for item in (moved / tr.HOLDOUT_PLAN_ID).iterdir()] == [hc.RECORD_FILE]
-    (world.root / hc.RECORD_LAYOUT).unlink()
-    moved.rename(world.root / hc.RECORD_LAYOUT)
     record = json.loads((world.root / hc.RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID / hc.RECORD_FILE).read_bytes())
     assert (record["word"], record["rule"], record["classification"]) == (word, tr.HOLDOUT_RULE, report["classification"])
     assert record["limitations"] == list(hc.LIMITATIONS) and record["report_sha256"] == hashlib.sha256(genuine).hexdigest()

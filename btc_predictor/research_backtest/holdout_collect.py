@@ -322,29 +322,41 @@ def held_state(rows: Sequence[Any], parts: Sequence[Part]) -> bool:
 
 
 class Intent:
-    """Re-review 2 (C1): a unit's durable, value-free intent to insert its prepared read's rows, written and fsynced
-    once the window is found holding exactly the earlier units' rows, before the first insert. Only a unit whose
-    intent names these rows may complete on rows already held: an attempt refused before inserting writes none, so a
-    retry never adopts rows no attempt of this collection inserted."""
+    """Re-reviews 2 and 3 (C1): a unit's durable, value-free intent to insert its prepared read's rows at one
+    ingestion instant, written and fsynced once the window is found holding exactly the earlier units' rows, before
+    the first insert. Only a unit whose intent names these rows may complete on rows already held, and only when every
+    one of them carries the intent's ingestion instant, which BTC-020's insert stamps on each row: rows another writer
+    inserted, before or after the intent, are never adopted."""
 
     def __init__(self, store: run.EvidenceStore, source: str, unit: str) -> None:
         self.store, self.source, self.unit = store, source, unit
         self.path = store.base / INTENTS / f"{source}.{unit}.json"
 
-    def _record(self, rows_sha256: str) -> bytes:
-        return tr.canonical_json_bytes({"collection_version": COLLECTION_VERSION, "source": self.source, "unit": self.unit, "rows_sha256": rows_sha256})
+    def _record(self, rows_sha256: str, ingested_at: datetime) -> bytes:
+        return tr.canonical_json_bytes(
+            {"collection_version": COLLECTION_VERSION, "source": self.source, "unit": self.unit, "rows_sha256": rows_sha256, "ingested_at": iso(ingested_at)}
+        )
 
-    def held(self, rows_sha256: str) -> bool:
-        return not self.path.is_symlink() and self.path.is_file() and self.path.read_bytes() == self._record(rows_sha256)
+    def ingested_at(self, rows_sha256: str) -> datetime | None:
+        """The ingestion instant this unit's intent names for these rows, or ``None``."""
 
-    def write(self, rows_sha256: str) -> None:
+        if self.path.is_symlink() or not self.path.is_file():
+            return None
+        try:
+            held = json.loads(self.path.read_bytes())
+            instant = datetime.fromisoformat(held["ingested_at"])
+        except (ValueError, TypeError, KeyError):
+            return None
+        return instant if self.path.read_bytes() == self._record(rows_sha256, instant) else None
+
+    def write(self, rows_sha256: str, ingested_at: datetime) -> None:
         self.store._real_directory(self.path.parent, create=True)
         partial = self.path.with_name(self.path.name + ".partial")
         if partial.is_symlink() or partial.exists():
             partial.unlink()
         descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         try:
-            _write_all(descriptor, self._record(rows_sha256))
+            _write_all(descriptor, self._record(rows_sha256, ingested_at))
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
@@ -389,19 +401,22 @@ def persist_holdout_rows(
     refused and rolled back: an insert-or-ignore that kept another candle under the same hour, or a row changed
     since, never passes (review C1). A replayed prepared read whose rows a stopped run already committed finds the
     window holding exactly that, and completes without inserting (review C2). Only a unit whose ``intent`` names
-    these rows may: it is written before the first insert, so rows held without it were never inserted by this
-    collection, and are refused (re-reviews 1 and 2)."""
+    these rows may, and only when every one of its rows held carries the intent's ingestion instant: the intent is
+    written before the first insert, and the insert stamps that instant, so rows held otherwise were never inserted
+    by this unit, and are refused (re-reviews 1 to 3)."""
 
-    digest = rows_digest(rows)
-    after = [*before, (frozenset(row["timestamp"] for row in rows), digest)]
+    digest, hours = rows_digest(rows), frozenset(row["timestamp"] for row in rows)
+    after = [*before, (hours, digest)]
     held = connection.execute(holdout_statement(spec.series)).mappings().all()
-    if intent.held(digest) and held_state(held, after):  # review C2: committed by a run stopped before its DONE.json
-        return {TABLE: len(rows)}
+    intended = intent.ingested_at(digest)
+    mine = [row for row in held if _value(row, "timestamp") in hours]
+    if intended is not None and held_state(held, after) and all(_value(row, "ingested_at") == intended for row in mine):
+        return {TABLE: len(rows)}  # review C2: committed by a run stopped before its DONE.json
     if not held_state(held, before):
         raise BackfillRefused(
             "PROVIDER_REQUEST_MISMATCH", f"{spec.venue.venue_id}: raw.btc_ohlcv's holdout rows are not the ones this collection expects before it persists"
         )
-    intent.write(digest)  # before the first insert
+    intent.write(digest, ingested_at)  # before the first insert, with the instant the insert stamps
     recorded = RecordedOhlcvProvider(spec.venue.exchange, spec.venue.symbol, spec.venue.provider, rows=tuple(rows))
     persisted = 0
     for first, last in runs:
@@ -576,7 +591,8 @@ class AttemptJournal:
     def opener(self, open_: Callable[..., Any]) -> Callable[..., Any]:
         """RBT-003's transport's ``opener``, with every HTTP exchange journaled as it ends, each retried one included
         (re-review 2, C4): its status, size and SHA-256, or the type of the failure that left no answer. The answer
-        is passed on unchanged: the same status, URL and body, and an error with its own headers and body."""
+        is passed on unchanged: the same status, URL and body, and an error with its own headers and body. An answer
+        from another URL is journaled and passed on unread, for the transport to refuse as it does (re-review 3)."""
 
         import urllib.error
 
@@ -586,7 +602,11 @@ class AttemptJournal:
             url = request.full_url
             try:
                 with open_(request, timeout=timeout) as response:
-                    status, answered, body = response.status, getattr(response, "url", None), response.read()
+                    status, answered = response.status, getattr(response, "url", None)
+                    if answered is not None and answered != url:  # re-review 3 (F1): refused by the transport, unread
+                        self._line({"kind": "exchange", "url": url, "received_at": iso(self.ctx.clock()), "status": status, "answered_by_another_url": True})
+                        return _Answered(status, answered, b"")
+                    body = response.read()
             except urllib.error.HTTPError as error:
                 body = _read_error_body(error)
                 self._answer("exchange", url, error.code, body)
@@ -639,6 +659,30 @@ class _Answered:
         return False
 
 
+def journal_completes(store: run.EvidenceStore, source: str, unit: str) -> bool:
+    """Re-review 3 (E1): a completed unit has the whole journal of its completing attempt: one whose last line is the
+    ``DONE`` outcome and whose received responses are the unit's own retrievals, digest for digest."""
+
+    found = store.completed(source, unit)
+    if found is None:
+        return False
+    try:
+        digests = [item["sha256"] for item in json.loads(found[1]["retrievals.json"])]
+    except (KeyError, TypeError, ValueError):
+        return False
+    directory = store.base / ATTEMPTS
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+    for path in sorted(directory.glob(f"{source}.{unit}.*.jsonl")):
+        try:
+            lines = [json.loads(line) for line in path.read_text().splitlines()]
+        except (ValueError, OSError):
+            continue
+        if lines and lines[-1].get("outcome") == "DONE" and [line.get("sha256") for line in lines if line.get("kind") == "received"] == digests:
+            return True
+    return False
+
+
 def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
     """RBT-003's ``run_unit`` on one unit, its every response journaled as it arrives (review C4, re-reviews 1 and 2):
     each HTTP exchange, where the transport has an ``opener``, and each response the fetcher receives."""
@@ -658,6 +702,8 @@ def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
         if opener is not None:
             send.opener = opener
     journal.close(report.status, report.detail)
+    if report.status == "SKIPPED" and not journal_completes(ctx.store, source, unit):  # re-review 3 (E1)
+        return run.UnitReport(source, unit, "REFUSED", "PROVIDER_REQUEST_MISMATCH: the unit is complete, but its completing attempt has no whole journal; reconcile it by hand")
     return report
 
 
@@ -705,6 +751,9 @@ def _completed_units(store: run.EvidenceStore) -> dict[str, dict[str, Any]]:
 
     units = {}
     for unit in sorted(VENUES):
+        for source in (SOURCE, MISSING_SOURCE):
+            if not journal_completes(store, source, unit):  # re-review 3 (E1)
+                raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{source} {unit}: its completing attempt has no whole journal")
         record, first = _first_collection(store, unit, persisted=True)
         found = store.completed(MISSING_SOURCE, unit)
         if found is None:
@@ -904,17 +953,18 @@ def plan_binds_the_collection(store_root: Path, repository: Path, joined: tr.Fro
     return planned_bytes == expected
 
 
-def _open_store_directory(root: Path, parts: Sequence[str]) -> int:
+def _open_store_directory(root: Path, parts: Sequence[str], *, create: bool = True) -> int:
     """A descriptor of ``root / parts``, opened from the store's root down, each directory without following a link,
-    the missing ones made (re-review 2, D2)."""
+    the missing ones made when ``create`` (re-review 2, D2)."""
 
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in parts:
-            try:
-                os.mkdir(part, 0o755, dir_fd=descriptor)
-            except FileExistsError:
-                pass
+            if create:
+                try:
+                    os.mkdir(part, 0o755, dir_fd=descriptor)
+                except FileExistsError:
+                    pass
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = child
@@ -924,12 +974,48 @@ def _open_store_directory(root: Path, parts: Sequence[str]) -> int:
     return descriptor
 
 
+def _still_in_store(store: run.EvidenceStore, parts: Sequence[str], descriptor: int) -> bool:
+    """Whether the directory ``descriptor`` holds is still the one at ``parts`` from the store's root, walked again
+    without following a link (re-review 3, D2): a directory moved, or a link put in its place, is not."""
+
+    try:
+        again = _open_store_directory(store.root, parts, create=False)
+    except BackfillRefused:
+        return False
+    try:
+        held, found = os.fstat(descriptor), os.fstat(again)
+        return (held.st_dev, held.st_ino) == (found.st_dev, found.st_ino)
+    finally:
+        os.close(again)
+
+
+def _remove_written(parent: int, name: str, files: Mapping[str, bytes]) -> None:
+    """The files ``write_once`` wrote, and their directory, removed through the descriptors that wrote them."""
+
+    try:
+        directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError:
+        return
+    try:
+        os.fchmod(directory, 0o755)
+        for file_name in files:
+            try:
+                os.unlink(file_name, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(directory)
+    os.rmdir(name, dir_fd=parent)
+
+
 def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, bytes]) -> None:
     """Re-review 2 (D2): ``files`` written once, read-only, into ``relative``, a new directory of the store, through
     directory descriptors opened from the store's root down without following a link, so no path changed after a
     check takes them elsewhere. They go into a fresh partial directory, each file synced, made read-only with it, and
     then renamed into place. A directory or a partial one already there refuses; a partial one is reconciled by
-    hand."""
+    hand. Re-review 3: the modes are set on the descriptors, whatever the umask (F2); and the directory written into
+    must still be the store's, walked again from its root, once the files are written and once they are renamed into
+    place, or what was written is removed and the write refused (D2)."""
 
     parent = _open_store_directory(store.root, relative.parent.parts)
     try:
@@ -947,6 +1033,7 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
                 descriptor = os.open(file_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444, dir_fd=directory)
                 try:
                     _write_all(descriptor, data)
+                    os.fchmod(descriptor, 0o444)  # re-review 3 (F2): never the umask's
                     os.fsync(descriptor)
                 finally:
                     os.close(descriptor)
@@ -954,8 +1041,14 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
             os.fsync(directory)
         finally:
             os.close(directory)
+        if not _still_in_store(store, relative.parent.parts, parent):
+            _remove_written(parent, partial, files)
+            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative.parent} moved out of the evidence store while it was written; nothing is kept")
         os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
         os.fsync(parent)
+        if not _still_in_store(store, relative.parent.parts, parent):
+            _remove_written(parent, name, files)
+            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative.parent} moved out of the evidence store while it was written; nothing is kept")
     finally:
         os.close(parent)
 
