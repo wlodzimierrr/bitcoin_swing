@@ -367,10 +367,11 @@ def _hours_spelled(hours: Sequence[datetime]) -> list[str]:
     return [iso(hour) for hour in hours]
 
 
-def record_refusal(ctx: run.RunContext, source: str, unit: str, refused: BackfillRefused) -> None:
-    """Review C4: a refused attempt's requests, kept as value-free evidence in the holdout store (each response's
-    URL, instant, status, size and SHA-256, and the refusal's code with its digits masked), never overwritten, and
-    never a marker of the unit, which a later attempt reads afresh."""
+def record_refusal(ctx: run.RunContext, source: str, unit: str, refused: BaseException) -> None:
+    """Review C4: a refused or stopped attempt's requests, kept as value-free evidence in the holdout store (each
+    response's URL, instant, status, size and SHA-256, and the refusal's code, or the exception's type, with its
+    digits masked), never overwritten, and never a marker of the unit, which a later attempt reads afresh. A transport
+    failure or an interruption after some pages is recorded as a refusal is, so no response goes unrecorded."""
 
     directory = ctx.store.base / REFUSALS
     ctx.store._real_directory(directory, create=True)
@@ -382,7 +383,7 @@ def record_refusal(ctx: run.RunContext, source: str, unit: str, refused: Backfil
         "source": source,
         "unit": unit,
         "refused_at": iso(ctx.clock()),
-        "reason_code": refused.reason_code,
+        "reason_code": refused.reason_code if isinstance(refused, BackfillRefused) else type(refused).__name__,
         "detail": run.masked(str(refused)),
         "retrievals": ctx.log.as_records(),
     }
@@ -393,7 +394,7 @@ def _recorded(source: str, read: Callable[[run.RunContext, str], run.UnitOutput]
     def unit_read(ctx: run.RunContext, unit: str) -> run.UnitOutput:
         try:
             return read(ctx, unit)
-        except BackfillRefused as refused:
+        except BaseException as refused:  # a refusal, a transport failure or an interruption (review C4)
             record_refusal(ctx, source, unit, refused)
             raise
 

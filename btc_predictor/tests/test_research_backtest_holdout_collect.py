@@ -512,9 +512,47 @@ def test_a_refused_attempt_leaves_a_value_free_record_of_its_requests(tmp_path):
     assert [path.name for path in records] == [f"{hc.SOURCE}.bitfinex.0000.json"]
     record = json.loads(records[0].read_bytes())
     assert record["reason_code"] == "OBSERVATION_OUTSIDE_DATA_WINDOW" and len(record["retrievals"]) == 1 and set(record["retrievals"][0]) >= {"url", "sha256"}
-    assert "50000" not in records[0].read_text()
-    reports = hc.collect(context(VenueApi(), store, database))  # a later attempt reads afresh; the record stays
-    assert {report.status for report in reports} == {"DONE"} and len(list((store.base / hc.REFUSALS).iterdir())) == 1
+    assert "50000" not in records[0].read_text() and record["detail"] and not any(character.isdigit() for character in record["detail"])
+    hc.collect(context(VenueApi(extra={"bitfinex": extra}), store, database))  # refused again: a second record, never over the first
+    assert sorted(path.name for path in (store.base / hc.REFUSALS).iterdir()) == [f"{hc.SOURCE}.bitfinex.{n:04d}.json" for n in (0, 1)]
+    reports = hc.collect(context(VenueApi(), store, database))  # a later attempt reads afresh; the records stay
+    assert {report.status for report in reports} == {"DONE"} and len(list((store.base / hc.REFUSALS).iterdir())) == 2
+
+
+def _stopping_after_one_bitstamp_page(api: VenueApi, stop: BaseException) -> Any:
+    seen: list[str] = []
+
+    def transport(url: str, headers: Any) -> TransportResponse:
+        if api.unit(url) == "bitstamp":
+            seen.append(url)
+            if len(seen) == 2:
+                raise stop
+        return api(url, headers)
+
+    return transport
+
+
+def test_a_transport_failure_after_some_pages_leaves_a_record_of_them(tmp_path):
+    from btc_predictor.research_backtest.backfill_transport import TransportFailed
+
+    store = evidence_store(tmp_path)
+    reports = hc.collect(context(_stopping_after_one_bitstamp_page(VenueApi(), TransportFailed("no response")), store, HoldoutDatabase()))
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "REFUSED")]
+    [path] = sorted((store.base / hc.REFUSALS).iterdir())
+    record = json.loads(path.read_bytes())  # RBT-003's adapter call refuses a transport failure, by its type only
+    assert path.name == f"{hc.SOURCE}.bitstamp.0000.json" and record["reason_code"] == "RESPONSE_SHAPE_REFUSED" and len(record["retrievals"]) == 1
+    assert not store.has_directory(hc.SOURCE, "bitstamp")
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt(), ConnectionResetError("reset")])
+def test_an_interrupted_attempt_after_some_pages_leaves_a_record_of_them(tmp_path, stop):
+    store = evidence_store(tmp_path)
+    with pytest.raises(type(stop)):
+        hc.collect(context(_stopping_after_one_bitstamp_page(VenueApi(), stop), store, HoldoutDatabase()))
+    [path] = sorted((store.base / hc.REFUSALS).iterdir())
+    record = json.loads(path.read_bytes())
+    assert path.name == f"{hc.SOURCE}.bitstamp.0000.json" and record["reason_code"] == type(stop).__name__ and len(record["retrievals"]) == 1
+    assert not store.has_directory(hc.SOURCE, "bitstamp")
 
 
 @pytest.mark.parametrize(
@@ -542,6 +580,24 @@ def test_a_re_request_summary_that_is_no_partition_is_refused(collected, monkeyp
             summary["still_missing_hours"] = []  # claims none still missing, though three are
             return record, {**files, "summary.json": json.dumps(summary).encode()}
         return found
+
+    monkeypatch.setattr(collected.store, "completed", forged)
+    with pytest.raises(tr.TrendRunnerRefused, match="coinbase: its re-request's summary is not a partition"):
+        hc.holdout_files(collected.store, collected.database)
+
+
+def test_a_re_request_of_other_hours_than_the_first_collections_missing_is_refused(collected, monkeypatch):
+    real = collected.store.completed
+
+    def forged(source, unit):
+        record, files = real(source, unit)
+        if source == hc.MISSING_SOURCE and unit == "coinbase":
+            summary = json.loads(files["summary.json"])
+            dropped = summary["still_missing_hours"][0]  # a consistent partition, of fewer hours than were missing
+            summary["requested_hours"] = [hour for hour in summary["requested_hours"] if hour != dropped]
+            summary["still_missing_hours"] = summary["still_missing_hours"][1:]
+            return record, {**files, "summary.json": json.dumps(summary).encode()}
+        return record, files
 
     monkeypatch.setattr(collected.store, "completed", forged)
     with pytest.raises(tr.TrendRunnerRefused, match="coinbase: its re-request's summary is not a partition"):
@@ -602,6 +658,22 @@ def test_verify_refuses_a_record_whose_provenance_is_its_own_claim(world):
     forged = tr.canonical_json_bytes({**record, "ticket": None, "code_commit": None})
     (staged / hc.COLLECTION_FILE).write_bytes(forged)
     assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
+    forged = tr.canonical_json_bytes({**record, "code_commit": "d" * 40})  # the right ticket, a commit that did not build it
+    (staged / hc.COLLECTION_FILE).write_bytes(forged)
+    assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
+    (staged / hc.COLLECTION_FILE).write_bytes(tr.canonical_json_bytes(record))
+    assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
+
+
+def test_build_and_verify_stage_the_loaders_check_inside_the_store(world, tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setattr(hc.tempfile, "tempdir", str(elsewhere))
+    seen: list[Path] = []
+    real = tr.load_holdout_bars
+    monkeypatch.setattr(tr, "load_holdout_bars", lambda root, frozen: seen.append(Path(root)) or real(root, frozen))
+    assert command(world, "build")[0] == 0 and command(world, "verify")[0] == 0
+    assert len(seen) == 2 and all(world.root in root.parents for root in seen) and list(elsewhere.iterdir()) == []
 
 
 def holdout_plan_in(world, files_root: Path) -> None:
@@ -627,6 +699,20 @@ def test_check_plan_ties_the_run_to_the_verified_inputs(world):
     (staged / name).write_bytes(run.deterministic_gzip(build.input_file_bytes(spec.series, [*bars[:3], other, *bars[4:]])))  # valid, but not the verified file
     assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])  # the file on disk
     holdout_plan_in(world, world.root)  # a run on the replaced file binds its digest
+    assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
+
+
+def test_check_plan_refuses_a_plan_bound_to_other_inputs_while_the_verified_files_stay(world, tmp_path):
+    import shutil
+
+    assert command(world, "build")[0] == 0
+    other = tmp_path / "other"
+    shutil.copytree(world.root / tr.HOLDOUT_INPUTS, other / tr.HOLDOUT_INPUTS)
+    name, spec = tr.holdout_input_file("BITFINEX"), hc.VENUES["bitfinex"]
+    bars = build.parse_input_file(spec.series, gzip.decompress((other / tr.HOLDOUT_INPUTS / name).read_bytes()))
+    changed = replace(bars[3], close=bars[3].close + 1, high=max(bars[3].high, bars[3].close + 1))
+    (other / tr.HOLDOUT_INPUTS / name).write_bytes(run.deterministic_gzip(build.input_file_bytes(spec.series, [*bars[:3], changed, *bars[4:]])))
+    holdout_plan_in(world, other)  # the plan binds the other file; the store's files are untouched
     assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
 
 
