@@ -6717,6 +6717,8 @@ committed evidence is untouched.
 - **The V1 tests under the ruling above:** `3c1d834`.
 - **Review 1's fixes (2026-12-13):** `5b1c0a0`, `b043f90`, `dcf8c91`,
   `f07f989` and `c6471f7`, with the closure record's command.
+- **Re-review 1's fixes (2026-12-13):** `4978a2c`, `d47bd85` and
+  `7317000`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6770,17 +6772,26 @@ still refused.
 
   A prepared read replayed after a stop between its commit and its
   `DONE.json` finds the window already holding exactly its rows. It then
-  completes without inserting (review C2).
+  completes without inserting (review C2). Only a unit resumed from its
+  own `PREPARED.json` may do so. A unit read afresh never adopts rows
+  already held (re-review 1).
 - **The re-request (owner ruling).** Each venue's missing hours, from its
   first collection's summary, are requested once, one adapter call per run
   of hours. A still-missing hour stays a preserved gap.
-- **Refused attempts (review C4).** An attempt that is refused, or stopped
-  by an exception or an interruption, leaves a value-free record in the
-  holdout store's `refusals`, numbered and never overwritten. The record
-  holds each response's URL, instant, status, size and SHA-256, and the
-  refusal's code, or the exception's type, with its digits masked. It is
-  never a marker of the unit, which a later attempt reads afresh. A unit
-  refused after its read, at persisting, keeps its prepared read, as in
+- **Each attempt's journal (review C4, re-review 1).** Every attempt at a
+  unit, skips aside, has its own value-free journal in the holdout
+  store's `attempts`, numbered and never overwritten.
+  - A line per response is written and fsynced as it arrives, before
+    anything reads it: its URL, receipt instant, status, size and
+    SHA-256, or the type of a failure that left no response.
+  - Last, the attempt's outcome: the report's status, a refusal's code,
+    or an exception's type, with digits masked.
+
+  So every response is recorded, whether the attempt completes, is
+  refused, even by RBT-003 after a resumed read returns, or is stopped by
+  an exception or an interruption. A process killed after a response
+  leaves the lines written before it. A journal is never a marker of the
+  unit, and a unit refused at persisting keeps its prepared read, as in
   RBT-003.
 - **The read-back (`build`).** One read-only, repeatable-read transaction
   (`dataset_build.read_only_connection`). It requires:
@@ -6802,18 +6813,27 @@ still refused.
   written once with the files through the V2 publisher. It holds the
   window, each venue's file, digest, size and rows, its coverage with its
   gap spans, and its two units' counts, still-missing hours and DONE
-  digests. `verify` reads back again and makes the files and the record
-  again, comparing byte for byte. The ticket comes from its command. The
-  build commit comes from the record under test only when that commit is
-  an ancestor of the checkout and its `holdout_collect.py` is this one
-  (review C7).
-- **The run's inputs (`check-plan`, review C6).** The frozen runner binds
-  each holdout input's digest into the plan's identity when it runs, and
-  cannot change. `check-plan` then compares the holdout plan's planned
-  ledger with `COLLECTION.json`, file for file, digest for digest and
-  coverage for coverage, and the files on disk with their digests. It
-  shows the one run used the verified inputs; otherwise the run does not
-  count as the holdout's evaluation.
+  digests. `build` leaves the files and the record read-only, in a
+  read-only directory reached only through real directories from the
+  store's root.
+- **`verify`.** It reads back again and makes the files and the record
+  again, comparing byte for byte. The ticket comes from its command and
+  the build commit from the checkout, exactly, never from the record
+  under test (review C7, re-review 1). So `build`, `verify`, the run, its
+  report and the closure record all run at one commit. It also requires
+  the inputs to be read-only, as `build` left them.
+- **The run's inputs (`check-plan`, review C6, re-review 1).** The frozen
+  runner binds each holdout input's digest into the plan's identity when
+  it reads it, and cannot change. `check-plan` first runs `verify`'s
+  whole reproduction, from the database and the evidence. It then
+  compares the planned ledger with the verified record. It requires:
+  - the freeze's one holdout plan, run at this code commit under the
+    freeze;
+  - exactly the three venues, each with its fixed input file;
+  - each venue's digest and coverage as verified.
+
+  It opens no file the ledger names. A mismatch follows the owner's
+  ruling below.
 - **The closure record (`record`, owner ruling 2026-12-13).** Written once
   and privately, to `research_backtest_v2/holdout_record/<plan id>/`
   beside the plans and the reports, never in the report's own directory.
@@ -6823,10 +6843,15 @@ still refused.
   - V8 §15's named limitations, quoted exactly (a test ties them to the
     policy);
   - the evidence status;
-  - the digests of the report, the planned ledger and the collection
-    record.
+  - the digests of the report, its public index, the planned ledger and
+    the verified collection record.
 
-  It refuses unless `check-plan` holds.
+  It refuses unless `check-plan` holds. The report is made again from the
+  plan's stored results by the frozen report function, at this code
+  commit. The stored report and its public index must match it byte for
+  byte, with nothing beside the report, as `verify-report` requires. The
+  word is taken from the bytes made again (re-review 1). The record is
+  written only through real directories from the store's root.
 - **The frozen development bars** load through RBT-003's own evidence
   store, whose `base` holds the dataset's build evidence.
 - **The guard.** Every command refuses while the guard is shut.
@@ -6846,12 +6871,16 @@ still refused.
    records them as persisted, though this attempt inserted none: they are
    the rows of its own prepared read.
 5. **Where `check-plan` falls.** After the run, since the frozen runner
-   writes the plan as it runs. `verify` runs again just before the
-   launch, so the inputs on disk are checked on both sides of the run.
+   writes the plan as it runs. `verify` runs just before the launch, and
+   the inputs stay read-only, so they are checked on both sides of the
+   run.
+6. **The equivalence left out.** Taking the word from the stored report,
+   after the byte-for-byte check, is equivalent to taking it from the
+   remade report. The mutants leave it out.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 45 tests** (23 before
-  review 1). They use a
+- **`test_research_backtest_holdout_collect.py`, 55 tests** (23 before
+  review 1, 45 before re-review 1). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -6876,7 +6905,17 @@ still refused.
     partition, or of other hours; a build commit off the checkout's
     history or with other code; `verify` with forged provenance;
     `check-plan` with a replaced file or a plan bound to other inputs; and
-    `record`, with its limitations tied to V8 §15.
+    `record`, with its limitations tied to V8 §15;
+  - **re-review 1's fixes:** a fresh store never adopting rows already
+    held, and a stopped re-request recovered; each attempt's journal,
+    for a refusal, a refusal before any request, a resumed read refused
+    for changed responses, a transport failure, an interruption, and a
+    process killed by a signal; `verify` at another commit or ticket, and
+    with writable inputs; `check-plan` with a record rewritten to match a
+    replaced file, and with malformed ledgers; and `record` on the frozen
+    runner's own synthetic holdout run and report, refusing a replaced
+    report or index, a file beside the report, another ticket and a
+    linked directory.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -6924,6 +6963,20 @@ requested hours, and `verify`'s provenance. A test of git ancestry is left
 out of the mutants' copies, which hold no repository; it runs in the
 suite.
 
+**Re-review 1's fixes: 40 mutants.** 14 of round 1's still apply, and 26
+are new. They cover:
+- the recovery's condition at both units;
+- the journal's lines, outcome, masking, numbering, transport wrapping
+  and catch;
+- `verify`'s read-only and reproduction checks, and its commit and
+  ticket;
+- `check-plan`'s fall-back, plan id, commit, freeze and file name;
+- `record`'s report, index, ticket and directory checks, and its real
+  directories.
+
+The tests kill all 40, and the control passes. One first survived, the
+journal's masking of an exception's text, until a test gave it digits.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -6951,18 +7004,24 @@ suite.
   failed in 6,704.34s, with the known xfail.
 - **Nothing was fetched or read.**
 
-**What follows the review, on the owner's PC.** The store is the run
-store, the private repository's worktree fixed at `f36ad14` (RBT-103's
-ruling).
+**What follows the review, on the owner's PC.**
+- **The store** is the run store, the private repository's worktree fixed
+  at `f36ad14` (RBT-103's ruling).
+- **One commit.** Every step from `build` to `record` runs at one
+  reviewed public commit, with no uncommitted tracked change. Nothing is
+  committed publicly between them.
+
 1. `python -m btc_predictor.research_backtest.holdout_collect collect
    --store /home/wlodzimierrr/backtest_evidence_v2_runs`, with the
    research database's write credentials in the environment.
-2. `build`, then `verify`.
+2. `build`, then `verify`, with the research database's read
+   credentials.
 3. `verify` again, then `btc_predictor/research_backtest/trend_launch.sh
    run --plan-kind HOLDOUT --store
    /home/wlodzimierrr/backtest_evidence_v2_runs --plan-id
    rbt106_holdout_v1 --ticket RBT-106`.
-4. `holdout_collect check-plan`: the plan binds the verified inputs.
+4. `holdout_collect check-plan`: the plan binds the verified inputs. On a
+   mismatch, the owner's ruling below applies, and nothing further runs.
 5. `verify`, `report` and `verify-report`, launched the same way.
 6. `holdout_collect record`: the private closure record. It names the
    word.
@@ -7063,6 +7122,17 @@ published?
 
 **Disposition.** Fixed as distinct commits, then re-reviewed. Nothing is
 collected before.
+
+### RBT-106 owner ruling on a mismatch found by `check-plan` (2026-12-13)
+
+On re-review 1's owner question, the owner chose the recommended option.
+If `check-plan` finds, after the one run has begun, that the plan does not
+bind the verified inputs:
+- **The run does not count,** and no classification word is published.
+- **A value-free incident record** goes in this track and
+  `CURRENT_STATE.md`. It names the inputs that differ, by digest only.
+- **RBT-106 becomes BLOCKED** until the owner rules what follows. Under V8
+  §16, the holdout is treated as spent.
 
 ## Next EPIC Y V2 tasks
 
