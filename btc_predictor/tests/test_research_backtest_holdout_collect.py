@@ -16,6 +16,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -293,7 +294,7 @@ def test_a_venue_whose_holdout_window_already_holds_rows_is_refused(tmp_path):
     reports = hc.collect(context(VenueApi(), store, database))
     refused = next(report for report in reports if report.status == "REFUSED")
     # RBT-003's run masks every digit of a refusal's detail, so no value can reach a report
-    assert refused.unit == "bitfinex" and "holds # holdout rows, not the # this collection expects" in refused.detail
+    assert refused.unit == "bitfinex" and "holdout rows are not the ones this collection expects before it persists" in refused.detail
     assert len(database.held(spec)) == 1  # nothing else persisted
 
 
@@ -342,7 +343,7 @@ def test_the_read_back_writes_each_venues_series_in_the_frozen_encoding(collecte
 
 def test_the_holdout_runs_own_loader_accepts_the_files_with_their_gaps(collected):
     files, venues = hc.holdout_files(collected.store, collected.database)
-    coverage = hc.check_with_loader(files, ft.DEV)
+    coverage = hc.check_with_loader(files, ft.DEV, staging=collected.store.root)
     gaps = coverage["COINBASE"]["coverage"]["gaps"]
     assert (gaps["gap_count"], gaps["missing_slot_count"]) == (2, 3) and coverage["BITSTAMP"]["coverage"]["gaps"]["gap_count"] == 0
     record = json.loads(hc.collection_record(venues, coverage, ticket="RBT-106", code_commit=CODE))
@@ -360,7 +361,7 @@ def test_the_read_back_refuses_unless_read_only_and_exactly_the_collected_hours(
         hc.read_holdout_rows(other)
     fewer = _with(collected.database)
     fewer.rows.pop(next(key for key, row in fewer.rows.items() if row["provider"] == "bitstamp"))
-    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours its collection returned"):
+    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours and values its collection returned"):
         hc.holdout_files(collected.store, fewer)
 
 
@@ -387,6 +388,7 @@ def world(collected, tmp_path, monkeypatch):
     monkeypatch.setattr(build, "read_only_connection", database.connect)
     stores: list[Any] = []
     monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store: stores.append(store) or ft.DEV)
+    monkeypatch.setattr(hc, "build_commit_holds", lambda repository, commit: commit == CODE)  # the synthetic build commit
     return SimpleNamespace(root=root, database=database, stores=stores)
 
 
@@ -422,6 +424,181 @@ def test_the_command_line_refuses_while_the_guard_is_shut(world, monkeypatch):
         status, lines = command(world, name)
         assert status == 2 and "HOLDOUT_REFUSED: the holdout is shut" in lines[-1]
     assert not (world.root / tr.HOLDOUT_INPUTS).exists()
+
+
+# --- review 1's fixes -----------------------------------------------------------------------------------------------
+
+
+class CompetingDatabase(HoldoutDatabase):
+    """A database where another writer inserts a different candle under one of the venue's hours just before the
+    collection's own inserts, which BTC-020's insert-or-ignore then keeps (review C1)."""
+
+    def __init__(self, unit: str, at: datetime) -> None:
+        super().__init__()
+        self.unit, self.at, self.raced = unit, at, False
+
+    def execute(self, statement: Any) -> Any:
+        if not self.raced and str(statement.compile(dialect=postgresql.dialect())).startswith("INSERT INTO raw.btc_ohlcv "):
+            self.raced = True
+            identity = dict(hc.VENUES[self.unit].series.identity)
+            self.insert({**identity, "timestamp": self.at, "open": Decimal(1), "high": Decimal(2), "low": Decimal(1), "close": Decimal(1), "volume": Decimal(1), "ingested_at": AT})
+        return super().execute(statement)
+
+
+def test_a_competing_candle_under_a_collected_hour_refuses_and_rolls_back(tmp_path):
+    database = CompetingDatabase("bitfinex", hc.FIRST_HOUR + HOUR * 5)
+    reports = hc.collect(context(VenueApi(), evidence_store(tmp_path), database))
+    refused = next(report for report in reports if report.status == "REFUSED")
+    assert (refused.source, refused.unit) == (hc.SOURCE, "bitfinex") and "after persisting are not the rows collected" in refused.detail
+
+
+def test_a_value_changed_between_the_passes_refuses_the_re_request_and_the_build(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    with hc.registered_sources():
+        assert run.run_unit(context(VenueApi({"coinbase": COINBASE_GAP}), store, database), hc.SOURCE, "coinbase").status == "DONE"
+        key = next(key for key, row in database.rows.items() if row["provider"] == "coinbase")
+        database.rows[key] = {**database.rows[key], "close": database.rows[key]["close"] + 1}
+        report = run.run_unit(context(VenueApi(), store, database), hc.MISSING_SOURCE, "coinbase")
+    assert report.status == "REFUSED" and "holdout rows are not the ones this collection expects before it persists" in report.detail
+
+
+def test_a_unit_stopped_after_its_commit_is_recovered_from_its_prepared_read(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = run.EvidenceStore.complete
+    calls = {"n": 0}
+
+    def stopping(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt  # the run stops after the commit, before DONE.json
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(run.EvidenceStore, "complete", stopping)
+    with pytest.raises(KeyboardInterrupt):
+        hc.collect(context(VenueApi({"coinbase": COINBASE_GAP}), store, database))
+    assert store.has_prepared_marker(hc.SOURCE, "bitfinex") and len(database.held(hc.VENUES["bitfinex"])) == len(ALL_HOURS)
+    reports = hc.collect(context(VenueApi({"coinbase": COINBASE_GAP}), store, database))
+    assert {report.status for report in reports} == {"DONE"} and len(database.held(hc.VENUES["bitfinex"])) == len(ALL_HOURS)
+    assert json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / run.DONE_FILE).read_bytes())["persisted"] == {hc.TABLE: len(ALL_HOURS)}
+
+
+def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setattr(hc.tempfile, "tempdir", str(elsewhere))
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    seen: list[Path] = []
+    real = tr.load_holdout_bars
+    monkeypatch.setattr(tr, "load_holdout_bars", lambda root, frozen: seen.append(Path(root)) or real(root, frozen))
+    files, _ = hc.holdout_files(collected.store, collected.database)
+    hc.check_with_loader(files, ft.DEV, staging=staging)
+    assert seen and staging in seen[0].parents and list(elsewhere.iterdir()) == [] and list(staging.iterdir()) == []
+
+
+def test_a_refused_attempt_leaves_a_value_free_record_of_its_requests(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    extra = [[int(hc.END.timestamp()) * 1000, "1", "1", "1", "1", "1"]]
+    reports = hc.collect(context(VenueApi(extra={"bitfinex": extra}), store, database))
+    assert any(report.status == "REFUSED" for report in reports)
+    records = sorted((store.base / hc.REFUSALS).iterdir())
+    assert [path.name for path in records] == [f"{hc.SOURCE}.bitfinex.0000.json"]
+    record = json.loads(records[0].read_bytes())
+    assert record["reason_code"] == "OBSERVATION_OUTSIDE_DATA_WINDOW" and len(record["retrievals"]) == 1 and set(record["retrievals"][0]) >= {"url", "sha256"}
+    assert "50000" not in records[0].read_text()
+    reports = hc.collect(context(VenueApi(), store, database))  # a later attempt reads afresh; the record stays
+    assert {report.status for report in reports} == {"DONE"} and len(list((store.base / hc.REFUSALS).iterdir())) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"data": {"ohlc": [{"timestamp": "1767225600", "open": "1", "high": "1", "low": "1", "close": "1", "volume": "1"}], "ohlc": []}}',
+        b'{"data": {"ohlc": []}, "data": {"ohlc": []}}',
+    ],
+)
+def test_a_bitstamp_response_repeating_a_member_refuses(tmp_path, body):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    reports = hc.collect(context(VenueApi(body={"bitstamp": body}), store, database))
+    refused = next(report for report in reports if report.status == "REFUSED")
+    assert refused.unit == "bitstamp" and "repeats an object member" in refused.detail
+
+
+def test_a_re_request_summary_that_is_no_partition_is_refused(collected, monkeypatch):
+    real = collected.store.completed
+
+    def forged(source, unit):
+        found = real(source, unit)
+        if source == hc.MISSING_SOURCE and unit == "coinbase":
+            record, files = found
+            summary = json.loads(files["summary.json"])
+            summary["still_missing_hours"] = []  # claims none still missing, though three are
+            return record, {**files, "summary.json": json.dumps(summary).encode()}
+        return found
+
+    monkeypatch.setattr(collected.store, "completed", forged)
+    with pytest.raises(tr.TrendRunnerRefused, match="coinbase: its re-request's summary is not a partition"):
+        hc.holdout_files(collected.store, collected.database)
+
+
+def test_the_build_commit_must_be_an_ancestor_holding_this_collection_code():
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPOSITORY, capture_output=True, text=True, check=True).stdout.strip()
+    path = "btc_predictor/research_backtest/holdout_collect.py"
+    unchanged = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", path], cwd=REPOSITORY).returncode == 0
+    assert hc.build_commit_holds(REPOSITORY, head) == unchanged
+    assert not hc.build_commit_holds(REPOSITORY, "0351834622d39336d75adf1ef9c583c31ad7e263")  # the freeze, before this module
+    assert not hc.build_commit_holds(REPOSITORY, "0" * 40) and not hc.build_commit_holds(REPOSITORY, None) and not hc.build_commit_holds(REPOSITORY, "c" * 39)
+
+
+def test_verify_refuses_a_record_whose_provenance_is_its_own_claim(world):
+    assert command(world, "build")[0] == 0
+    staged = world.root / tr.HOLDOUT_INPUTS
+    record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())
+    forged = tr.canonical_json_bytes({**record, "ticket": None, "code_commit": None})
+    (staged / hc.COLLECTION_FILE).write_bytes(forged)
+    assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
+
+
+def holdout_plan_in(world, files_root: Path) -> None:
+    """The holdout plan's planned ledger as the frozen runner writes it, binding the inputs read from ``files_root``."""
+
+    joined = tr.load_holdout_bars(files_root, ft.DEV)
+    identity = tr.plan_identity(replace(joined, freeze={"freeze_id": tr.FREEZE_ID, "sha256": "f" * 64}), tr.holdout_plan())
+    _, planned = tr.planned_ledger(tr.holdout_plan(), identity, plan_id=tr.HOLDOUT_PLAN_ID, ticket="RBT-106", code_commit=CODE, window=replay_inputs.HOLDOUT_WINDOW)
+    directory = tr.plan_directory(world.root, tr.HOLDOUT_PLAN_ID)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / tr.PLANNED_FILE).write_bytes(planned)
+
+
+def test_check_plan_ties_the_run_to_the_verified_inputs(world):
+    assert command(world, "build")[0] == 0
+    holdout_plan_in(world, world.root)
+    assert command(world, "check-plan") == (0, [f"plan {tr.HOLDOUT_PLAN_ID}: binds the verified holdout inputs"])
+    staged = world.root / tr.HOLDOUT_INPUTS
+    name = tr.holdout_input_file("BITFINEX")
+    spec = hc.VENUES["bitfinex"]
+    bars = build.parse_input_file(spec.series, gzip.decompress((staged / name).read_bytes()))
+    other = replace(bars[3], close=bars[3].close + 1, high=max(bars[3].high, bars[3].close + 1))
+    (staged / name).write_bytes(run.deterministic_gzip(build.input_file_bytes(spec.series, [*bars[:3], other, *bars[4:]])))  # valid, but not the verified file
+    holdout_plan_in(world, world.root)  # a run on the replaced file binds its digest
+    assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
+
+
+def test_the_record_holds_the_word_the_rule_the_comparisons_and_the_limitations_privately(world, monkeypatch):
+    assert command(world, "build")[0] == 0
+    holdout_plan_in(world, world.root)
+    reports = tr.report_directory(world.root, tr.HOLDOUT_PLAN_ID)
+    reports.mkdir(parents=True)
+    classification = {"rule": tr.HOLDOUT_RULE, "rung": "base", "venues": [{"venue": "BITSTAMP", "relation": tr.HIGHER}], "label": tr.INCONCLUSIVE}
+    (reports / tr.HOLDOUT_REPORT_FILE).write_bytes(tr.canonical_json_bytes({"report_version": tr.HOLDOUT_REPORT_VERSION, "classification": classification}))
+    status, lines = command(world, "record")
+    assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is INCONCLUSIVE")
+    record = json.loads((world.root / hc.RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID / hc.RECORD_FILE).read_bytes())
+    assert (record["word"], record["rule"], record["classification"]) == (tr.INCONCLUSIVE, tr.HOLDOUT_RULE, classification)
+    assert record["limitations"] == list(hc.LIMITATIONS) and len(record["limitations"]) == 4
+    assert sorted(path.name for path in reports.iterdir()) == [tr.HOLDOUT_REPORT_FILE]  # the report's directory holds the report alone
+    status, lines = command(world, "record")
+    assert status == 2 and "a record is never rewritten" in lines[-1]
 
 
 # --- the binding ----------------------------------------------------------------------------------------------------
