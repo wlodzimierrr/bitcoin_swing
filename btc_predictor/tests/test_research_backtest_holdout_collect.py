@@ -858,6 +858,27 @@ def test_check_plan_ties_the_run_to_the_verified_inputs(world):
     assert command(world, "check-plan") == unverified
 
 
+@pytest.mark.parametrize("which", ["public", "digest", "private"])
+def test_check_plan_needs_the_freezes_three_files_agreeing(world, which):
+    assert command(world, "build")[0] == 0
+    holdout_plan_in(world, world.root)
+    public = world.public / tp.PUBLIC_DIRECTORY
+    path = {
+        "public": public / tr.freeze_file(tr.FREEZE_ID),
+        "digest": public / tr.freeze_digest_file(tr.FREEZE_ID),
+        "private": tr.freeze_directory(world.root, tr.FREEZE_ID) / tr.FREEZE_FILE,
+    }[which]
+    held = path.read_bytes()
+    path.write_bytes(held + b" ")
+    status, lines = command(world, "check-plan")
+    assert status == 2 and "its digest and its private copy do not agree" in lines[-1]
+    path.unlink()
+    status, lines = command(world, "check-plan")
+    assert status == 2 and "public record, digest file or private copy is not there" in lines[-1]
+    path.write_bytes(held)
+    assert command(world, "check-plan") == (0, [f"plan {tr.HOLDOUT_PLAN_ID}: binds the verified holdout inputs"])
+
+
 @pytest.mark.parametrize("change", ["plan_id", "code_commit", "freeze", "freeze_digest", "no_venues", "one_venue", "absolute_file", "no_entries", "window", "ticket"])
 def test_check_plan_refuses_a_malformed_ledger(world, change):
     assert command(world, "build")[0] == 0
