@@ -709,6 +709,72 @@ def test_a_unit_whose_last_journal_line_failed_stays_visible_to_the_retry_and_th
         hc.holdout_files(store, database)
 
 
+class SameValuesOtherInstantDatabase(HoldoutDatabase):
+    """Another writer inserting, just before the collection's first insert, the very same bar under its own
+    ingestion instant, which BTC-020's insert-or-ignore then keeps (re-review 4, C1)."""
+
+    raced = False
+
+    def execute(self, statement: Any) -> Any:
+        compiled = statement.compile(dialect=postgresql.dialect())
+        if not self.raced and str(compiled).startswith("INSERT INTO raw.btc_ohlcv "):
+            self.raced = True
+            params = compiled.params
+            first = {name: params[f"{name}_m0" if f"{self.COLUMNS[0]}_m0" in params else name] for name in self.COLUMNS}
+            self.insert({**first, "ingested_at": first["ingested_at"] + HOUR})
+        return super().execute(statement)
+
+
+def test_another_writers_same_bar_at_its_own_instant_refuses_a_fresh_insert(tmp_path):
+    reports = hc.collect(context(VenueApi(), evidence_store(tmp_path), SameValuesOtherInstantDatabase()))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "after persisting are not the rows collected" in reports[0].detail
+
+
+def test_an_error_answered_from_another_url_is_refused_unread(tmp_path):
+    import urllib.error
+
+    api, read = VenueApi(), []
+
+    class Body(io.BytesIO):
+        def read(self, *args: Any) -> bytes:
+            read.append(True)
+            return super().read(*args)
+
+    def opener(request: Any, timeout: float) -> HttpAnswer:
+        if api.unit(request.full_url) == "bitfinex":
+            raise urllib.error.HTTPError("https://api-pub.bitfinex.com/elsewhere", 503, "busy", {}, Body(b"busy"))  # type: ignore[arg-type]
+        answer = api(request.full_url, {})
+        return HttpAnswer(answer.status, request.full_url, answer.body)
+
+    transport = backfill_transport.UrllibTransport(opener=opener, sleep=lambda seconds: None)
+    store = evidence_store(tmp_path)
+    reports = hc.collect(context(transport, store, HoldoutDatabase()))
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "REFUSED")] and "a redirect is never followed" in reports[0].detail
+    journal = journal_of(store, hc.SOURCE, "bitfinex", 0)
+    assert journal[1]["answered_by_another_url"] is True and journal[1]["status"] == 503 and read == [] and transport.retries == 0
+
+
+def test_a_dry_runs_journal_never_completes_a_persisted_unit(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    assert {report.status for report in hc.collect(context(VenueApi(), store, None))} == {"DONE"}  # --no-persist
+    assert hc.journal_completes(store, hc.SOURCE, "bitfinex")
+    real = hc.AttemptJournal.close
+
+    def failing(self, outcome: str, detail: str = "") -> None:
+        if (self.source, self.unit, outcome) == (hc.SOURCE, "bitfinex", "DONE"):
+            raise run.BackfillRefused("PROVIDER_RESPONSE_REFUSED", "the attempt's journal could not be written")
+        real(self, outcome, detail)
+
+    monkeypatch.setattr(hc.AttemptJournal, "close", failing)
+    with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be written"):
+        hc.collect(context(VenueApi(), store, database))  # the persisting attempt, replaying the same responses
+    monkeypatch.setattr(hc.AttemptJournal, "close", real)
+    assert json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / run.DONE_FILE).read_bytes())["persisted"] == {hc.TABLE: len(ALL_HOURS)}
+    assert not hc.journal_completes(store, hc.SOURCE, "bitfinex")  # the dry run's journal names its own completion
+    reports = hc.collect(context(VenueApi(), store, database))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "has no whole journal" in reports[0].detail
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -1105,7 +1171,10 @@ def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_s
         status, lines = command(world, "record")
         monkeypatch.setattr(hc, "_open_store_directory", real)
         assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
-        assert list(place.iterdir()) == [] and list(outside.iterdir()) == []  # what was written is removed
+        assert [item for item in place.rglob("*") if not item.is_dir()] == [] and list(outside.iterdir()) == []  # no file kept
+        for left in place.iterdir():  # the empty directory written into stays where it was moved
+            left.chmod(0o755)
+            left.rmdir()
         if link == "link":
             destination.unlink()
         elif link == "directory":
@@ -1114,6 +1183,25 @@ def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_s
         else:
             assert not destination.exists()  # the second walk makes nothing
         place.rename(destination)
+    # re-review 4 (D2, G1): the new directory itself moved out just after the rename, a replacement put at its name
+    real_check = hc._still_in_store
+    away, replacement = tmp_path / "published_away", destination / tr.HOLDOUT_PLAN_ID
+
+    def moving_the_new_directory(store: Any, parts: Any, descriptor: int) -> bool:
+        replacement.chmod(0o755)  # the same account may, to move it to another parent
+        replacement.rename(away)
+        replacement.mkdir()
+        (replacement / hc.RECORD_FILE).write_bytes(b"a replacement, not this write's")
+        return real_check(store, parts, descriptor)
+
+    monkeypatch.setattr(hc, "_still_in_store", moving_the_new_directory)
+    status, lines = command(world, "record")
+    monkeypatch.setattr(hc, "_still_in_store", real_check)
+    assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
+    assert list(away.iterdir()) == []  # this write's record removed by its identity
+    assert (replacement / hc.RECORD_FILE).read_bytes() == b"a replacement, not this write's"  # the replacement untouched
+    (replacement / hc.RECORD_FILE).unlink()
+    replacement.rmdir()
     status, lines = command(world, "record")
     assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is {word}")
     record = json.loads((world.root / hc.RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID / hc.RECORD_FILE).read_bytes())

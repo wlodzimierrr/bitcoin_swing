@@ -426,7 +426,9 @@ def persist_holdout_rows(
         persisted += len(result.raw_bars)
     if persisted != len(rows):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"persisted {persisted} bars, not every row ({len(rows)})")
-    if not held_state(connection.execute(holdout_statement(spec.series)).mappings().all(), after):
+    held = connection.execute(holdout_statement(spec.series)).mappings().all()
+    stamped = all(_value(row, "ingested_at") == ingested_at for row in held if _value(row, "timestamp") in hours)
+    if not held_state(held, after) or not stamped:  # re-review 4 (C1): the values, and this insert's own instant
         raise BackfillRefused(
             "PROVIDER_REQUEST_MISMATCH", f"{spec.venue.venue_id}: raw.btc_ohlcv's holdout rows after persisting are not the rows collected"
         )
@@ -592,7 +594,8 @@ class AttemptJournal:
         """RBT-003's transport's ``opener``, with every HTTP exchange journaled as it ends, each retried one included
         (re-review 2, C4): its status, size and SHA-256, or the type of the failure that left no answer. The answer
         is passed on unchanged: the same status, URL and body, and an error with its own headers and body. An answer
-        from another URL is journaled and passed on unread, for the transport to refuse as it does (re-review 3)."""
+        from another URL is journaled and passed on unread, for the transport to refuse as it does (re-review 3); an
+        error from another URL, which the transport would read, is journaled and refused unread (re-review 4)."""
 
         import urllib.error
 
@@ -608,6 +611,11 @@ class AttemptJournal:
                         return _Answered(status, answered, b"")
                     body = response.read()
             except urllib.error.HTTPError as error:
+                if getattr(error, "filename", url) != url:  # re-review 4 (F1): another URL's error, refused unread
+                    self._line({"kind": "exchange", "url": url, "received_at": iso(self.ctx.clock()), "status": error.code, "answered_by_another_url": True})
+                    raise BackfillRefused(
+                        "PROVIDER_RESPONSE_REFUSED", "the response is not the requested URL's (a redirect is never followed)"
+                    ) from None
                 body = _read_error_body(error)
                 self._answer("exchange", url, error.code, body)
                 raise urllib.error.HTTPError(error.url, error.code, error.msg, error.hdrs, io.BytesIO(body)) from None
@@ -636,7 +644,10 @@ class AttemptJournal:
     def close(self, outcome: str, detail: str = "") -> None:
         if self.descriptor is None and outcome == "SKIPPED":
             return  # a skipped unit sends nothing
-        self._line({"outcome": outcome, "detail": run.masked(detail)})
+        line: dict[str, Any] = {"outcome": outcome, "detail": run.masked(detail)}
+        if outcome == "DONE":  # re-review 4 (E1): the completion this attempt wrote, by its digest
+            line["done_sha256"] = _done_digest(self.ctx.store, self.source, self.unit)
+        self._line(line)
         os.close(self._open())
         self.descriptor = None
 
@@ -659,12 +670,20 @@ class _Answered:
         return False
 
 
+def _done_digest(store: run.EvidenceStore, source: str, unit: str) -> str | None:
+    path = store.unit_dir(source, unit) / run.DONE_FILE
+    return sha256_hex(path.read_bytes()) if not path.is_symlink() and path.is_file() else None
+
+
 def journal_completes(store: run.EvidenceStore, source: str, unit: str) -> bool:
-    """Re-review 3 (E1): a completed unit has the whole journal of its completing attempt: one whose last line is the
-    ``DONE`` outcome and whose received responses are the unit's own retrievals, digest for digest."""
+    """Re-reviews 3 and 4 (E1): a completed unit has the whole journal of its completing attempt: one whose last line
+    is the ``DONE`` outcome naming the digest of the unit's ``DONE.json`` as it stands, and whose received responses
+    are the unit's own retrievals, digest for digest. An earlier attempt's journal, a dry run's included, names
+    another completion."""
 
     found = store.completed(source, unit)
-    if found is None:
+    done = _done_digest(store, source, unit)
+    if found is None or done is None:
         return False
     try:
         digests = [item["sha256"] for item in json.loads(found[1]["retrievals.json"])]
@@ -678,7 +697,8 @@ def journal_completes(store: run.EvidenceStore, source: str, unit: str) -> bool:
             lines = [json.loads(line) for line in path.read_text().splitlines()]
         except (ValueError, OSError):
             continue
-        if lines and lines[-1].get("outcome") == "DONE" and [line.get("sha256") for line in lines if line.get("kind") == "received"] == digests:
+        last = lines[-1] if lines else {}
+        if last.get("outcome") == "DONE" and last.get("done_sha256") == done and [line.get("sha256") for line in lines if line.get("kind") == "received"] == digests:
             return True
     return False
 
@@ -989,23 +1009,19 @@ def _still_in_store(store: run.EvidenceStore, parts: Sequence[str], descriptor: 
         os.close(again)
 
 
-def _remove_written(parent: int, name: str, files: Mapping[str, bytes]) -> None:
-    """The files ``write_once`` wrote, and their directory, removed through the descriptors that wrote them."""
+def _remove_written(directory: int, written: Mapping[str, tuple[int, int]]) -> None:
+    """Re-review 4 (G1): the files this write created, removed through the descriptor of the directory it created,
+    each only while it is the very file written (its device and inode), never a file put at its name since. The
+    directory, empty, stays wherever it was moved."""
 
-    try:
-        directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-    except OSError:
-        return
-    try:
-        os.fchmod(directory, 0o755)
-        for file_name in files:
-            try:
-                os.unlink(file_name, dir_fd=directory)
-            except FileNotFoundError:
-                pass
-    finally:
-        os.close(directory)
-    os.rmdir(name, dir_fd=parent)
+    os.fchmod(directory, 0o755)
+    for file_name, identity in written.items():
+        try:
+            found = os.stat(file_name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if (found.st_dev, found.st_ino) == identity:
+            os.unlink(file_name, dir_fd=directory)
 
 
 def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, bytes]) -> None:
@@ -1013,9 +1029,10 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
     directory descriptors opened from the store's root down without following a link, so no path changed after a
     check takes them elsewhere. They go into a fresh partial directory, each file synced, made read-only with it, and
     then renamed into place. A directory or a partial one already there refuses; a partial one is reconciled by
-    hand. Re-review 3: the modes are set on the descriptors, whatever the umask (F2); and the directory written into
-    must still be the store's, walked again from its root once the files are renamed into place, or what was written
-    is removed and the write refused (D2)."""
+    hand. Re-review 3: the modes are set on the descriptors, whatever the umask (F2). Re-reviews 3 and 4 (D2, G1):
+    once the files are renamed into place, the store's root is walked again, without following a link, down to the
+    new directory itself, which must be the very directory written into; otherwise the files written are removed by
+    their identity through its descriptor, and the write refuses."""
 
     parent = _open_store_directory(store.root, relative.parent.parts)
     try:
@@ -1029,9 +1046,12 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
         os.mkdir(partial, 0o755, dir_fd=parent)
         directory = os.open(partial, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         try:
+            written: dict[str, tuple[int, int]] = {}
             for file_name, data in sorted(files.items()):
                 descriptor = os.open(file_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444, dir_fd=directory)
                 try:
+                    info = os.fstat(descriptor)
+                    written[file_name] = (info.st_dev, info.st_ino)
                     _write_all(descriptor, data)
                     os.fchmod(descriptor, 0o444)  # re-review 3 (F2): never the umask's
                     os.fsync(descriptor)
@@ -1039,13 +1059,13 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
                     os.close(descriptor)
             os.fchmod(directory, 0o555)
             os.fsync(directory)
+            os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+            if not _still_in_store(store, (*relative.parent.parts, name), directory):
+                _remove_written(directory, written)
+                raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative} moved out of the evidence store while it was written; nothing is kept")
         finally:
             os.close(directory)
-        os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
-        os.fsync(parent)
-        if not _still_in_store(store, relative.parent.parts, parent):
-            _remove_written(parent, name, files)
-            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative.parent} moved out of the evidence store while it was written; nothing is kept")
     finally:
         os.close(parent)
 
