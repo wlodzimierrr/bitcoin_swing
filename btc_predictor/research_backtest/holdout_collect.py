@@ -33,8 +33,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import subprocess
+import stat
 import sys
 import tempfile
 from collections import Counter
@@ -76,7 +77,7 @@ from btc_predictor.research_backtest.backfill_sources import BackfillRefused, Fe
 COLLECTION_VERSION = "RBT106_HOLDOUT_COLLECTION_V1"
 STORE_LAYOUT = Path("research_backtest_v2") / "holdout_collection"
 COLLECTION_FILE = "COLLECTION.json"
-REFUSALS = "refusals"  # review C4: each refused attempt's value-free record of its requests
+ATTEMPTS = "attempts"  # review C4: each attempt's value-free journal of its responses, written as they arrive
 RECORD_VERSION = "RBT106_HOLDOUT_RECORD_V1"
 RECORD_LAYOUT = Path("research_backtest_v2") / "holdout_record"
 RECORD_FILE = "RECORD.json"
@@ -94,7 +95,6 @@ LIMITATIONS = (
     "PROVISIONAL_RESEARCH_CALIBRATABLE). Perpetual-style carry under stress applied to a spot holding. No market impact "
     "beyond the ladder's slippage.",
 )
-_COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 SOURCE = "ohlcv-holdout"
 MISSING_SOURCE = "ohlcv-holdout-missing-hours"
@@ -326,6 +326,7 @@ def persist_holdout_rows(
     runs: Sequence[tuple[datetime, datetime]],
     *,
     before: Sequence[Part],
+    recover: bool,
 ) -> dict[str, int]:
     """Persist one venue's rows through BTC-020's insert-only collector, one call per run, as RBT-003's re-request
     did, checking the rows the venue's holdout window actually holds, by their hours and values.
@@ -334,11 +335,12 @@ def persist_holdout_rows(
     before the re-request. After the inserts it must hold exactly ``before`` and these rows, or the transaction is
     refused and rolled back: an insert-or-ignore that kept another candle under the same hour, or a row changed
     since, never passes (review C1). A replayed prepared read whose rows a stopped run already committed finds the
-    window holding exactly that, and completes without inserting (review C2)."""
+    window holding exactly that, and completes without inserting (review C2). Only a unit resumed from its own
+    ``PREPARED.json`` may (``recover``): a unit read afresh never adopts rows already held (re-review 1)."""
 
     after = [*before, (frozenset(row["timestamp"] for row in rows), rows_digest(rows))]
     held = connection.execute(holdout_statement(spec.series)).mappings().all()
-    if held_state(held, after):  # review C2: committed by a run stopped before its DONE.json
+    if recover and held_state(held, after):  # review C2: committed by a run stopped before its DONE.json
         return {TABLE: len(rows)}
     if not held_state(held, before):
         raise BackfillRefused(
@@ -367,44 +369,11 @@ def _hours_spelled(hours: Sequence[datetime]) -> list[str]:
     return [iso(hour) for hour in hours]
 
 
-def record_refusal(ctx: run.RunContext, source: str, unit: str, refused: BaseException) -> None:
-    """Review C4: a refused or stopped attempt's requests, kept as value-free evidence in the holdout store (each
-    response's URL, instant, status, size and SHA-256, and the refusal's code, or the exception's type, with its
-    digits masked), never overwritten, and never a marker of the unit, which a later attempt reads afresh. A transport
-    failure or an interruption after some pages is recorded as a refusal is, so no response goes unrecorded."""
-
-    directory = ctx.store.base / REFUSALS
-    ctx.store._real_directory(directory, create=True)
-    number = 0
-    while (directory / f"{source}.{unit}.{number:04d}.json").exists() or (directory / f"{source}.{unit}.{number:04d}.json").is_symlink():
-        number += 1
-    record = {
-        "collection_version": COLLECTION_VERSION,
-        "source": source,
-        "unit": unit,
-        "refused_at": iso(ctx.clock()),
-        "reason_code": refused.reason_code if isinstance(refused, BackfillRefused) else type(refused).__name__,
-        "detail": run.masked(str(refused)),
-        "retrievals": ctx.log.as_records(),
-    }
-    run._atomic_write(directory / f"{source}.{unit}.{number:04d}.json", tr.canonical_json_bytes(record))
-
-
-def _recorded(source: str, read: Callable[[run.RunContext, str], run.UnitOutput]) -> Callable[[run.RunContext, str], run.UnitOutput]:
-    def unit_read(ctx: run.RunContext, unit: str) -> run.UnitOutput:
-        try:
-            return read(ctx, unit)
-        except BaseException as refused:  # a refusal, a transport failure or an interruption (review C4)
-            record_refusal(ctx, source, unit, refused)
-            raise
-
-    return unit_read
-
-
 def first_collection_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
     """A venue's first collection: every hour of the holdout window, in one adapter call. Its summary binds the
     digest of its rows' values (review C1)."""
 
+    recover = ctx.store.has_prepared_marker(SOURCE, unit)  # a resumed prepared read, before anything is fetched
     spec, rows = read_hours(ctx.fetcher(), unit, ((FIRST_HOUR, LAST_HOUR),), "holdout")
     returned = {row["timestamp"] for row in rows}
     missing = [hour for hour in hours_between(FIRST_HOUR, LAST_HOUR) if hour not in returned]
@@ -417,7 +386,7 @@ def first_collection_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
         "last_hour": iso(LAST_HOUR),
         "missing_hours": _hours_spelled(missing),
     }
-    return run.UnitOutput({}, summary, lambda c, at: persist_holdout_rows(c, at, spec, rows, ((FIRST_HOUR, LAST_HOUR),), before=()))
+    return run.UnitOutput({}, summary, lambda c, at: persist_holdout_rows(c, at, spec, rows, ((FIRST_HOUR, LAST_HOUR),), before=(), recover=recover))
 
 
 def _first_collection(store: run.EvidenceStore, unit: str, *, persisted: bool) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -458,6 +427,7 @@ def missing_hours_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
 
     _, first = _first_collection(ctx.store, unit, persisted=False)  # a persisting re-request checks the rows held
     runs = runs_of(first["missing"])
+    recover = ctx.store.has_prepared_marker(MISSING_SOURCE, unit)  # a resumed prepared read, before anything is fetched
     spec, rows = read_hours(ctx.fetcher(), unit, runs, "holdout missing hours")
     returned = [row["timestamp"] for row in rows]
     summary = {
@@ -469,12 +439,12 @@ def missing_hours_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
         "returned_hours": _hours_spelled(returned),
         "still_missing_hours": _hours_spelled([hour for hour in first["missing"] if hour not in set(returned)]),
     }
-    return run.UnitOutput({}, summary, lambda c, at: persist_holdout_rows(c, at, spec, rows, runs, before=(first["part"],)))
+    return run.UnitOutput({}, summary, lambda c, at: persist_holdout_rows(c, at, spec, rows, runs, before=(first["part"],), recover=recover))
 
 
 HOLDOUT_SOURCES: dict[str, run.Source] = {
-    SOURCE: run.Source(lambda: tuple(sorted(VENUES)), _recorded(SOURCE, first_collection_unit), TABLE),
-    MISSING_SOURCE: run.Source(lambda: tuple(sorted(VENUES)), _recorded(MISSING_SOURCE, missing_hours_unit), TABLE),
+    SOURCE: run.Source(lambda: tuple(sorted(VENUES)), first_collection_unit, TABLE),
+    MISSING_SOURCE: run.Source(lambda: tuple(sorted(VENUES)), missing_hours_unit, TABLE),
 }
 
 
@@ -501,14 +471,102 @@ class HoldoutEvidenceStore(run.EvidenceStore):
         self.base = self.root / STORE_LAYOUT
 
 
+class AttemptJournal:
+    """One attempt's value-free journal (review C4, re-review 1): a line per response, written and flushed to disk as
+    the response arrives, before anything reads it (its URL, receipt instant, status, size and SHA-256, or the type of
+    the failure that left no response), then the attempt's outcome (the report's status, a refusal's code, or an
+    exception's type, digits masked). It lies in the holdout store's ``attempts``, numbered and never overwritten,
+    and is never a marker of the unit. A process killed after a response leaves the lines written before."""
+
+    def __init__(self, ctx: run.RunContext, source: str, unit: str) -> None:
+        self.ctx, self.source, self.unit = ctx, source, unit
+        self.descriptor: int | None = None
+
+    def _open(self) -> int:
+        if self.descriptor is None:
+            directory = self.ctx.store.base / ATTEMPTS
+            self.ctx.store._real_directory(directory, create=True)
+            number = 0
+            while True:
+                path = directory / f"{self.source}.{self.unit}.{number:04d}.jsonl"
+                try:
+                    self.descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_APPEND, 0o644)
+                    break
+                except FileExistsError:
+                    number += 1
+            self._line({"collection_version": COLLECTION_VERSION, "source": self.source, "unit": self.unit, "started_at": iso(self.ctx.clock())})
+        return self.descriptor
+
+    def _line(self, record: Mapping[str, Any]) -> None:
+        descriptor = self._open()
+        os.write(descriptor, tr.canonical_json_bytes(record) + b"\n")
+        os.fsync(descriptor)
+
+    def transport(self, send: Any) -> Any:
+        """``send``, with every response journaled as it arrives."""
+
+        def journaled(url: str, headers: Any) -> Any:
+            try:
+                response = send(url, headers)
+            except BaseException as failure:
+                self._line({"url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
+                raise
+            body = getattr(response, "body", None)
+            self._line(
+                {
+                    "url": url,
+                    "received_at": iso(self.ctx.clock()),
+                    "status": getattr(response, "status", None),
+                    "size": len(body) if isinstance(body, bytes) else None,
+                    "sha256": sha256_hex(body) if isinstance(body, bytes) else None,
+                }
+            )
+            return response
+
+        return journaled
+
+    def close(self, outcome: str, detail: str = "") -> None:
+        if self.descriptor is None and outcome == "SKIPPED":
+            return  # a skipped unit sends nothing
+        self._line({"outcome": outcome, "detail": run.masked(detail)})
+        os.close(self._open())
+        self.descriptor = None
+
+
+def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
+    """RBT-003's ``run_unit`` on one unit, its every response journaled as it arrives (review C4, re-review 1)."""
+
+    journal, send = AttemptJournal(ctx, source, unit), ctx.transport
+    ctx.transport = journal.transport(send)
+    try:
+        report = run.run_unit(ctx, source, unit)
+    except BaseException as stopped:
+        journal.close(type(stopped).__name__, str(stopped))
+        raise
+    finally:
+        ctx.transport = send
+    journal.close(report.status, report.detail)
+    return report
+
+
 def collect(ctx: run.RunContext, *, stop_on_refusal: bool = True) -> list[run.UnitReport]:
-    """Every venue's first collection, then every venue's re-request; refused while the guard is shut."""
+    """Every venue's first collection, then every venue's re-request, as RBT-003's ``run`` takes its units, each
+    attempt journaled; refused while the guard is shut."""
 
     tr.require_holdout_open()
     if not isinstance(ctx.store, HoldoutEvidenceStore):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", "the holdout collection writes its evidence to the holdout evidence store")
+    reports: list[run.UnitReport] = []
     with registered_sources():
-        return run.run(ctx, [SOURCE, MISSING_SOURCE], stop_on_refusal=stop_on_refusal)
+        for source in (SOURCE, MISSING_SOURCE):
+            for unit in HOLDOUT_SOURCES[source].units():
+                report = attempt(ctx, source, unit)
+                reports.append(report)
+                if report.status != "SKIPPED":
+                    ctx.out(f"{report.status:8} {source} {unit} {report.detail}")
+                if report.status == "REFUSED" and stop_on_refusal:
+                    return reports
+    return reports
 
 
 # --- the read-back and the holdout input files ---------------------------------------------------------------------
@@ -649,69 +707,107 @@ def check_with_loader(files: Mapping[str, bytes], frozen: tr.FrozenVenueBars, *,
 # --- the command line ----------------------------------------------------------------------------------------------
 
 
-def build_commit_holds(repository: Path, commit: Any) -> bool:
-    """Review C7: a collection record's build commit is a commit of the repository, an ancestor of its checkout,
-    whose ``holdout_collect.py`` is this one, so ``verify`` makes the record again with the code that built it."""
+def _inputs_held(staged: Path, names: Sequence[str]) -> bool:
+    """The holdout inputs as ``build`` leaves them (re-review 1): a real, read-only directory holding exactly
+    ``names``, each a read-only regular file with one link, so nothing rewrites them through the run's reads."""
 
-    if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
-        return False
-    path = "btc_predictor/research_backtest/holdout_collect.py"
-    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=repository, capture_output=True)
-    shown = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=repository, capture_output=True)
-    return ancestor.returncode == 0 and shown.returncode == 0 and shown.stdout == (repository / path).read_bytes()
-
-
-def plan_binds_the_collection(store_root: Path, plan_id: str) -> bool:
-    """Review C6: the holdout plan's planned ledger binds exactly the inputs the collection record names, file for
-    file, digest for digest and coverage for coverage, and the files on disk are those. The frozen runner binds each
-    input's digest into the plan's identity when it runs; this checks that it ran on the verified files."""
-
-    staged = store_root / tr.HOLDOUT_INPUTS
-    record_bytes = _stored(staged / COLLECTION_FILE)
-    planned_bytes = _stored(tr.plan_directory(store_root, plan_id) / tr.PLANNED_FILE)
-    if record_bytes is None or planned_bytes is None:
-        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the collection record or the holdout plan's planned ledger is not in the store")
     try:
-        record = json.loads(record_bytes)["venues"]
-        bound = json.loads(planned_bytes)["manifest"]["dataset"]["holdout_inputs"]
-    except (KeyError, TypeError, ValueError):
-        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the collection record or the planned ledger is not one") from None
-    if not isinstance(record, dict) or not isinstance(bound, dict) or sorted(record) != sorted(bound):
+        if staged.is_symlink() or not staged.is_dir() or stat.S_IMODE(staged.stat().st_mode) != 0o555:
+            return False
+        if sorted(path.name for path in staged.iterdir()) != sorted(names):
+            return False
+        held = [(staged / name).lstat() for name in names]
+    except OSError:
         return False
-    return all(
-        (bound[venue].get("file"), bound[venue].get("sha256"), bound[venue].get("coverage")) == (named.get("file"), named.get("sha256"), named.get("coverage"))
-        and _stored(staged / str(named.get("file"))) is not None
-        and sha256_hex(_stored(staged / str(named["file"])) or b"") == named.get("sha256")
-        for venue, named in record.items()
-    )
+    return all(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o444 and info.st_nlink == 1 for info in held)
 
 
-def holdout_record(store_root: Path, plan_id: str, *, ticket: str) -> tuple[bytes, str]:
+def _made(store: HoldoutEvidenceStore, repository: Path) -> tuple[dict[str, bytes], dict[str, Any], dict[str, Any], str]:
+    """The holdout input files, their venues' records and their coverage, made from the database's rows and the
+    collection's evidence, checked by the holdout run's own loader, at this checkout's code commit."""
+
+    code = build.code_commit(repository)
+    frozen = tr.load_frozen_venue_bars(run.EvidenceStore(store.root, public_repository=repository))  # RBT-003's own store
+    with build.read_only_connection() as connection:
+        files, venues = holdout_files(store, connection)
+    store._real_directory(store.base, create=True)
+    coverage = check_with_loader(files, frozen, staging=store.base)  # review C3: inside the private store
+    return files, venues, coverage, code
+
+
+def verified_collection(store: HoldoutEvidenceStore, repository: Path, *, ticket: str) -> tuple[bool, bytes | None, str]:
+    """``verify``'s check: the files and the collection record made again, byte for byte, from the database and the
+    evidence, with this run's ticket and this checkout's code commit, which must be the build's exactly (re-review 1:
+    the commit is anchored by the checkout, never by the record under test), and the inputs still read-only. Returns
+    whether they are, the verified record's bytes, and the code commit."""
+
+    files, venues, coverage, code = _made(store, repository)
+    staged = store.root / tr.HOLDOUT_INPUTS
+    names = [*files, COLLECTION_FILE]
+    expected = collection_record(venues, coverage, ticket=ticket, code_commit=code)
+    same = _inputs_held(staged, names) and all(_stored(staged / name) == data for name, data in [*files.items(), (COLLECTION_FILE, expected)])
+    return same, (expected if same else None), code
+
+
+def plan_binds_the_collection(store_root: Path, collection: bytes, code: str) -> bool:
+    """Review C6 and re-review 1: the holdout plan's planned ledger binds exactly the verified collection's inputs.
+    The plan is the freeze's one holdout plan, run at this code commit under the freeze, with exactly the three
+    venues, each its fixed input file, with the verified record's digest and coverage. The frozen runner binds each
+    input's digest into the plan's identity when it reads it; no file the ledger names is opened."""
+
+    planned_bytes = _stored(tr.plan_directory(store_root, tr.HOLDOUT_PLAN_ID) / tr.PLANNED_FILE)
+    if planned_bytes is None:
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {tr.HOLDOUT_PLAN_ID}'s planned ledger is not in the store")
+    venues = sorted(spec.venue.venue_id for spec in VENUES.values())
+    named = json.loads(collection)["venues"]
+    try:
+        manifest = json.loads(planned_bytes)["manifest"]
+        ran, dataset = manifest["run"], manifest["dataset"]
+        bound, freeze = dataset["holdout_inputs"], dataset["freeze"]
+        if (ran["plan_id"], ran["code_commit"], freeze["freeze_id"]) != (tr.HOLDOUT_PLAN_ID, code, tr.FREEZE_ID):
+            return False
+        if sorted(bound) != venues or sorted(named) != venues:
+            return False
+        return all(
+            (bound[venue]["file"], bound[venue]["sha256"], bound[venue]["coverage"])
+            == (tr.holdout_input_file(venue), named[venue]["sha256"], named[venue]["coverage"])
+            and named[venue]["file"] == tr.holdout_input_file(venue)
+            for venue in venues
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def holdout_record(store_root: Path, repository: Path, collection: bytes, code: str, *, ticket: str) -> tuple[bytes, str]:
     """The private closure record (owner ruling 2026-12-13): the classification word with its preregistered rule, the
     per-venue comparisons it rests on, V8 section 15's named limitations beside them, and the digests of the report,
-    the planned ledger and the collection record. It is value-bearing and private. Returns it and the word."""
+    its public index, the planned ledger and the verified collection record. It is value-bearing and private.
+
+    Re-review 1: the report is made again from the plan's stored results by the frozen report function, at this code
+    commit, and must be the stored report and its public index byte for byte, with nothing else beside it, as
+    ``verify-report`` requires; the word is taken from the bytes made again, never from a file read alone. Returns the
+    record and the word."""
 
     tr.require_holdout_open()
-    report_bytes = _stored(tr.report_directory(store_root, plan_id) / tr.HOLDOUT_REPORT_FILE)
-    planned_bytes = _stored(tr.plan_directory(store_root, plan_id) / tr.PLANNED_FILE)
-    collection_bytes = _stored(store_root / tr.HOLDOUT_INPUTS / COLLECTION_FILE)
-    if report_bytes is None or planned_bytes is None or collection_bytes is None:
-        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout report, its planned ledger or the collection record is not in the store")
-    try:
-        report = json.loads(report_bytes)
-    except ValueError:
-        report = None
-    if not isinstance(report, dict):
-        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report is not one")
-    classification = report.get("classification")
-    if report.get("report_version") != tr.HOLDOUT_REPORT_VERSION or not isinstance(classification, dict) or classification.get("rule") != tr.HOLDOUT_RULE:
-        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report is not the holdout report under the preregistered rule")
-    word = classification.get("label")
-    if word not in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE):
-        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report names no classification word")
+    plan_id = tr.HOLDOUT_PLAN_ID
+    reports = tr.report_directory(store_root, plan_id)
+    stored_report = _stored(reports / tr.HOLDOUT_REPORT_FILE)
+    stored_index = _stored(repository / publication.PUBLIC_DIRECTORY / tr.report_index_file(plan_id))
+    if stored_report is None or stored_index is None or reports.is_symlink() or sorted(path.name for path in reports.iterdir()) != [tr.HOLDOUT_REPORT_FILE]:
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report, alone in its directory, or its public index is not there")
+    report_ticket, snapshot = tr._stored_report_inputs(stored_report, plan_id)
+    remade, index = tr.holdout_report(store_root, plan_id, ticket=report_ticket, code_commit=code, snapshot=snapshot)
+    if remade != stored_report or index != stored_index or report_ticket != ticket:
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s stored report or its index is not the one its results make at this code commit")
+    report = json.loads(remade)
+    classification = report["classification"]
+    word = classification["label"]
+    if classification["rule"] != tr.HOLDOUT_RULE or word not in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE):  # unreachable
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report names no word under the preregistered rule")
     record = {
         "record_version": RECORD_VERSION,
         "ticket": ticket,
+        "code_commit": code,
         "plan_id": plan_id,
         "freeze_id": tr.FREEZE_ID,
         "word": word,
@@ -719,9 +815,10 @@ def holdout_record(store_root: Path, plan_id: str, *, ticket: str) -> tuple[byte
         "classification": classification,
         "limitations": list(LIMITATIONS),
         "evidence_status": tr.HOLDOUT_EVIDENCE,
-        "report_sha256": sha256_hex(report_bytes),
-        "planned_sha256": sha256_hex(planned_bytes),
-        "collection_sha256": sha256_hex(collection_bytes),
+        "report_sha256": sha256_hex(remade),
+        "report_index_sha256": sha256_hex(index),
+        "planned_sha256": report["planned_sha256"],
+        "collection_sha256": sha256_hex(collection),
     }
     return tr.canonical_json_bytes(record), word
 
@@ -735,7 +832,6 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
     parser.add_argument("command", choices=("collect", "build", "verify", "check-plan", "record"))
     parser.add_argument("--store", required=True, type=Path, help="the private evidence repository's root (the run store)")
     parser.add_argument("--ticket", default="RBT-106")
-    parser.add_argument("--plan-id", default=tr.HOLDOUT_PLAN_ID, help="check-plan and record: the holdout plan")
     parser.add_argument("--no-persist", action="store_true", help="collect: write evidence only, persist nothing")
     parser.add_argument("--keep-going", action="store_true", help="collect: continue past a refused unit")
     args = parser.parse_args(argv)
@@ -751,53 +847,40 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             counts = Counter(report.status for report in reports)
             out(f"units: {dict(counts)}")
             return 1 if counts.get("REFUSED") else 0
-        if args.command == "check-plan":  # review C6
-            same = plan_binds_the_collection(store.root, args.plan_id)
-            out(f"plan {args.plan_id}: {'binds the verified holdout inputs' if same else 'does NOT bind the verified holdout inputs'}")
-            return 0 if same else 1
-        if args.command == "record":  # owner ruling 2026-12-13
-            destination = store.root / RECORD_LAYOUT / args.plan_id
-            if destination.exists() or destination.is_symlink():
-                raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"the closure record of {args.plan_id} exists; a record is never rewritten")
-            if not plan_binds_the_collection(store.root, args.plan_id):
-                raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {args.plan_id} does not bind the verified holdout inputs, so nothing is recorded")
-            record, word = holdout_record(store.root, args.plan_id, ticket=args.ticket)
-            publication.publish({RECORD_FILE: record}, {}, private=destination, repository=repository)
-            out(f"plan {args.plan_id}: {RECORD_FILE} (private) written; the classification word is {word}")
-            return 0
-        code = build.code_commit(repository)
-        frozen = tr.load_frozen_venue_bars(run.EvidenceStore(args.store, public_repository=repository))  # RBT-003's own store
-        with build.read_only_connection() as connection:
-            files, venues = holdout_files(store, connection)
-        store._real_directory(store.base, create=True)
-        coverage = check_with_loader(files, frozen, staging=store.base)  # review C3: inside the private store
         staged = store.root / tr.HOLDOUT_INPUTS
         if args.command == "build":
+            files, venues, coverage, code = _made(store, repository)
             if staged.exists() or staged.is_symlink():
                 raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout inputs exist; a build is never rewritten")
+            store._real_directory(staged.parent, create=True)  # re-review 1: never through a link out of the store
             record = collection_record(venues, coverage, ticket=args.ticket, code_commit=code)
             publication.publish({**files, COLLECTION_FILE: record}, {}, private=staged, repository=repository)
-            out(f"holdout inputs: {len(files)} files and {COLLECTION_FILE} written, collection record sha256 {sha256_hex(record)}")
+            for name in [*files, COLLECTION_FILE]:
+                os.chmod(staged / name, 0o444)  # re-review 1: read-only through the run's reads
+            os.chmod(staged, 0o555)
+            out(f"holdout inputs: {len(files)} files and {COLLECTION_FILE} written read-only, collection record sha256 {sha256_hex(record)}")
             return 0
-        stored = {name: _stored(staged / name) for name in [*files, COLLECTION_FILE]}
-        held = sorted(path.name for path in staged.iterdir()) if staged.is_dir() and not staged.is_symlink() else None
-        try:
-            stored_record = json.loads(stored[COLLECTION_FILE]) if stored[COLLECTION_FILE] is not None else None
-        except ValueError:
-            stored_record = None
-        if not isinstance(stored_record, dict):
-            stored_record = None
-        # review C7: the record's ticket is this run's, and its build commit an ancestor holding this code, so the
-        # record is made again from what the build itself used, never from what the record under test claims alone
-        provenance = stored_record is not None and stored_record.get("ticket") == args.ticket and build_commit_holds(repository, stored_record.get("code_commit"))
-        same = (
-            held == sorted([*files, COLLECTION_FILE])
-            and all(stored[name] == data for name, data in files.items())
-            and provenance
-            and collection_record(venues, coverage, ticket=args.ticket, code_commit=stored_record["code_commit"]) == stored[COLLECTION_FILE]
-        )
-        out(f"holdout inputs: {'reproduced byte for byte' if same else 'NOT reproduced'}")
-        return 0 if same else 1
+        same, collection, code = verified_collection(store, repository, ticket=args.ticket)
+        if args.command == "verify":
+            out(f"holdout inputs: {'reproduced byte for byte' if same else 'NOT reproduced'}")
+            return 0 if same else 1
+        if collection is None:
+            out("holdout inputs: NOT reproduced, so nothing is checked against them")
+            return 1
+        if args.command == "check-plan":  # review C6
+            binds = plan_binds_the_collection(store.root, collection, code)
+            out(f"plan {tr.HOLDOUT_PLAN_ID}: {'binds the verified holdout inputs' if binds else 'does NOT bind the verified holdout inputs'}")
+            return 0 if binds else 1
+        destination = store.root / RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID  # record: owner ruling 2026-12-13
+        if destination.exists() or destination.is_symlink():
+            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"the closure record of {tr.HOLDOUT_PLAN_ID} exists; a record is never rewritten")
+        if not plan_binds_the_collection(store.root, collection, code):
+            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {tr.HOLDOUT_PLAN_ID} does not bind the verified holdout inputs, so nothing is recorded")
+        record, word = holdout_record(store.root, repository, collection, code, ticket=args.ticket)
+        store._real_directory(destination.parent, create=True)  # re-review 1: never through a link out of the store
+        publication.publish({RECORD_FILE: record}, {}, private=destination, repository=repository)
+        out(f"plan {tr.HOLDOUT_PLAN_ID}: {RECORD_FILE} (private) written; the classification word is {word}")
+        return 0
     except (tr.TrendRunnerRefused, Refused, DatasetBuildRefused, ReplayInputRefused, publication.PublicationRefused) as error:
         out(f"refused: {error}")
         return 2

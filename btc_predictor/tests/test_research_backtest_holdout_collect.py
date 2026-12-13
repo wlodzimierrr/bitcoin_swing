@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import hashlib
 import json
+import os
+import signal
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -220,6 +223,9 @@ def test_the_evidence_lies_in_the_holdout_store_and_records_each_request_but_no_
     text = (collected.store.unit_dir(hc.SOURCE, "bitstamp") / "summary.json").read_text()
     assert "50000" not in text and "open" not in text
     assert not (collected.store.root / "research_backtest_v1").exists()  # never RBT-003's own layout
+    journal = [json.loads(line) for line in (collected.store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitstamp.0000.jsonl").read_text().splitlines()]
+    assert journal[0]["unit"] == "bitstamp" and [line["sha256"] for line in journal[1:-1]] == [item["sha256"] for item in retrievals]
+    assert journal[-1]["outcome"] == "DONE" and "50000" not in json.dumps(journal)
 
 
 def test_a_completed_collection_is_skipped_and_the_sources_are_registered_only_while_it_runs(collected):
@@ -395,8 +401,15 @@ def world(collected, tmp_path, monkeypatch):
     monkeypatch.setattr(build, "read_only_connection", database.connect)
     stores: list[Any] = []
     monkeypatch.setattr(tr, "load_frozen_venue_bars", lambda store: stores.append(store) or ft.DEV)
-    monkeypatch.setattr(hc, "build_commit_holds", lambda repository, commit: commit == CODE)  # the synthetic build commit
-    return SimpleNamespace(root=root, database=database, stores=stores)
+    return SimpleNamespace(root=root, public=public, database=database, stores=stores)
+
+
+def rewrite(path: Path, data: bytes) -> None:
+    """A test's change to a read-only holdout input, its mode restored."""
+
+    path.chmod(0o644)
+    path.write_bytes(data)
+    path.chmod(0o444)
 
 
 def command(world, *args):
@@ -410,7 +423,8 @@ def test_build_writes_the_inputs_once_and_verify_reproduces_them(world):
     assert status == 0, lines
     staged = world.root / tr.HOLDOUT_INPUTS
     assert sorted(path.name for path in staged.iterdir()) == sorted([*(tr.holdout_input_file(v) for v in tr.VENUE_IDS), hc.COLLECTION_FILE])
-    assert lines[-1].startswith("holdout inputs: 3 files and COLLECTION.json written, collection record sha256 ")
+    assert lines[-1].startswith("holdout inputs: 3 files and COLLECTION.json written read-only, collection record sha256 ")
+    assert (staged.stat().st_mode & 0o777, {(path.stat().st_mode & 0o777) for path in staged.iterdir()}) == (0o555, {0o444})
     record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())
     assert record["code_commit"] == CODE and record["venues"]["COINBASE"]["coverage"]["gaps"]["missing_slot_count"] == 3  # the loader's coverage
     # the frozen development bars are loaded through RBT-003's own store, whose base holds the dataset's evidence
@@ -421,13 +435,18 @@ def test_build_writes_the_inputs_once_and_verify_reproduces_them(world):
     joined = tr.load_holdout_bars(world.root, ft.DEV)  # the holdout run's own loader reads what build wrote
     assert sorted(joined.holdout_inputs) == sorted(tr.VENUE_IDS)
     name = tr.holdout_input_file("BITFINEX")
-    (staged / name).write_bytes((staged / name).read_bytes() + b"x")
+    data = (staged / name).read_bytes()
+    (staged / name).chmod(0o644)  # writable again, the bytes unchanged
     assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
+    rewrite(staged / name, data + b"x")
+    assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
+    rewrite(staged / name, data)
+    assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
 
 
 def test_the_command_line_refuses_while_the_guard_is_shut(world, monkeypatch):
     monkeypatch.setattr(replay_inputs, "HOLDOUT_OPENING_AUTHORIZED", False)
-    for name in ("collect", "build", "verify"):
+    for name in ("collect", "build", "verify", "check-plan", "record"):
         status, lines = command(world, name)
         assert status == 2 and "HOLDOUT_REFUSED: the holdout is shut" in lines[-1]
     assert not (world.root / tr.HOLDOUT_INPUTS).exists()
@@ -489,6 +508,14 @@ def test_a_unit_stopped_after_its_commit_is_recovered_from_its_prepared_read(tmp
     assert json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / run.DONE_FILE).read_bytes())["persisted"] == {hc.TABLE: len(ALL_HOURS)}
 
 
+def test_a_unit_read_afresh_never_adopts_rows_already_held(tmp_path):
+    database = HoldoutDatabase()
+    assert {report.status for report in hc.collect(context(VenueApi(), evidence_store(tmp_path / "one"), database))} == {"DONE"}
+    reports = hc.collect(context(VenueApi(), evidence_store(tmp_path / "two"), database))  # a fresh store, the same rows already held
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED")
+    assert "holdout rows are not the ones this collection expects before it persists" in reports[0].detail
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -503,20 +530,59 @@ def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_di
     assert seen and staging in seen[0].parents and list(elsewhere.iterdir()) == [] and list(staging.iterdir()) == []
 
 
-def test_a_refused_attempt_leaves_a_value_free_record_of_its_requests(tmp_path):
+def journal_of(store: hc.HoldoutEvidenceStore, source: str, unit: str, number: int) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (store.base / hc.ATTEMPTS / f"{source}.{unit}.{number:04d}.jsonl").read_text().splitlines()]
+
+
+def test_a_refused_attempt_leaves_a_value_free_journal_of_its_responses(tmp_path):
     store, database = evidence_store(tmp_path), HoldoutDatabase()
     extra = [[int(hc.END.timestamp()) * 1000, "1", "1", "1", "1", "1"]]
     reports = hc.collect(context(VenueApi(extra={"bitfinex": extra}), store, database))
-    assert any(report.status == "REFUSED" for report in reports)
-    records = sorted((store.base / hc.REFUSALS).iterdir())
-    assert [path.name for path in records] == [f"{hc.SOURCE}.bitfinex.0000.json"]
-    record = json.loads(records[0].read_bytes())
-    assert record["reason_code"] == "OBSERVATION_OUTSIDE_DATA_WINDOW" and len(record["retrievals"]) == 1 and set(record["retrievals"][0]) >= {"url", "sha256"}
-    assert "50000" not in records[0].read_text() and record["detail"] and not any(character.isdigit() for character in record["detail"])
-    hc.collect(context(VenueApi(extra={"bitfinex": extra}), store, database))  # refused again: a second record, never over the first
-    assert sorted(path.name for path in (store.base / hc.REFUSALS).iterdir()) == [f"{hc.SOURCE}.bitfinex.{n:04d}.json" for n in (0, 1)]
-    reports = hc.collect(context(VenueApi(), store, database))  # a later attempt reads afresh; the records stay
-    assert {report.status for report in reports} == {"DONE"} and len(list((store.base / hc.REFUSALS).iterdir())) == 2
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "REFUSED")]
+    journal = journal_of(store, hc.SOURCE, "bitfinex", 0)
+    assert journal[0] == {"collection_version": hc.COLLECTION_VERSION, "source": hc.SOURCE, "unit": "bitfinex", "started_at": AT.isoformat()}
+    assert len(journal) == 3 and journal[1]["status"] == 200 and set(journal[1]) == {"url", "received_at", "status", "size", "sha256"}
+    assert journal[2]["outcome"] == "REFUSED" and journal[2]["detail"].startswith("OBSERVATION_OUTSIDE_DATA_WINDOW")
+    assert not any(character.isdigit() for character in journal[2]["detail"]) and "50000" not in json.dumps(journal)
+    hc.collect(context(VenueApi(extra={"bitfinex": extra}), store, database))  # refused again: a second journal, never over the first
+    assert journal_of(store, hc.SOURCE, "bitfinex", 1)[-1]["outcome"] == "REFUSED" and len(journal_of(store, hc.SOURCE, "bitfinex", 0)) == 3
+    reports = hc.collect(context(VenueApi(), store, database))  # a later attempt reads afresh; the journals stay
+    assert {report.status for report in reports} == {"DONE"} and journal_of(store, hc.SOURCE, "bitfinex", 2)[-1]["outcome"] == "DONE"
+    assert not store.has_prepared_marker(hc.SOURCE, "bitfinex")
+
+
+def test_a_refusal_before_any_request_journals_none_of_another_units_responses(tmp_path, monkeypatch):
+    real = hc.read_hours
+
+    def refusing(fetcher, unit, runs, what):
+        if unit == "coinbase":
+            raise run.BackfillRefused("PROVIDER_REQUEST_MISMATCH", "refused before any request")
+        return real(fetcher, unit, runs, what)
+
+    monkeypatch.setattr(hc, "read_hours", refusing)
+    store = evidence_store(tmp_path)
+    reports = hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "DONE"), ("coinbase", "REFUSED")]
+    journal = journal_of(store, hc.SOURCE, "coinbase", 0)
+    assert len(journal) == 2 and journal[0]["unit"] == "coinbase" and journal[1]["outcome"] == "REFUSED"
+
+
+def test_a_resumed_read_refused_for_changed_responses_journals_them(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = run.EvidenceStore.complete
+
+    def stopping(self, *args, **kwargs):
+        raise KeyboardInterrupt  # after the commit, before DONE.json
+
+    monkeypatch.setattr(run.EvidenceStore, "complete", stopping)
+    with pytest.raises(KeyboardInterrupt):
+        hc.collect(context(VenueApi(), store, database))
+    assert journal_of(store, hc.SOURCE, "bitfinex", 0)[-1]["outcome"] == "KeyboardInterrupt"
+    monkeypatch.setattr(run.EvidenceStore, "complete", real)
+    reports = hc.collect(context(VenueApi({"bitfinex": {hc.FIRST_HOUR + HOUR}}), store, database))  # the venue now answers otherwise
+    assert (reports[0].status, "the re-read differs from the saved read" in reports[0].detail) == ("REFUSED", True)
+    first, again = journal_of(store, hc.SOURCE, "bitfinex", 0), journal_of(store, hc.SOURCE, "bitfinex", 1)
+    assert again[1]["status"] == 200 and again[1]["sha256"] != first[1]["sha256"] and again[-1]["outcome"] == "REFUSED"
 
 
 def _stopping_after_one_bitstamp_page(api: VenueApi, stop: BaseException) -> Any:
@@ -532,27 +598,50 @@ def _stopping_after_one_bitstamp_page(api: VenueApi, stop: BaseException) -> Any
     return transport
 
 
-def test_a_transport_failure_after_some_pages_leaves_a_record_of_them(tmp_path):
+def test_a_transport_failure_after_some_pages_is_journaled(tmp_path):
     from btc_predictor.research_backtest.backfill_transport import TransportFailed
 
     store = evidence_store(tmp_path)
     reports = hc.collect(context(_stopping_after_one_bitstamp_page(VenueApi(), TransportFailed("no response")), store, HoldoutDatabase()))
     assert [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "REFUSED")]
-    [path] = sorted((store.base / hc.REFUSALS).iterdir())
-    record = json.loads(path.read_bytes())  # RBT-003's adapter call refuses a transport failure, by its type only
-    assert path.name == f"{hc.SOURCE}.bitstamp.0000.json" and record["reason_code"] == "RESPONSE_SHAPE_REFUSED" and len(record["retrievals"]) == 1
+    journal = journal_of(store, hc.SOURCE, "bitstamp", 0)  # RBT-003's adapter call refuses a transport failure, by its type only
+    assert [set(line) for line in journal[1:3]] == [{"url", "received_at", "status", "size", "sha256"}, {"url", "received_at", "no_response"}]
+    assert journal[2]["no_response"] == "TransportFailed" and journal[3]["outcome"] == "REFUSED" and len(journal) == 4
     assert not store.has_directory(hc.SOURCE, "bitstamp")
 
 
 @pytest.mark.parametrize("stop", [KeyboardInterrupt(), ConnectionResetError("reset")])
-def test_an_interrupted_attempt_after_some_pages_leaves_a_record_of_them(tmp_path, stop):
+def test_an_interrupted_attempt_after_some_pages_is_journaled(tmp_path, stop):
     store = evidence_store(tmp_path)
     with pytest.raises(type(stop)):
         hc.collect(context(_stopping_after_one_bitstamp_page(VenueApi(), stop), store, HoldoutDatabase()))
-    [path] = sorted((store.base / hc.REFUSALS).iterdir())
-    record = json.loads(path.read_bytes())
-    assert path.name == f"{hc.SOURCE}.bitstamp.0000.json" and record["reason_code"] == type(stop).__name__ and len(record["retrievals"]) == 1
-    assert not store.has_directory(hc.SOURCE, "bitstamp")
+    journal = journal_of(store, hc.SOURCE, "bitstamp", 0)
+    assert [line.get("status") for line in journal[1:2]] == [200] and journal[2]["no_response"] == type(stop).__name__
+    assert journal[3]["outcome"] == type(stop).__name__ and len(journal) == 4 and not store.has_directory(hc.SOURCE, "bitstamp")
+
+
+def test_a_process_killed_after_a_response_leaves_the_journal_written_so_far(tmp_path):
+    script = (
+        "import os, signal, sys\n"
+        "from pathlib import Path\n"
+        "from btc_predictor.research_backtest import replay_inputs\n"
+        "replay_inputs.HOLDOUT_OPENING_AUTHORIZED = True\n"
+        "from btc_predictor.tests import test_research_backtest_holdout_collect as T\n"
+        "from btc_predictor.research_backtest import holdout_collect as hc\n"
+        "api, seen = T.VenueApi(), []\n"
+        "def transport(url, headers):\n"
+        "    if api.unit(url) == 'bitstamp':\n"
+        "        seen.append(url)\n"
+        "        if len(seen) == 2:\n"
+        "            os.kill(os.getpid(), signal.SIGTERM)\n"
+        "    return api(url, headers)\n"
+        "hc.collect(T.context(transport, T.evidence_store(Path(sys.argv[1])), T.HoldoutDatabase()))\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script, str(tmp_path)], cwd=REPOSITORY, capture_output=True, text=True)
+    assert done.returncode == -signal.SIGTERM, done.stderr[-500:]
+    store = hc.HoldoutEvidenceStore(tmp_path / "store", public_repository=REPOSITORY)
+    journal = journal_of(store, hc.SOURCE, "bitstamp", 0)
+    assert len(journal) == 2 and journal[0]["unit"] == "bitstamp" and journal[1]["status"] == 200  # no outcome: killed
 
 
 @pytest.mark.parametrize(
@@ -619,49 +708,21 @@ def test_a_first_collection_summary_binding_no_rows_is_refused(collected, monkey
         hc.holdout_files(collected.store, collected.database)
 
 
-def _git(directory: Path, *args: str) -> str:
-    environment = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin", "HOME": str(directory)}
-    return subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True, check=True, env=environment).stdout.strip()
-
-
-def test_a_build_commit_off_the_checkouts_history_or_with_other_code_does_not_hold(tmp_path):
-    path = Path("btc_predictor/research_backtest/holdout_collect.py")
-    (tmp_path / path).parent.mkdir(parents=True)
-    _git(tmp_path, "init", "-q", "-b", "main")
-    (tmp_path / path).write_text("one\n")
-    _git(tmp_path, "add", str(path))
-    _git(tmp_path, "commit", "-q", "-m", "one")
-    first = _git(tmp_path, "rev-parse", "HEAD")
-    _git(tmp_path, "checkout", "-q", "--orphan", "other")
-    _git(tmp_path, "commit", "-q", "-m", "elsewhere")
-    elsewhere = _git(tmp_path, "rev-parse", "HEAD")  # the same file, off main's history
-    _git(tmp_path, "checkout", "-q", "main")
-    assert hc.build_commit_holds(tmp_path, first) and not hc.build_commit_holds(tmp_path, elsewhere)
-    (tmp_path / path).write_text("two\n")
-    _git(tmp_path, "commit", "-q", "-am", "two")
-    assert not hc.build_commit_holds(tmp_path, first)  # an ancestor, but its collection code is not this one
-
-
-def test_the_build_commit_must_be_an_ancestor_holding_this_collection_code():
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPOSITORY, capture_output=True, text=True, check=True).stdout.strip()
-    path = "btc_predictor/research_backtest/holdout_collect.py"
-    unchanged = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", path], cwd=REPOSITORY).returncode == 0
-    assert hc.build_commit_holds(REPOSITORY, head) == unchanged
-    assert not hc.build_commit_holds(REPOSITORY, "0351834622d39336d75adf1ef9c583c31ad7e263")  # the freeze, before this module
-    assert not hc.build_commit_holds(REPOSITORY, "0" * 40) and not hc.build_commit_holds(REPOSITORY, None) and not hc.build_commit_holds(REPOSITORY, "c" * 39)
+def test_verify_takes_the_build_commit_from_the_checkout_never_from_the_record(world, monkeypatch):
+    assert command(world, "build")[0] == 0
+    monkeypatch.setattr(build, "code_commit", lambda repository: "e" * 40)  # another checkout, even with this same code
+    assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
 
 
 def test_verify_refuses_a_record_whose_provenance_is_its_own_claim(world):
     assert command(world, "build")[0] == 0
     staged = world.root / tr.HOLDOUT_INPUTS
     record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())
-    forged = tr.canonical_json_bytes({**record, "ticket": None, "code_commit": None})
-    (staged / hc.COLLECTION_FILE).write_bytes(forged)
+    rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes({**record, "ticket": None, "code_commit": None}))
     assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
-    forged = tr.canonical_json_bytes({**record, "code_commit": "d" * 40})  # the right ticket, a commit that did not build it
-    (staged / hc.COLLECTION_FILE).write_bytes(forged)
+    rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes({**record, "code_commit": "d" * 40}))  # the right ticket, another commit
     assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
-    (staged / hc.COLLECTION_FILE).write_bytes(tr.canonical_json_bytes(record))
+    rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes(record))
     assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
 
 
@@ -696,9 +757,38 @@ def test_check_plan_ties_the_run_to_the_verified_inputs(world):
     spec = hc.VENUES["bitfinex"]
     bars = build.parse_input_file(spec.series, gzip.decompress((staged / name).read_bytes()))
     other = replace(bars[3], close=bars[3].close + 1, high=max(bars[3].high, bars[3].close + 1))
-    (staged / name).write_bytes(run.deterministic_gzip(build.input_file_bytes(spec.series, [*bars[:3], other, *bars[4:]])))  # valid, but not the verified file
-    assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])  # the file on disk
+    rewrite(staged / name, run.deterministic_gzip(build.input_file_bytes(spec.series, [*bars[:3], other, *bars[4:]])))  # valid, not the verified file
+    unverified = (1, ["holdout inputs: NOT reproduced, so nothing is checked against them"])
+    assert command(world, "check-plan") == unverified  # check-plan verifies first
     holdout_plan_in(world, world.root)  # a run on the replaced file binds its digest
+    assert command(world, "check-plan") == unverified
+    record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())  # re-review 1: the record rewritten to match the file
+    record["venues"]["BITFINEX"]["sha256"] = hashlib.sha256((staged / name).read_bytes()).hexdigest()
+    rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes(record))
+    assert command(world, "check-plan") == unverified
+
+
+@pytest.mark.parametrize("change", ["plan_id", "code_commit", "freeze", "no_venues", "one_venue", "absolute_file"])
+def test_check_plan_refuses_a_malformed_ledger(world, change):
+    assert command(world, "build")[0] == 0
+    holdout_plan_in(world, world.root)
+    path = tr.plan_directory(world.root, tr.HOLDOUT_PLAN_ID) / tr.PLANNED_FILE
+    planned = json.loads(path.read_bytes())
+    manifest = planned["manifest"]
+    inputs = manifest["dataset"]["holdout_inputs"]
+    if change == "plan_id":
+        manifest["run"]["plan_id"] = "other_v1"
+    elif change == "code_commit":
+        manifest["run"]["code_commit"] = "e" * 40
+    elif change == "freeze":
+        manifest["dataset"]["freeze"] = {"freeze_id": "other_freeze", "sha256": "f" * 64}
+    elif change == "no_venues":
+        manifest["dataset"]["holdout_inputs"] = {}
+    elif change == "one_venue":
+        manifest["dataset"]["holdout_inputs"] = {"BITFINEX": inputs["BITFINEX"]}
+    else:
+        inputs["BITFINEX"]["file"] = "/etc/hostname"
+    path.write_bytes(tr.canonical_json_bytes(planned))
     assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
 
 
@@ -707,7 +797,7 @@ def test_check_plan_refuses_a_plan_bound_to_other_inputs_while_the_verified_file
 
     assert command(world, "build")[0] == 0
     other = tmp_path / "other"
-    shutil.copytree(world.root / tr.HOLDOUT_INPUTS, other / tr.HOLDOUT_INPUTS)
+    shutil.copytree(world.root / tr.HOLDOUT_INPUTS, other / tr.HOLDOUT_INPUTS, copy_function=shutil.copyfile)
     name, spec = tr.holdout_input_file("BITFINEX"), hc.VENUES["bitfinex"]
     bars = build.parse_input_file(spec.series, gzip.decompress((other / tr.HOLDOUT_INPUTS / name).read_bytes()))
     changed = replace(bars[3], close=bars[3].close + 1, high=max(bars[3].high, bars[3].close + 1))
@@ -716,19 +806,50 @@ def test_check_plan_refuses_a_plan_bound_to_other_inputs_while_the_verified_file
     assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
 
 
-def test_the_record_holds_the_word_the_rule_the_comparisons_and_the_limitations_privately(world, monkeypatch):
+def run_and_report(world, monkeypatch) -> None:
+    """The frozen runner's own holdout run and report on the built inputs, in process, as the freeze tests run them."""
+
+    monkeypatch.setattr(tr, "require_source_execution", lambda refusal: None)  # pytest's bytecode, as in the freeze tests
+    monkeypatch.setattr(tr, "holdout_plan", lambda: ft.SMALL_HOLDOUT)
+    ft.write_freeze(SimpleNamespace(public=world.public, store=world.root))
+    for arguments in (["run", "--plan-kind", "HOLDOUT"], ["report"]):
+        lines: list[str] = []
+        status = tr.main([*arguments, "--store", str(world.root), "--plan-id", tr.HOLDOUT_PLAN_ID, "--ticket", "RBT-106"], out=lines.append)
+        assert status == 0, lines
+
+
+def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_store(world, monkeypatch, tmp_path):
     assert command(world, "build")[0] == 0
-    holdout_plan_in(world, world.root)
+    run_and_report(world, monkeypatch)
+    assert command(world, "check-plan") == (0, [f"plan {tr.HOLDOUT_PLAN_ID}: binds the verified holdout inputs"])
     reports = tr.report_directory(world.root, tr.HOLDOUT_PLAN_ID)
-    reports.mkdir(parents=True)
-    classification = {"rule": tr.HOLDOUT_RULE, "rung": "base", "venues": [{"venue": "BITSTAMP", "relation": tr.HIGHER}], "label": tr.INCONCLUSIVE}
-    (reports / tr.HOLDOUT_REPORT_FILE).write_bytes(tr.canonical_json_bytes({"report_version": tr.HOLDOUT_REPORT_VERSION, "classification": classification}))
+    path = reports / tr.HOLDOUT_REPORT_FILE
+    genuine = path.read_bytes()
+    report = json.loads(genuine)
+    word = report["classification"]["label"]
+    # re-review 1 (D2): a linked directory under the store never takes the value-bearing record outside it
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (world.root / hc.RECORD_LAYOUT.parent).mkdir(parents=True, exist_ok=True)
+    (world.root / hc.RECORD_LAYOUT).symlink_to(outside, target_is_directory=True)
     status, lines = command(world, "record")
-    assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is INCONCLUSIVE")
+    assert status == 2 and "is not a real directory of the evidence store" in lines[-1] and list(outside.iterdir()) == []
+    (world.root / hc.RECORD_LAYOUT).unlink()
+    # re-review 1 (D1): a report replaced after verify-report, with another allowed word, is never recorded
+    other = next(label for label in (tr.SUPPORTIVE, tr.CONTRADICTORY, tr.INCONCLUSIVE) if label != word)
+    path.write_bytes(tr.canonical_json_bytes({**report, "classification": {**report["classification"], "label": other}}))
+    status, lines = command(world, "record")
+    assert status == 2 and "is not the one its results make at this code commit" in lines[-1]
+    path.write_bytes(genuine)
+    status, lines = command(world, "record")
+    assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is {word}")
     record = json.loads((world.root / hc.RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID / hc.RECORD_FILE).read_bytes())
-    assert (record["word"], record["rule"], record["classification"]) == (tr.INCONCLUSIVE, tr.HOLDOUT_RULE, classification)
-    assert record["limitations"] == list(hc.LIMITATIONS) and len(record["limitations"]) == 4
-    assert sorted(path.name for path in reports.iterdir()) == [tr.HOLDOUT_REPORT_FILE]  # the report's directory holds the report alone
+    assert (record["word"], record["rule"], record["classification"]) == (word, tr.HOLDOUT_RULE, report["classification"])
+    assert record["limitations"] == list(hc.LIMITATIONS) and record["report_sha256"] == hashlib.sha256(genuine).hexdigest()
+    assert record["planned_sha256"] == report["planned_sha256"] and record["code_commit"] == CODE
+    assert sorted(item.name for item in reports.iterdir()) == [tr.HOLDOUT_REPORT_FILE]  # the report's directory holds the report alone
+    lines = []
+    assert tr.main(["verify-report", "--store", str(world.root), "--plan-id", tr.HOLDOUT_PLAN_ID, "--ticket", "RBT-106"], out=lines.append) == 0
     status, lines = command(world, "record")
     assert status == 2 and "a record is never rewritten" in lines[-1]
 
@@ -736,10 +857,10 @@ def test_the_record_holds_the_word_the_rule_the_comparisons_and_the_limitations_
 def test_the_record_refuses_a_plan_that_does_not_bind_the_verified_inputs(world):
     assert command(world, "build")[0] == 0
     holdout_plan_in(world, world.root)
-    staged = world.root / tr.HOLDOUT_INPUTS
-    record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())
-    record["venues"]["BITFINEX"]["sha256"] = "0" * 64
-    (staged / hc.COLLECTION_FILE).write_bytes(tr.canonical_json_bytes(record))
+    path = tr.plan_directory(world.root, tr.HOLDOUT_PLAN_ID) / tr.PLANNED_FILE
+    planned = json.loads(path.read_bytes())
+    planned["manifest"]["run"]["code_commit"] = "e" * 40
+    path.write_bytes(tr.canonical_json_bytes(planned))
     status, lines = command(world, "record")
     assert status == 2 and "does not bind the verified holdout inputs, so nothing is recorded" in lines[-1]
     assert not (world.root / hc.RECORD_LAYOUT).exists()
