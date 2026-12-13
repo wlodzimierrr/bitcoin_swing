@@ -6721,6 +6721,7 @@ committed evidence is untouched.
   `7317000`.
 - **Re-review 2's fixes (2026-12-13):** `fe74570`, `aaefb1d` and
   `cb50882`.
+- **Re-review 3's fixes (2026-12-13):** `3f90e99` and `4632c8c`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6775,13 +6776,16 @@ still refused.
   A prepared read replayed after a stop between its commit and its
   `DONE.json` finds the window already holding exactly its rows. It then
   completes without inserting (review C2). Only a unit whose durable
-  intent names these rows may do so (re-reviews 1 and 2).
-  - The intent is value-free.
+  intent names these rows may do so, and only when every one of its rows
+  held carries the intent's ingestion instant (re-reviews 1 to 3).
+  - The intent is value-free: the rows' digest and the ingestion instant
+    the unit's insert stamps on every row.
   - It is written and fsynced once the window is found holding exactly
     the earlier units' rows, before the first insert.
 
-  So an attempt refused before inserting leaves no intent, and no retry
-  adopts rows that no attempt of this collection inserted.
+  So an attempt refused before inserting leaves no intent. Rows another
+  writer inserted, before or after an intent, carry another instant. No
+  retry adopts rows that this unit did not insert.
 - **The re-request (owner ruling).** Each venue's missing hours, from its
   first collection's summary, are requested once, one adapter call per run
   of hours. A still-missing hour stays a preserved gap.
@@ -6794,9 +6798,15 @@ still refused.
   - Where the transport has an `opener`, as RBT-003's does, each HTTP
     exchange gets its own line too, each retried one included. The
     journal wraps the opener for the attempt and passes every answer on
-    unchanged (re-review 2).
+    unchanged (re-review 2). An answer from another URL is journaled
+    without its body and passed on unread, so the transport refuses it
+    exactly as before (re-review 3).
   - Every line is written whole; a short write is continued. A journal
     that cannot be written refuses the attempt (re-review 2).
+  - A completed unit needs the whole journal of its completing attempt:
+    the `DONE` outcome last, and the unit's own response digests.
+    `collect` refuses a skipped unit without one, and `build` and
+    `verify` refuse too (re-review 3).
   - Last, the attempt's outcome: the report's status, a refusal's code,
     or an exception's type, with digits masked.
 
@@ -6823,17 +6833,22 @@ still refused.
   inside the private store, never in the system's temporary directory
   (review C3).
 - **The record.** A value-free collection record, `COLLECTION.json`,
-  written once with the files through the V2 publisher. It holds the
+  written once with the files by `build`'s confined writer. It holds the
   window, each venue's file, digest, size and rows, its coverage with its
   gap spans, and its two units' counts, still-missing hours and DONE
   digests. `build` writes the files and the record once, through
   directory descriptors opened from the store's root down without
   following a link (re-review 2):
   - they go into a fresh partial directory, each file synced;
-  - the files and the directory are made read-only;
+  - the files and the directory are made read-only, each mode set on its
+    descriptor, whatever the umask (re-review 3);
   - the directory is renamed into place.
 
-  So no directory changed after it is opened takes them elsewhere.
+  Once the files are renamed into place, the writer walks from the
+  store's root again without following a link. It
+  requires the same directory it wrote into. A directory moved, within
+  or out of the store, or a link put in its place, has what was written
+  removed, and the write refuses (re-review 3).
 - **`verify`.** It reads back again and makes the files and the record
   again, comparing byte for byte. The ticket comes from its command and
   the build commit from the checkout, exactly, never from the record
@@ -6898,10 +6913,16 @@ still refused.
 6. **The equivalence left out.** Taking the word from the stored report,
    after the byte-for-byte check, is equivalent to taking it from the
    remade report. The mutants leave it out.
+7. **What the confinement leaves.** A process of the owner's own account
+   that moves the store's directories during a write could see the
+   written bytes until the writer's walk after the rename finds the move.
+   The writer then removes them and refuses. No file system lets a process
+   stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 65 tests** (23 before
-  review 1, 45 before re-review 1, 55 before re-review 2). They use a
+- **`test_research_backtest_holdout_collect.py`, 69 tests** (23 before
+  review 1, 45 before re-review 1, 55 before re-review 2, 65 before
+  re-review 3). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -6944,7 +6965,14 @@ still refused.
     - a directory swapped for a link after it is opened;
     - the freeze's three files disagreeing or missing;
     - ledgers with another freeze digest, no entries, no window or
-      another ticket.
+      another ticket, the last a whole ledger;
+  - **re-review 3's fixes:**
+    - another writer's matching rows after an intent, refused;
+    - an answer from another URL, refused unread;
+    - a build under umask `077` that verifies;
+    - a failed last journal line, refused at the retry and the build;
+    - a directory moved within or out of the store during the record's
+      write, with nothing kept.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7020,6 +7048,20 @@ The tests kill all 43, and the control passes. One first survived,
 taking the ticket from the stored ledger, until the test's case became a
 whole ledger of another ticket.
 
+**Re-review 3's fixes: 54 mutants.** 40 of round 3's still apply, and 14
+are new. They cover:
+- the intent's ingestion instant, its record match and its writing;
+- the opener's other-URL check, unread;
+- the writer's second walk, its inode comparison, its non-creating walk,
+  and the removal of what was written;
+- the journal check at the retry and at the build, and its outcome and
+  digests;
+- the descriptor's mode, whatever the umask.
+
+The tests kill all 54, and the control passes. Six first survived until
+tests reached each check. One of them, the writer's first walk, was
+redundant with its second and was removed.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7051,6 +7093,10 @@ whole ledger of another ticket.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 3's fixes (2026-12-13).**
+- **The collection module:** 69 passed.
 - **Nothing was fetched or read.**
 
 **Validation of re-review 2's fixes (2026-12-13).**
