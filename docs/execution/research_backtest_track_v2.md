@@ -6605,7 +6605,7 @@ New files the run never loads may be added.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
-**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; next the owner's answer on the word's and limitations' place, then the fixes`
+**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; owner ruled: the word and limitations in the track record plus a private record; next the fixes`
 **Dependencies:** RBT-105 DONE with a go
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -6906,6 +6906,21 @@ the result?
 
 **Disposition.** C1-C7 are fixed within the rulings, as distinct commits,
 after the owner's answer, then re-reviewed. Nothing is collected before.
+
+### RBT-106 owner ruling on the word's and the limitations' place (2026-12-13)
+
+On code review 1's owner question, the owner chose the recommended option:
+**the track record plus a private record.** The frozen holdout report's
+public index carries no word, and the frozen private report carries no
+limitations; neither can change after the freeze. So:
+- **Publicly:** as each add-on's keep word was published, the
+  classification word and the preregistered rule go in the track's RBT-106
+  record and in `CURRENT_STATE.md`, with V8 §15's named limitations quoted
+  beside them.
+- **Privately:** a closure record next to the plan and report in the
+  private repository holds the per-venue values, the word, the rule and
+  the limitations. It lies outside the report's own directory, which
+  `verify-report` requires to hold the report alone.
 
 ## Next EPIC Y V2 tasks
 
