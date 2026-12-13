@@ -6719,6 +6719,8 @@ committed evidence is untouched.
   `f07f989` and `c6471f7`, with the closure record's command.
 - **Re-review 1's fixes (2026-12-13):** `4978a2c`, `d47bd85` and
   `7317000`.
+- **Re-review 2's fixes (2026-12-13):** `fe74570`, `aaefb1d` and
+  `cb50882`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6772,9 +6774,14 @@ still refused.
 
   A prepared read replayed after a stop between its commit and its
   `DONE.json` finds the window already holding exactly its rows. It then
-  completes without inserting (review C2). Only a unit resumed from its
-  own `PREPARED.json` may do so. A unit read afresh never adopts rows
-  already held (re-review 1).
+  completes without inserting (review C2). Only a unit whose durable
+  intent names these rows may do so (re-reviews 1 and 2).
+  - The intent is value-free.
+  - It is written and fsynced once the window is found holding exactly
+    the earlier units' rows, before the first insert.
+
+  So an attempt refused before inserting leaves no intent, and no retry
+  adopts rows that no attempt of this collection inserted.
 - **The re-request (owner ruling).** Each venue's missing hours, from its
   first collection's summary, are requested once, one adapter call per run
   of hours. A still-missing hour stays a preserved gap.
@@ -6784,6 +6791,12 @@ still refused.
   - A line per response is written and fsynced as it arrives, before
     anything reads it: its URL, receipt instant, status, size and
     SHA-256, or the type of a failure that left no response.
+  - Where the transport has an `opener`, as RBT-003's does, each HTTP
+    exchange gets its own line too, each retried one included. The
+    journal wraps the opener for the attempt and passes every answer on
+    unchanged (re-review 2).
+  - Every line is written whole; a short write is continued. A journal
+    that cannot be written refuses the attempt (re-review 2).
   - Last, the attempt's outcome: the report's status, a refusal's code,
     or an exception's type, with digits masked.
 
@@ -6813,9 +6826,14 @@ still refused.
   written once with the files through the V2 publisher. It holds the
   window, each venue's file, digest, size and rows, its coverage with its
   gap spans, and its two units' counts, still-missing hours and DONE
-  digests. `build` leaves the files and the record read-only, in a
-  read-only directory reached only through real directories from the
-  store's root.
+  digests. `build` writes the files and the record once, through
+  directory descriptors opened from the store's root down without
+  following a link (re-review 2):
+  - they go into a fresh partial directory, each file synced;
+  - the files and the directory are made read-only;
+  - the directory is renamed into place.
+
+  So no directory changed after it is opened takes them elsewhere.
 - **`verify`.** It reads back again and makes the files and the record
   again, comparing byte for byte. The ticket comes from its command and
   the build commit from the checkout, exactly, never from the record
@@ -6825,12 +6843,14 @@ still refused.
 - **The run's inputs (`check-plan`, review C6, re-review 1).** The frozen
   runner binds each holdout input's digest into the plan's identity when
   it reads it, and cannot change. `check-plan` first runs `verify`'s
-  whole reproduction, from the database and the evidence. It then
-  compares the planned ledger with the verified record. It requires:
-  - the freeze's one holdout plan, run at this code commit under the
-    freeze;
-  - exactly the three venues, each with its fixed input file;
-  - each venue's digest and coverage as verified.
+  whole reproduction, from the database and the evidence. It then makes
+  the planned ledger again, byte for byte, as the frozen runner writes it
+  from the verified bars (re-review 2), from:
+  - the freeze's exact binding, taken as the runner takes it: its public
+    record, digest file and private copy agreeing;
+  - the holdout plan and its id;
+  - the ticket and this code commit;
+  - the holdout window.
 
   It opens no file the ledger names. A mismatch follows the owner's
   ruling below.
@@ -6851,7 +6871,8 @@ still refused.
   commit. The stored report and its public index must match it byte for
   byte, with nothing beside the report, as `verify-report` requires. The
   word is taken from the bytes made again (re-review 1). The record is
-  written only through real directories from the store's root.
+  written as `build` writes its files, through directory descriptors,
+  read-only (re-review 2).
 - **The frozen development bars** load through RBT-003's own evidence
   store, whose `base` holds the dataset's build evidence.
 - **The guard.** Every command refuses while the guard is shut.
@@ -6879,8 +6900,8 @@ still refused.
    remade report. The mutants leave it out.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 55 tests** (23 before
-  review 1, 45 before re-review 1). They use a
+- **`test_research_backtest_holdout_collect.py`, 65 tests** (23 before
+  review 1, 45 before re-review 1, 55 before re-review 2). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -6915,7 +6936,15 @@ still refused.
     replaced file, and with malformed ledgers; and `record` on the frozen
     runner's own synthetic holdout run and report, refusing a replaced
     report or index, a file beside the report, another ticket and a
-    linked directory.
+    linked directory;
+  - **re-review 2's fixes:**
+    - a retry after a refusal before persisting, refused again;
+    - a retried `503` journaled through RBT-003's own transport;
+    - short and failed journal writes;
+    - a directory swapped for a link after it is opened;
+    - the freeze's three files disagreeing or missing;
+    - ledgers with another freeze digest, no entries, no window or
+      another ticket.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -6977,6 +7006,20 @@ are new. They cover:
 The tests kill all 40, and the control passes. One first survived, the
 journal's masking of an exception's text, until a test gave it digits.
 
+**Re-review 2's fixes: 43 mutants.** 27 of round 2's still apply, and 16
+are new. They cover:
+- the intent: its check, its writing and its match;
+- the journal's opener: wrapping it, restoring it, and its exchange lines;
+- whole writes and the journal's refusal;
+- the descriptor-confined writer: links, writes by descriptor, and the
+  read-only directory;
+- `check-plan`'s exact comparison: the freeze's agreement and binding,
+  and the ticket.
+
+The tests kill all 43, and the control passes. One first survived,
+taking the ticket from the stored ledger, until the test's case became a
+whole ledger of another ticket.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7008,6 +7051,11 @@ journal's masking of an exception's text, until a test gave it digits.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 2's fixes (2026-12-13).**
+- **The collection module:** 65 passed.
+- SUITE5_PLACEHOLDER
 - **Nothing was fetched or read.**
 
 **What follows the review, on the owner's PC.**
