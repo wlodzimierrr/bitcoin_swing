@@ -6715,6 +6715,8 @@ committed evidence is untouched.
   - the guard-dependent tests.
 - **Further tests:** `7243145` and `7c30844`.
 - **The V1 tests under the ruling above:** `3c1d834`.
+- **Review 1's fixes (2026-12-13):** `5b1c0a0`, `b043f90`, `dcf8c91`,
+  `f07f989` and `c6471f7`, with the closure record's command.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6748,32 +6750,83 @@ still refused.
 
   It refuses, never filters, any candle outside the window. Every value
   must be one `raw.btc_ohlcv` holds exactly. A request outside the window
-  is refused before it is made.
+  is refused before it is made. A response repeating a JSON object member
+  is refused, so no candle hides in a member the decoder would drop
+  (review C5).
 - **Persisting.** Into `raw.btc_ohlcv` through BTC-020's insert-only
-  `collect_btc_ohlcv`, with one bulk ingestion time. Before it persists, a
-  venue's holdout window must hold exactly the rows expected: none before
-  the first collection, the first collection's rows before the re-request.
-  So every row there was collected here, and the rows read back are the
-  rows collected.
+  `collect_btc_ohlcv`, with one bulk ingestion time. Each unit's summary
+  binds `rows_sha256`, the digest of its rows' hours and values. Each value
+  is taken by its canonical decimal, so the venue's spelling and a
+  `NUMERIC(38,18)` read-back give the same digest; the digest names no
+  value. A venue's holdout window is checked, by its rows' hours and
+  values:
+  - **before the inserts:** it holds exactly the earlier units' rows —
+    nothing before the first collection, the first collection's rows
+    before the re-request;
+  - **after the inserts:** it holds exactly those rows and this unit's.
+    Otherwise the transaction is refused and rolled back. So an
+    insert-or-ignore that kept another candle under a collected hour, or a
+    row changed between the passes, never passes (review C1).
+
+  A prepared read replayed after a stop between its commit and its
+  `DONE.json` finds the window already holding exactly its rows. It then
+  completes without inserting (review C2).
 - **The re-request (owner ruling).** Each venue's missing hours, from its
   first collection's summary, are requested once, one adapter call per run
   of hours. A still-missing hour stays a preserved gap.
+- **Refused attempts (review C4).** An attempt that is refused, or stopped
+  by an exception or an interruption, leaves a value-free record in the
+  holdout store's `refusals`, numbered and never overwritten. The record
+  holds each response's URL, instant, status, size and SHA-256, and the
+  refusal's code, or the exception's type, with its digits masked. It is
+  never a marker of the unit, which a later attempt reads afresh. A unit
+  refused after its read, at persisting, keeps its prepared read, as in
+  RBT-003.
 - **The read-back (`build`).** One read-only, repeatable-read transaction
   (`dataset_build.read_only_connection`). It requires:
-  - each venue's bars read back are exactly the hours its two units
-    returned;
+  - each venue's bars read back are exactly the hours and values its two
+    units' summaries bind by their digests (review C1);
+  - each re-request summary is an exact partition of its first
+    collection's missing hours into the hours returned and those still
+    missing, with its venue, series, rows and digest (review C7);
   - no other series has a row in the holdout window.
 
   The three holdout input files are written in the frozen encoding
   (`input_file_bytes`, deterministic gzip), as the freeze names them.
   Before anything is written, the holdout run's own loader reads them
   with the frozen development bars, in a throwaway copy: its encoding,
-  venue, window and completeness checks, and its coverage.
+  venue, window and completeness checks, and its coverage. The copy lies
+  inside the private store, never in the system's temporary directory
+  (review C3).
 - **The record.** A value-free collection record, `COLLECTION.json`,
   written once with the files through the V2 publisher. It holds the
   window, each venue's file, digest, size and rows, its coverage with its
   gap spans, and its two units' counts, still-missing hours and DONE
-  digests. `verify` reads back again and compares byte for byte.
+  digests. `verify` reads back again and makes the files and the record
+  again, comparing byte for byte. The ticket comes from its command. The
+  build commit comes from the record under test only when that commit is
+  an ancestor of the checkout and its `holdout_collect.py` is this one
+  (review C7).
+- **The run's inputs (`check-plan`, review C6).** The frozen runner binds
+  each holdout input's digest into the plan's identity when it runs, and
+  cannot change. `check-plan` then compares the holdout plan's planned
+  ledger with `COLLECTION.json`, file for file, digest for digest and
+  coverage for coverage, and the files on disk with their digests. It
+  shows the one run used the verified inputs; otherwise the run does not
+  count as the holdout's evaluation.
+- **The closure record (`record`, owner ruling 2026-12-13).** Written once
+  and privately, to `research_backtest_v2/holdout_record/<plan id>/`
+  beside the plans and the reports, never in the report's own directory.
+  It holds:
+  - the classification word and the preregistered rule;
+  - the report's per-venue comparisons;
+  - V8 §15's named limitations, quoted exactly (a test ties them to the
+    policy);
+  - the evidence status;
+  - the digests of the report, the planned ledger and the collection
+    record.
+
+  It refuses unless `check-plan` holds.
 - **The frozen development bars** load through RBT-003's own evidence
   store, whose `base` holds the dataset's build evidence.
 - **The guard.** Every command refuses while the guard is shut.
@@ -6789,9 +6842,16 @@ still refused.
 3. **The re-request's input.** It reads the missing hours from the first
    collection's DONE-bound summary. It needs that unit complete; a
    persisting re-request then checks the rows held.
+4. **A recovered unit's count.** A unit whose rows a stopped run committed
+   records them as persisted, though this attempt inserted none: they are
+   the rows of its own prepared read.
+5. **Where `check-plan` falls.** After the run, since the frozen runner
+   writes the plan as it runs. `verify` runs again just before the
+   launch, so the inputs on disk are checked on both sides of the run.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 23 tests.** They use a
+- **`test_research_backtest_holdout_collect.py`, 45 tests** (23 before
+  review 1). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -6807,7 +6867,19 @@ still refused.
   - the frozen encoding and the loader's acceptance with gaps;
   - the read-back's refusals;
   - `build`, `verify` and their refusals;
-  - the binding.
+  - the binding;
+  - **review 1's fixes:** a competing candle under a collected hour, a
+    value changed between the passes or after them, and a summary binding
+    no digest; recovery after a stop between the commit and `DONE.json`;
+    staging inside the store; refused, failed and interrupted attempts'
+    records; repeated JSON members; re-request summaries that are no
+    partition, or of other hours; a build commit off the checkout's
+    history or with other code; `verify` with forged provenance;
+    `check-plan` with a replaced file or a plan bound to other inputs; and
+    `record`, with its limitations tied to V8 §15.
+
+  Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
+  does.
 - **The guard-dependent tests** of RBT-001, the engine, the dataset build
   and RBT-105 set the shut guard themselves, or pin the lifted one. The
   freeze tests start shut. The V1 frozen-code tests follow the ruling.
@@ -6831,6 +6903,27 @@ still refused.
 The tests kill all 25, and the control passes. One first survived, the
 request bound, until a direct test was added.
 
+**Review 1's fixes: 29 further mutants.** They cover:
+- the value checks before and after persisting, the digest's values and
+  its canonical decimals, and the read-back's values;
+- the first collection's summary check and the re-request's earlier rows;
+- the recovery;
+- the staging;
+- the refusal records, their numbering, masking and contents, and the
+  catch of any exception;
+- the repeated-member check;
+- `check-plan`'s two comparisons;
+- the partition checks and `verify`'s provenance, ancestry and code
+  checks;
+- `record`'s binding check, limitations and refusal to rewrite.
+
+The tests kill all 29, and the control passes. Six first survived, until
+tests were added: the command line's staging, the refusal records'
+numbering and masking, `check-plan`'s ledger comparison, the re-request's
+requested hours, and `verify`'s provenance. A test of git ancestry is left
+out of the mutants' copies, which hold no repository; it runs in the
+suite.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -6852,19 +6945,26 @@ request bound, until a direct test was added.
   failed in 6,715.42s, with the known xfail.
 - **Nothing was fetched or read:** no 2026 observation exists yet.
 
-**What follows the review, on the owner's PC.**
+**What follows the review, on the owner's PC.** The store is the run
+store, the private repository's worktree fixed at `f36ad14` (RBT-103's
+ruling).
 1. `python -m btc_predictor.research_backtest.holdout_collect collect
    --store /home/wlodzimierrr/backtest_evidence_v2_runs`, with the
    research database's write credentials in the environment.
 2. `build`, then `verify`.
-3. `btc_predictor/research_backtest/trend_launch.sh run --plan-kind
-   HOLDOUT --store /home/wlodzimierrr/backtest_evidence_v2_runs --plan-id
+3. `verify` again, then `btc_predictor/research_backtest/trend_launch.sh
+   run --plan-kind HOLDOUT --store
+   /home/wlodzimierrr/backtest_evidence_v2_runs --plan-id
    rbt106_holdout_v1 --ticket RBT-106`.
-4. `verify`, `report` and `verify-report`, launched the same way.
-5. The record, with the classification word published with the rule
-   only, and the private copy committed.
-6. The run's independent check.
-7. The guard re-shut, and RBT-106 closed.
+4. `holdout_collect check-plan`: the plan binds the verified inputs.
+5. `verify`, `report` and `verify-report`, launched the same way.
+6. `holdout_collect record`: the private closure record. It names the
+   word.
+7. The word, the rule and V8 §15's limitations in this track's RBT-106
+   record and `CURRENT_STATE.md`, never a per-venue value. The private
+   repository's copy committed.
+8. The run's independent check.
+9. The guard re-shut, and RBT-106 closed.
 
 ### RBT-106 code review 1 (2026-12-13): FAIL
 
