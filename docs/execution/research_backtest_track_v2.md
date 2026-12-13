@@ -6605,7 +6605,7 @@ New files the run never loads may be added.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
-**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; owner ruled: the word and limitations in the track record plus a private record; fixes `5b1c0a0`..`762c16a`, full suite 3 PASS (9,676 passed, 0 failed); re-review 1 FAIL (C1, C4, C6, C7 partly; D1-D3) 2026-12-13; owner: a check-plan mismatch voids the run; fixes `4978a2c`..`bf28941`, full suite 4 PASS (9,686 passed, 0 failed); re-review 2 FAIL (C1, C4, D2, D3 partly; E1) 2026-12-13; fixes `fe74570`..`5a78f39`, full suite 5 PASS (9,696 passed, 0 failed); re-review 3 FAIL (C1, C4, D2, E1 partly; F1-F2) 2026-12-13; fixes `3f90e99`..`8baaedf`, full suite 6 PASS (9,702 passed, 0 failed); re-review 4 FAIL (C1, C4/F1, D2, E1 partly; G1) 2026-12-13; next the fixes`
+**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; owner ruled: the word and limitations in the track record plus a private record; fixes `5b1c0a0`..`762c16a`, full suite 3 PASS (9,676 passed, 0 failed); re-review 1 FAIL (C1, C4, C6, C7 partly; D1-D3) 2026-12-13; owner: a check-plan mismatch voids the run; fixes `4978a2c`..`bf28941`, full suite 4 PASS (9,686 passed, 0 failed); re-review 2 FAIL (C1, C4, D2, D3 partly; E1) 2026-12-13; fixes `fe74570`..`5a78f39`, full suite 5 PASS (9,696 passed, 0 failed); re-review 3 FAIL (C1, C4, D2, E1 partly; F1-F2) 2026-12-13; fixes `3f90e99`..`8baaedf`, full suite 6 PASS (9,702 passed, 0 failed); re-review 4 FAIL (C1, C4/F1, D2, E1 partly; G1) 2026-12-13; owner: same-account races are a named residual; next the fixes`
 **Dependencies:** RBT-105 DONE with a go
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -7318,6 +7318,20 @@ nothing real was accessed.
 
 The notes overstate the persisted completion's binding, the wrong-origin
 guarantee for errors and reading 7's confinement. No owner question.
+
+### RBT-106 owner ruling on same-account file-system races (2026-12-13)
+
+After re-review 4, the owner chose the recommended option. Processes of
+the owner's own account that move the store's directories during the
+collection are outside RBT-106's threat model. Any such process can move
+any file at any time, even after a write has finished, so no writer can
+guarantee where its files stay.
+
+**A named residual.** Each write goes through directory descriptors from
+the store's root. Right after its rename, it walks from the root again to
+the very directory it wrote into, and removes its own files, by their
+identity, if they moved. A move after that check is the residual. Real
+defects still block: wrong rows, lost evidence, or a wrong word.
 
 ## Next EPIC Y V2 tasks
 
