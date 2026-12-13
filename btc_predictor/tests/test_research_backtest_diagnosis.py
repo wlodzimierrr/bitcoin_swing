@@ -785,6 +785,7 @@ _POST_FREEZE_V2_MODULES = (
     "btc_predictor/research_backtest/trend_metrics.py",
     "btc_predictor/research_backtest/trend_publish.py",
     "btc_predictor/research_backtest/trend_runner.py",
+    "btc_predictor/research_backtest/holdout_collect.py",  # RBT-106's collection
 )
 
 
@@ -800,6 +801,12 @@ def test_the_loaded_owners_are_the_frozen_commits(monkeypatch):
         importlib.import_module(name)  # as in a full run, whatever the test order
     for name in names:  # all loaded first, so hiding one never reloads another; restored after the check
         monkeypatch.delitem(sys.modules, name)
+    # a frozen V1 file changed by the owner's ruling on RBT-106 (Bitstamp's host), which the diagnosis never loads
+    # (test_research_backtest_runner); other tests may have loaded it in this process
+    from btc_predictor.tests.test_research_backtest_runner import ruled_change_only
+
+    assert ruled_change_only(record["code_commit"], "btc_predictor/research_backtest/backfill_transport.py")
+    monkeypatch.delitem(sys.modules, "btc_predictor.research_backtest.backfill_transport", raising=False)
     guard = REPOSITORY / "btc_predictor" / "research_backtest" / "replay_inputs.py"
     lifted = b"\nHOLDOUT_OPENING_AUTHORIZED = True\n"
     if lifted in guard.read_bytes():

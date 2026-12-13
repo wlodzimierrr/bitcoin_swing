@@ -329,7 +329,24 @@ _POST_FREEZE_MODULES = (
     "btc_predictor/research_backtest/trend_metrics.py",
     "btc_predictor/research_backtest/trend_publish.py",
     "btc_predictor/research_backtest/trend_runner.py",
+    "btc_predictor/research_backtest/holdout_collect.py",  # RBT-106's collection
 )
+# a frozen V1 file changed by an owner ruling, which neither the V1 runner nor the diagnosis loads (tested below): the
+# owner's ruling on RBT-106 (2026-12-12) adds Bitstamp's host to RBT-003's transport allowlist, and nothing else
+_RULED_V1_CHANGES = {
+    "btc_predictor/research_backtest/backfill_transport.py": (
+        b'        "api-pub.bitfinex.com",\n',
+        b'        "www.bitstamp.net",  # owner ruling on RBT-106 (2026-12-12): BTC-020\'s Bitstamp adapter, for the holdout\'s bars\n',
+    ),
+}
+
+
+def ruled_change_only(commit, path):
+    """The file differs from the frozen commit by its ruled line alone, added after its anchor."""
+
+    anchor, added = _RULED_V1_CHANGES[path]
+    frozen = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=REPOSITORY, capture_output=True, check=True).stdout
+    return frozen.count(anchor) == 1 and (REPOSITORY / path).read_bytes() == frozen.replace(anchor, anchor + added)
 
 
 def test_the_loaded_repository_code_is_the_frozen_commit(preregistration):
@@ -351,13 +368,31 @@ def test_the_loaded_repository_code_is_the_frozen_commit(preregistration):
     # RBT-106 lifted the holdout guard, the one line it changes in replay_inputs.py, until its close re-shuts it (owner
     # ruling 2026-12-12): while it is lifted, that file alone differs from the frozen commit, by that line alone, so the
     # runner refuses to run on exactly it
-    mismatches = rn.frozen_code_mismatches(REPOSITORY, commit, [path for path in paths if path not in _POST_FREEZE_MODULES])
+    checked = [path for path in paths if path not in _POST_FREEZE_MODULES and path not in _RULED_V1_CHANGES]
+    mismatches = rn.frozen_code_mismatches(REPOSITORY, commit, checked)
     assert mismatches == ([GUARD_FILE] if _guard_lifted() else [])
+    assert all(ruled_change_only(commit, path) for path in _RULED_V1_CHANGES)
     if mismatches:
         assert _guard_shut_bytes() == subprocess.run(["git", "show", f"{commit}:{GUARD_FILE}"], cwd=REPOSITORY, capture_output=True, check=True).stdout
 
 
 GUARD_FILE = "btc_predictor/research_backtest/replay_inputs.py"
+
+
+@pytest.mark.parametrize("module", ["runner", "diagnosis"])
+def test_the_v1_runner_and_the_diagnosis_never_load_a_ruled_change_or_rbt106s_collection(module):
+    """So a frozen V1 file changed by an owner ruling, and RBT-106's new collection, never meet the V1 commands'
+    frozen-code check, which compares only the modules they load."""
+
+    probe = (
+        "import sys, importlib\n"
+        f"importlib.import_module('btc_predictor.research_backtest.{module}')\n"
+        "print(sorted(name for name in sys.modules if name in ('btc_predictor.research_backtest.backfill_transport', 'btc_predictor.research_backtest.holdout_collect')))\n"
+    )
+    import sys
+
+    done = subprocess.run([sys.executable, "-B", "-c", probe], cwd=REPOSITORY, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 def _guard_lifted():
