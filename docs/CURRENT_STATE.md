@@ -1931,7 +1931,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **F2:** the umask.
 
   The fixes are `3f90e99`..`8baaedf`; full suite 6 passed (9,702 passed,
-  0 failed). Next: re-review 4, before any collection.
+  0 failed). Re-review 4 FAILED on 2026-12-13, with four findings still
+  partly open and one new:
+  - **C1:** the ingestion instant after a fresh insert;
+  - **F1:** an error from another URL;
+  - **D2:** the new directory moved after the rename;
+  - **E1:** a dry run's journal;
+  - **G1:** the rollback by name.
+
+  Next: the fixes, before any collection.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3229,7 +3237,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-12-13); fixed, full suite 4 passed (9,686 passed, 0 failed,
   `bf28941`); re-review 2 FAILED (2026-12-13); fixed, full suite 5 passed (9,696
   passed, 0 failed, `5a78f39`); re-review 3 FAILED (2026-12-13); fixed, full suite 6 passed (9,702
-  passed, 0 failed, `8baaedf`); next re-review 4, before any collection.
+  passed, 0 failed, `8baaedf`); re-review 4 FAILED (2026-12-13); next the fixes, before any
+  collection.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
