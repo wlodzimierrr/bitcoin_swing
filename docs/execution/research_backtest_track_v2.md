@@ -6605,7 +6605,7 @@ New files the run never loads may be added.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
-**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; owner ruled: the word and limitations in the track record plus a private record; fixes `5b1c0a0`..`762c16a`, full suite 3 PASS (9,676 passed, 0 failed); next re-review 1`
+**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; owner ruled: the word and limitations in the track record plus a private record; fixes `5b1c0a0`..`762c16a`, full suite 3 PASS (9,676 passed, 0 failed); re-review 1 FAIL (C1, C4, C6, C7 partly; D1-D3) 2026-12-13; next the fixes`
 **Dependencies:** RBT-105 DONE with a go
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -7028,6 +7028,42 @@ limitations; neither can change after the freeze. So:
   the limitations. It lies outside the report's own directory, which
   `verify-report` requires to hold the report alone.
 
+### RBT-106 code re-review 1 (2026-12-13): FAIL
+
+In the same Codex session, at `f63812a`. The binding still holds: all 452
+digests, the 16 non-Python files and the 139 modules the holdout run
+loads, the guard line normalized. Nothing real was accessed.
+
+**The findings of review 1:**
+
+| Id | Status | What remains |
+| --- | --- | --- |
+| C1 | PARTLY FIXED | The recovery also runs for a unit read afresh. A fresh store would adopt matching rows already held, as if this unit had persisted them. |
+| C2 | FIXED | |
+| C3 | FIXED | |
+| C4 | PARTLY FIXED | 1. A refusal RBT-003 raises after the unit's read returns, at a resumed read, leaves no record. 2. A refusal before any request takes the previous unit's log. 3. A process killed by a signal after a page leaves none. Each attempt needs its own log, written as responses arrive. |
+| C5 | FIXED | |
+| C6 | PARTLY FIXED | A replaced file with a `COLLECTION.json` rewritten to match, and a plan made from it, passes `check-plan` though `verify` refuses. The handoff must rest on the record that passed verification. |
+| C7 | PARTLY FIXED | `verify` accepts any ancestor holding the same collection code as the build commit. The exact commit needs an independent anchor. |
+
+**New findings, all CONFIRMED:**
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| D1 | P1 | `record` takes the classification from whatever report it reads. A report replaced after `verify-report` would be recorded with its word. |
+| D2 | P2 | `record` follows a linked directory under the store, so the value-bearing closure record could be written outside the private repository. |
+| D3 | P2 | `check-plan` accepts another plan id and empty or partial venue maps, and reads files named by the ledger's own metadata, an absolute path included. |
+
+The notes overstate the attempts' records, what `check-plan` proves and
+where the closure record is confined.
+
+**Owner question.** If `check-plan` finds a mismatch after the frozen
+runner has begun, which the runner never lets run twice, what record is
+published?
+
+**Disposition.** Fixed as distinct commits, then re-reviewed. Nothing is
+collected before.
+
 ## Next EPIC Y V2 tasks
 
 | ticket | task | status |
@@ -7037,4 +7073,4 @@ limitations; neither can change after the freeze. So:
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | DONE (2026-12-11) — freeze `rbt105_freeze_v1` made before any 2026 observation, at code `0351834` by `trend_launch.sh` (public record sha256 `300bdbda…d61a`, private `891227a`), reproduced by `verify-freeze`; its independent check PASS WITH NON-BLOCKING FINDINGS (P3 clarified); owner rulings 2026-12-09 on the classification (Calmar against B2 on all three venues at `base`), CR1 (the V2 publisher), the gate (RBT-103's GO for the identical core), the holdout code (written and frozen here), the binding (frozen sources, guard aside) and the inputs' completeness; code review 1 FAIL, re-reviews 1-4 FAIL, review 5 FAIL, re-review 5 PASS with P3s, each fixed as its own commit; last full suite 9,627 passed, 0 failed |
-| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`; owner rulings 2026-12-12: the collection through the RBT-003 path extended to the holdout (Bitstamp's host allowed), the classification word published with the rule only, missing hours re-requested once; the code implemented (`43b068b`, the guard lifted); owner ruling: the guard re-shut at RBT-106's close; full suite PASS (9,654 passed, 0 failed, `0d518e1`); code review 1 FAIL C1-C7 (2026-12-13); fixed, full suite 3 PASS (9,676 passed, 0 failed, `762c16a`); next re-review 1 |
+| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`; owner rulings 2026-12-12: the collection through the RBT-003 path extended to the holdout (Bitstamp's host allowed), the classification word published with the rule only, missing hours re-requested once; the code implemented (`43b068b`, the guard lifted); owner ruling: the guard re-shut at RBT-106's close; full suite PASS (9,654 passed, 0 failed, `0d518e1`); code review 1 FAIL C1-C7 (2026-12-13); fixed, full suite 3 PASS (9,676 passed, 0 failed, `762c16a`); re-review 1 FAIL (C1, C4, C6, C7 partly; D1-D3; 2026-12-13); next the fixes |

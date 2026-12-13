@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-12
+- **Last updated:** 2026-12-13
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1904,7 +1904,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   rule and V8 §15's limitations go in the track's record and here, and
   the per-venue values in a private closure record. The fixes and the
   record command are `5b1c0a0`..`762c16a`; full suite 3 passed (9,676
-  passed, 0 failed). Next: re-review 1, before any collection.
+  passed, 0 failed). Re-review 1 FAILED on 2026-12-13. C1, C4, C6 and C7
+  are only partly fixed, and there are three new findings:
+  - **D1 (P1):** `record` can take the word from a replaced report.
+  - **D2 (P2):** the closure record can be written through a link.
+  - **D3 (P2):** `check-plan` accepts malformed ledgers.
+
+  Next: the fixes, before any collection.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3198,8 +3204,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-12-12); the code is implemented (`43b068b`, the guard lifted) and
   the guard is to be re-shut at the close; the full suite passed (9,654
   passed, 0 failed); the code review FAILED (C1-C7, 2026-12-13); fixed, full
-  suite 3 passed (9,676 passed, 0 failed, `762c16a`); next re-review 1,
-  before any collection.
+  suite 3 passed (9,676 passed, 0 failed, `762c16a`); re-review 1 FAILED
+  (2026-12-13); next the fixes, before any collection.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
