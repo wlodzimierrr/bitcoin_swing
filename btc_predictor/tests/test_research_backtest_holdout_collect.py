@@ -126,6 +126,8 @@ class HoldoutDatabase:
         self.connections = 0
 
     def insert(self, row: dict[str, Any]) -> None:
+        # as raw.btc_ohlcv's NUMERIC(38,18) columns read back: every value at scale 18
+        row = {name: Decimal(value).quantize(Decimal(10) ** -18) if name in hc.VALUE_FIELDS else value for name, value in row.items()}
         self.rows.setdefault(tuple(row[name] for name in self.KEY), row)
 
     def held(self, spec: hc.HoldoutVenue) -> list[dict[str, Any]]:
