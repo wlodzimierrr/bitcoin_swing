@@ -827,12 +827,12 @@ def test_build_and_verify_stage_the_loaders_check_inside_the_store(world, tmp_pa
     assert len(seen) == 2 and all(world.root in root.parents for root in seen) and list(elsewhere.iterdir()) == []
 
 
-def holdout_plan_in(world, files_root: Path) -> None:
+def holdout_plan_in(world, files_root: Path, ticket: str = "RBT-106") -> None:
     """The holdout plan's planned ledger as the frozen runner writes it, binding the inputs read from ``files_root``."""
 
     joined = tr.load_holdout_bars(files_root, ft.DEV)
     identity = tr.plan_identity(replace(joined, freeze=hc.freeze_binding(world.root, world.public)), tr.holdout_plan())
-    _, planned = tr.planned_ledger(tr.holdout_plan(), identity, plan_id=tr.HOLDOUT_PLAN_ID, ticket="RBT-106", code_commit=CODE, window=replay_inputs.HOLDOUT_WINDOW)
+    _, planned = tr.planned_ledger(tr.holdout_plan(), identity, plan_id=tr.HOLDOUT_PLAN_ID, ticket=ticket, code_commit=CODE, window=replay_inputs.HOLDOUT_WINDOW)
     directory = tr.plan_directory(world.root, tr.HOLDOUT_PLAN_ID)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / tr.PLANNED_FILE).write_bytes(planned)
@@ -899,15 +899,16 @@ def test_check_plan_refuses_a_malformed_ledger(world, change):
         planned["entries"] = []
     elif change == "window":
         manifest["run"].pop("window", None)
-    elif change == "ticket":
-        manifest["run"]["ticket"] = "RBT-999"
     elif change == "no_venues":
         manifest["dataset"]["holdout_inputs"] = {}
     elif change == "one_venue":
         manifest["dataset"]["holdout_inputs"] = {"BITFINEX": inputs["BITFINEX"]}
-    else:
+    elif change == "absolute_file":
         inputs["BITFINEX"]["file"] = "/etc/hostname"
-    path.write_bytes(tr.canonical_json_bytes(planned))
+    if change == "ticket":
+        holdout_plan_in(world, world.root, ticket="RBT-999")  # a whole ledger, as the runner writes it, of another ticket
+    else:
+        path.write_bytes(tr.canonical_json_bytes(planned))
     assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
 
 
