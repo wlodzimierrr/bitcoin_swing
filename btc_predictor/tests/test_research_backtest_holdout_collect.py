@@ -603,6 +603,14 @@ def test_the_record_holds_the_word_the_rule_the_comparisons_and_the_limitations_
     assert status == 2 and "a record is never rewritten" in lines[-1]
 
 
+def test_the_records_limitations_are_policy_v8_section_15s():
+    policy = (REPOSITORY / "docs" / "policies" / "research_backtest_policy_v8.md").read_text(encoding="utf-8")
+    section = policy.split("## 15. Named limitations\n", 1)[1].split("\n## 16.", 1)[0]
+    lines = [line.strip().removeprefix("- ") for line in section.splitlines()]
+    text = " ".join(" ".join(lines).replace("**", "").replace("*", "").replace("`", "").split())
+    assert " ".join(hc.LIMITATIONS) == text and len(hc.LIMITATIONS) == 4
+
+
 # --- the binding ----------------------------------------------------------------------------------------------------
 
 

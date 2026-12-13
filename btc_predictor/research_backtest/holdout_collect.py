@@ -82,15 +82,16 @@ RECORD_LAYOUT = Path("research_backtest_v2") / "holdout_record"
 RECORD_FILE = "RECORD.json"
 # policy V8 section 15's named limitations, which stand beside the holdout result (owner ruling 2026-12-13)
 LIMITATIONS = (
-    "The holdout lies in the past: the owner and the implementers may know the market's broad path in 2026-H1. The "
-    "core's values were fixed from published research and a stated risk preference before any 2026 observation was "
-    "collected, and each add-on's form before its development test; the risk is limited, not removed.",
-    "Six months is little evidence: a Sharpe ratio of 1 over six months gives t of about 0.7, so inconclusive is a "
-    "likely and honest outcome.",
-    "The development window was seen before: V7's evaluation window lies inside it and was examined for the V1 "
-    "champion (RBT-007, RBT-007A); that diagnosis informed the decision to rethink the strategy, not the core's values.",
-    "Modelling simplifications: single-venue fills at the next hourly open; a provisional cost ladder (BTC-181 "
-    "PROVISIONAL_RESEARCH_CALIBRATABLE); perpetual-style carry under stress applied to a spot holding; no market impact "
+    "The holdout lies in the past. The owner and the implementers may know the market's broad path in 2026-H1. What "
+    "limits the risk: the core's values were fixed from published research and a stated risk preference, before any "
+    "2026 observation was collected, and each add-on's form is fixed before its development test. It is not removed. "
+    "It is reported beside the holdout result.",
+    "Six months is little evidence. A Sharpe ratio of 1 over six months gives t \u2248 0.7, so inconclusive is a likely "
+    "and honest outcome.",
+    "The development window was seen before. V7's evaluation window lies inside it and was examined for the V1 champion "
+    "(RBT-007, RBT-007A). That diagnosis informed the decision to rethink the strategy, not the core's values.",
+    "Modelling simplifications. Single-venue fills at the next hourly open. A provisional cost ladder (BTC-181 "
+    "PROVISIONAL_RESEARCH_CALIBRATABLE). Perpetual-style carry under stress applied to a spot holding. No market impact "
     "beyond the ladder's slippage.",
 )
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -695,8 +696,13 @@ def holdout_record(store_root: Path, plan_id: str, *, ticket: str) -> tuple[byte
     collection_bytes = _stored(store_root / tr.HOLDOUT_INPUTS / COLLECTION_FILE)
     if report_bytes is None or planned_bytes is None or collection_bytes is None:
         raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout report, its planned ledger or the collection record is not in the store")
-    report = json.loads(report_bytes)
-    classification = report.get("classification") if isinstance(report, dict) else None
+    try:
+        report = json.loads(report_bytes)
+    except ValueError:
+        report = None
+    if not isinstance(report, dict):
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report is not one")
+    classification = report.get("classification")
     if report.get("report_version") != tr.HOLDOUT_REPORT_VERSION or not isinstance(classification, dict) or classification.get("rule") != tr.HOLDOUT_RULE:
         raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {plan_id}'s report is not the holdout report under the preregistered rule")
     word = classification.get("label")
