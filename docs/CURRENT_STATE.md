@@ -1890,9 +1890,18 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     lifted, work again.
 
   The full suite passed at `0d518e1` (9,654 passed, 0 failed), after a fix
-  to the V1 frozen-code tests' handling of modules other tests load. Next:
-  the code's independent review, then the collection, the one run and the
-  record.
+  to the V1 frozen-code tests' handling of modules other tests load. The
+  code review FAILED on 2026-12-13 with C1-C7: one P1, five P2 and one P3.
+  - **C1:** value identity under a competing insert.
+  - **C2:** a stranded prepared unit.
+  - **C3:** staging outside the private store.
+  - **C4:** no evidence of refused attempts.
+  - **C5:** a repeated Bitstamp member.
+  - **C6:** the run's handoff from the verified files.
+  - **C7:** the re-request's partition and the record's provenance.
+
+  The binding holds. Next: the fixes and a re-review, before any
+  collection.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3185,7 +3194,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   on the collection, the public word and missing hours are recorded
   (2026-12-12); the code is implemented (`43b068b`, the guard lifted) and
   the guard is to be re-shut at the close; the full suite passed (9,654
-  passed, 0 failed); next the code's independent review.
+  passed, 0 failed); the code review FAILED (C1-C7, 2026-12-13); next the
+  fixes and a re-review, before any collection.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
@@ -3198,7 +3208,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - after lifting the guard in its own reviewed commit;
     - after collecting the 2026-H1 inputs in modules the run never loads.
 
-    How to collect is its first design decision, for the owner. RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
+    The owner ruled on the collection on 2026-12-12. RBT-104 closed DONE on 2026-12-09: A1 to A5 all tested, none
   kept; A5's run check PASSED on 2026-12-09 with no finding. A5's spec is final: its re-review PASSED on 2026-12-09 at
   `606d937` with no finding, after the fix `78e0c7f`. The spec is `A5_PYRAMID_SIZING_V1` (sha256 now
   `8cd23b53…d7a1`), adding to winners in
