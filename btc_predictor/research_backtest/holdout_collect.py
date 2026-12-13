@@ -1014,8 +1014,8 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
     check takes them elsewhere. They go into a fresh partial directory, each file synced, made read-only with it, and
     then renamed into place. A directory or a partial one already there refuses; a partial one is reconciled by
     hand. Re-review 3: the modes are set on the descriptors, whatever the umask (F2); and the directory written into
-    must still be the store's, walked again from its root, once the files are written and once they are renamed into
-    place, or what was written is removed and the write refused (D2)."""
+    must still be the store's, walked again from its root once the files are renamed into place, or what was written
+    is removed and the write refused (D2)."""
 
     parent = _open_store_directory(store.root, relative.parent.parts)
     try:
@@ -1041,9 +1041,6 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
             os.fsync(directory)
         finally:
             os.close(directory)
-        if not _still_in_store(store, relative.parent.parts, parent):
-            _remove_written(parent, partial, files)
-            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative.parent} moved out of the evidence store while it was written; nothing is kept")
         os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
         os.fsync(parent)
         if not _still_in_store(store, relative.parent.parts, parent):

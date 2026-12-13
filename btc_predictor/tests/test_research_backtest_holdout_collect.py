@@ -603,6 +603,24 @@ def test_a_short_journal_write_is_completed_and_a_failed_one_refuses_the_attempt
         hc.collect(context(VenueApi(), store, HoldoutDatabase()))
 
 
+def test_an_intent_naming_other_rows_never_recovers(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = run.EvidenceStore.complete
+
+    def stopping(self, *args, **kwargs):
+        raise KeyboardInterrupt  # after the commit, before DONE.json
+
+    monkeypatch.setattr(run.EvidenceStore, "complete", stopping)
+    with pytest.raises(KeyboardInterrupt):
+        hc.collect(context(VenueApi(), store, database))
+    monkeypatch.setattr(run.EvidenceStore, "complete", real)
+    path = store.base / hc.INTENTS / f"{hc.SOURCE}.bitfinex.json"
+    intent = json.loads(path.read_bytes())
+    path.write_bytes(tr.canonical_json_bytes({**intent, "rows_sha256": "0" * 64}))  # the same instant, other rows
+    reports = hc.collect(context(VenueApi(), store, database))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED")
+
+
 def test_rows_another_writer_inserted_after_an_intent_are_never_adopted(tmp_path, monkeypatch):
     store, database = evidence_store(tmp_path), HoldoutDatabase()
     real = hc.collect_btc_ohlcv
@@ -654,6 +672,19 @@ def test_a_build_under_a_restrictive_umask_still_verifies(world):
     staged = world.root / tr.HOLDOUT_INPUTS
     assert {(path.stat().st_mode & 0o777) for path in staged.iterdir()} == {0o444} and staged.stat().st_mode & 0o777 == 0o555
     assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
+
+
+def test_a_done_journal_of_other_responses_does_not_complete_the_unit(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    assert {report.status for report in hc.collect(context(VenueApi(), store, database))} == {"DONE"}
+    path = store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitstamp.0000.jsonl"
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    received = next(index for index, line in enumerate(lines) if line.get("kind") == "received")
+    lines[received] = {**lines[received], "sha256": "0" * 64}
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert not hc.journal_completes(store, hc.SOURCE, "bitstamp") and hc.journal_completes(store, hc.SOURCE, "bitfinex")
+    with pytest.raises(tr.TrendRunnerRefused, match="ohlcv-holdout bitstamp: its completing attempt has no whole journal"):
+        hc.holdout_files(store, database)
 
 
 def test_a_unit_whose_last_journal_line_failed_stays_visible_to_the_retry_and_the_build(tmp_path, monkeypatch):
@@ -1061,20 +1092,27 @@ def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_s
             calls["n"] += 1
             if calls["n"] == 1:
                 destination.rename(place)
-                if link:
+                if link == "link":
                     destination.symlink_to(outside, target_is_directory=True)
+                elif link == "directory":
+                    destination.mkdir()  # another real directory at the same path
             return descriptor
 
         return opening
 
-    for place, link in ((destination.with_name(destination.name + "_moved"), True), (tmp_path / "away", False)):
+    for place, link in ((destination.with_name(destination.name + "_moved"), "link"), (tmp_path / "away", None), (tmp_path / "away2", "directory")):
         monkeypatch.setattr(hc, "_open_store_directory", moved_once_opened(place, link))
         status, lines = command(world, "record")
         monkeypatch.setattr(hc, "_open_store_directory", real)
         assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
         assert list(place.iterdir()) == [] and list(outside.iterdir()) == []  # what was written is removed
-        if link:
+        if link == "link":
             destination.unlink()
+        elif link == "directory":
+            assert list(destination.iterdir()) == []
+            destination.rmdir()
+        else:
+            assert not destination.exists()  # the second walk makes nothing
         place.rename(destination)
     status, lines = command(world, "record")
     assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is {word}")
