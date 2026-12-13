@@ -1910,7 +1910,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **D2 (P2):** the closure record can be written through a link.
   - **D3 (P2):** `check-plan` accepts malformed ledgers.
 
-  Next: the fixes, before any collection.
+  The owner ruled that a mismatch found by `check-plan` after the run
+  voids it, with a value-free incident record, and blocks RBT-106 for the
+  owner's ruling. The fixes are `4978a2c`..`bf28941`; full suite 4 passed
+  (9,686 passed, 0 failed). Next: re-review 2, before any collection.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3205,7 +3208,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   the guard is to be re-shut at the close; the full suite passed (9,654
   passed, 0 failed); the code review FAILED (C1-C7, 2026-12-13); fixed, full
   suite 3 passed (9,676 passed, 0 failed, `762c16a`); re-review 1 FAILED
-  (2026-12-13); next the fixes, before any collection.
+  (2026-12-13); fixed, full suite 4 passed (9,686 passed, 0 failed,
+  `bf28941`); next re-review 2, before any collection.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
