@@ -516,6 +516,25 @@ def test_a_unit_read_afresh_never_adopts_rows_already_held(tmp_path):
     assert "holdout rows are not the ones this collection expects before it persists" in reports[0].detail
 
 
+def test_a_re_request_stopped_after_its_commit_is_recovered_from_its_prepared_read(tmp_path, monkeypatch):
+    store, database, coinbase = evidence_store(tmp_path), HoldoutDatabase(), hc.VENUES["coinbase"]
+    real = run.EvidenceStore.complete
+
+    def stopping(self, source, unit, **kwargs):
+        raise KeyboardInterrupt  # after the re-request's commit, before its DONE.json
+
+    with hc.registered_sources():
+        assert run.run_unit(context(VenueApi({"coinbase": COINBASE_GAP}), store, database), hc.SOURCE, "coinbase").status == "DONE"
+        monkeypatch.setattr(run.EvidenceStore, "complete", stopping)
+        with pytest.raises(KeyboardInterrupt):
+            run.run_unit(context(VenueApi(), store, database), hc.MISSING_SOURCE, "coinbase")  # the three hours returned
+        assert store.has_prepared_marker(hc.MISSING_SOURCE, "coinbase") and len(database.held(coinbase)) == len(ALL_HOURS)
+        monkeypatch.setattr(run.EvidenceStore, "complete", real)
+        report = run.run_unit(context(VenueApi(), store, database), hc.MISSING_SOURCE, "coinbase")
+    assert report.status == "DONE" and len(database.held(coinbase)) == len(ALL_HOURS)
+    assert json.loads((store.unit_dir(hc.MISSING_SOURCE, "coinbase") / run.DONE_FILE).read_bytes())["persisted"] == {hc.TABLE: 3}
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -722,6 +741,8 @@ def test_verify_refuses_a_record_whose_provenance_is_its_own_claim(world):
     assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
     rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes({**record, "code_commit": "d" * 40}))  # the right ticket, another commit
     assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
+    rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes({**record, "ticket": "RBT-999"}))  # this commit, another ticket
+    assert command(world, "verify") == (1, ["holdout inputs: NOT reproduced"])
     rewrite(staged / hc.COLLECTION_FILE, tr.canonical_json_bytes(record))
     assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
 
@@ -841,6 +862,19 @@ def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_s
     status, lines = command(world, "record")
     assert status == 2 and "is not the one its results make at this code commit" in lines[-1]
     path.write_bytes(genuine)
+    index = world.public / tp.PUBLIC_DIRECTORY / tr.report_index_file(tr.HOLDOUT_PLAN_ID)
+    held_index = index.read_bytes()
+    index.write_bytes(held_index.replace(b"RBT-106", b"RBT-107"))  # the public index not the report's
+    status, lines = command(world, "record")
+    assert status == 2 and "is not the one its results make at this code commit" in lines[-1]
+    index.write_bytes(held_index)
+    (reports / "notes.txt").write_bytes(b"beside the report")  # verify-report requires the report alone
+    status, lines = command(world, "record")
+    assert status == 2 and "alone in its directory" in lines[-1]
+    (reports / "notes.txt").unlink()
+    collection = (world.root / tr.HOLDOUT_INPUTS / hc.COLLECTION_FILE).read_bytes()
+    with pytest.raises(tr.TrendRunnerRefused, match="is not the one its results make at this code commit"):
+        hc.holdout_record(world.root, world.public, collection, CODE, ticket="RBT-999")  # a report of another ticket
     status, lines = command(world, "record")
     assert (status, lines[-1]) == (0, f"plan {tr.HOLDOUT_PLAN_ID}: RECORD.json (private) written; the classification word is {word}")
     record = json.loads((world.root / hc.RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID / hc.RECORD_FILE).read_bytes())
