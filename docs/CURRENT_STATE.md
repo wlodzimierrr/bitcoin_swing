@@ -1889,8 +1889,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     close, so RBT-007's and RBT-007A's V1 checks, which refuse while it is
     lifted, work again.
 
-  Next: the full suite, the code's review, then the collection, the one run
-  and the record.
+  The full suite passed at `0d518e1` (9,654 passed, 0 failed), after a fix
+  to the V1 frozen-code tests' handling of modules other tests load. Next:
+  the code's independent review, then the collection, the one run and the
+  record.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3182,8 +3184,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, IN_PROGRESS: the owner's rulings
   on the collection, the public word and missing hours are recorded
   (2026-12-12); the code is implemented (`43b068b`, the guard lifted) and
-  the guard is to be re-shut at the close; next the full suite and the
-  code's review.
+  the guard is to be re-shut at the close; the full suite passed (9,654
+  passed, 0 failed); next the code's independent review.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
