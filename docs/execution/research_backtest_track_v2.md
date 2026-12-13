@@ -6837,8 +6837,18 @@ request bound, until a direct test was added.
 - **RBT-007's and RBT-007A's frozen-code checks** pass, in their
   open-period form.
 - `compileall` and `git diff --check` pass.
-- **The full suite** runs at the commit of these notes. Its result is
-  recorded next.
+- **Full suite 1, at `69315d6`, FAILED.** 9,650 passed and 2 failed: the
+  two V1 frozen-code tests. In a full test process, other tests load
+  `holdout_collect.py` and `backfill_transport.py`, and those tests
+  compare every loaded module.
+  - Neither file is loaded by the V1 runner or the diagnosis themselves.
+    A new test shows it, so neither meets the V1 commands' own check.
+  - **The fix (`0d518e1`):** `holdout_collect.py` joins the post-freeze
+    modules, absent from the frozen commit, like the trend modules.
+    `backfill_transport.py` is set aside as a frozen V1 file changed by
+    the owner's ruling, once the test asserts its only difference is the
+    one added host line.
+- **The full suite** runs again at `0d518e1`. Its result is recorded next.
 - **Nothing was fetched or read:** no 2026 observation exists yet.
 
 **What follows the review, on the owner's PC.**
