@@ -365,6 +365,11 @@ def test_the_read_back_refuses_unless_read_only_and_exactly_the_collected_hours(
     fewer.rows.pop(next(key for key, row in fewer.rows.items() if row["provider"] == "bitstamp"))
     with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours and values its collection returned"):
         hc.holdout_files(collected.store, fewer)
+    changed = _with(collected.database)  # review C1: the same hours, one value changed since the collection
+    key = next(key for key, row in changed.rows.items() if row["provider"] == "bitstamp")
+    changed.rows[key] = {**changed.rows[key], "volume": changed.rows[key]["volume"] + 1}
+    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours and values its collection returned"):
+        hc.holdout_files(collected.store, changed)
 
 
 def _with(database: HoldoutDatabase, **changes: Any) -> HoldoutDatabase:
@@ -543,6 +548,44 @@ def test_a_re_request_summary_that_is_no_partition_is_refused(collected, monkeyp
         hc.holdout_files(collected.store, collected.database)
 
 
+def test_a_first_collection_summary_binding_no_rows_is_refused(collected, monkeypatch):
+    real = collected.store.completed
+
+    def forged(source, unit):
+        record, files = real(source, unit)
+        if source == hc.SOURCE and unit == "bitfinex":
+            summary = {key: value for key, value in json.loads(files["summary.json"]).items() if key != "rows_sha256"}
+            return record, {**files, "summary.json": json.dumps(summary).encode()}
+        return record, files
+
+    monkeypatch.setattr(collected.store, "completed", forged)
+    with pytest.raises(run.BackfillRefused, match="bitfinex: its first collection's summary is not this venue's, or binds no rows"):
+        hc.holdout_files(collected.store, collected.database)
+
+
+def _git(directory: Path, *args: str) -> str:
+    environment = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin", "HOME": str(directory)}
+    return subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True, check=True, env=environment).stdout.strip()
+
+
+def test_a_build_commit_off_the_checkouts_history_or_with_other_code_does_not_hold(tmp_path):
+    path = Path("btc_predictor/research_backtest/holdout_collect.py")
+    (tmp_path / path).parent.mkdir(parents=True)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / path).write_text("one\n")
+    _git(tmp_path, "add", str(path))
+    _git(tmp_path, "commit", "-q", "-m", "one")
+    first = _git(tmp_path, "rev-parse", "HEAD")
+    _git(tmp_path, "checkout", "-q", "--orphan", "other")
+    _git(tmp_path, "commit", "-q", "-m", "elsewhere")
+    elsewhere = _git(tmp_path, "rev-parse", "HEAD")  # the same file, off main's history
+    _git(tmp_path, "checkout", "-q", "main")
+    assert hc.build_commit_holds(tmp_path, first) and not hc.build_commit_holds(tmp_path, elsewhere)
+    (tmp_path / path).write_text("two\n")
+    _git(tmp_path, "commit", "-q", "-am", "two")
+    assert not hc.build_commit_holds(tmp_path, first)  # an ancestor, but its collection code is not this one
+
+
 def test_the_build_commit_must_be_an_ancestor_holding_this_collection_code():
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPOSITORY, capture_output=True, text=True, check=True).stdout.strip()
     path = "btc_predictor/research_backtest/holdout_collect.py"
@@ -582,6 +625,7 @@ def test_check_plan_ties_the_run_to_the_verified_inputs(world):
     bars = build.parse_input_file(spec.series, gzip.decompress((staged / name).read_bytes()))
     other = replace(bars[3], close=bars[3].close + 1, high=max(bars[3].high, bars[3].close + 1))
     (staged / name).write_bytes(run.deterministic_gzip(build.input_file_bytes(spec.series, [*bars[:3], other, *bars[4:]])))  # valid, but not the verified file
+    assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])  # the file on disk
     holdout_plan_in(world, world.root)  # a run on the replaced file binds its digest
     assert command(world, "check-plan") == (1, [f"plan {tr.HOLDOUT_PLAN_ID}: does NOT bind the verified holdout inputs"])
 
@@ -601,6 +645,18 @@ def test_the_record_holds_the_word_the_rule_the_comparisons_and_the_limitations_
     assert sorted(path.name for path in reports.iterdir()) == [tr.HOLDOUT_REPORT_FILE]  # the report's directory holds the report alone
     status, lines = command(world, "record")
     assert status == 2 and "a record is never rewritten" in lines[-1]
+
+
+def test_the_record_refuses_a_plan_that_does_not_bind_the_verified_inputs(world):
+    assert command(world, "build")[0] == 0
+    holdout_plan_in(world, world.root)
+    staged = world.root / tr.HOLDOUT_INPUTS
+    record = json.loads((staged / hc.COLLECTION_FILE).read_bytes())
+    record["venues"]["BITFINEX"]["sha256"] = "0" * 64
+    (staged / hc.COLLECTION_FILE).write_bytes(tr.canonical_json_bytes(record))
+    status, lines = command(world, "record")
+    assert status == 2 and "does not bind the verified holdout inputs, so nothing is recorded" in lines[-1]
+    assert not (world.root / hc.RECORD_LAYOUT).exists()
 
 
 def test_the_records_limitations_are_policy_v8_section_15s():
