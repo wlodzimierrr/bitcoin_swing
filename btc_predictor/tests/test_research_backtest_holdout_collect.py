@@ -629,7 +629,7 @@ def test_a_transport_failure_after_some_pages_is_journaled(tmp_path):
     assert not store.has_directory(hc.SOURCE, "bitstamp")
 
 
-@pytest.mark.parametrize("stop", [KeyboardInterrupt(), ConnectionResetError("reset")])
+@pytest.mark.parametrize("stop", [KeyboardInterrupt(), ConnectionResetError("reset at 50000.5")])
 def test_an_interrupted_attempt_after_some_pages_is_journaled(tmp_path, stop):
     store = evidence_store(tmp_path)
     with pytest.raises(type(stop)):
@@ -637,6 +637,7 @@ def test_an_interrupted_attempt_after_some_pages_is_journaled(tmp_path, stop):
     journal = journal_of(store, hc.SOURCE, "bitstamp", 0)
     assert [line.get("status") for line in journal[1:2]] == [200] and journal[2]["no_response"] == type(stop).__name__
     assert journal[3]["outcome"] == type(stop).__name__ and len(journal) == 4 and not store.has_directory(hc.SOURCE, "bitstamp")
+    assert not any(character.isdigit() for character in journal[3]["detail"])  # an exception's text, its digits masked
 
 
 def test_a_process_killed_after_a_response_leaves_the_journal_written_so_far(tmp_path):
