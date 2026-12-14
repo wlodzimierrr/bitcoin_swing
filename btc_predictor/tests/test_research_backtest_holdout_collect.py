@@ -893,6 +893,97 @@ def test_the_read_back_binds_both_units_instants_through_their_intents(tmp_path)
         intent.write_bytes(held)
 
 
+def test_a_journal_whose_name_could_not_be_synced_is_never_finished(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = hc._fsync_directory
+    state = {"failed": False}
+
+    def failing(path: Path) -> None:
+        final = store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitfinex.0000.jsonl"
+        if not state["failed"] and path == store.base / hc.ATTEMPTS and final.exists():
+            state["failed"] = True
+            raise OSError("the directory refused the sync")  # re-review 6 (E1): after the journal's rename
+        real(path)
+
+    monkeypatch.setattr(hc, "_fsync_directory", failing)
+    with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be finished"):
+        hc.collect(context(VenueApi(), store, database))
+    assert [path.name for path in (store.base / hc.ATTEMPTS).iterdir()] == [f"{hc.SOURCE}.bitfinex.0000.jsonl.partial"]  # undone
+    assert hc.completing_journal(store, hc.SOURCE, "bitfinex") is None
+    reports = hc.collect(context(VenueApi(), store, database))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "has no whole journal" in reports[0].detail
+
+
+def test_a_journal_footer_covers_a_line_whose_sync_failed(tmp_path, monkeypatch):
+    store, real_sync, real_line = evidence_store(tmp_path), os.fsync, hc.AttemptJournal._line
+    state = {"received": 0, "fail": False}
+
+    def line(self: Any, record: Any) -> None:
+        if record.get("kind") == "received" and self.unit == "bitstamp":
+            state["received"] += 1
+            state["fail"] = state["received"] == 2  # the second response's line: written, its sync failing
+        try:
+            real_line(self, record)
+        finally:
+            state["fail"] = False
+
+    def failing(descriptor: int) -> None:
+        if state["fail"]:
+            raise OSError("the disk refused the sync")
+        real_sync(descriptor)
+
+    monkeypatch.setattr(hc.AttemptJournal, "_line", line)
+    monkeypatch.setattr(hc.os, "fsync", failing)
+    reports = hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+    monkeypatch.setattr(hc.os, "fsync", real_sync)
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "REFUSED")]
+    data = (store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitstamp.0000.jsonl").read_bytes()
+    body, _, footer = data.rstrip(b"\n").rpartition(b"\n")
+    assert sum(1 for item in body.splitlines() if json.loads(item).get("kind") == "received") == 2  # the unsynced line held
+    assert json.loads(footer)["journal_sha256"] == hashlib.sha256(body + b"\n").hexdigest()  # every byte before it
+
+
+def test_a_persisting_re_request_needs_its_first_collection_persisted(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    assert {r.status for r in hc.collect(context(VenueApi({"bitfinex": {hc.FIRST_HOUR + 3 * HOUR}}), store, None))} == {"DONE"}  # a dry run
+    changed = VenueApi({"bitfinex": {hc.FIRST_HOUR + 3 * HOUR, hc.FIRST_HOUR + 4 * HOUR}})  # the replay now differs
+    reports = hc.collect(context(changed, store, database), stop_on_refusal=False)
+    statuses = {(report.source, report.unit): (report.status, report.detail) for report in reports}
+    assert statuses[(hc.SOURCE, "bitfinex")][0] == "REFUSED"
+    status, detail = statuses[(hc.MISSING_SOURCE, "bitfinex")]
+    assert status == "REFUSED" and "its first collection is not persisted" in detail  # re-review 6 (H1)
+    assert database.held(hc.VENUES["bitfinex"]) == []
+
+
+def test_the_writer_opens_its_own_directories_whatever_the_mode_made(world, monkeypatch):
+    real = os.mkdir
+
+    def unreadable(path: Any, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        if dir_fd is None:
+            return real(path, mode)
+        return real(path, mode & 0o377, dir_fd=dir_fd)  # re-review 6 (F2): as a umask removing the owner's read
+
+    monkeypatch.setattr(hc.os, "mkdir", unreadable)
+    assert command(world, "build")[0] == 0
+    store = hc.HoldoutEvidenceStore(world.root, public_repository=REPOSITORY)
+    hc.write_once(store, Path("research_backtest_v2") / "fresh" / "deeper" / "leaf", {"a.json": b"{}"})  # each made usable
+    monkeypatch.setattr(hc.os, "mkdir", real)
+    assert (world.root / "research_backtest_v2" / "fresh" / "deeper" / "leaf" / "a.json").read_bytes() == b"{}"
+    assert command(world, "verify") == (0, ["holdout inputs: reproduced byte for byte"])
+
+
+def test_a_completing_journal_counts_only_once_its_directory_syncs(tmp_path, monkeypatch):
+    store = evidence_store(tmp_path)
+    assert {report.status for report in hc.collect(context(VenueApi(), store, HoldoutDatabase()))} == {"DONE"}
+    assert hc.completing_journal(store, hc.SOURCE, "bitfinex") is not None
+
+    def failing(path: Path) -> None:
+        raise OSError("the directory refused the sync")
+
+    monkeypatch.setattr(hc, "_fsync_directory", failing)
+    assert hc.completing_journal(store, hc.SOURCE, "bitfinex") is None
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

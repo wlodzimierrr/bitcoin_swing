@@ -32,7 +32,6 @@ The commands, each refused while the RBT-001 guard is shut, which RBT-106 lifts 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import json
 import os
@@ -381,6 +380,19 @@ def _write_all(descriptor: int, data: bytes) -> None:
         view = view[written:]
 
 
+def _read_back(descriptor: int) -> bytes:
+    """Every byte a file holds, read through its descriptor."""
+
+    size, chunks, offset = os.fstat(descriptor).st_size, [], 0
+    while offset < size:
+        chunk = os.pread(descriptor, size - offset, offset)
+        if not chunk:
+            raise OSError("a read made no progress")
+        chunks.append(chunk)
+        offset += len(chunk)
+    return b"".join(chunks)
+
+
 def _fsync_directory(path: Path) -> None:
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -506,7 +518,8 @@ def _sha256(value: Any) -> bool:
 def missing_hours_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
     """A venue's missing hours requested once more (owner ruling 2026-12-12), one adapter call per run of them."""
 
-    _, first = _first_collection(ctx.store, unit, persisted=False)  # a persisting re-request checks the rows held
+    # re-review 6 (H1): a persisting re-request needs its first collection persisted, with its intent's instant
+    _, first = _first_collection(ctx.store, unit, persisted=ctx.connect is not None)
     runs = runs_of(first["missing"])
     intent = Intent(ctx.store, MISSING_SOURCE, unit)
     spec, rows = read_hours(ctx.fetcher(), unit, runs, "holdout missing hours")
@@ -563,7 +576,6 @@ class AttemptJournal:
         self.ctx, self.source, self.unit = ctx, source, unit
         self.descriptor: int | None = None
         self.path: Path | None = None
-        self.digest = hashlib.sha256()  # every line written so far (re-review 5, E1)
 
     def _open(self) -> int:
         if self.descriptor is None:
@@ -574,7 +586,7 @@ class AttemptJournal:
                 path = directory / f"{self.source}.{self.unit}.{number:04d}.jsonl"
                 if not (path.exists() or path.is_symlink()):
                     try:  # re-review 5 (E1): written as a partial journal, renamed only once whole and synced
-                        self.descriptor = os.open(Path(f"{path}.partial"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_APPEND, 0o644)
+                        self.descriptor = os.open(Path(f"{path}.partial"), os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_APPEND, 0o644)
                         self.path = path
                         break
                     except FileExistsError:
@@ -589,7 +601,6 @@ class AttemptJournal:
             data = tr.canonical_json_bytes(record) + b"\n"
             _write_all(descriptor, data)  # re-review 2 (E1): the whole line
             os.fsync(descriptor)
-            self.digest.update(data)
         except OSError:
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be written") from None
 
@@ -659,18 +670,30 @@ class AttemptJournal:
     def close(self, outcome: str, detail: str = "") -> None:
         if self.descriptor is None and outcome == "SKIPPED":
             return  # a skipped unit sends nothing
-        self._open()
-        line: dict[str, Any] = {"outcome": outcome, "detail": run.masked(detail), "journal_sha256": self.digest.hexdigest()}
+        descriptor = self._open()
+        try:  # re-review 6 (E1): the digest of every byte the journal holds, read back through its descriptor
+            held = _read_back(descriptor)
+        except OSError:
+            raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be written") from None
+        line: dict[str, Any] = {"outcome": outcome, "detail": run.masked(detail), "journal_sha256": sha256_hex(held)}
         if outcome == "DONE":  # re-review 4 (E1): the completion this attempt wrote, by its digest
             line["done_sha256"] = _done_digest(self.ctx.store, self.source, self.unit)
         self._line(line)  # re-review 5 (E1): naming the digest of every line before it
-        descriptor, self.descriptor = self._open(), None
+        self.descriptor = None
         os.close(descriptor)
         assert self.path is not None
+        partial = Path(f"{self.path}.partial")
         try:  # re-review 5 (E1): only a whole, synced journal is renamed from its partial name
-            os.rename(Path(f"{self.path}.partial"), self.path)
-            _fsync_directory(self.path.parent)
+            os.rename(partial, self.path)
         except OSError:
+            raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be finished") from None
+        try:
+            _fsync_directory(self.path.parent)
+        except OSError:  # re-review 6 (E1): never finished unless durably so; the rename is undone
+            try:
+                os.rename(self.path, partial)
+            except OSError:
+                pass
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be finished") from None
 
 
@@ -714,6 +737,10 @@ def completing_journal(store: run.EvidenceStore, source: str, unit: str) -> Path
         return None
     directory = store.base / ATTEMPTS
     if directory.is_symlink() or not directory.is_dir():
+        return None
+    try:  # re-review 6 (E1): a finished journal counts once its name is durable
+        _fsync_directory(directory)
+    except OSError:
         return None
     for path in sorted(directory.glob(f"{source}.{unit}.*.jsonl")):
         if path.is_symlink() or not path.is_file():
@@ -1028,6 +1055,7 @@ def _open_store_directory(root: Path, parts: Sequence[str], *, create: bool = Tr
             if create:
                 try:
                     os.mkdir(part, 0o755, dir_fd=descriptor)
+                    os.chmod(part, 0o755, dir_fd=descriptor)  # re-review 6 (F2): whatever the umask
                 except FileExistsError:
                     pass
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
@@ -1087,7 +1115,12 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
                 continue
             raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{relative.parent / entry} exists; it is never rewritten")
         os.mkdir(partial, 0o755, dir_fd=parent)
-        directory = os.open(partial, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:  # re-review 6 (F2): usable whatever the umask, or removed
+            os.chmod(partial, 0o755, dir_fd=parent)
+            directory = os.open(partial, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        except OSError:
+            os.rmdir(partial, dir_fd=parent)
+            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative.parent / partial} could not be opened; nothing is kept") from None
         try:
             written: dict[str, tuple[int, int]] = {}
             for file_name, data in sorted(files.items()):
