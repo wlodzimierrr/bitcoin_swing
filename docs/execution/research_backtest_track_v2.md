@@ -6726,6 +6726,7 @@ committed evidence is untouched.
 - **Re-review 5's fixes (2026-12-14):** `0eb1828`, `d3c4253` and `04da41e`.
 - **Re-review 6's fixes (2026-12-14):** `6206336`.
 - **Re-review 7's fixes (2026-12-14):** `5449f55`.
+- **Re-review 9's fixes (2026-12-14):** `48cc985` and `4622d22`.
 - **Re-review 8's fixes (2026-12-14):** `d5b0bc0` and `e8c18fb`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
@@ -6825,7 +6826,11 @@ still refused.
     only once its directory syncs (re-review 6). A journal is torn from
     before each line's write until the whole line is written, so an
     error or an interruption between its writes leaves it under its
-    partial name, never finished (re-reviews 7 and 8).
+    partial name, never finished (re-reviews 7 and 8). A torn journal
+    takes no further line, so it stays torn for the rest of its attempt,
+    on the opener's path as on the fetcher's. The wrappers' failure lines
+    are best-effort, and the failure itself goes on unchanged
+    (re-review 9).
   - A completed unit needs the whole journal of its completing attempt:
     a finished journal, its last line the `DONE` outcome naming the
     digest of every line before it and of the unit's `DONE.json` as it
@@ -6886,7 +6891,8 @@ still refused.
   after it, a failed reopen of the store's root included, go through the
   same rollback (re-reviews 5 and 8). The emptied directory is then
   removed from its name while that name holds the very directory, so a
-  retry is not refused (re-review 8).
+  retry is not refused (re-review 8), on the walk's not-in-place branch
+  too, a failed reopen of the root included (re-review 9).
 - **`verify`.** It reads back again and makes the files and the record
   again, comparing byte for byte. The ticket comes from its command and
   the build commit from the checkout, exactly, never from the record
@@ -6967,10 +6973,11 @@ still refused.
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 91 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 95 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
   re-review 3, 71 before re-review 4, 74 before re-review 5, 80 before
-  re-review 6, 85 before re-review 7, 88 before re-review 8). They use a
+  re-review 6, 85 before re-review 7, 88 before re-review 8, 91 before
+  re-review 9). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -7055,7 +7062,11 @@ still refused.
     - an interruption just after the writer's rename, with nothing kept
       and a retry succeeding;
     - a lock made under a umask removing the owner's write, and a
-      read-only lock file, each reopened.
+      read-only lock file, each reopened;
+  - **re-review 9's fixes:**
+    - a torn exchange line, by an error or an interruption, staying torn
+      through both wrappers;
+    - a failed reopen after the rename, then a retry going through.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7197,6 +7208,18 @@ The tests kill all 6, and the control passes. One first survived, the
 identity check, until a test put an empty replacement directory at the
 written name.
 
+**Re-review 9's fixes: 4 mutants of the new code.** Earlier rounds'
+mutants were killed by tests that stand unchanged. The 4 cover:
+- the torn journal's refusal of any further line;
+- the two wrappers' best-effort failure lines;
+- the not-in-place branch's removal of the emptied directory.
+
+The tests kill all 4, and the control passes. One first survived: the
+opener's best-effort failure line. A test then failed that line's sync
+during a network failure the transport retries. Its first run missed
+the case: the line was the journal's first, so the header written
+before it reset the test's hook.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7228,6 +7251,10 @@ written name.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 9's fixes (2026-12-14).**
+- **The collection module:** 95 passed.
 - **Nothing was fetched or read.**
 
 **Validation of re-review 8's fixes (2026-12-14).**
