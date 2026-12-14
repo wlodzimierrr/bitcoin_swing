@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-13
+- **Last updated:** 2026-12-14
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1939,7 +1939,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **E1:** a dry run's journal;
   - **G1:** the rollback by name.
 
-  Next: the fixes, before any collection.
+  The owner ruled that the owner's own processes moving the store's
+  directories during the collection are a named residual, outside the
+  threat model. The fixes are `18d8b65`..`51a8172`; full suite 7 passed
+  (9,705 passed, 0 failed). Next: re-review 5, before any collection.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3237,8 +3240,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-12-13); fixed, full suite 4 passed (9,686 passed, 0 failed,
   `bf28941`); re-review 2 FAILED (2026-12-13); fixed, full suite 5 passed (9,696
   passed, 0 failed, `5a78f39`); re-review 3 FAILED (2026-12-13); fixed, full suite 6 passed (9,702
-  passed, 0 failed, `8baaedf`); re-review 4 FAILED (2026-12-13); next the fixes, before any
-  collection.
+  passed, 0 failed, `8baaedf`); re-review 4 FAILED (2026-12-13); fixed, full suite 7 passed (9,705
+  passed, 0 failed, `51a8172`); next re-review 5, before any collection.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
