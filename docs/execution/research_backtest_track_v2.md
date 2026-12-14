@@ -6722,6 +6722,7 @@ committed evidence is untouched.
 - **Re-review 2's fixes (2026-12-13):** `fe74570`, `aaefb1d` and
   `cb50882`.
 - **Re-review 3's fixes (2026-12-13):** `3f90e99` and `4632c8c`.
+- **Re-review 4's fixes (2026-12-13 and 14):** `18d8b65` and `d0c3ec3`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6785,7 +6786,10 @@ still refused.
 
   So an attempt refused before inserting leaves no intent. Rows another
   writer inserted, before or after an intent, carry another instant. No
-  retry adopts rows that this unit did not insert.
+  retry adopts rows that this unit did not insert. After a fresh insert
+  too, every row of the unit must carry this insert's own instant. So a
+  same bar another writer inserted at its own instant, which the
+  insert-or-ignore keeps, refuses (re-review 4).
 - **The re-request (owner ruling).** Each venue's missing hours, from its
   first collection's summary, are requested once, one adapter call per run
   of hours. A still-missing hour stays a preserved gap.
@@ -6800,11 +6804,14 @@ still refused.
     journal wraps the opener for the attempt and passes every answer on
     unchanged (re-review 2). An answer from another URL is journaled
     without its body and passed on unread, so the transport refuses it
-    exactly as before (re-review 3).
+    exactly as before (re-review 3). An HTTP error answered from another
+    URL is journaled and refused before its body is read (re-review 4).
   - Every line is written whole; a short write is continued. A journal
     that cannot be written refuses the attempt (re-review 2).
   - A completed unit needs the whole journal of its completing attempt:
-    the `DONE` outcome last, and the unit's own response digests.
+    the `DONE` outcome last, naming the digest of the unit's `DONE.json`
+    as it stands, and the unit's own response digests. So an earlier
+    attempt's journal never counts, a dry run's included (re-review 4).
     `collect` refuses a skipped unit without one, and `build` and
     `verify` refuse too (re-review 3).
   - Last, the attempt's outcome: the report's status, a refusal's code,
@@ -6845,10 +6852,13 @@ still refused.
   - the directory is renamed into place.
 
   Once the files are renamed into place, the writer walks from the
-  store's root again without following a link. It
-  requires the same directory it wrote into. A directory moved, within
-  or out of the store, or a link put in its place, has what was written
-  removed, and the write refuses (re-review 3).
+  store's root again, without following a link, down to the new
+  directory itself, which must be the very directory it wrote into
+  (re-reviews 3 and 4). Otherwise the files it wrote are removed through
+  the descriptor that wrote them: every entry that is one of them, by its
+  device and inode, under whatever name it now has, and never another
+  file. The directory stays where it was moved, and the write refuses
+  (re-review 4).
 - **`verify`.** It reads back again and makes the files and the record
   again, comparing byte for byte. The ticket comes from its command and
   the build commit from the checkout, exactly, never from the record
@@ -6913,16 +6923,18 @@ still refused.
 6. **The equivalence left out.** Taking the word from the stored report,
    after the byte-for-byte check, is equivalent to taking it from the
    remade report. The mutants leave it out.
-7. **What the confinement leaves.** A process of the owner's own account
-   that moves the store's directories during a write could see the
-   written bytes until the writer's walk after the rename finds the move.
-   The writer then removes them and refuses. No file system lets a process
+7. **What the confinement leaves (owner ruling 2026-12-13).** Processes of
+   the owner's own account that move the store's directories during the
+   collection are outside the threat model, a named residual. Such a
+   process could see the written bytes until the writer's walk after the
+   rename finds the move; the writer then removes them and refuses. A
+   move after that walk is not detected. No file system lets a process
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 71 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 74 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
-  re-review 3). They use a
+  re-review 3, 71 before re-review 4). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -6974,7 +6986,14 @@ still refused.
       a `DONE` journal of other responses;
     - an intent naming other rows;
     - a directory moved within or out of the store during the record's
-      write, with nothing kept.
+      write, with nothing kept;
+  - **re-review 4's fixes:**
+    - another writer's same bar at its own instant, refused after a
+      fresh insert;
+    - an error answered from another URL, refused unread;
+    - a dry run's journal not completing a persisted unit;
+    - the new directory moved out just after the rename, with a
+      replacement at its name left untouched.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7064,6 +7083,20 @@ The tests kill all 54, and the control passes. Six first survived until
 tests reached each check. One of them, the writer's first walk, was
 redundant with its second and was removed.
 
+**Re-review 4's fixes: 8 mutants of the new code.** Round 4's other 47
+were killed at `4632c8c`, and the tests that killed them stand
+unchanged, but for the record test's moved-directory cases. The 8 cover:
+- the instant checked after a fresh insert;
+- the error from another URL;
+- the `DONE` line's digest, written and checked;
+- the walk down to the new directory;
+- the rollback's identity, both ways.
+
+The tests kill all 8, and the control passes. One first survived: the
+rollback removing a file regardless of its identity. The test then
+renamed this write's file inside the moved directory, and the rollback
+came to scan the directory for its files' inodes under any name.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7095,6 +7128,10 @@ redundant with its second and was removed.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 4's fixes (2026-12-14).**
+- **The collection module:** 74 passed.
 - **Nothing was fetched or read.**
 
 **Validation of re-review 3's fixes (2026-12-13).**
