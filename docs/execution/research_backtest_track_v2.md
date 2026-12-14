@@ -6724,6 +6724,7 @@ committed evidence is untouched.
 - **Re-review 3's fixes (2026-12-13):** `3f90e99` and `4632c8c`.
 - **Re-review 4's fixes (2026-12-13 and 14):** `18d8b65` and `d0c3ec3`.
 - **Re-review 5's fixes (2026-12-14):** `0eb1828`, `d3c4253` and `04da41e`.
+- **Re-review 6's fixes (2026-12-14):** `6206336`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6813,8 +6814,12 @@ still refused.
   - Every line is written whole; a short write is continued. A journal
     that cannot be written refuses the attempt (re-review 2).
   - A journal is written under a partial name. Its last line names the
-    digest of every line before it. Only once that line is synced is the
-    journal renamed to its finished name (re-review 5).
+    digest of every byte before it, read back through the journal's
+    descriptor, so a line whose sync failed is covered too (re-review 6).
+    Only once that line is synced is the journal renamed to its finished
+    name (re-review 5). A failed sync of the directory after the rename
+    undoes it, and a completing journal counts only once its directory
+    syncs (re-review 6).
   - A completed unit needs the whole journal of its completing attempt:
     a finished journal, its last line the `DONE` outcome naming the
     digest of every line before it and of the unit's `DONE.json` as it
@@ -6859,7 +6864,9 @@ still refused.
   following a link (re-review 2):
   - they go into a fresh partial directory, each file synced;
   - the files and the directory are made read-only, each mode set on its
-    descriptor, whatever the umask (re-review 3);
+    descriptor, whatever the umask (re-review 3); each directory the
+    writer makes has its mode set before it is opened, and a partial one
+    that cannot be opened is removed (re-review 6);
   - the directory is renamed into place.
 
   Once the files are renamed into place, the writer walks from the
@@ -6923,8 +6930,9 @@ still refused.
    `backfill_ohlcv` (its epoch parsers and decoding context) are reused,
    never changed.
 3. **The re-request's input.** It reads the missing hours from the first
-   collection's DONE-bound summary. It needs that unit complete; a
-   persisting re-request then checks the rows held.
+   collection's DONE-bound summary. It needs that unit complete. A
+   persisting re-request needs it persisted, with its intent's instant,
+   and then checks the rows held (re-review 6).
 4. **A recovered unit's count.** A unit whose rows a stopped run committed
    records them as persisted, though this attempt inserted none: they are
    the rows of its own prepared read.
@@ -6944,9 +6952,10 @@ still refused.
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 80 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 85 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
-  re-review 3, 71 before re-review 4, 74 before re-review 5). They use a
+  re-review 3, 71 before re-review 4, 74 before re-review 5, 80 before
+  re-review 6). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -7013,7 +7022,15 @@ still refused.
     - a journal with a retried `503` removed, refused;
     - the collection record binding each completing journal;
     - a failed walk, or any failure, after the rename, with nothing
-      kept.
+      kept;
+  - **re-review 6's fixes:**
+    - the directory's sync failing after a journal's rename, undone;
+    - a response line's sync failing, covered by the footer;
+    - a completing journal whose directory cannot sync;
+    - a persisting re-request after a dry first pass whose replay
+      refused;
+    - the writer's directories made under a mode removing the owner's
+      read.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7128,6 +7145,15 @@ The tests kill all 10, and the control passes. Two first survived, the
 re-request part's instant and the first intent's presence. A test then
 re-requested rows that came back and removed each intent in turn.
 
+**Re-review 6's fixes: 6 mutants of the new code.** Earlier rounds'
+mutants were killed by tests that stand unchanged. The 6 cover:
+- the footer's read-back digest;
+- undoing the rename, and the completing journal's directory sync;
+- the persisting re-request's need of a persisted first collection;
+- the mode set on each directory the writer makes.
+
+The tests kill all 6 at their first run, and the control passes.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7159,6 +7185,10 @@ re-requested rows that came back and removed each intent in turn.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 6's fixes (2026-12-14).**
+- **The collection module:** 85 passed.
 - **Nothing was fetched or read.**
 
 **Validation of re-review 5's fixes (2026-12-14).**
