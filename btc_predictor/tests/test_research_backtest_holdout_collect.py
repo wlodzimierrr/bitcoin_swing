@@ -860,6 +860,17 @@ def test_a_failed_walk_after_the_rename_removes_what_was_written(world, monkeypa
     assert [item for item in staged.rglob("*") if not item.is_dir()] == []  # the inputs and the record removed
 
 
+def test_any_failure_after_the_rename_removes_what_was_written(world, monkeypatch):
+    def failing(store: Any, parts: Any, descriptor: int) -> bool:
+        raise PermissionError("a failure after the rename")  # re-review 5 (H2): the rollback, then the failure
+
+    monkeypatch.setattr(hc, "_still_in_store", failing)
+    with pytest.raises(PermissionError, match="a failure after the rename"):
+        command(world, "build")
+    staged = world.root / tr.HOLDOUT_INPUTS
+    assert [item for item in staged.rglob("*") if not item.is_dir()] == []
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
