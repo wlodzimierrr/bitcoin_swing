@@ -32,6 +32,7 @@ The commands, each refused while the RBT-001 guard is shut, which RBT-106 lifts 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -308,17 +309,22 @@ def rows_digest(rows: Sequence[Any]) -> str:
     return sha256_hex(tr.canonical_json_bytes(lines))
 
 
-Part = tuple[frozenset[datetime], str]  # hours and the digest of their rows
+Part = tuple[frozenset[datetime], str, "datetime | None"]  # hours, the digest of their rows, their ingestion instant
 
 
 def held_state(rows: Sequence[Any], parts: Sequence[Part]) -> bool:
-    """Whether rows are exactly the parts: their hours exactly the parts' hours, and each part's rows its digest."""
+    """Whether rows are exactly the parts: their hours exactly the parts' hours, each part's rows its digest, and,
+    where a part names its ingestion instant, every one of its rows stamped with it (re-review 5, H1)."""
 
     hours = [_value(row, "timestamp") for row in rows]
-    wanted = frozenset().union(*(part_hours for part_hours, _ in parts)) if parts else frozenset()
+    wanted = frozenset().union(*(part[0] for part in parts)) if parts else frozenset()
     if len(set(hours)) != len(hours) or set(hours) != wanted:
         return False
-    return all(rows_digest([row for row in rows if _value(row, "timestamp") in part_hours]) == digest for part_hours, digest in parts)
+    for part_hours, digest, instant in parts:
+        mine = [row for row in rows if _value(row, "timestamp") in part_hours]
+        if rows_digest(mine) != digest or (instant is not None and any(_value(row, "ingested_at") != instant for row in mine)):
+            return False
+    return True
 
 
 class Intent:
@@ -406,11 +412,9 @@ def persist_holdout_rows(
     by this unit, and are refused (re-reviews 1 to 3)."""
 
     digest, hours = rows_digest(rows), frozenset(row["timestamp"] for row in rows)
-    after = [*before, (hours, digest)]
     held = connection.execute(holdout_statement(spec.series)).mappings().all()
     intended = intent.ingested_at(digest)
-    mine = [row for row in held if _value(row, "timestamp") in hours]
-    if intended is not None and held_state(held, after) and all(_value(row, "ingested_at") == intended for row in mine):
+    if intended is not None and held_state(held, [*before, (hours, digest, intended)]):
         return {TABLE: len(rows)}  # review C2: committed by a run stopped before its DONE.json
     if not held_state(held, before):
         raise BackfillRefused(
@@ -427,8 +431,7 @@ def persist_holdout_rows(
     if persisted != len(rows):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"persisted {persisted} bars, not every row ({len(rows)})")
     held = connection.execute(holdout_statement(spec.series)).mappings().all()
-    stamped = all(_value(row, "ingested_at") == ingested_at for row in held if _value(row, "timestamp") in hours)
-    if not held_state(held, after) or not stamped:  # re-review 4 (C1): the values, and this insert's own instant
+    if not held_state(held, [*before, (hours, digest, ingested_at)]):  # re-review 4 (C1): the values, and this insert's instant
         raise BackfillRefused(
             "PROVIDER_REQUEST_MISMATCH", f"{spec.venue.venue_id}: raw.btc_ohlcv's holdout rows after persisting are not the rows collected"
         )
@@ -487,7 +490,12 @@ def _first_collection(store: run.EvidenceStore, unit: str, *, persisted: bool) -
     if rows + len(missing) != len(hours_between(FIRST_HOUR, LAST_HOUR)):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection's rows and missing hours do not cover the window")
     summary["missing"] = missing
-    summary["part"] = (frozenset(set(hours_between(FIRST_HOUR, LAST_HOUR)) - set(missing)), summary["rows_sha256"])
+    instant = None
+    if record["persisted"] != run.NOT_PERSISTED:  # re-review 5 (H1): the rows' instant, as the unit's intent names it
+        instant = Intent(store, SOURCE, unit).ingested_at(summary["rows_sha256"])
+        if instant is None:
+            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection's intent is missing, or names other rows")
+    summary["part"] = (frozenset(set(hours_between(FIRST_HOUR, LAST_HOUR)) - set(missing)), summary["rows_sha256"], instant)
     return record, summary
 
 
@@ -554,6 +562,8 @@ class AttemptJournal:
     def __init__(self, ctx: run.RunContext, source: str, unit: str) -> None:
         self.ctx, self.source, self.unit = ctx, source, unit
         self.descriptor: int | None = None
+        self.path: Path | None = None
+        self.digest = hashlib.sha256()  # every line written so far (re-review 5, E1)
 
     def _open(self) -> int:
         if self.descriptor is None:
@@ -562,19 +572,24 @@ class AttemptJournal:
             number = 0
             while True:
                 path = directory / f"{self.source}.{self.unit}.{number:04d}.jsonl"
-                try:
-                    self.descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_APPEND, 0o644)
-                    break
-                except FileExistsError:
-                    number += 1
+                if not (path.exists() or path.is_symlink()):
+                    try:  # re-review 5 (E1): written as a partial journal, renamed only once whole and synced
+                        self.descriptor = os.open(Path(f"{path}.partial"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_APPEND, 0o644)
+                        self.path = path
+                        break
+                    except FileExistsError:
+                        pass
+                number += 1
             self._line({"collection_version": COLLECTION_VERSION, "source": self.source, "unit": self.unit, "started_at": iso(self.ctx.clock())})
         return self.descriptor
 
     def _line(self, record: Mapping[str, Any]) -> None:
         try:
             descriptor = self._open()
-            _write_all(descriptor, tr.canonical_json_bytes(record) + b"\n")  # re-review 2 (E1): the whole line
+            data = tr.canonical_json_bytes(record) + b"\n"
+            _write_all(descriptor, data)  # re-review 2 (E1): the whole line
             os.fsync(descriptor)
+            self.digest.update(data)
         except OSError:
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be written") from None
 
@@ -644,12 +659,19 @@ class AttemptJournal:
     def close(self, outcome: str, detail: str = "") -> None:
         if self.descriptor is None and outcome == "SKIPPED":
             return  # a skipped unit sends nothing
-        line: dict[str, Any] = {"outcome": outcome, "detail": run.masked(detail)}
+        self._open()
+        line: dict[str, Any] = {"outcome": outcome, "detail": run.masked(detail), "journal_sha256": self.digest.hexdigest()}
         if outcome == "DONE":  # re-review 4 (E1): the completion this attempt wrote, by its digest
             line["done_sha256"] = _done_digest(self.ctx.store, self.source, self.unit)
-        self._line(line)
-        os.close(self._open())
-        self.descriptor = None
+        self._line(line)  # re-review 5 (E1): naming the digest of every line before it
+        descriptor, self.descriptor = self._open(), None
+        os.close(descriptor)
+        assert self.path is not None
+        try:  # re-review 5 (E1): only a whole, synced journal is renamed from its partial name
+            os.rename(Path(f"{self.path}.partial"), self.path)
+            _fsync_directory(self.path.parent)
+        except OSError:
+            raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be finished") from None
 
 
 class _Answered:
@@ -675,32 +697,38 @@ def _done_digest(store: run.EvidenceStore, source: str, unit: str) -> str | None
     return sha256_hex(path.read_bytes()) if not path.is_symlink() and path.is_file() else None
 
 
-def journal_completes(store: run.EvidenceStore, source: str, unit: str) -> bool:
-    """Re-reviews 3 and 4 (E1): a completed unit has the whole journal of its completing attempt: one whose last line
-    is the ``DONE`` outcome naming the digest of the unit's ``DONE.json`` as it stands, and whose received responses
-    are the unit's own retrievals, digest for digest. An earlier attempt's journal, a dry run's included, names
-    another completion."""
+def completing_journal(store: run.EvidenceStore, source: str, unit: str) -> Path | None:
+    """Re-reviews 3 to 5 (E1): the whole journal of a completed unit's completing attempt, or ``None``. It is a
+    finished journal, renamed from its partial name once its last line was synced, whose last line is the ``DONE``
+    outcome naming the digest of every line before it and of the unit's ``DONE.json`` as it stands, and whose
+    received responses are the unit's own retrievals, digest for digest. An earlier attempt's journal, a dry run's
+    included, names another completion; a journal with a line removed, another digest."""
 
     found = store.completed(source, unit)
     done = _done_digest(store, source, unit)
     if found is None or done is None:
-        return False
+        return None
     try:
         digests = [item["sha256"] for item in json.loads(found[1]["retrievals.json"])]
     except (KeyError, TypeError, ValueError):
-        return False
+        return None
     directory = store.base / ATTEMPTS
     if directory.is_symlink() or not directory.is_dir():
-        return False
+        return None
     for path in sorted(directory.glob(f"{source}.{unit}.*.jsonl")):
-        try:
-            lines = [json.loads(line) for line in path.read_text().splitlines()]
-        except (ValueError, OSError):
+        if path.is_symlink() or not path.is_file():
             continue
-        last = lines[-1] if lines else {}
-        if last.get("outcome") == "DONE" and last.get("done_sha256") == done and [line.get("sha256") for line in lines if line.get("kind") == "received"] == digests:
-            return True
-    return False
+        data = path.read_bytes()
+        body, _, footer = data.rstrip(b"\n").rpartition(b"\n")
+        try:
+            lines = [json.loads(line) for line in data.splitlines()]
+            last = json.loads(footer)
+        except ValueError:
+            continue
+        whole = last.get("journal_sha256") == sha256_hex(body + b"\n" if body else b"") and data.endswith(b"\n")
+        if whole and last.get("outcome") == "DONE" and last.get("done_sha256") == done and [line.get("sha256") for line in lines if line.get("kind") == "received"] == digests:
+            return path
+    return None
 
 
 def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
@@ -722,7 +750,7 @@ def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
         if opener is not None:
             send.opener = opener
     journal.close(report.status, report.detail)
-    if report.status == "SKIPPED" and not journal_completes(ctx.store, source, unit):  # re-review 3 (E1)
+    if report.status == "SKIPPED" and completing_journal(ctx.store, source, unit) is None:  # re-review 3 (E1)
         return run.UnitReport(source, unit, "REFUSED", "PROVIDER_REQUEST_MISMATCH: the unit is complete, but its completing attempt has no whole journal; reconcile it by hand")
     return report
 
@@ -771,15 +799,18 @@ def _completed_units(store: run.EvidenceStore) -> dict[str, dict[str, Any]]:
 
     units = {}
     for unit in sorted(VENUES):
+        journals = {}
         for source in (SOURCE, MISSING_SOURCE):
-            if not journal_completes(store, source, unit):  # re-review 3 (E1)
+            journal = completing_journal(store, source, unit)  # re-review 3 (E1)
+            if journal is None:
                 raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{source} {unit}: its completing attempt has no whole journal")
+            journals[source] = sha256_hex(journal.read_bytes())
         record, first = _first_collection(store, unit, persisted=True)
         found = store.completed(MISSING_SOURCE, unit)
         if found is None:
             raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: its re-request of missing hours is not complete")
         again_record, files = found
-        again = _re_request_summary(unit, files, first)
+        again = _re_request_summary(store, unit, files, first)
         if again_record["persisted"] != {TABLE: again["rows"]}:
             raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: its re-request is not persisted")
         units[unit] = {
@@ -787,11 +818,13 @@ def _completed_units(store: run.EvidenceStore) -> dict[str, dict[str, Any]]:
             "again": again,
             "first_done_sha256": sha256_hex(store.unit_dir(SOURCE, unit).joinpath(run.DONE_FILE).read_bytes()),
             "again_done_sha256": sha256_hex(store.unit_dir(MISSING_SOURCE, unit).joinpath(run.DONE_FILE).read_bytes()),
+            "first_journal_sha256": journals[SOURCE],  # re-review 5 (E1): verify sees any later change
+            "again_journal_sha256": journals[MISSING_SOURCE],
         }
     return units
 
 
-def _re_request_summary(unit: str, files: Mapping[str, bytes], first: Mapping[str, Any]) -> dict[str, Any]:
+def _re_request_summary(store: run.EvidenceStore, unit: str, files: Mapping[str, bytes], first: Mapping[str, Any]) -> dict[str, Any]:
     """Review C7: a venue's re-request summary, exactly a partition of its first collection's missing hours into the
     hours returned and the hours still missing, in order, with its rows, its rows' digest and its venue and series."""
 
@@ -813,7 +846,10 @@ def _re_request_summary(unit: str, files: Mapping[str, bytes], first: Mapping[st
     identity = (again.get("venue"), again.get("series")) == (spec.venue.venue_id, spec.series.name)
     if not (spelled and partition and identity and type(again.get("rows")) is int and again["rows"] == len(returned) and _sha256(again.get("rows_sha256"))):
         raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: its re-request's summary is not a partition of its first collection's missing hours")
-    again["part"] = (frozenset(returned), again["rows_sha256"])
+    instant = Intent(store, MISSING_SOURCE, unit).ingested_at(again["rows_sha256"])  # re-review 5 (H1)
+    if instant is None:
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: its re-request's intent is missing, or names other rows")
+    again["part"] = (frozenset(returned), again["rows_sha256"], instant)
     return again
 
 
@@ -831,7 +867,7 @@ def holdout_files(store: run.EvidenceStore, connection: Any) -> tuple[dict[str, 
     for unit, spec in sorted(VENUES.items()):
         done, bars = units[unit], rows[unit]
         if not held_state(bars, (done["first"]["part"], done["again"]["part"])) or len(bars) != done["first"]["rows"] + done["again"]["rows"]:
-            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: the bars read back are not the hours and values its collection returned")
+            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: the bars read back are not the hours, values and instants its collection wrote")
         name = tr.holdout_input_file(spec.venue.venue_id)
         files[name] = run.deterministic_gzip(build.input_file_bytes(spec.series, bars))
         venues[spec.venue.venue_id] = {
@@ -840,11 +876,17 @@ def holdout_files(store: run.EvidenceStore, connection: Any) -> tuple[dict[str, 
             "sha256": sha256_hex(files[name]),
             "size": len(files[name]),
             "rows": len(bars),
-            "first_collection": {"rows": done["first"]["rows"], "missing_hours": done["first"]["missing_hours"], "done_sha256": done["first_done_sha256"]},
+            "first_collection": {
+                "rows": done["first"]["rows"],
+                "missing_hours": done["first"]["missing_hours"],
+                "done_sha256": done["first_done_sha256"],
+                "journal_sha256": done["first_journal_sha256"],
+            },
             "re_request": {
                 "rows": done["again"]["rows"],
                 "still_missing_hours": done["again"]["still_missing_hours"],
                 "done_sha256": done["again_done_sha256"],
+                "journal_sha256": done["again_journal_sha256"],
             },
         }
     return files, venues
@@ -977,7 +1019,10 @@ def _open_store_directory(root: Path, parts: Sequence[str], *, create: bool = Tr
     """A descriptor of ``root / parts``, opened from the store's root down, each directory without following a link,
     the missing ones made when ``create`` (re-review 2, D2)."""
 
-    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:  # re-review 5 (H2): a root that cannot be opened is refused like any other
+        raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", "the evidence store's root is not a real directory") from None
     try:
         for part in parts:
             if create:
@@ -1000,7 +1045,7 @@ def _still_in_store(store: run.EvidenceStore, parts: Sequence[str], descriptor: 
 
     try:
         again = _open_store_directory(store.root, parts, create=False)
-    except BackfillRefused:
+    except (BackfillRefused, OSError):  # re-review 5 (H2)
         return False
     try:
         held, found = os.fstat(descriptor), os.fstat(again)
@@ -1058,8 +1103,13 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
             os.fchmod(directory, 0o555)
             os.fsync(directory)
             os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
-            os.fsync(parent)
-            if not _still_in_store(store, (*relative.parent.parts, name), directory):
+            try:  # re-review 5 (H2): any failure after the rename goes through the rollback
+                os.fsync(parent)
+                placed = _still_in_store(store, (*relative.parent.parts, name), directory)
+            except BaseException:
+                _remove_written(directory, written)
+                raise
+            if not placed:
                 _remove_written(directory, written)
                 raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative} moved out of the evidence store while it was written; nothing is kept")
         finally:

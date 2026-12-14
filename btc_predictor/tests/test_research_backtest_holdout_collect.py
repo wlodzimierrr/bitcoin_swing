@@ -370,13 +370,17 @@ def test_the_read_back_refuses_unless_read_only_and_exactly_the_collected_hours(
         hc.read_holdout_rows(other)
     fewer = _with(collected.database)
     fewer.rows.pop(next(key for key, row in fewer.rows.items() if row["provider"] == "bitstamp"))
-    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours and values its collection returned"):
+    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours, values and instants its collection wrote"):
         hc.holdout_files(collected.store, fewer)
     changed = _with(collected.database)  # review C1: the same hours, one value changed since the collection
     key = next(key for key, row in changed.rows.items() if row["provider"] == "bitstamp")
     changed.rows[key] = {**changed.rows[key], "volume": changed.rows[key]["volume"] + 1}
-    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours and values its collection returned"):
+    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours, values and instants its collection wrote"):
         hc.holdout_files(collected.store, changed)
+    restamped = _with(collected.database)  # re-review 5 (H1): the same values, another ingestion instant
+    restamped.rows[key] = {**restamped.rows[key], "ingested_at": restamped.rows[key]["ingested_at"] + HOUR}
+    with pytest.raises(tr.TrendRunnerRefused, match="bitstamp: the bars read back are not the hours, values and instants its collection wrote"):
+        hc.holdout_files(collected.store, restamped)
 
 
 def _with(database: HoldoutDatabase, **changes: Any) -> HoldoutDatabase:
@@ -682,7 +686,7 @@ def test_a_done_journal_of_other_responses_does_not_complete_the_unit(tmp_path):
     received = next(index for index, line in enumerate(lines) if line.get("kind") == "received")
     lines[received] = {**lines[received], "sha256": "0" * 64}
     path.write_text("".join(json.dumps(line) + "\n" for line in lines))
-    assert not hc.journal_completes(store, hc.SOURCE, "bitstamp") and hc.journal_completes(store, hc.SOURCE, "bitfinex")
+    assert hc.completing_journal(store, hc.SOURCE, "bitstamp") is None and hc.completing_journal(store, hc.SOURCE, "bitfinex") is not None
     with pytest.raises(tr.TrendRunnerRefused, match="ohlcv-holdout bitstamp: its completing attempt has no whole journal"):
         hc.holdout_files(store, database)
 
@@ -700,7 +704,7 @@ def test_a_unit_whose_last_journal_line_failed_stays_visible_to_the_retry_and_th
     with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be written"):
         hc.collect(context(VenueApi(), store, database))
     monkeypatch.setattr(hc.AttemptJournal, "close", real)
-    assert store.done(hc.SOURCE, "bitfinex") is not None and not hc.journal_completes(store, hc.SOURCE, "bitfinex")
+    assert store.done(hc.SOURCE, "bitfinex") is not None and hc.completing_journal(store, hc.SOURCE, "bitfinex") is None
     reports = hc.collect(context(VenueApi(), store, database))  # the retry skips the done unit, and refuses it
     assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "has no whole journal" in reports[0].detail
     reports = hc.collect(context(VenueApi(), store, database), stop_on_refusal=False)
@@ -757,7 +761,7 @@ def test_an_error_answered_from_another_url_is_refused_unread(tmp_path):
 def test_a_dry_runs_journal_never_completes_a_persisted_unit(tmp_path, monkeypatch):
     store, database = evidence_store(tmp_path), HoldoutDatabase()
     assert {report.status for report in hc.collect(context(VenueApi(), store, None))} == {"DONE"}  # --no-persist
-    assert hc.journal_completes(store, hc.SOURCE, "bitfinex")
+    assert hc.completing_journal(store, hc.SOURCE, "bitfinex") is not None
     real = hc.AttemptJournal.close
 
     def failing(self, outcome: str, detail: str = "") -> None:
@@ -770,9 +774,90 @@ def test_a_dry_runs_journal_never_completes_a_persisted_unit(tmp_path, monkeypat
         hc.collect(context(VenueApi(), store, database))  # the persisting attempt, replaying the same responses
     monkeypatch.setattr(hc.AttemptJournal, "close", real)
     assert json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / run.DONE_FILE).read_bytes())["persisted"] == {hc.TABLE: len(ALL_HOURS)}
-    assert not hc.journal_completes(store, hc.SOURCE, "bitfinex")  # the dry run's journal names its own completion
+    assert hc.completing_journal(store, hc.SOURCE, "bitfinex") is None  # the dry run's journal names its own completion
     reports = hc.collect(context(VenueApi(), store, database))
     assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "has no whole journal" in reports[0].detail
+
+
+def test_a_journal_whose_last_sync_failed_stays_partial_and_never_completes_its_unit(tmp_path, monkeypatch):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    real = os.fsync
+    state = {"closing": False}
+    real_close = hc.AttemptJournal.close
+
+    def closing(self, outcome: str, detail: str = "") -> None:
+        state["closing"] = (self.source, self.unit, outcome) == (hc.SOURCE, "bitfinex", "DONE")
+        try:
+            real_close(self, outcome, detail)
+        finally:
+            state["closing"] = False
+
+    def failing(descriptor: int) -> None:
+        if state["closing"]:
+            raise OSError("the disk refused the sync")
+        real(descriptor)
+
+    monkeypatch.setattr(hc.AttemptJournal, "close", closing)
+    monkeypatch.setattr(hc.os, "fsync", failing)
+    with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be written"):
+        hc.collect(context(VenueApi(), store, database))
+    monkeypatch.setattr(hc.os, "fsync", real)
+    monkeypatch.setattr(hc.AttemptJournal, "close", real_close)
+    attempts = store.base / hc.ATTEMPTS
+    assert [path.name for path in attempts.iterdir()] == [f"{hc.SOURCE}.bitfinex.0000.jsonl.partial"]  # its last line written, unsynced
+    assert store.done(hc.SOURCE, "bitfinex") is not None and hc.completing_journal(store, hc.SOURCE, "bitfinex") is None
+    reports = hc.collect(context(VenueApi(), store, database))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED") and "has no whole journal" in reports[0].detail
+
+
+def test_a_journal_with_a_line_removed_never_completes_its_unit(tmp_path):
+    import urllib.error
+
+    api, busy = VenueApi(), {"left": 1}
+
+    def opener(request: Any, timeout: float) -> HttpAnswer:
+        url = request.full_url
+        if api.unit(url) == "bitstamp" and busy["left"]:
+            busy["left"] -= 1
+            raise urllib.error.HTTPError(url, 503, "busy", {}, io.BytesIO(b"busy"))  # type: ignore[arg-type]
+        answer = api(url, {})
+        return HttpAnswer(answer.status, url, answer.body)
+
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    assert {r.status for r in hc.collect(context(backfill_transport.UrllibTransport(opener=opener, sleep=lambda s: None), store, database))} == {"DONE"}
+    path = store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitstamp.0000.jsonl"
+    assert hc.completing_journal(store, hc.SOURCE, "bitstamp") == path
+    lines = path.read_bytes().splitlines(keepends=True)
+    assert json.loads(lines[1])["status"] == 503
+    path.write_bytes(b"".join([lines[0], *lines[2:]]))  # the retried 503 removed
+    assert hc.completing_journal(store, hc.SOURCE, "bitstamp") is None
+    with pytest.raises(tr.TrendRunnerRefused, match="ohlcv-holdout bitstamp: its completing attempt has no whole journal"):
+        hc.holdout_files(store, database)
+
+
+def test_the_collection_record_binds_each_completing_journal(world):
+    assert command(world, "build")[0] == 0
+    store = hc.HoldoutEvidenceStore(world.root, public_repository=REPOSITORY)
+    record = json.loads((world.root / tr.HOLDOUT_INPUTS / hc.COLLECTION_FILE).read_bytes())
+    journal = hc.completing_journal(store, hc.SOURCE, "coinbase")
+    assert record["venues"]["COINBASE"]["first_collection"]["journal_sha256"] == hashlib.sha256(journal.read_bytes()).hexdigest()
+    again = hc.completing_journal(store, hc.MISSING_SOURCE, "coinbase")
+    assert record["venues"]["COINBASE"]["re_request"]["journal_sha256"] == hashlib.sha256(again.read_bytes()).hexdigest()
+
+
+def test_a_failed_walk_after_the_rename_removes_what_was_written(world, monkeypatch):
+    real = hc._open_store_directory
+
+    def failing(root: Path, parts: Any, *, create: bool = True) -> int:
+        if not create:  # re-review 5 (H2): the walk after the rename cannot reopen the store
+            raise PermissionError("the root cannot be reopened")
+        return real(root, parts, create=create)
+
+    monkeypatch.setattr(hc, "_open_store_directory", failing)
+    status, lines = command(world, "build")
+    assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
+    staged = world.root / tr.HOLDOUT_INPUTS
+    assert [item for item in staged.rglob("*") if not item.is_dir()] == []  # the inputs and the record removed
 
 
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
@@ -900,8 +985,10 @@ def test_a_process_killed_after_a_response_leaves_the_journal_written_so_far(tmp
     done = subprocess.run([sys.executable, "-c", script, str(tmp_path)], cwd=REPOSITORY, capture_output=True, text=True)
     assert done.returncode == -signal.SIGTERM, done.stderr[-500:]
     store = hc.HoldoutEvidenceStore(tmp_path / "store", public_repository=REPOSITORY)
-    journal = journal_of(store, hc.SOURCE, "bitstamp", 0)
+    partial = store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitstamp.0000.jsonl.partial"  # never finished: left partial
+    journal = [json.loads(line) for line in partial.read_text().splitlines()]
     assert len(journal) == 2 and journal[0]["unit"] == "bitstamp" and journal[1]["status"] == 200  # no outcome: killed
+    assert not (store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitstamp.0000.jsonl").exists()
 
 
 @pytest.mark.parametrize(
