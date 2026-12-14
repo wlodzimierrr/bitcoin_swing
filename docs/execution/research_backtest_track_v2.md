@@ -6726,6 +6726,7 @@ committed evidence is untouched.
 - **Re-review 5's fixes (2026-12-14):** `0eb1828`, `d3c4253` and `04da41e`.
 - **Re-review 6's fixes (2026-12-14):** `6206336`.
 - **Re-review 7's fixes (2026-12-14):** `5449f55`.
+- **Re-review 8's fixes (2026-12-14):** `d5b0bc0` and `e8c18fb`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6817,13 +6818,14 @@ still refused.
   - A journal is written under a partial name. Its last line names the
     digest of every byte before it, read back through the journal's
     descriptor, so a line whose sync failed is covered too (re-review 6).
-    Only once that line is synced is the journal renamed to its finished
-    name (re-review 5). A failed sync of the directory after the rename
-    undoes it, and a completing journal counts only once its directory
-    syncs (re-review 6). It is finished by a hard link, which never
-    replaces an existing file, and its partial name then goes. A journal
-    whose line write failed partway is torn: it stays under its partial
-    name and is never finished (re-review 7).
+    Only once that line is synced is the journal given its finished
+    name (re-review 5), by a hard link, which never replaces an existing
+    file; its partial name then goes (re-review 7). A failed sync of the
+    directory after the link undoes it, and a completing journal counts
+    only once its directory syncs (re-review 6). A journal is torn from
+    before each line's write until the whole line is written, so an
+    error or an interruption between its writes leaves it under its
+    partial name, never finished (re-reviews 7 and 8).
   - A completed unit needs the whole journal of its completing attempt:
     a finished journal, its last line the `DONE` outcome naming the
     digest of every line before it and of the unit's `DONE.json` as it
@@ -6880,8 +6882,11 @@ still refused.
   the descriptor that wrote them: every entry that is one of them, by its
   device and inode, under whatever name it now has, and never another
   file. The directory stays where it was moved, and the write refuses
-  (re-review 4). Any failure after the rename, a failed reopen of the
-  store's root included, goes through the same rollback (re-review 5).
+  (re-review 4). The rename itself, and any failure or interruption
+  after it, a failed reopen of the store's root included, go through the
+  same rollback (re-reviews 5 and 8). The emptied directory is then
+  removed from its name while that name holds the very directory, so a
+  retry is not refused (re-review 8).
 - **`verify`.** It reads back again and makes the files and the record
   again, comparing byte for byte. The ticket comes from its command and
   the build commit from the checkout, exactly, never from the record
@@ -6926,7 +6931,9 @@ still refused.
 - **One command at a time (re-review 7).** Each command holds the store
   through an exclusive lock on a file of the holdout store, released when
   it ends or its process does. A second command refuses, so no two
-  collections interleave a unit's attempts.
+  collections interleave a unit's attempts. The lock file is opened
+  read-only, as a lock needs, with its mode set to `0644`, whatever the
+  umask (re-review 8).
 - **The guard.** Every command refuses while the guard is shut.
 
 **Readings.**
@@ -6960,10 +6967,10 @@ still refused.
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 88 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 91 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
   re-review 3, 71 before re-review 4, 74 before re-review 5, 80 before
-  re-review 6, 85 before re-review 7). They use a
+  re-review 6, 85 before re-review 7, 88 before re-review 8). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -7042,7 +7049,13 @@ still refused.
   - **re-review 7's fixes:**
     - a torn journal line, kept partial and never finished;
     - every command refused while another holds the store;
-    - a finished journal never replacing another.
+    - a finished journal never replacing another;
+  - **re-review 8's fixes:**
+    - an interruption between a line's writes, the journal left torn;
+    - an interruption just after the writer's rename, with nothing kept
+      and a retry succeeding;
+    - a lock made under a umask removing the owner's write, and a
+      read-only lock file, each reopened.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7174,6 +7187,16 @@ mutants were killed by tests that stand unchanged. The 6 cover:
 
 The tests kill all 6 at their first run, and the control passes.
 
+**Re-review 8's fixes: 6 mutants of the new code.** Earlier rounds'
+mutants were killed by tests that stand unchanged. The 6 cover:
+- the torn flag, set before each line's write and cleared after it;
+- the emptied directory's removal, and its identity check;
+- the lock's read-only opening and its mode.
+
+The tests kill all 6, and the control passes. One first survived, the
+identity check, until a test put an empty replacement directory at the
+written name.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7205,6 +7228,10 @@ The tests kill all 6 at their first run, and the control passes.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 8's fixes (2026-12-14).**
+- **The collection module:** 91 passed.
 - **Nothing was fetched or read.**
 
 **Validation of re-review 7's fixes (2026-12-14).**
