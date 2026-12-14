@@ -1123,6 +1123,66 @@ def test_the_lock_is_reopened_whatever_mode_it_was_made_with(tmp_path):
                 pass
 
 
+@pytest.mark.parametrize("stop", [OSError(5, "input/output error"), KeyboardInterrupt()])
+def test_a_torn_exchange_line_stays_torn_through_the_wrappers(tmp_path, monkeypatch, stop):
+    api = VenueApi()
+
+    def opener(request: Any, timeout: float) -> HttpAnswer:
+        answer = api(request.full_url, {})
+        return HttpAnswer(answer.status, request.full_url, answer.body)
+
+    store, real_write, real_line = evidence_store(tmp_path), os.write, hc.AttemptJournal._line
+    state = {"exchanges": 0, "tear": False, "calls": 0}
+
+    def line(self: Any, record: Any) -> None:
+        if record.get("kind") == "exchange" and self.unit == "bitstamp":
+            state["exchanges"] += 1
+            state["tear"], state["calls"] = state["exchanges"] == 2, 0
+        try:
+            real_line(self, record)
+        finally:
+            state["tear"] = False
+
+    def tearing(descriptor: int, data: Any) -> int:
+        if state["tear"]:
+            state["calls"] += 1
+            if state["calls"] == 1:
+                return real_write(descriptor, bytes(data)[: len(data) // 2])
+            raise stop  # re-review 9 (I1): then an error, or a signal
+        return real_write(descriptor, data)
+
+    monkeypatch.setattr(hc.AttemptJournal, "_line", line)
+    monkeypatch.setattr(hc.os, "write", tearing)
+    transport = backfill_transport.UrllibTransport(opener=opener, sleep=lambda seconds: None)
+    if isinstance(stop, KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            hc.collect(context(transport, store, HoldoutDatabase()))
+    else:
+        reports = hc.collect(context(transport, store, HoldoutDatabase()))
+        assert [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "REFUSED")]
+    monkeypatch.setattr(hc.os, "write", real_write)
+    attempts = store.base / hc.ATTEMPTS
+    assert not (attempts / f"{hc.SOURCE}.bitstamp.0000.jsonl").exists()  # never finished
+    torn = (attempts / f"{hc.SOURCE}.bitstamp.0000.jsonl.partial").read_bytes()
+    assert not torn.endswith(b"\n")  # the torn line last: the wrappers' failure lines were not written after it
+
+
+def test_a_failed_reopen_after_the_rename_lets_a_retry_through(world, monkeypatch):
+    real, failed = hc._open_store_directory, {"once": False}
+
+    def failing_once(root: Path, parts: Any, *, create: bool = True) -> int:
+        if not create and not failed["once"]:
+            failed["once"] = True
+            raise PermissionError("the root cannot be reopened")  # re-review 9 (J1)
+        return real(root, parts, create=create)
+
+    monkeypatch.setattr(hc, "_open_store_directory", failing_once)
+    status, lines = command(world, "build")
+    assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
+    assert not (world.root / tr.HOLDOUT_INPUTS).exists()  # the emptied directory removed from its name
+    assert command(world, "build")[0] == 0
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

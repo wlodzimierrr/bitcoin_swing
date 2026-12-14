@@ -600,10 +600,12 @@ class AttemptJournal:
         return self.descriptor
 
     def _line(self, record: Mapping[str, Any]) -> None:
+        if self.torn:  # re-review 9 (I1): a torn journal takes no further line, so it stays torn
+            raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal is torn")
         try:
             descriptor = self._open()
             data = tr.canonical_json_bytes(record) + b"\n"
-            self.torn = True  # re-reviews 7 and 8 (I1): torn until the whole line is written, whatever stops it
+            self.torn = True  # re-reviews 7 to 9 (I1): torn until the whole line is written, whatever stops it
             _write_all(descriptor, data)  # re-review 2 (E1): the whole line
             self.torn = False
             os.fsync(descriptor)
@@ -652,7 +654,8 @@ class AttemptJournal:
                 self._answer("exchange", url, error.code, body)
                 raise urllib.error.HTTPError(error.url, error.code, error.msg, error.hdrs, io.BytesIO(body)) from None
             except BaseException as failure:
-                self._line({"kind": "exchange", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
+                with contextlib.suppress(BackfillRefused):  # re-review 9 (I1): best-effort; the failure itself goes on
+                    self._line({"kind": "exchange", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
                 raise
             self._answer("exchange", url, status, body)
             return _Answered(status, answered, body)
@@ -666,7 +669,8 @@ class AttemptJournal:
             try:
                 response = send(url, headers)
             except BaseException as failure:
-                self._line({"kind": "received", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
+                with contextlib.suppress(BackfillRefused):  # re-review 9 (I1): best-effort; the failure itself goes on
+                    self._line({"kind": "received", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
                 raise
             self._answer("received", url, getattr(response, "status", None), getattr(response, "body", None))
             return response
@@ -1191,6 +1195,7 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
                 raise
             if not placed:
                 _remove_written(directory, written)
+                _remove_own_directory(parent, (name, partial), directory)  # re-review 9 (J1)
                 raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{relative} moved out of the evidence store while it was written; nothing is kept")
         finally:
             os.close(directory)
