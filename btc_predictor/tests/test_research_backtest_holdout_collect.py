@@ -871,6 +871,28 @@ def test_any_failure_after_the_rename_removes_what_was_written(world, monkeypatc
     assert [item for item in staged.rglob("*") if not item.is_dir()] == []
 
 
+def test_the_read_back_binds_both_units_instants_through_their_intents(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    with hc.registered_sources():
+        for unit in sorted(hc.VENUES):
+            api = VenueApi({"coinbase": COINBASE_GAP})
+            assert hc.attempt(context(api, store, database), hc.SOURCE, unit).status == "DONE"
+            assert hc.attempt(context(VenueApi(), store, database), hc.MISSING_SOURCE, unit).status == "DONE"  # returned now
+    hc.holdout_files(store, database)  # every row as its unit's intent names it
+    recovered = next(key for key, row in database.rows.items() if row["provider"] == "coinbase" and row["timestamp"] in COINBASE_GAP)
+    restamped = _with(database)  # a re-requested row's instant changed after the collection
+    restamped.rows[recovered] = {**restamped.rows[recovered], "ingested_at": restamped.rows[recovered]["ingested_at"] + HOUR}
+    with pytest.raises(tr.TrendRunnerRefused, match="coinbase: the bars read back are not the hours, values and instants its collection wrote"):
+        hc.holdout_files(store, restamped)
+    for source, match in ((hc.MISSING_SOURCE, "coinbase: its re-request's intent is missing"), (hc.SOURCE, "coinbase: its first collection's intent is missing")):
+        intent = store.base / hc.INTENTS / f"{source}.coinbase.json"
+        held = intent.read_bytes()
+        intent.unlink()
+        with pytest.raises((tr.TrendRunnerRefused, run.BackfillRefused), match=match):
+            hc.holdout_files(store, database)
+        intent.write_bytes(held)
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
