@@ -6723,6 +6723,7 @@ committed evidence is untouched.
   `cb50882`.
 - **Re-review 3's fixes (2026-12-13):** `3f90e99` and `4632c8c`.
 - **Re-review 4's fixes (2026-12-13 and 14):** `18d8b65` and `d0c3ec3`.
+- **Re-review 5's fixes (2026-12-14):** `0eb1828`, `d3c4253` and `04da41e`.
 
 **The guard (V8 §12).** `replay_inputs.HOLDOUT_OPENING_AUTHORIZED` is
 lifted in `43b068b`. That is the one line RBT-105's freeze lets differ from
@@ -6789,7 +6790,10 @@ still refused.
   retry adopts rows that this unit did not insert. After a fresh insert
   too, every row of the unit must carry this insert's own instant. So a
   same bar another writer inserted at its own instant, which the
-  insert-or-ignore keeps, refuses (re-review 4).
+  insert-or-ignore keeps, refuses (re-review 4). Each part of a venue's
+  rows carries the instant its unit's intent names, and every check of
+  the rows held requires it: before persisting, at recovery, after
+  inserting and at the read-back (re-review 5).
 - **The re-request (owner ruling).** Each venue's missing hours, from its
   first collection's summary, are requested once, one adapter call per run
   of hours. A still-missing hour stays a preserved gap.
@@ -6808,10 +6812,16 @@ still refused.
     URL is journaled and refused before its body is read (re-review 4).
   - Every line is written whole; a short write is continued. A journal
     that cannot be written refuses the attempt (re-review 2).
+  - A journal is written under a partial name. Its last line names the
+    digest of every line before it. Only once that line is synced is the
+    journal renamed to its finished name (re-review 5).
   - A completed unit needs the whole journal of its completing attempt:
-    the `DONE` outcome last, naming the digest of the unit's `DONE.json`
-    as it stands, and the unit's own response digests. So an earlier
+    a finished journal, its last line the `DONE` outcome naming the
+    digest of every line before it and of the unit's `DONE.json` as it
+    stands, with the unit's own response digests. So an earlier
     attempt's journal never counts, a dry run's included (re-review 4).
+    Nor does one whose last sync failed, or one with a line removed
+    (re-review 5).
     `collect` refuses a skipped unit without one, and `build` and
     `verify` refuse too (re-review 3).
   - Last, the attempt's outcome: the report's status, a refusal's code,
@@ -6826,7 +6836,8 @@ still refused.
 - **The read-back (`build`).** One read-only, repeatable-read transaction
   (`dataset_build.read_only_connection`). It requires:
   - each venue's bars read back are exactly the hours and values its two
-    units' summaries bind by their digests (review C1);
+    units' summaries bind by their digests (review C1), each part's rows
+    stamped with the instant its unit's intent names (re-review 5);
   - each re-request summary is an exact partition of its first
     collection's missing hours into the hours returned and those still
     missing, with its venue, series, rows and digest (review C7);
@@ -6842,8 +6853,8 @@ still refused.
 - **The record.** A value-free collection record, `COLLECTION.json`,
   written once with the files by `build`'s confined writer. It holds the
   window, each venue's file, digest, size and rows, its coverage with its
-  gap spans, and its two units' counts, still-missing hours and DONE
-  digests. `build` writes the files and the record once, through
+  gap spans, and its two units' counts, still-missing hours, DONE digests
+  and completing journals' digests (re-review 5). `build` writes the files and the record once, through
   directory descriptors opened from the store's root down without
   following a link (re-review 2):
   - they go into a fresh partial directory, each file synced;
@@ -6858,7 +6869,8 @@ still refused.
   the descriptor that wrote them: every entry that is one of them, by its
   device and inode, under whatever name it now has, and never another
   file. The directory stays where it was moved, and the write refuses
-  (re-review 4).
+  (re-review 4). Any failure after the rename, a failed reopen of the
+  store's root included, goes through the same rollback (re-review 5).
 - **`verify`.** It reads back again and makes the files and the record
   again, comparing byte for byte. The ticket comes from its command and
   the build commit from the checkout, exactly, never from the record
@@ -6932,9 +6944,9 @@ still refused.
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 74 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 80 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
-  re-review 3, 71 before re-review 4). They use a
+  re-review 3, 71 before re-review 4, 74 before re-review 5). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -6993,7 +7005,15 @@ still refused.
     - an error answered from another URL, refused unread;
     - a dry run's journal not completing a persisted unit;
     - the new directory moved out just after the rename, with a
-      replacement at its name left untouched.
+      replacement at its name left untouched;
+  - **re-review 5's fixes:**
+    - a row's ingestion instant changed after the collection, refused
+      at the read-back;
+    - a journal whose last sync failed, left partial and refused;
+    - a journal with a retried `503` removed, refused;
+    - the collection record binding each completing journal;
+    - a failed walk, or any failure, after the rename, with nothing
+      kept.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7097,6 +7117,17 @@ rollback removing a file regardless of its identity. The test then
 renamed this write's file inside the moved directory, and the rollback
 came to scan the directory for its files' inodes under any name.
 
+**Re-review 5's fixes: 10 mutants of the new code.** Earlier rounds'
+mutants were killed by tests that stand unchanged. The 10 cover:
+- each part's instant, at both units, and the intents' presence;
+- the journal's whole digest, its partial name and its rename, and the
+  record's journal digests;
+- the walk's failure and the rollback after any failure.
+
+The tests kill all 10, and the control passes. Two first survived, the
+re-request part's instant and the first intent's presence. A test then
+re-requested rows that came back and removed each intent in turn.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7128,6 +7159,10 @@ came to scan the directory for its files' inodes under any name.
 - **The collection module:** 55 passed. Its 40 mutants are all killed.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
+- **Nothing was fetched or read.**
+
+**Validation of re-review 5's fixes (2026-12-14).**
+- **The collection module:** 80 passed.
 - **Nothing was fetched or read.**
 
 **Validation of re-review 4's fixes (2026-12-14).**
