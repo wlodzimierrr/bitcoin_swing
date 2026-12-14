@@ -580,6 +580,8 @@ class AttemptJournal:
         self.descriptor: int | None = None
         self.path: Path | None = None
         self.torn = False  # re-review 7 (I1): a line written only in part
+        self.lost = False  # re-review 10 (K1): a failure line never appended
+        self.appended: Any = None  # the last line appended whole
 
     def _open(self) -> int:
         if self.descriptor is None:
@@ -608,9 +610,22 @@ class AttemptJournal:
             self.torn = True  # re-reviews 7 to 9 (I1): torn until the whole line is written, whatever stops it
             _write_all(descriptor, data)  # re-review 2 (E1): the whole line
             self.torn = False
+            self.appended = record
             os.fsync(descriptor)
         except OSError:
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be written") from None
+
+    def _failure_line(self, record: dict[str, Any]) -> None:
+        """A failure's line, best-effort, so the failure itself goes on unchanged (re-review 9). A line never appended
+        whole leaves the journal lost, so it is never finished (re-review 10, K1); one appended but unsynced is
+        covered by a later sync, and by the footer's digest."""
+
+        self.appended = None
+        try:
+            self._line(record)
+        except BackfillRefused:
+            if self.appended is not record:
+                self.lost = True
 
     def _answer(self, kind: str, url: str, status: Any, body: Any) -> None:
         self._line(
@@ -654,8 +669,7 @@ class AttemptJournal:
                 self._answer("exchange", url, error.code, body)
                 raise urllib.error.HTTPError(error.url, error.code, error.msg, error.hdrs, io.BytesIO(body)) from None
             except BaseException as failure:
-                with contextlib.suppress(BackfillRefused):  # re-review 9 (I1): best-effort; the failure itself goes on
-                    self._line({"kind": "exchange", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
+                self._failure_line({"kind": "exchange", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
                 raise
             self._answer("exchange", url, status, body)
             return _Answered(status, answered, body)
@@ -669,8 +683,7 @@ class AttemptJournal:
             try:
                 response = send(url, headers)
             except BaseException as failure:
-                with contextlib.suppress(BackfillRefused):  # re-review 9 (I1): best-effort; the failure itself goes on
-                    self._line({"kind": "received", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
+                self._failure_line({"kind": "received", "url": url, "received_at": iso(self.ctx.clock()), "no_response": type(failure).__name__})
                 raise
             self._answer("received", url, getattr(response, "status", None), getattr(response, "body", None))
             return response
@@ -680,7 +693,7 @@ class AttemptJournal:
     def close(self, outcome: str, detail: str = "") -> None:
         if self.descriptor is None and outcome == "SKIPPED":
             return  # a skipped unit sends nothing
-        if self.torn:  # re-review 7 (I1): a torn line is kept, under its partial name, and never finished
+        if self.torn or self.lost:  # re-reviews 7 and 10 (I1, K1): kept under its partial name, never finished
             if self.descriptor is not None:
                 os.close(self.descriptor)
                 self.descriptor = None
@@ -793,6 +806,8 @@ def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
         if opener is not None:
             send.opener = opener
     journal.close(report.status, report.detail)
+    if journal.lost and report.status != "REFUSED":  # re-review 10 (K1): seen now, not only at the retry and the build
+        return run.UnitReport(source, unit, "REFUSED", "PROVIDER_RESPONSE_REFUSED: the attempt's journal lost a failure's line; reconcile it by hand")
     if report.status == "SKIPPED" and completing_journal(ctx.store, source, unit) is None:  # re-review 3 (E1)
         return run.UnitReport(source, unit, "REFUSED", "PROVIDER_REQUEST_MISMATCH: the unit is complete, but its completing attempt has no whole journal; reconcile it by hand")
     return report

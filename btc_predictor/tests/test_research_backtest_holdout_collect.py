@@ -1204,6 +1204,57 @@ def test_a_failure_lines_unsynced_write_lets_the_transport_retry(tmp_path, monke
     assert journal[1] == {**journal[1], "kind": "exchange", "no_response": "URLError"} and hc.completing_journal(store, hc.SOURCE, "bitstamp") is not None
 
 
+@pytest.mark.parametrize("setup", ["creation", "header_sync"])
+def test_a_failure_line_lost_to_the_journals_setup_keeps_the_journal_unfinished(tmp_path, monkeypatch, setup):
+    import urllib.error
+
+    api, failing = VenueApi(), {"left": 1}
+
+    def opener(request: Any, timeout: float) -> HttpAnswer:
+        if api.unit(request.full_url) == "bitstamp" and failing["left"]:
+            failing["left"] -= 1
+            raise urllib.error.URLError("unreachable")  # the first exchange fails; the transport retries
+        answer = api(request.full_url, {})
+        return HttpAnswer(answer.status, request.full_url, answer.body)
+
+    store, real_open, real_sync, real_line = evidence_store(tmp_path), os.open, os.fsync, hc.AttemptJournal._line
+    state = {"armed": True, "header": False}
+
+    def opening(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if setup == "creation" and state["armed"] and str(path).endswith("bitstamp.0000.jsonl.partial"):
+            state["armed"] = False
+            raise OSError("the journal cannot be made")  # re-review 10 (K1)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def line(self: Any, record: Any) -> None:
+        outer = state["header"]
+        state["header"] = self.unit == "bitstamp" and "started_at" in record
+        try:
+            real_line(self, record)
+        finally:
+            state["header"] = outer
+
+    def syncing(descriptor: int) -> None:
+        if setup == "header_sync" and state["armed"] and state["header"]:
+            state["armed"] = False
+            raise OSError("the disk refused the sync")  # re-review 10 (K1): the header written, unsynced
+        real_sync(descriptor)
+
+    monkeypatch.setattr(hc.os, "open", opening)
+    monkeypatch.setattr(hc.os, "fsync", syncing)
+    monkeypatch.setattr(hc.AttemptJournal, "_line", line)
+    transport = backfill_transport.UrllibTransport(opener=opener, sleep=lambda seconds: None)
+    database = HoldoutDatabase()
+    reports = hc.collect(context(transport, store, database))
+    monkeypatch.setattr(hc.os, "open", real_open)
+    monkeypatch.setattr(hc.os, "fsync", real_sync)
+    assert transport.retries == 1 and [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "REFUSED")]
+    assert "lost a failure's line" in reports[1].detail and store.done(hc.SOURCE, "bitstamp") is not None
+    assert hc.completing_journal(store, hc.SOURCE, "bitstamp") is None  # never finished
+    reports = hc.collect(context(VenueApi(), store, database))
+    assert ("bitstamp", "REFUSED") in [(report.unit, report.status) for report in reports]  # and the retry refuses
+
+
 def test_a_failed_reopen_after_the_rename_lets_a_retry_through(world, monkeypatch):
     real, failed = hc._open_store_directory, {"once": False}
 
