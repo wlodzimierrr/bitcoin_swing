@@ -1192,13 +1192,17 @@ def test_the_record_takes_the_word_from_the_report_made_again_and_stays_in_the_s
         replacement.rename(away)
         replacement.mkdir()
         (replacement / hc.RECORD_FILE).write_bytes(b"a replacement, not this write's")
+        (away / hc.RECORD_FILE).rename(away / "renamed.json")  # this write's file under another name
+        (away / hc.RECORD_FILE).write_bytes(b"another replacement, in the moved directory")
         return real_check(store, parts, descriptor)
 
     monkeypatch.setattr(hc, "_still_in_store", moving_the_new_directory)
     status, lines = command(world, "record")
     monkeypatch.setattr(hc, "_still_in_store", real_check)
     assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
-    assert list(away.iterdir()) == []  # this write's record removed by its identity
+    assert [item.name for item in away.iterdir()] == [hc.RECORD_FILE]  # this write's record removed by its identity,
+    assert (away / hc.RECORD_FILE).read_bytes() == b"another replacement, in the moved directory"  # renamed or not
+    (away / hc.RECORD_FILE).unlink()
     assert (replacement / hc.RECORD_FILE).read_bytes() == b"a replacement, not this write's"  # the replacement untouched
     (replacement / hc.RECORD_FILE).unlink()
     replacement.rmdir()

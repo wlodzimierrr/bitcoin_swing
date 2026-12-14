@@ -1010,18 +1010,16 @@ def _still_in_store(store: run.EvidenceStore, parts: Sequence[str], descriptor: 
 
 
 def _remove_written(directory: int, written: Mapping[str, tuple[int, int]]) -> None:
-    """Re-review 4 (G1): the files this write created, removed through the descriptor of the directory it created,
-    each only while it is the very file written (its device and inode), never a file put at its name since. The
-    directory, empty, stays wherever it was moved."""
+    """Re-review 4 (G1): the files this write created, removed through the descriptor of the directory it created:
+    every entry that is one of them, by its device and inode, under whatever name it now has, and never another file,
+    one put at a written name since included. The directory stays wherever it was moved."""
 
     os.fchmod(directory, 0o755)
-    for file_name, identity in written.items():
-        try:
-            found = os.stat(file_name, dir_fd=directory, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        if (found.st_dev, found.st_ino) == identity:
-            os.unlink(file_name, dir_fd=directory)
+    identities = set(written.values())
+    for entry in os.scandir(directory):
+        found = entry.stat(follow_symlinks=False)
+        if (found.st_dev, found.st_ino) in identities:
+            os.unlink(entry.name, dir_fd=directory)
 
 
 def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, bytes]) -> None:
