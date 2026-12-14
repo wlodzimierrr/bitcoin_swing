@@ -1167,6 +1167,43 @@ def test_a_torn_exchange_line_stays_torn_through_the_wrappers(tmp_path, monkeypa
     assert not torn.endswith(b"\n")  # the torn line last: the wrappers' failure lines were not written after it
 
 
+def test_a_failure_lines_unsynced_write_lets_the_transport_retry(tmp_path, monkeypatch):
+    import urllib.error
+
+    api, failing = VenueApi(), {"left": 1}
+
+    def opener(request: Any, timeout: float) -> HttpAnswer:
+        if api.unit(request.full_url) == "bitstamp" and failing["left"]:
+            failing["left"] -= 1
+            raise urllib.error.URLError("unreachable")  # a network failure, which the transport retries
+        answer = api(request.full_url, {})
+        return HttpAnswer(answer.status, request.full_url, answer.body)
+
+    store, real_sync, real_line = evidence_store(tmp_path), os.fsync, hc.AttemptJournal._line
+    state = {"fail": False}
+
+    def line(self: Any, record: Any) -> None:
+        outer = state["fail"]  # the first line writes the header first, through this same hook
+        state["fail"] = "no_response" in record and record.get("kind") == "exchange"
+        try:
+            real_line(self, record)
+        finally:
+            state["fail"] = outer
+
+    def syncing(descriptor: int) -> None:
+        if state["fail"]:
+            raise OSError("the disk refused the sync")  # the failure line written whole, unsynced
+        real_sync(descriptor)
+
+    monkeypatch.setattr(hc.AttemptJournal, "_line", line)
+    monkeypatch.setattr(hc.os, "fsync", syncing)
+    transport = backfill_transport.UrllibTransport(opener=opener, sleep=lambda seconds: None)
+    reports = hc.collect(context(transport, store, HoldoutDatabase()))
+    assert {report.status for report in reports} == {"DONE"} and transport.retries == 1  # re-review 9 (I1): the failure went on
+    journal = journal_of(store, hc.SOURCE, "bitstamp", 0)
+    assert journal[1] == {**journal[1], "kind": "exchange", "no_response": "URLError"} and hc.completing_journal(store, hc.SOURCE, "bitstamp") is not None
+
+
 def test_a_failed_reopen_after_the_rename_lets_a_retry_through(world, monkeypatch):
     real, failed = hc._open_store_directory, {"once": False}
 
