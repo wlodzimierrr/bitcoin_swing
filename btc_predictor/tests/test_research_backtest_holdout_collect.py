@@ -1039,6 +1039,73 @@ def test_a_finished_journal_never_replaces_another(tmp_path):
     assert final.read_bytes() == b"another attempt's finished journal\n" and Path(f"{final}.partial").exists()
 
 
+def test_an_interruption_between_a_lines_writes_leaves_the_journal_torn(tmp_path, monkeypatch):
+    store, real_write, real_line = evidence_store(tmp_path), os.write, hc.AttemptJournal._line
+    state = {"received": 0, "tear": False, "calls": 0}
+
+    def line(self: Any, record: Any) -> None:
+        if record.get("kind") == "received" and self.unit == "bitstamp":
+            state["received"] += 1
+            state["tear"], state["calls"] = state["received"] == 2, 0
+        try:
+            real_line(self, record)
+        finally:
+            state["tear"] = False
+
+    def interrupted(descriptor: int, data: Any) -> int:
+        if state["tear"]:
+            state["calls"] += 1
+            if state["calls"] == 1:
+                return real_write(descriptor, bytes(data)[: len(data) // 2])
+            raise KeyboardInterrupt  # re-review 8 (I1): a signal between the line's writes
+        return real_write(descriptor, data)
+
+    monkeypatch.setattr(hc.AttemptJournal, "_line", line)
+    monkeypatch.setattr(hc.os, "write", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+    monkeypatch.setattr(hc.os, "write", real_write)
+    attempts = store.base / hc.ATTEMPTS
+    assert not (attempts / f"{hc.SOURCE}.bitstamp.0000.jsonl").exists()
+    torn = (attempts / f"{hc.SOURCE}.bitstamp.0000.jsonl.partial").read_bytes()
+    assert not torn.endswith(b"\n") and len(torn.splitlines()) == 3  # the torn line kept, no outcome after it
+
+
+def test_an_interruption_just_after_the_rename_removes_what_was_written(world, monkeypatch):
+    real = os.rename
+
+    def interrupted(source: Any, target: Any, *args: Any, **kwargs: Any) -> None:
+        real(source, target, *args, **kwargs)
+        if "src_dir_fd" in kwargs:
+            raise KeyboardInterrupt  # re-review 8 (J1): the rename took effect; the signal comes before it returns
+
+    monkeypatch.setattr(hc.os, "rename", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        command(world, "build")
+    monkeypatch.setattr(hc.os, "rename", real)
+    staged = world.root / tr.HOLDOUT_INPUTS
+    assert not staged.exists() and not Path(f"{staged}.partial").exists()  # files and the emptied directory removed
+    assert command(world, "build")[0] == 0  # so a retry is not refused
+
+
+def test_the_lock_is_reopened_whatever_mode_it_was_made_with(tmp_path):
+    store = evidence_store(tmp_path)
+    store._real_directory(store.base, create=True)  # the store's own directory, made as RBT-003 makes it
+    previous = os.umask(0o222)  # re-review 8 (J2): the lock made under a umask removing the owner's write
+    try:
+        with hc.exclusive(store):
+            pass
+    finally:
+        os.umask(previous)
+    lock = store.base / hc.LOCK_FILE
+    assert lock.stat().st_mode & 0o777 == 0o644
+    lock.chmod(0o444)
+    with hc.exclusive(store):  # a read-only lock file still locks
+        with pytest.raises(run.BackfillRefused, match="one runs at a time"):
+            with hc.exclusive(store):
+                pass
+
+
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

@@ -603,11 +603,9 @@ class AttemptJournal:
         try:
             descriptor = self._open()
             data = tr.canonical_json_bytes(record) + b"\n"
-            try:
-                _write_all(descriptor, data)  # re-review 2 (E1): the whole line
-            except OSError:
-                self.torn = True  # re-review 7 (I1): kept partial, never finished
-                raise
+            self.torn = True  # re-reviews 7 and 8 (I1): torn until the whole line is written, whatever stops it
+            _write_all(descriptor, data)  # re-review 2 (E1): the whole line
+            self.torn = False
             os.fsync(descriptor)
         except OSError:
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be written") from None
@@ -802,8 +800,9 @@ def exclusive(store: run.EvidenceStore) -> Any:
     holdout store, released when the command ends or its process does. A second command refuses."""
 
     store._real_directory(store.base, create=True)
-    descriptor = os.open(store.base / LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    descriptor = os.open(store.base / LOCK_FILE, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)  # re-review 8 (J2): a lock needs no write
     try:
+        os.fchmod(descriptor, 0o644)  # re-review 8 (J2): reopenable, whatever the umask made it
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -1126,6 +1125,22 @@ def _remove_written(directory: int, written: Mapping[str, tuple[int, int]]) -> N
             os.unlink(entry.name, dir_fd=directory)
 
 
+def _remove_own_directory(parent: int, names: Sequence[str], directory: int) -> None:
+    """Re-review 8 (J1): the emptied directory this write made, removed from ``parent`` under whichever of ``names``
+    holds it, only while that name holds the very directory (its device and inode), so a retry is not refused."""
+
+    held = os.fstat(directory)
+    for name in names:
+        try:
+            found = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if (found.st_dev, found.st_ino) == (held.st_dev, held.st_ino):
+            with contextlib.suppress(OSError):
+                os.rmdir(name, dir_fd=parent)
+            return
+
+
 def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, bytes]) -> None:
     """Re-review 2 (D2): ``files`` written once, read-only, into ``relative``, a new directory of the store, through
     directory descriptors opened from the store's root down without following a link, so no path changed after a
@@ -1166,12 +1181,13 @@ def write_once(store: run.EvidenceStore, relative: Path, files: Mapping[str, byt
                     os.close(descriptor)
             os.fchmod(directory, 0o555)
             os.fsync(directory)
-            os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
-            try:  # re-review 5 (H2): any failure after the rename goes through the rollback
+            try:  # re-reviews 5 and 8 (H2, J1): the rename and anything after it go through the rollback
+                os.rename(partial, name, src_dir_fd=parent, dst_dir_fd=parent)
                 os.fsync(parent)
                 placed = _still_in_store(store, (*relative.parent.parts, name), directory)
             except BaseException:
                 _remove_written(directory, written)
+                _remove_own_directory(parent, (name, partial), directory)
                 raise
             if not placed:
                 _remove_written(directory, written)
