@@ -1085,6 +1085,23 @@ def test_an_interruption_just_after_the_rename_removes_what_was_written(world, m
     monkeypatch.setattr(hc.os, "rename", real)
     staged = world.root / tr.HOLDOUT_INPUTS
     assert not staged.exists() and not Path(f"{staged}.partial").exists()  # files and the emptied directory removed
+    away = world.root / "away"
+
+    def interrupted_after_a_swap(source: Any, target: Any, *args: Any, **kwargs: Any) -> None:
+        real(source, target, *args, **kwargs)
+        if "src_dir_fd" in kwargs:
+            staged.chmod(0o755)
+            staged.rename(away)  # the written directory moved, an empty one put at its name
+            staged.mkdir()
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(hc.os, "rename", interrupted_after_a_swap)
+    with pytest.raises(KeyboardInterrupt):
+        command(world, "build")
+    monkeypatch.setattr(hc.os, "rename", real)
+    assert staged.is_dir() and list(staged.iterdir()) == []  # the replacement, not this write's, is left
+    assert [item for item in away.rglob("*") if not item.is_dir()] == []  # this write's files removed by identity
+    staged.rmdir()
     assert command(world, "build")[0] == 0  # so a retry is not refused
 
 
