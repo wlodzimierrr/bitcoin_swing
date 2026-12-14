@@ -603,8 +603,9 @@ def test_a_short_journal_write_is_completed_and_a_failed_one_refuses_the_attempt
     assert journal_of(store, hc.SOURCE, "bitstamp", 0)[-1]["outcome"] == "DONE"  # every line whole
     monkeypatch.setattr(hc.os, "write", lambda descriptor, data: 0)
     store = evidence_store(tmp_path / "failing")
-    with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be written"):
-        hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+    reports = hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+    assert (reports[0].status, "the attempt's journal could not be written" in reports[0].detail) == ("REFUSED", True)
+    assert [path.name for path in (store.base / hc.ATTEMPTS).iterdir()] == [f"{hc.SOURCE}.bitfinex.0000.jsonl.partial"]  # never finished
 
 
 def test_an_intent_naming_other_rows_never_recovers(tmp_path, monkeypatch):
@@ -982,6 +983,60 @@ def test_a_completing_journal_counts_only_once_its_directory_syncs(tmp_path, mon
 
     monkeypatch.setattr(hc, "_fsync_directory", failing)
     assert hc.completing_journal(store, hc.SOURCE, "bitfinex") is None
+
+
+def test_a_torn_journal_line_is_kept_partial_and_never_finished(tmp_path, monkeypatch):
+    store, real_write, real_line = evidence_store(tmp_path), os.write, hc.AttemptJournal._line
+    state = {"received": 0, "tear": False, "calls": 0}
+
+    def line(self: Any, record: Any) -> None:
+        if record.get("kind") == "received" and self.unit == "bitstamp":
+            state["received"] += 1
+            state["tear"], state["calls"] = state["received"] == 2, 0
+        try:
+            real_line(self, record)
+        finally:
+            state["tear"] = False
+
+    def tearing(descriptor: int, data: Any) -> int:
+        if state["tear"]:
+            state["calls"] += 1
+            if state["calls"] == 1:
+                return real_write(descriptor, bytes(data)[: len(data) // 2])  # half the line
+            raise OSError(5, "input/output error")  # re-review 7 (I1): then the rest fails
+        return real_write(descriptor, data)
+
+    monkeypatch.setattr(hc.AttemptJournal, "_line", line)
+    monkeypatch.setattr(hc.os, "write", tearing)
+    reports = hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+    monkeypatch.setattr(hc.os, "write", real_write)
+    assert [(report.unit, report.status) for report in reports] == [("bitfinex", "DONE"), ("bitstamp", "REFUSED")]
+    attempts = store.base / hc.ATTEMPTS
+    assert not (attempts / f"{hc.SOURCE}.bitstamp.0000.jsonl").exists()
+    torn = (attempts / f"{hc.SOURCE}.bitstamp.0000.jsonl.partial").read_bytes()
+    assert not torn.endswith(b"\n") and len(torn.splitlines()) == 3  # the header, a whole line, then the torn one, kept
+
+
+def test_one_holdout_command_holds_the_store_at_a_time(world):
+    store = hc.HoldoutEvidenceStore(world.root, public_repository=REPOSITORY)
+    with hc.exclusive(store):
+        with pytest.raises(run.BackfillRefused, match="another holdout command holds the store; one runs at a time"):
+            hc.collect(context(VenueApi(), store, HoldoutDatabase()))
+        for name in ("build", "verify", "check-plan", "record"):
+            status, lines = command(world, name)
+            assert status == 2 and "one runs at a time" in lines[-1], name
+    assert command(world, "build")[0] == 0  # released
+
+
+def test_a_finished_journal_never_replaces_another(tmp_path):
+    store = evidence_store(tmp_path)
+    journal = hc.AttemptJournal(context(VenueApi(), store, None), hc.SOURCE, "bitfinex")
+    journal._open()  # this attempt holds 0000's partial name
+    final = store.base / hc.ATTEMPTS / f"{hc.SOURCE}.bitfinex.0000.jsonl"
+    final.write_bytes(b"another attempt's finished journal\n")  # re-review 7 (I2): finished meanwhile
+    with pytest.raises(run.BackfillRefused, match="the attempt's journal could not be finished"):
+        journal.close("REFUSED", "refused")
+    assert final.read_bytes() == b"another attempt's finished journal\n" and Path(f"{final}.partial").exists()
 
 
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):

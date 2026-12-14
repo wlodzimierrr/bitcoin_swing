@@ -32,6 +32,8 @@ The commands, each refused while the RBT-001 guard is shut, which RBT-106 lifts 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import io
 import json
 import os
@@ -81,6 +83,7 @@ STORE_LAYOUT = Path("research_backtest_v2") / "holdout_collection"
 COLLECTION_FILE = "COLLECTION.json"
 ATTEMPTS = "attempts"  # review C4: each attempt's value-free journal of its responses, written as they arrive
 INTENTS = "persisting"  # re-review 2: a unit's durable intent, written before its first insert
+LOCK_FILE = "holdout.lock"  # re-review 7 (I2): one holdout command at a time on the store
 RECORD_VERSION = "RBT106_HOLDOUT_RECORD_V1"
 RECORD_LAYOUT = Path("research_backtest_v2") / "holdout_record"
 RECORD_FILE = "RECORD.json"
@@ -576,6 +579,7 @@ class AttemptJournal:
         self.ctx, self.source, self.unit = ctx, source, unit
         self.descriptor: int | None = None
         self.path: Path | None = None
+        self.torn = False  # re-review 7 (I1): a line written only in part
 
     def _open(self) -> int:
         if self.descriptor is None:
@@ -599,7 +603,11 @@ class AttemptJournal:
         try:
             descriptor = self._open()
             data = tr.canonical_json_bytes(record) + b"\n"
-            _write_all(descriptor, data)  # re-review 2 (E1): the whole line
+            try:
+                _write_all(descriptor, data)  # re-review 2 (E1): the whole line
+            except OSError:
+                self.torn = True  # re-review 7 (I1): kept partial, never finished
+                raise
             os.fsync(descriptor)
         except OSError:
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be written") from None
@@ -670,6 +678,11 @@ class AttemptJournal:
     def close(self, outcome: str, detail: str = "") -> None:
         if self.descriptor is None and outcome == "SKIPPED":
             return  # a skipped unit sends nothing
+        if self.torn:  # re-review 7 (I1): a torn line is kept, under its partial name, and never finished
+            if self.descriptor is not None:
+                os.close(self.descriptor)
+                self.descriptor = None
+            return
         descriptor = self._open()
         try:  # re-review 6 (E1): the digest of every byte the journal holds, read back through its descriptor
             held = _read_back(descriptor)
@@ -683,18 +696,19 @@ class AttemptJournal:
         os.close(descriptor)
         assert self.path is not None
         partial = Path(f"{self.path}.partial")
-        try:  # re-review 5 (E1): only a whole, synced journal is renamed from its partial name
-            os.rename(partial, self.path)
+        try:  # re-review 5 (E1): only a whole, synced journal is finished; re-review 7 (I2): by a link, never over a file
+            os.link(partial, self.path, follow_symlinks=False)
         except OSError:
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be finished") from None
         try:
             _fsync_directory(self.path.parent)
-        except OSError:  # re-review 6 (E1): never finished unless durably so; the rename is undone
-            try:
-                os.rename(self.path, partial)
-            except OSError:
-                pass
+        except OSError:  # re-review 6 (E1): never finished unless durably so; the link is undone
+            with contextlib.suppress(OSError):
+                os.unlink(self.path)
             raise BackfillRefused("PROVIDER_RESPONSE_REFUSED", f"{self.source} {self.unit}: the attempt's journal could not be finished") from None
+        with contextlib.suppress(OSError):  # the finished name holds it; the partial name goes
+            os.unlink(partial)
+            _fsync_directory(self.path.parent)
 
 
 class _Answered:
@@ -782,6 +796,23 @@ def attempt(ctx: run.RunContext, source: str, unit: str) -> run.UnitReport:
     return report
 
 
+@contextlib.contextmanager
+def exclusive(store: run.EvidenceStore) -> Any:
+    """Re-review 7 (I2): the store held by one holdout command at a time, through an exclusive lock on a file of the
+    holdout store, released when the command ends or its process does. A second command refuses."""
+
+    store._real_directory(store.base, create=True)
+    descriptor = os.open(store.base / LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", "another holdout command holds the store; one runs at a time") from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def collect(ctx: run.RunContext, *, stop_on_refusal: bool = True) -> list[run.UnitReport]:
     """Every venue's first collection, then every venue's re-request, as RBT-003's ``run`` takes its units, each
     attempt journaled; refused while the guard is shut."""
@@ -790,7 +821,7 @@ def collect(ctx: run.RunContext, *, stop_on_refusal: bool = True) -> list[run.Un
     if not isinstance(ctx.store, HoldoutEvidenceStore):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", "the holdout collection writes its evidence to the holdout evidence store")
     reports: list[run.UnitReport] = []
-    with registered_sources():
+    with exclusive(ctx.store), registered_sources():  # re-review 7 (I2): one collection at a time
         for source in (SOURCE, MISSING_SOURCE):
             for unit in HOLDOUT_SOURCES[source].units():
                 report = attempt(ctx, source, unit)
@@ -1196,6 +1227,40 @@ def holdout_record(store_root: Path, repository: Path, collection: bytes, code: 
     return tr.canonical_json_bytes(record), word
 
 
+def _store_command(args: argparse.Namespace, store: HoldoutEvidenceStore, repository: Path, out: Callable[[str], None]) -> int:
+    """``build``, ``verify``, ``check-plan`` and ``record``, run while the command holds the store."""
+
+    staged = store.root / tr.HOLDOUT_INPUTS
+    if args.command == "build":
+        files, venues, joined, code = _made(store, repository)
+        if staged.exists() or staged.is_symlink():
+            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout inputs exist; a build is never rewritten")
+        record = collection_record(venues, dict(joined.holdout_inputs), ticket=args.ticket, code_commit=code)
+        write_once(store, tr.HOLDOUT_INPUTS, {**files, COLLECTION_FILE: record})  # read-only, confined to the store
+        out(f"holdout inputs: {len(files)} files and {COLLECTION_FILE} written read-only, collection record sha256 {sha256_hex(record)}")
+        return 0
+    same, collection, code, joined = verified_collection(store, repository, ticket=args.ticket)
+    if args.command == "verify":
+        out(f"holdout inputs: {'reproduced byte for byte' if same else 'NOT reproduced'}")
+        return 0 if same else 1
+    if collection is None:
+        out("holdout inputs: NOT reproduced, so nothing is checked against them")
+        return 1
+    if args.command == "check-plan":  # review C6
+        binds = plan_binds_the_collection(store.root, repository, joined, ticket=args.ticket, code=code)
+        out(f"plan {tr.HOLDOUT_PLAN_ID}: {'binds the verified holdout inputs' if binds else 'does NOT bind the verified holdout inputs'}")
+        return 0 if binds else 1
+    destination = store.root / RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID  # record: owner ruling 2026-12-13
+    if destination.exists() or destination.is_symlink():
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"the closure record of {tr.HOLDOUT_PLAN_ID} exists; a record is never rewritten")
+    if not plan_binds_the_collection(store.root, repository, joined, ticket=args.ticket, code=code):
+        raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {tr.HOLDOUT_PLAN_ID} does not bind the verified holdout inputs, so nothing is recorded")
+    record, word = holdout_record(store.root, repository, collection, code, ticket=args.ticket)
+    write_once(store, RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID, {RECORD_FILE: record})  # re-review 2: confined to the store
+    out(f"plan {tr.HOLDOUT_PLAN_ID}: {RECORD_FILE} (private) written; the classification word is {word}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = print) -> int:
     from btc_predictor.research_backtest.backfill_sources import BackfillRefused as Refused
     from btc_predictor.research_backtest.dataset_reader import DatasetBuildRefused
@@ -1220,35 +1285,8 @@ def main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = prin
             counts = Counter(report.status for report in reports)
             out(f"units: {dict(counts)}")
             return 1 if counts.get("REFUSED") else 0
-        staged = store.root / tr.HOLDOUT_INPUTS
-        if args.command == "build":
-            files, venues, joined, code = _made(store, repository)
-            if staged.exists() or staged.is_symlink():
-                raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", "the holdout inputs exist; a build is never rewritten")
-            record = collection_record(venues, dict(joined.holdout_inputs), ticket=args.ticket, code_commit=code)
-            write_once(store, tr.HOLDOUT_INPUTS, {**files, COLLECTION_FILE: record})  # read-only, confined to the store
-            out(f"holdout inputs: {len(files)} files and {COLLECTION_FILE} written read-only, collection record sha256 {sha256_hex(record)}")
-            return 0
-        same, collection, code, joined = verified_collection(store, repository, ticket=args.ticket)
-        if args.command == "verify":
-            out(f"holdout inputs: {'reproduced byte for byte' if same else 'NOT reproduced'}")
-            return 0 if same else 1
-        if collection is None:
-            out("holdout inputs: NOT reproduced, so nothing is checked against them")
-            return 1
-        if args.command == "check-plan":  # review C6
-            binds = plan_binds_the_collection(store.root, repository, joined, ticket=args.ticket, code=code)
-            out(f"plan {tr.HOLDOUT_PLAN_ID}: {'binds the verified holdout inputs' if binds else 'does NOT bind the verified holdout inputs'}")
-            return 0 if binds else 1
-        destination = store.root / RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID  # record: owner ruling 2026-12-13
-        if destination.exists() or destination.is_symlink():
-            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"the closure record of {tr.HOLDOUT_PLAN_ID} exists; a record is never rewritten")
-        if not plan_binds_the_collection(store.root, repository, joined, ticket=args.ticket, code=code):
-            raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"plan {tr.HOLDOUT_PLAN_ID} does not bind the verified holdout inputs, so nothing is recorded")
-        record, word = holdout_record(store.root, repository, collection, code, ticket=args.ticket)
-        write_once(store, RECORD_LAYOUT / tr.HOLDOUT_PLAN_ID, {RECORD_FILE: record})  # re-review 2: confined to the store
-        out(f"plan {tr.HOLDOUT_PLAN_ID}: {RECORD_FILE} (private) written; the classification word is {word}")
-        return 0
+        with exclusive(store):  # re-review 7 (I2): one holdout command at a time
+            return _store_command(args, store, repository, out)
     except (tr.TrendRunnerRefused, Refused, DatasetBuildRefused, ReplayInputRefused, publication.PublicationRefused) as error:
         out(f"refused: {error}")
         return 2
