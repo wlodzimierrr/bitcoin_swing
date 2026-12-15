@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-14
+- **Last updated:** 2026-12-15
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1972,7 +1972,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
   The fixes are `48cc985`..`16747ee`; full suite 12 passed (9,726 passed,
   0 failed). Re-review 10 FAILED on 2026-12-14 with one finding, K1: a
-  failed exchange's lost line. Next: the fix, before any collection.
+  failed exchange's lost line. The fix is `fd5f911`..`9190e1a`; full
+  suite 13 passed (9,728 passed, 0 failed). Next: re-review 11, before any
+  collection.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3276,8 +3278,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   passed, 0 failed, `d3bbb6c`); re-review 7 FAILED (2026-12-14); fixed, full suite 10 passed (9,719
   passed, 0 failed, `d9d908a`); re-review 8 FAILED (2026-12-14); fixed, full suite 11 passed (9,722
   passed, 0 failed, `95d290a`); re-review 9 FAILED (2026-12-14); fixed, full suite 12 passed (9,726
-  passed, 0 failed, `16747ee`); re-review 10 FAILED (K1, 2026-12-14); next the fix, before
-  any collection.
+  passed, 0 failed, `16747ee`); re-review 10 FAILED (K1, 2026-12-14); fixed, full suite 13 passed
+  (9,728 passed, 0 failed, `9190e1a`); next re-review 11, before any
+  collection.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
