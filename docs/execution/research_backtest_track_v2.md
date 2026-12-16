@@ -6726,6 +6726,7 @@ committed evidence is untouched.
 - **Re-review 5's fixes (2026-12-14):** `0eb1828`, `d3c4253` and `04da41e`.
 - **Re-review 6's fixes (2026-12-14):** `6206336`.
 - **Re-review 7's fixes (2026-12-14):** `5449f55`.
+- **The rounding, by the owner's ruling of 2026-12-16:** `98e8a3a` and `18d0813`.
 - **Re-review 10's fix (2026-12-14):** `fd5f911`.
 - **Re-review 9's fixes (2026-12-14):** `48cc985` and `4622d22`.
 - **Re-review 8's fixes (2026-12-14):** `d5b0bc0` and `e8c18fb`.
@@ -6761,7 +6762,12 @@ still refused.
   - Coinbase's and Bitfinex's lists, with their epochs.
 
   It refuses, never filters, any candle outside the window. Every value
-  must be one `raw.btc_ohlcv` holds exactly. A request outside the window
+  is the one `raw.btc_ohlcv` stores: a value finer than its 18 decimal
+  places is rounded to 18, half away from zero, as the column rounds it
+  on insert and as the development bars were stored. Each unit's summary,
+  and the collection record, count the values rounded, a count and no
+  value. A value of `10^20` or more once rounded refuses (owner ruling
+  2026-12-16). A request outside the window
   is refused before it is made. A response repeating a JSON object member
   is refused, so no candle hides in a member the decoder would drop
   (review C5).
@@ -6978,11 +6984,11 @@ still refused.
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 97 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 113 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
   re-review 3, 71 before re-review 4, 74 before re-review 5, 80 before
   re-review 6, 85 before re-review 7, 88 before re-review 8, 91 before
-  re-review 9, 95 before re-review 10). They use a
+  re-review 9, 95 before re-review 10, 97 before the rounding). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -7074,7 +7080,13 @@ still refused.
     - a failed reopen after the rename, then a retry going through;
   - **re-review 10's fix:** a failure line lost to the journal's making,
     or to its header's sync, keeping the journal unfinished and the unit
-    refused, now and at the retry.
+    refused, now and at the retry;
+  - **the rounding (owner ruling 2026-12-16):** Bitfinex volumes finer
+    than the column, rounded as it rounds them and counted, the
+    read-back matching; a value of `10^20` or more once rounded refused;
+    a summary without its count refused; direct tests of what the column
+    stores, at its edges. The fake database rounds half
+    away from zero, as PostgreSQL's `NUMERIC` does.
 
   Its fake database reads values back at scale 18, as `NUMERIC(38,18)`
   does.
@@ -7238,6 +7250,17 @@ The 5 cover:
 
 The tests kill all 5 at their first run, and the control passes.
 
+**The rounding: 8 mutants.** Earlier rounds' mutants were killed by tests
+that stand unchanged. The 8 cover:
+- the rounding mode and the limit before and after rounding;
+- counting a value only when it changes, and the count's three uses;
+- the count's check.
+
+The tests kill all 8, and the control passes. One first survived, the
+limit after rounding. A direct test then showed that `abs()` rounded to
+the default context and refused the column's own largest value. The
+limits are now compared exactly.
+
 **Validation (2026-12-12).**
 - **The regressions** pass: the trend modules, the collection, RBT-003's
   backfill and dataset build, and RBT-001's replay inputs.
@@ -7270,6 +7293,11 @@ The tests kill all 5 at their first run, and the control passes.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
 - **Nothing was fetched or read.**
+
+**Validation of the rounding (2026-12-16).**
+- **The collection module:** 113 passed. Its 8 rounding mutants are all killed.
+- **Nothing was fetched or read** beyond the first start's one refused
+  response.
 
 **Validation of re-review 10's fix (2026-12-14 and 15).**
 - **The collection module:** 97 passed. Its 5 new mutants are all killed.
