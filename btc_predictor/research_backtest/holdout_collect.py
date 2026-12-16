@@ -245,11 +245,11 @@ def column_value(value: Any) -> Decimal | None:
     development bars were stored. ``None`` for a value the column holds no rounding of: no finite decimal, or of
     magnitude ``10^20`` or more once rounded."""
 
-    if not isinstance(value, Decimal) or not value.is_finite() or abs(value) >= RAW_NUMERIC_LIMIT:
+    if not isinstance(value, Decimal) or not value.is_finite() or value.copy_abs() >= RAW_NUMERIC_LIMIT:  # exact, never abs()'s context
         return None
     exponent = value.as_tuple().exponent
     rounded = value.quantize(_COLUMN_STEP, context=_COLUMN_CONTEXT) if isinstance(exponent, int) and exponent < -RAW_NUMERIC_PLACES else value
-    return rounded if abs(rounded) < RAW_NUMERIC_LIMIT else None
+    return rounded if rounded.copy_abs() < RAW_NUMERIC_LIMIT else None
 
 
 def read_hours(

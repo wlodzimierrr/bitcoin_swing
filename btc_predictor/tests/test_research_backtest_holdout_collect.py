@@ -1287,6 +1287,28 @@ FINE = {  # Bitfinex volumes finer than the column's 18 places, as JSON numbers,
 }
 
 
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ("1.5", "1.5"),
+        ("0.1234567890123456789012345", "0.123456789012345679"),
+        ("0.0000000000000000005", "0.000000000000000001"),  # a tie, away from zero
+        ("0.0000000000000000004999999", "0"),
+        ("-0.0000000000000000005", "-0.000000000000000001"),  # away from zero on the negative side too
+        ("2.2737367544323206E-13", "0.000000000000227374"),
+        ("1.000000000000000000000", "1"),  # finer in spelling only
+        ("99999999999999999999.999999999999999999", "99999999999999999999.999999999999999999"),  # the column's largest
+        ("99999999999999999999.9999999999999999995", None),  # rounds to 10^20, which the column cannot hold
+        ("100000000000000000000", None),
+        ("Infinity", None),
+        ("NaN", None),
+    ],
+)
+def test_column_value_is_what_numeric_38_18_stores(value, stored):
+    result = hc.column_value(Decimal(value))
+    assert (result is None) if stored is None else (result == Decimal(stored))
+
+
 def test_values_finer_than_the_column_are_rounded_as_it_rounds_and_counted(tmp_path):
     store, database = evidence_store(tmp_path), HoldoutDatabase()
     api = VenueApi(volume={at: spelled for at, (spelled, _) in FINE.items()})
