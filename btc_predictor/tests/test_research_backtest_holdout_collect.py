@@ -18,7 +18,7 @@ import signal
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from dataclasses import replace
 from types import SimpleNamespace
@@ -61,9 +61,17 @@ def price(at: datetime) -> Decimal:
 class VenueApi:
     """Answers BTC-020's three adapters' own URLs with the candles held for the requested span, or a set body."""
 
-    def __init__(self, missing: dict[str, set[datetime]] | None = None, *, extra: dict[str, list[Any]] | None = None, body: dict[str, bytes] | None = None):
+    def __init__(
+        self,
+        missing: dict[str, set[datetime]] | None = None,
+        *,
+        extra: dict[str, list[Any]] | None = None,
+        body: dict[str, bytes] | None = None,
+        volume: dict[datetime, str] | None = None,
+    ):
         self.missing = {unit: set(hours) for unit, hours in (missing or {}).items()}
         self.extra, self.body = extra or {}, body or {}
+        self.volume = volume or {}  # Bitfinex's volume at an hour, as the JSON number it spells
         self.urls: list[str] = []
 
     def unit(self, url: str) -> str:
@@ -94,7 +102,7 @@ class VenueApi:
         if unit == "coinbase":  # [time, low, high, open, close, volume]
             rows = [[int(at.timestamp()), str(price(at) - 1), str(price(at) + 1), str(price(at)), str(price(at)), "1.5"] for at in hours]
         else:  # [mts, open, close, high, low, volume]
-            rows = [[int(at.timestamp()) * 1000, str(price(at)), str(price(at)), str(price(at) + 1), str(price(at) - 1), "1.5"] for at in hours]
+            rows = [[int(at.timestamp()) * 1000, str(price(at)), str(price(at)), str(price(at) + 1), str(price(at) - 1), self.volume.get(at, "1.5")] for at in hours]
         body = "[" + ",".join("[" + ",".join(str(value) for value in row) + "]" for row in rows + self.extra.get(unit, [])) + "]"
         return TransportResponse(200, body.encode())
 
@@ -131,7 +139,7 @@ class HoldoutDatabase:
 
     def insert(self, row: dict[str, Any]) -> None:
         # as raw.btc_ohlcv's NUMERIC(38,18) columns read back: every value at scale 18
-        row = {name: Decimal(value).quantize(Decimal(10) ** -18) if name in hc.VALUE_FIELDS else value for name, value in row.items()}
+        row = {name: Decimal(value).quantize(Decimal(10) ** -18, rounding=ROUND_HALF_UP) if name in hc.VALUE_FIELDS else value for name, value in row.items()}
         self.rows.setdefault(tuple(row[name] for name in self.KEY), row)
 
     def held(self, spec: hc.HoldoutVenue) -> list[dict[str, Any]]:
@@ -1269,6 +1277,50 @@ def test_a_failed_reopen_after_the_rename_lets_a_retry_through(world, monkeypatc
     assert status == 2 and "moved out of the evidence store while it was written; nothing is kept" in lines[-1]
     assert not (world.root / tr.HOLDOUT_INPUTS).exists()  # the emptied directory removed from its name
     assert command(world, "build")[0] == 0
+
+
+FINE = {  # Bitfinex volumes finer than the column's 18 places, as JSON numbers, and what NUMERIC(38,18) stores
+    hc.FIRST_HOUR + 2 * HOUR: ("0.1234567890123456789012345", Decimal("0.123456789012345679")),
+    hc.FIRST_HOUR + 3 * HOUR: ("2.2737367544323206e-13", Decimal("0.000000000000227374")),
+    hc.FIRST_HOUR + 4 * HOUR: ("0.0000000000000000005", Decimal("0.000000000000000001")),  # a half, away from zero
+    hc.FIRST_HOUR + 5 * HOUR: ("1.000000000000000000000", Decimal("1")),  # finer in spelling only: not rounded
+}
+
+
+def test_values_finer_than_the_column_are_rounded_as_it_rounds_and_counted(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    api = VenueApi(volume={at: spelled for at, (spelled, _) in FINE.items()})
+    assert {report.status for report in hc.collect(context(api, store, database))} == {"DONE"}
+    summary = json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / "summary.json").read_bytes())
+    assert summary["rounded_values"] == 3  # owner ruling 2026-12-16: a count, no value
+    assert json.loads((store.unit_dir(hc.SOURCE, "coinbase") / "summary.json").read_bytes())["rounded_values"] == 0
+    held = {row["timestamp"]: row["volume"] for row in database.held(hc.VENUES["bitfinex"])}
+    assert all(held[at] == stored for at, (_, stored) in FINE.items())  # the very values the column stores
+    files, venues = hc.holdout_files(store, database)  # the read-back matches the digests of the rounded rows
+    assert venues["BITFINEX"]["first_collection"]["rounded_values"] == 3 and venues["BITFINEX"]["re_request"]["rounded_values"] == 0
+
+
+@pytest.mark.parametrize("spelled", ["100000000000000000000", "99999999999999999999.9999999999999999995"])
+def test_a_value_the_column_holds_no_rounding_of_still_refuses(tmp_path, spelled):
+    store = evidence_store(tmp_path)
+    reports = hc.collect(context(VenueApi(volume={hc.FIRST_HOUR: spelled}), store, HoldoutDatabase()))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED")
+    assert "its volume is not a value raw.btc_ohlcv holds" in reports[0].detail
+
+
+def test_a_summary_without_its_rounded_count_is_refused(collected, monkeypatch):
+    real = collected.store.completed
+
+    def forged(source, unit):
+        record, files = real(source, unit)
+        if unit == "coinbase":
+            summary = {key: value for key, value in json.loads(files["summary.json"]).items() if key != "rounded_values"}
+            return record, {**files, "summary.json": json.dumps(summary).encode()}
+        return record, files
+
+    monkeypatch.setattr(collected.store, "completed", forged)
+    with pytest.raises((run.BackfillRefused, tr.TrendRunnerRefused)):
+        hc.holdout_files(collected.store, collected.database)
 
 
 def test_the_loaders_check_stages_inside_the_store_never_the_system_temporary_directory(collected, tmp_path, monkeypatch):

@@ -47,7 +47,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +65,7 @@ from btc_predictor.research_backtest import dataset_reader as reader
 from btc_predictor.research_backtest import replay_inputs as v1
 from btc_predictor.research_backtest import trend_publish as publication
 from btc_predictor.research_backtest import trend_runner as tr
-from btc_predictor.research_backtest.backfill_kraken import fits_raw_numeric
+from btc_predictor.research_backtest.backfill_kraken import RAW_NUMERIC_LIMIT, RAW_NUMERIC_PLACES
 from btc_predictor.research_backtest.backfill_ohlcv import (
     _DECODING_CONTEXT,
     TIMEFRAME,
@@ -235,15 +235,37 @@ def runs_of(hours: Sequence[datetime]) -> tuple[tuple[datetime, datetime], ...]:
     return tuple((first, last) for first, last in runs)
 
 
-def read_hours(fetcher: Fetcher, unit: str, runs: Sequence[tuple[datetime, datetime]], what: str) -> tuple[HoldoutVenue, tuple[Mapping[str, Any], ...]]:
-    """One venue's candles for the given runs of hours, one adapter call per run, every value one ``raw.btc_ohlcv``
-    holds exactly; an adapter's own refusal by its type only, never its text."""
+_COLUMN_STEP = Decimal(1).scaleb(-RAW_NUMERIC_PLACES)  # 1E-18, the column's last place
+_COLUMN_CONTEXT = Context(prec=80, rounding=ROUND_HALF_UP)  # half away from zero, as NUMERIC rounds on insert
+
+
+def column_value(value: Any) -> Decimal | None:
+    """Owner ruling 2026-12-16: the value ``raw.btc_ohlcv``'s ``NUMERIC(38,18)`` stores for ``value``. A value finer
+    than 18 decimal places is rounded to 18, half away from zero, as the column rounds it on insert, as the
+    development bars were stored. ``None`` for a value the column holds no rounding of: no finite decimal, or of
+    magnitude ``10^20`` or more once rounded."""
+
+    if not isinstance(value, Decimal) or not value.is_finite() or abs(value) >= RAW_NUMERIC_LIMIT:
+        return None
+    exponent = value.as_tuple().exponent
+    rounded = value.quantize(_COLUMN_STEP, context=_COLUMN_CONTEXT) if isinstance(exponent, int) and exponent < -RAW_NUMERIC_PLACES else value
+    return rounded if abs(rounded) < RAW_NUMERIC_LIMIT else None
+
+
+def read_hours(
+    fetcher: Fetcher, unit: str, runs: Sequence[tuple[datetime, datetime]], what: str
+) -> tuple[HoldoutVenue, tuple[Mapping[str, Any], ...], int]:
+    """One venue's candles for the given runs of hours, one adapter call per run, every value the one ``raw.btc_ohlcv``
+    stores (owner ruling 2026-12-16: one finer than 18 places rounded as the column rounds it, and counted); an
+    adapter's own refusal by its type only, never its text. Returns the venue, its rows and how many values were
+    rounded."""
 
     spec = VENUES.get(unit) if isinstance(unit, str) else None
     if spec is None:
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"no holdout collection is scheduled for {unit!r}")
     provider = spec.adapter(holdout_requester(fetcher, spec, f"{spec.venue.venue_id} {what}"))
     rows: list[Mapping[str, Any]] = []
+    rounded = 0
     for first, last in runs:
         require_holdout_request(first, last, f"{spec.venue.venue_id} {what}")
         try:
@@ -258,16 +280,21 @@ def read_hours(fetcher: Fetcher, unit: str, runs: Sequence[tuple[datetime, datet
         for row in got:
             if row.get("timestamp") not in wanted:  # unreachable: the adapter keeps the requested hours only
                 raise BackfillRefused("RESPONSE_SHAPE_REFUSED", f"{spec.venue.venue_id} {iso(first)}: a candle outside the requested hours")
+            stored = {}
             for name in VALUE_FIELDS:
-                if not fits_raw_numeric(row[name]):
+                value = column_value(row[name])
+                if value is None:
                     raise BackfillRefused(
-                        "RESPONSE_SHAPE_REFUSED", f"{spec.venue.venue_id} {iso(row['timestamp'])}: its {name} is not a value raw.btc_ohlcv holds exactly"
+                        "RESPONSE_SHAPE_REFUSED", f"{spec.venue.venue_id} {iso(row['timestamp'])}: its {name} is not a value raw.btc_ohlcv holds"
                     )
-        rows.extend(got)
+                if value != row[name]:  # owner ruling 2026-12-16: rounded as the column rounds it
+                    stored[name] = value
+                    rounded += 1
+            rows.append({**row, **stored} if stored else row)
     returned = [row["timestamp"] for row in rows]
     if len(set(returned)) != len(returned):  # unreachable: the runs are disjoint and the adapter keys rows by hour
         raise BackfillRefused("DUPLICATE_PROVIDER_RECORD", f"{spec.venue.venue_id}: an hour was returned twice")
-    return spec, tuple(sorted(rows, key=lambda row: row["timestamp"]))
+    return spec, tuple(sorted(rows, key=lambda row: row["timestamp"])), rounded
 
 
 # --- persistence ----------------------------------------------------------------------------------------------------
@@ -465,7 +492,7 @@ def first_collection_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
     digest of its rows' values (review C1)."""
 
     intent = Intent(ctx.store, SOURCE, unit)
-    spec, rows = read_hours(ctx.fetcher(), unit, ((FIRST_HOUR, LAST_HOUR),), "holdout")
+    spec, rows, rounded = read_hours(ctx.fetcher(), unit, ((FIRST_HOUR, LAST_HOUR),), "holdout")
     returned = {row["timestamp"] for row in rows}
     missing = [hour for hour in hours_between(FIRST_HOUR, LAST_HOUR) if hour not in returned]
     summary = {
@@ -473,6 +500,7 @@ def first_collection_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
         "series": spec.series.name,
         "rows": len(rows),
         "rows_sha256": rows_digest(rows),
+        "rounded_values": rounded,  # owner ruling 2026-12-16: a count, no value
         "first_hour": iso(FIRST_HOUR),
         "last_hour": iso(LAST_HOUR),
         "missing_hours": _hours_spelled(missing),
@@ -496,7 +524,7 @@ def _first_collection(store: run.EvidenceStore, unit: str, *, persisted: bool) -
     if type(rows) is not int or (persisted and record["persisted"] != {TABLE: rows}):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection is not persisted")
     spec = VENUES[unit]
-    if (summary.get("venue"), summary.get("series")) != (spec.venue.venue_id, spec.series.name) or not _sha256(summary.get("rows_sha256")):
+    if (summary.get("venue"), summary.get("series")) != (spec.venue.venue_id, spec.series.name) or not _sha256(summary.get("rows_sha256")) or not _count(summary.get("rounded_values")):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection's summary is not this venue's, or binds no rows")
     if _hours_spelled(missing) != summary["missing_hours"] or missing != sorted(set(missing)):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection's missing hours are not canonical hours in order")
@@ -514,6 +542,10 @@ def _first_collection(store: run.EvidenceStore, unit: str, *, persisted: bool) -
     return record, summary
 
 
+def _count(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
 def _sha256(value: Any) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
@@ -525,13 +557,14 @@ def missing_hours_unit(ctx: run.RunContext, unit: str) -> run.UnitOutput:
     _, first = _first_collection(ctx.store, unit, persisted=ctx.connect is not None)
     runs = runs_of(first["missing"])
     intent = Intent(ctx.store, MISSING_SOURCE, unit)
-    spec, rows = read_hours(ctx.fetcher(), unit, runs, "holdout missing hours")
+    spec, rows, rounded = read_hours(ctx.fetcher(), unit, runs, "holdout missing hours")
     returned = [row["timestamp"] for row in rows]
     summary = {
         "venue": spec.venue.venue_id,
         "series": spec.series.name,
         "rows": len(rows),
         "rows_sha256": rows_digest(rows),
+        "rounded_values": rounded,  # owner ruling 2026-12-16: a count, no value
         "requested_hours": _hours_spelled(first["missing"]),
         "returned_hours": _hours_spelled(returned),
         "still_missing_hours": _hours_spelled([hour for hour in first["missing"] if hour not in set(returned)]),
@@ -920,7 +953,7 @@ def _re_request_summary(store: run.EvidenceStore, unit: str, files: Mapping[str,
         and still == [hour for hour in requested if hour not in set(returned)]
     )
     identity = (again.get("venue"), again.get("series")) == (spec.venue.venue_id, spec.series.name)
-    if not (spelled and partition and identity and type(again.get("rows")) is int and again["rows"] == len(returned) and _sha256(again.get("rows_sha256"))):
+    if not (spelled and partition and identity and type(again.get("rows")) is int and again["rows"] == len(returned) and _sha256(again.get("rows_sha256")) and _count(again.get("rounded_values"))):
         raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: its re-request's summary is not a partition of its first collection's missing hours")
     instant = Intent(store, MISSING_SOURCE, unit).ingested_at(again["rows_sha256"])  # re-review 5 (H1)
     if instant is None:
@@ -955,12 +988,14 @@ def holdout_files(store: run.EvidenceStore, connection: Any) -> tuple[dict[str, 
             "first_collection": {
                 "rows": done["first"]["rows"],
                 "missing_hours": done["first"]["missing_hours"],
+                "rounded_values": done["first"]["rounded_values"],
                 "done_sha256": done["first_done_sha256"],
                 "journal_sha256": done["first_journal_sha256"],
             },
             "re_request": {
                 "rows": done["again"]["rows"],
                 "still_missing_hours": done["again"]["still_missing_hours"],
+                "rounded_values": done["again"]["rounded_values"],
                 "done_sha256": done["again_done_sha256"],
                 "journal_sha256": done["again_journal_sha256"],
             },
