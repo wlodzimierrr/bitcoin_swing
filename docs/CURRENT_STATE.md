@@ -1988,8 +1988,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   The fixes are `55622a9`..`a51a037`; full suite 15 passed (9,748 passed,
   0 failed). Re-review 13 PASSED WITH NON-BLOCKING FINDINGS on 2026-12-17:
   one P3, M1, a zero spelled with a huge exponent. The owner chose to fix
-  it: `79f59f5`; full suite 16 passed (9,752 passed, 0 failed). Next: a
-  focused check of that fix, then the collection again.
+  it: `79f59f5`; full suite 16 passed (9,752 passed, 0 failed). Its focused
+  check PASSED on 2026-12-17. Next: the collection again, from this
+  record's commit.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
