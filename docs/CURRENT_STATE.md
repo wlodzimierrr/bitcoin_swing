@@ -1884,8 +1884,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   findings and one P2, with four owner questions on the capture contract,
   the ETF AUM cohort, the bearish-distribution setup and warmup. The owner
   answered them the same day (Q9-Q12, each the recommended option), and
-  the third revision was written. Next: its re-review. No code is written
-  yet.
+  the third revision was written. Its re-review FAILED: six P1 findings
+  and one P2, with three owner questions on late raw inputs, management
+  timing and the closure-table successor. Next: the owner's answers and a
+  fourth revision. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

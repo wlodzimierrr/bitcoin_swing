@@ -7571,8 +7571,9 @@ re-review 1 FAIL 2026-12-17 (RR1-RR8 P1, RR9 P2; three owner questions);
 owner rulings Q6-Q8 2026-12-17 (each the recommended option); second
 revision written 2026-12-17; design re-review 2 FAIL 2026-12-17 (R2-1..R2-6
 P1, R2-7 P2; four owner questions); owner rulings Q9-Q12 2026-12-17 (each
-the recommended option); third revision written 2026-12-17; next its
-re-review; no code written`
+the recommended option); third revision written 2026-12-17; design
+re-review 3 FAIL 2026-12-17 (R3-1..R3-6 P1, R3-7 P2; three owner questions);
+next the owner's answers and a fourth revision; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied
 **Implementation effort:** high
@@ -8305,6 +8306,28 @@ as frozen:
 - a slot with several detected setups;
 - the existing quorum and sparse-history controls, kept.
 
+### POSTP1-001V2R1 design re-review 3 (2026-12-17): FAIL
+
+In the same Codex session, at `124b35d`. R2-2 (the ETF cohort) is ADDRESSED.
+So are RR4, RR8 and RR9, and DR7 and DR8, at design level. The rest are
+PARTLY ADDRESSED. The findings, CONFIRMED with offline probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| R3-1 | P1 | **The receipt chain** validates an internally consistent prefix, but not that it is the authorized one. Replay needs a trusted-receipt input bound to the run, the capture plan and the scheduled cutoff, with continuity through empty cutoffs. Adverse and failure records need key-level correlation. A rehashed substitute prefix must be tested against an independently fixed synthetic receipt. |
+| R3-2 | P1 | **Geometry producers:** `reward_risk_for_stop` consumes a constructed stop and supplied reward candidates; naming the setup only picks the minimum R/R. The producer edges must be named: `select_structural_invalidation`, the volatility buffer, `calculate_initial_stop`, and the reward candidates. |
+| R3-3 | P1 | **Management timing:** the envelope order does not say which state an `ADD` gate uses when a `TRIM` is pending or a `STOP_MOVE` is refused. The trim owner resolves its quantity at a later eligible bar. The decision-time proposal, the projected state, the effective state at execution, and revalidation must be distinguished. |
+| R3-4 | P1 | **Late raw inputs:** "absent at origin stays absent" changes the certified stop classifier. V1 checks the prior hour against the current decision. A prior hour admitted after its own decision but before the current one gives `GAP_THROUGH_STOP_EVENT` under V1, and `GAP_THROUGH_NOT_EVALUABLE` under the permanent-absence reading. |
+| R3-5 | P1 | **A T1 successor** cannot release collection against an R1 bound to T1's exact hash. A corpus or binding refreeze, with its reviews, must be named. |
+| R3-6 | P1 | **The unchanged SQL** selects whole rows (`value`, `funding_rate`, `series_type`), so it cannot run on identity-only relations. A reviewed key-projection adapter is needed, preserving partitions, filters and ordering, with a frozen revision-text comparison. |
+| R3-7 | P2 | **The runtime binding:** a `RECORD` digest binds the manifest, not the installed files or the interpreter. Verify the files against the manifest entries, bind the interpreter, and add SQLite and SQLAlchemy while they remain in replay. |
+
+**Owner questions:** late raw inputs (R3-4); management timing (R3-3); and
+which ticket rebinds the corpus to a T1 successor (R3-5).
+
+**Disposition:** the design is revised a fourth time after the owner's
+answers, then re-reviewed. No code is written.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8378,5 +8401,5 @@ as frozen:
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7; three owner questions); next a fourth revision (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
