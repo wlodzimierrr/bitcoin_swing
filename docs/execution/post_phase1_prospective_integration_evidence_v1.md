@@ -7560,6 +7560,61 @@ Epic T = UNCHANGED.** The PASS certifies only this exact closure-table
 constant and satisfies the stated dependencies; it certifies no retired
 calendar architecture, corpus successor, collector or strategy outcome.
 
+## POSTP1-001V2A-T2 — `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`
+
+**Status:** `PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15
+(2026-12-17); not started`
+**Authorized by:** owner ruling Q15: extend the closure table now, so that
+R1 binds the successor directly and the corpus is frozen once
+**Implementation effort:** high
+**Required review:** `POSTP1-002V2A-T2`, an independent exact-hash xHigh
+ticket review
+**Namespace:** `prospective_evidence/us_equity_market_closure_table_v2/`
+(new)
+**Owner module:** `btc_predictor/research/us_equity_market_closures_v2.py`
+(new)
+
+### Scope
+
+A new version of the closure table, never an edit of T1:
+- **T1 stays as it is.** T1's module and namespace are unchanged. EPIC Y,
+  including RBT-006's frozen code, keeps consuming T1.
+- **The same contract as T1.** T2 follows T1's acceptance criteria for
+  venues, content, provenance, freezing, the amendment rule and the
+  owner-effect demonstration. Only coverage differs.
+
+### Acceptance criteria
+
+- **Coverage.**
+  - **The span:** from `2023-01-01` through the last year for which NYSE
+    Arca, Nasdaq and Cboe BZX have all officially published a holiday
+    schedule at freeze time. It must reach at least 2027.
+  - **If a venue has not published:** when any venue has not published 2027
+    at implementation time, the ticket is BLOCKED until it does. Dates are
+    never inferred from another venue, an aggregator or a rule.
+- **Continuity with T1.** The 2023-2026 rows equal T1's rows, which a test
+  checks. Any unscheduled closure since T1's freeze on 2026-09-29 is checked
+  against each venue's own publications.
+- **Everything else as T1:**
+  - one row per venue;
+  - a disagreement refuses;
+  - citations, with retrieved copies hashed and stored;
+  - canonical JSON, a mechanically computed `definition_sha256`, and a
+    loader that verifies the bytes;
+  - reproduction under three hash seeds, another working directory and a
+    fresh process;
+  - the owner-effect tests.
+- **Isolation.**
+  - T1's namespace and module are byte-identical.
+  - V5, PAD5 and PAD4-R5 reproduce.
+  - No file under `data/` or `research_artifacts/` changes, and no frozen
+    EPIC Y file changes.
+
+### Stopping rule
+
+A successful implementation authorizes only `POSTP1-002V2A-T2`. A T2 review
+PASS satisfies R1's table dependency. R1 binds T2's exact hash.
+
 ## POSTP1-001V2R1 — `CORRECT_AND_REFREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_R1`
 
 **Status:** `IN_PROGRESS — design brief proposed 2026-12-17; owner rulings
@@ -7573,9 +7628,13 @@ revision written 2026-12-17; design re-review 2 FAIL 2026-12-17 (R2-1..R2-6
 P1, R2-7 P2; four owner questions); owner rulings Q9-Q12 2026-12-17 (each
 the recommended option); third revision written 2026-12-17; design
 re-review 3 FAIL 2026-12-17 (R3-1..R3-6 P1, R3-7 P2; three owner questions);
-next the owner's answers and a fourth revision; no code written`
+owner rulings Q13-Q15 2026-12-17 (each the recommended option; Q15 adds
+POSTP1-001V2A-T2 as a dependency of the implementation); fourth revision
+written 2026-12-17; next its re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
-at `2292388e...1d1710`), satisfied
+at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
+`POSTP1-002V2A-T2` PASS is also required before R1's implementation
+freezes, since R1 binds the T2 table; not yet satisfied.
 **Implementation effort:** high
 **Required review:** an independent exact-hash xHigh review of the new corpus
 hash.
@@ -8328,6 +8387,175 @@ which ticket rebinds the corpus to a T1 successor (R3-5).
 **Disposition:** the design is revised a fourth time after the owner's
 answers, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 3's questions (2026-12-17)
+
+The owner chose the recommended option on each:
+13. **Q13 — late raw inputs: keep V1's rule.** Only an earlier decision's own
+    derived output is fixed. A later consumer reads raw evidence admitted by
+    its own receipt, as V1 does. A daily or weekly bar fixed at its origin is
+    never rederived. The stop classifier's prior hour, and other raw reads,
+    follow the later decision's cutoff.
+14. **Q14 — management timing: the owner's EPIC Y rule, adopted as EPIC X's
+    own.** It matches RBT-005's ruling and is not borrowed from it.
+    - **One intent per decision:** `EXIT` > `TRIM` > `TRAIL`/`ADD`.
+    - **The add is evaluated** on the accepted state, before this decision's
+      stop move.
+    - **The add is emitted** only after the raised stop is installed. Its
+      projected risk is recomputed then, and it is dropped if the position
+      changed.
+    - **Suppressed outputs** stay in the comparison envelope, marked
+      suppressed.
+15. **Q15 — extend the closure table now.**
+    - **The new ticket:** `POSTP1-001V2A-T2` freezes a successor table
+      before R1, as a new version. It is reviewed by `POSTP1-002V2A-T2`.
+    - **The binding:** R1 binds T2 directly, so the corpus is frozen once.
+    - **Later:** a later extension needs its own rebinding ticket.
+
+### POSTP1-001V2R1 fourth revision (2026-12-17, after re-review 3)
+
+This addresses R3-1..R3-7 under rulings Q1-Q15. Where it differs, it
+replaces the third revision. R2-2, RR4, RR8 and RR9 stand as accepted.
+
+**R3-1 — the authorized receipt chain.**
+- **The replay input:** the replay entry point takes an authorized receipt
+  chain as an explicit input, separate from the records. It also takes the
+  chain's authorized head digest, supplied out of band:
+  - in production, from POSTP1-004's attested store;
+  - in acceptance, from a synthetic chain whose head digest is a frozen
+    constant of the acceptance fixture.
+- **What each receipt binds:**
+  - the epoch identity;
+  - the capture plan's digest;
+  - its sequence number;
+  - its scheduled cutoff, which must equal the frozen decision schedule's
+    instant at that sequence;
+  - the previous receipt's digest;
+  - the sorted digests of the records committed since that receipt.
+
+  There is exactly one receipt per scheduled cutoff, with no gap. A
+  receipt with no records is explicit.
+- **What replay checks:** the recomputed head equals the authorized head,
+  and the genesis receipt binds the epoch and the plan. A consistent,
+  rehashed substitute prefix therefore refuses.
+- **Key-level correlation.** Each record carries its `attempt_id` and the
+  capture plan keys it covers. At each receipt, an expected key has exactly
+  one outcome:
+
+  | Outcome | When |
+  | --- | --- |
+  | `OBSERVED` | an observation record covers the key, and its family's verifier admits its payload type, native key and effective `available_at`, at or before the cutoff |
+  | `ADVERSE` | an adverse record covers the key |
+  | `FAILED` | a failure record's attempt covers the key |
+  | `UNATTEMPTED` | no record covers the key |
+
+  The last three are missing to the consuming owner, which applies its own
+  rule. The outcome itself is kept in the census evidence. When an
+  observation and an adverse record both cover one key, the family's own
+  certified rule decides between them.
+- **The test:** a whole substitute prefix, consistently rehashed, refuses
+  against the fixed synthetic head.
+
+**R3-2 — the geometry producers, by name.** For each setup, at the decision:
+1. **Levels:** the point-in-time level clusters, swing highs and range highs
+   from `btc_predictor.levels`, all available at the decision.
+2. **Invalidation:** `select_structural_invalidation(clusters, setup=...,
+   entry_price, as_of, atr)`. The entry price is the decision bar's close,
+   and ATR comes from `atr_from_daily_bars`.
+3. **Buffer:** `volatility_buffer_for_invalidation`.
+4. **Stop:** `initial_stop_for_setup(invalidation, buffer)`.
+5. **Reward reference:** `select_reward_reference`, given the setup's
+   measured move.
+6. **Reward/risk:** `reward_risk_for_stop(..., setup=...)`, which yields
+   that setup's `risk_reward`.
+
+Then:
+- **Shared geometry:** bull-trend continuation and bullish reset share one
+  geometry, as Q8 rules.
+- **Bearish distribution** is computed for the detector alone (Q11).
+- **Permission** also takes the selected proposal's
+  `classify_entry_action` bucket.
+
+**R3-3 and Q14 — the management timing.** It follows the Phase-1 engine's
+semantics:
+- **One pending intent** executes at its next eligible bar.
+- **On each bar,** funding is charged first, then the resting stop
+  resolves, then the pending intent.
+- **Revalidation:** an intent whose expected lifecycle state changed is
+  `STALE`, and one whose first eligible bar is missing is `EXPIRED`.
+
+Within that:
+- **The decision** emits one intent, by `EXIT` > `TRIM` > `TRAIL`/`ADD`.
+- **An `ADD`:**
+  - it is evaluated on the accepted, effective state before this
+    decision's stop move;
+  - it is held until its `TRAIL` executes and the raised stop is installed;
+  - at the first bar after that, its projected risk is recomputed at that
+    bar's close, with the installed stop and the NAV;
+  - it is dropped, with its reason, if the trail was not applied, the
+    position changed, the ceiling is crossed, an input is incomplete, or
+    that bar is itself a daily decision instant.
+- **A `TRIM`'s quantity** resolves at its execution bar, under the trim
+  owner.
+- **The effective chronology:** the stop in force at a bar's open is the
+  state after every execution resolved before that bar.
+- **The tests:**
+  - a pending and a missed `TRIM`;
+  - a refused `STOP_MOVE`;
+  - a resting stop firing before a pending execution;
+  - an `ADD` dropped after its trail was refused.
+
+**R3-4 and Q13 — late raw inputs.**
+- **What is fixed:** an earlier decision's derived output only, that is,
+  its canonical bars, feature values and smoothed states.
+- **Raw reads:** a later consumer reads raw constituents under its own
+  receipt, as V1 does.
+- **The tests:**
+  - the stop classifier with a prior hour admitted after its own decision
+    but before the current one gives `GAP_THROUGH_STOP_EVENT`;
+  - a daily bar fixed at its origin is not rederived when its late hour
+    arrives.
+
+**R3-5 and Q15 — the closure-table binding.** R1 binds T2's exact hash
+wherever the design named T1: the ETF endpoint, the window walk and the
+coverage refusals. R1's implementation cannot freeze before
+`POSTP1-002V2A-T2` passes. Once collection passes T2's coverage end, a
+rebinding ticket must refreeze the corpus binding to a successor table,
+with its exact-hash and governance reviews, before any later date can be
+used.
+
+**R3-6 — the SQL key projection.**
+- **The tables:** the certified generic-series and derivatives `Select`
+  builders run unchanged, on in-memory SQLite. Its tables are created from
+  the certified `Table` objects and filled with the admitted rows.
+- **Reading results:** only the primary-key columns of each result are read.
+  Values are taken from the admitted originals by key, never from SQLite.
+- **Why selection stays lossless:**
+  - selection reads only the partition, filter and ordering columns: the
+    series and provider identities, `series_type`, the UTC times, and
+    `revision`;
+  - SQLAlchemy stores the UTC times as fixed-width microsecond text, whose
+    order is chronological;
+  - no numeric column takes part in selection.
+- **Revision order:** for a winning-time tie it is frozen as Unicode
+  code-point order, SQLite's `BINARY` collation, PostgreSQL's `C`. This
+  states, as a scoped R1 clarification, an order the certified query left
+  to the database's collation.
+- **The parity tests:**
+  - a type filter;
+  - a native-key collision;
+  - the cutoff boundary to the microsecond;
+  - revision texts whose code-point and locale orders differ;
+  - values differing in the 18th place.
+
+**R3-7 — the runtime binding.**
+- **The interpreter:** the realpath and SHA-256 of the running Python
+  binary, `sys.version`, and the `decimal` implementation in use.
+- **NumPy, SciPy and SQLAlchemy:** each one's version and the digest of its
+  `RECORD` file. Every installed file `RECORD` lists with a hash is
+  verified against that hash.
+- **SQLite:** the library version (`sqlite3.sqlite_version`).
+- **Refusal:** any mismatch refuses.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8400,6 +8628,8 @@ answers, then re-reviewed. No code is written.
 | PAD5 owner scoping decision | `DECIDE_ETF_CALENDAR_SCOPE_AFTER_PAD5_V1`: owner decision; proof-grade runtime ETF calendar authority is not required and the calendar proof-architecture program is closed | COMPLETE / FROZEN US EQUITY MARKET CLOSURE TABLE SELECTED; I2 SUPERSEDED; NO PAD5-R1 / NO PAD6 |
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
+| POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
+| POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7; three owner questions); next a fourth revision (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
