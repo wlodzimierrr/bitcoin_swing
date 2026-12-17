@@ -1995,14 +1995,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **Every check held:** `verify` twice, `check-plan`, and the run's and
     the report's reproductions.
   - **The classification word is SUPPORTIVE,** by the preregistered rule:
-    over the holdout, at base, the frozen candidate's Calmar compared with
-    B2's on each venue, supportive when higher on all three.
+
+    > over the holdout, from 2026-01-01 00:00 to the run's end, at base, the frozen candidate's Calmar compared with B2's on each venue: supportive when higher on all three venues, contradictory when lower on all three, inconclusive otherwise, including a tie, a split or an undefined Calmar (owner ruling on RBT-105, 2026-12-09)
 
   The per-venue comparisons stay private (`19509ac`). V8 §15's named
-  limitations stand beside the result: the holdout lies in the past; six
-  months is little evidence; the development window was seen before;
-  modelling simplifications. The evidence is non-certifying, and the
-  holdout is spent. Next: the run's independent check, the guard re-shut,
+  limitations stand beside the result:
+  - The holdout lies in the past. The owner and the implementers may know the market's broad path in 2026-H1. What limits the risk: the core's values were fixed from published research and a stated risk preference, before any 2026 observation was collected, and each add-on's form is fixed before its development test. It is not removed. It is reported beside the holdout result.
+  - Six months is little evidence. A Sharpe ratio of 1 over six months gives t ≈ 0.7, so inconclusive is a likely and honest outcome.
+  - The development window was seen before. V7's evaluation window lies inside it and was examined for the V1 champion (RBT-007, RBT-007A). That diagnosis informed the decision to rethink the strategy, not the core's values.
+  - Modelling simplifications. Single-venue fills at the next hourly open. A provisional cost ladder (BTC-181 PROVISIONAL_RESEARCH_CALIBRATABLE). Perpetual-style carry under stress applied to a spot holding. No market impact beyond the ladder's slippage.
+
+  The evidence is non-certifying, and the holdout is spent. Next: the run's independent check, the guard re-shut,
   and RBT-106 closed.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
