@@ -1864,9 +1864,21 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC Y V2 **RBT-106**
-  `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`. The owner ruled on 2026-12-12,
-  before any RBT-106 code:
+- **Current IN_PROGRESS ticket:** none in EPIC Y V2. Its planned tickets,
+  RBT-101-RBT-106, are complete. What follows the holdout's SUPPORTIVE
+  word, within the result's non-certifying status and V8 §15's
+  limitations, is for the owner to decide. EPIC X's separate next action
+  remains POSTP1-001V2R1.
+- **Last completed EPIC Y V2 ticket:** **RBT-106**
+  `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
+  - The holdout was collected and run once at `968d653`, classified
+    SUPPORTIVE.
+  - The run's independent check passed (R1 P3 fixed).
+  - The guard was re-shut in `7b0b3db`, and its focused check PASSED.
+  - Full suite 17 at `7b0b3db`: 9,751 passed, 3 skipped, 1 xfailed, 0
+    failed.
+
+  The owner ruled on 2026-12-12, before any RBT-106 code:
   - **Collection:** through the RBT-003 path extended to the holdout, in a
     new module the run never loads. Bars come from BTC-020's venue
     providers through RBT-003's logged fetcher, bounded to the holdout,
@@ -2005,9 +2017,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - The development window was seen before. V7's evaluation window lies inside it and was examined for the V1 champion (RBT-007, RBT-007A). That diagnosis informed the decision to rethink the strategy, not the core's values.
   - Modelling simplifications. Single-venue fills at the next hourly open. A provisional cost ladder (BTC-181 PROVISIONAL_RESEARCH_CALIBRATABLE). Perpetual-style carry under stress applied to a spot holding. No market impact beyond the ladder's slippage.
 
-  The evidence is non-certifying, and the holdout is spent. Next: the run's independent check, the guard re-shut,
-  and RBT-106 closed.
-- **Last completed EPIC Y V2 ticket:** **RBT-105**
+  The evidence is non-certifying, and the holdout is spent. The run's
+  independent check PASSED WITH NON-BLOCKING FINDINGS on 2026-12-17 (R1
+  P3, fixed). The guard was re-shut in `7b0b3db`, whose focused check
+  PASSED. RBT-106 is DONE.
+- **Earlier completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
   - **the holdout classification rule:** the go/no-go's test on the
@@ -2764,8 +2778,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-104 add-on A5's check
-  of the run, 2026-12-09.
+- **Most recent completed review:** EPIC Y V2 RBT-106's focused check of
+  the guard's re-shut, 2026-12-17, PASS with no finding (Codex, report-only,
+  at `7b0b3db`). Before it, the same day, RBT-106's run check passed with
+  non-blocking findings (R1 P3, fixed).
+- **Earlier completed review:** EPIC Y V2 RBT-104 add-on A5's check of
+  the run, 2026-12-09.
   - **Result:** independent xHigh PASS (Codex, report-only) at `fbd508f`,
     with no finding, on the value-free record. A5 is closed, `NOT_KEPT`,
     and RBT-104 is DONE.

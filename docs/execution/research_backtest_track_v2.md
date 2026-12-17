@@ -6605,7 +6605,7 @@ New files the run never loads may be added.
 
 ## RBT-106 — `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`
 
-**Status:** `IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); the freeze rbt105_freeze_v1 binds its run; owner rulings on the collection, the public word and missing hours recorded 2026-12-12; the code implemented 2026-12-12 (43b068b, the guard lifted); owner ruling on the V1 frozen-code checks (re-shut at close); full suite 2 PASS (9,654 passed, 0 failed); code review 1 FAIL C1-C7 2026-12-13; owner ruled: the word and limitations in the track record plus a private record; fixes `5b1c0a0`..`762c16a`, full suite 3 PASS (9,676 passed, 0 failed); re-review 1 FAIL (C1, C4, C6, C7 partly; D1-D3) 2026-12-13; owner: a check-plan mismatch voids the run; fixes `4978a2c`..`bf28941`, full suite 4 PASS (9,686 passed, 0 failed); re-review 2 FAIL (C1, C4, D2, D3 partly; E1) 2026-12-13; fixes `fe74570`..`5a78f39`, full suite 5 PASS (9,696 passed, 0 failed); re-review 3 FAIL (C1, C4, D2, E1 partly; F1-F2) 2026-12-13; fixes `3f90e99`..`8baaedf`, full suite 6 PASS (9,702 passed, 0 failed); re-review 4 FAIL (C1, C4/F1, D2, E1 partly; G1) 2026-12-13; owner: same-account races are a named residual; fixes `18d8b65`..`51a8172`, full suite 7 PASS (9,705 passed, 0 failed); re-review 5 FAIL (E1, D2 partly; H1-H2) 2026-12-14; fixes `0eb1828`..`f73d5dc`, full suite 8 PASS (9,711 passed, 0 failed); re-review 6 FAIL (E1, F2, H1 partly) 2026-12-14; fixes `6206336`..`d3bbb6c`, full suite 9 PASS (9,716 passed, 0 failed); re-review 7 FAIL (E1 partly: I1-I2) 2026-12-14; fixes `5449f55`..`d9d908a`, full suite 10 PASS (9,719 passed, 0 failed); re-review 8 FAIL (I1; J1-J2) 2026-12-14; fixes `d5b0bc0`..`95d290a`, full suite 11 PASS (9,722 passed, 0 failed); re-review 9 FAIL (I1, J1) 2026-12-14; fixes `48cc985`..`16747ee`, full suite 12 PASS (9,726 passed, 0 failed); re-review 10 FAIL (K1) 2026-12-14; fix `fd5f911`..`9190e1a`, full suite 13 PASS (9,728 passed, 0 failed); re-review 11 PASS 2026-12-15, code review closed; collection's first start refused (a Bitfinex volume finer than the column) 2026-12-16, nothing persisted; owner: round as the column does; change `98e8a3a`..`746e53f`, full suite 14 PASS (9,744 passed, 0 failed); re-review 12 FAIL (L1-L3) 2026-12-17; fixes `55622a9`..`a51a037`, full suite 15 PASS (9,748 passed, 0 failed); re-review 13 PASS WITH NON-BLOCKING FINDINGS (M1 P3) 2026-12-17; owner: fix M1, fixed `79f59f5`, full suite 16 PASS (9,752 passed, 0 failed); focused check PASS 2026-12-17; collected and run once 2026-12-17 at `968d653`: word SUPPORTIVE (private `19509ac`); run check PASS WITH NON-BLOCKING FINDINGS (R1 P3, fixed) 2026-12-17; next the guard re-shut and the close`
+**Status:** `DONE (2026-12-17) — the holdout collected and run once at 968d653, word SUPPORTIVE by the preregistered rule (private 19509ac, public dbc6488); the run's independent check PASS WITH NON-BLOCKING FINDINGS (R1 P3, fixed); the guard re-shut in 7b0b3db, its focused check PASS; full suite 17 PASS (9,751 passed, 0 failed); code review: review 1 FAIL, re-reviews 1-10 FAIL, re-review 11 PASS, then the rounding's re-reviews 12 FAIL and 13 PASS with M1 fixed and checked; owner rulings on each`
 **Dependencies:** RBT-105 DONE with a go
 **Implementation effort:** high
 **Review:** independent xHigh ticket review
@@ -7914,6 +7914,47 @@ The check opened no private result.
 No owner question. Next: re-shut the guard, restore the two V1 frozen-code
 tests, and close RBT-106.
 
+### RBT-106 close (2026-12-17)
+
+**The guard re-shut (owner ruling 2026-12-12).** The final commit
+`7b0b3db` sets `HOLDOUT_OPENING_AUTHORIZED` back to `False`.
+- `replay_inputs.py` is again byte for byte the freeze's file, and
+  RBT-006's.
+- The four test files the lift changed are back to their earlier bytes.
+- The V1 runner's and diagnosis's frozen-code tests are back to their
+  exact form, keeping `0d518e1`'s set-aside of the collection module and of
+  the ruled allowlist line.
+
+The V1 commands work again, and every holdout path refuses again.
+Re-running the holdout plan's `verify` or `report` would need the guard
+lifted again, by a ruling.
+- **The affected modules** passed 779 tests.
+- **Full suite 17, at `7b0b3db`:** 9,751 passed, 3 skipped, 1 xfailed and
+  0 failed in 6,864.39s, with the known xfail. That is one test fewer than
+  before: the lifted-guard test went with its restored file.
+- **The focused check of the re-shut:** PASS with no finding (Codex, same
+  session, report-only). It confirmed the guard's bytes, the tests' exact
+  form, the V1 checks passing, every holdout command refusing, and the
+  commit's seven-file scope.
+
+**The acceptance criteria:**
+- **The guard** was lifted in this ticket's own reviewed commit (`43b068b`)
+  and re-shut at its close (`7b0b3db`).
+- **The collection** covered only the bars the frozen candidate reads, for
+  `2026-01-01 00:00` .. `2026-06-30 23:00`, through the RBT-003 path
+  extended as ruled. Six Bitfinex hours stay preserved gaps.
+- **One run,** continuous from the development window, on three venues
+  and three rungs: the freeze's plan `rbt106_holdout_v1`, 18 entries, all
+  completed.
+- **The record:** the word SUPPORTIVE by the preregistered rule, with V8
+  §15's limitations beside it. The word, the rule and the limitations are
+  public; the per-venue comparisons are private.
+- **Privacy:** a private report and value-free public indexes, each
+  reproduced byte for byte.
+- **The holdout is spent.**
+
+**RBT-106 is DONE (2026-12-17).**
+
 ## Next EPIC Y V2 tasks
 
 | ticket | task | status |
@@ -7923,4 +7964,4 @@ tests, and close RBT-106.
 | RBT-103 | `DEVELOPMENT_BACKTEST_TREND_CORE_V1` | DONE (2026-12-04) — the independent xHigh check of the run PASS (no finding); code `dd9627d`; code review FAIL (F1-F2 P2), re-review FAIL (N1 P2, N2 P3), second re-review PASS (no finding); owner rulings on each; run `rbt103_dev_v1` at `479d317` (private `b61ac36`) reproduced byte for byte; the core's go/no-go: GO |
 | RBT-104 | `TEST_TREND_CORE_ADDONS_V1` | DONE (2026-12-09) — A1-A5 tested one at a time under V8 §9, all `NOT_KEPT`: A1 `rbt104_a1_v1` at `65055f6`, A2 `rbt104_a2_v1` at `5a9e8c9`, A3 `rbt104_a3_v1` at `f2e70f3`, A4 `rbt104_a4_v1` at `612e3cc`, A5 `rbt104_a5_v1` at `2796d25`; each spec, code, run and run check independently reviewed; twelve trials in the ledger; the candidate is the frozen core alone |
 | RBT-105 | `FREEZE_TREND_CORE_AND_PREREGISTER_V1` | DONE (2026-12-11) — freeze `rbt105_freeze_v1` made before any 2026 observation, at code `0351834` by `trend_launch.sh` (public record sha256 `300bdbda…d61a`, private `891227a`), reproduced by `verify-freeze`; its independent check PASS WITH NON-BLOCKING FINDINGS (P3 clarified); owner rulings 2026-12-09 on the classification (Calmar against B2 on all three venues at `base`), CR1 (the V2 publisher), the gate (RBT-103's GO for the identical core), the holdout code (written and frozen here), the binding (frozen sources, guard aside) and the inputs' completeness; code review 1 FAIL, re-reviews 1-4 FAIL, review 5 FAIL, re-review 5 PASS with P3s, each fixed as its own commit; last full suite 9,627 passed, 0 failed |
-| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | IN_PROGRESS — RBT-105 DONE with a go (2026-12-11); bound by the freeze `rbt105_freeze_v1`; owner rulings 2026-12-12: the collection through the RBT-003 path extended to the holdout (Bitstamp's host allowed), the classification word published with the rule only, missing hours re-requested once; the code implemented (`43b068b`, the guard lifted); owner ruling: the guard re-shut at RBT-106's close; full suite PASS (9,654 passed, 0 failed, `0d518e1`); code review 1 FAIL C1-C7 (2026-12-13); fixed, full suite 3 PASS (9,676 passed, 0 failed, `762c16a`); re-review 1 FAIL (C1, C4, C6, C7 partly; D1-D3; 2026-12-13); fixed, full suite 4 PASS (9,686 passed, 0 failed, `bf28941`); re-review 2 FAIL (C1, C4, D2, D3 partly; E1; 2026-12-13); fixed, full suite 5 PASS (9,696 passed, 0 failed, `5a78f39`); re-review 3 FAIL (C1, C4, D2, E1 partly; F1-F2; 2026-12-13); fixed, full suite 6 PASS (9,702 passed, 0 failed, `8baaedf`); re-review 4 FAIL (C1, C4/F1, D2, E1 partly; G1; 2026-12-13); fixed, full suite 7 PASS (9,705 passed, 0 failed, `51a8172`); re-review 5 FAIL (E1, D2 partly; H1-H2; 2026-12-14); fixed, full suite 8 PASS (9,711 passed, 0 failed, `f73d5dc`); re-review 6 FAIL (E1, F2, H1 partly; 2026-12-14); fixed, full suite 9 PASS (9,716 passed, 0 failed, `d3bbb6c`); re-review 7 FAIL (E1 partly: I1-I2; 2026-12-14); fixed, full suite 10 PASS (9,719 passed, 0 failed, `d9d908a`); re-review 8 FAIL (I1; J1-J2; 2026-12-14); fixed, full suite 11 PASS (9,722 passed, 0 failed, `95d290a`); re-review 9 FAIL (I1, J1; 2026-12-14); fixed, full suite 12 PASS (9,726 passed, 0 failed, `16747ee`); re-review 10 FAIL (K1; 2026-12-14); fixed, full suite 13 PASS (9,728 passed, 0 failed, `9190e1a`); re-review 11 PASS (2026-12-15), code review closed; collection's first start refused at a Bitfinex volume finer than the column (2026-12-16, nothing persisted); owner: round as the column does; change made, full suite 14 PASS (9,744 passed, 0 failed, `746e53f`); re-review 12 FAIL (L1-L3; 2026-12-17); fixed, full suite 15 PASS (9,748 passed, 0 failed, `a51a037`); re-review 13 PASS WITH NON-BLOCKING FINDINGS (M1 P3; 2026-12-17); M1 fixed (owner), full suite 16 PASS (9,752 passed, 0 failed, `8da3d14`); focused check PASS (2026-12-17); collected and run once (2026-12-17, `968d653`): word SUPPORTIVE, private `19509ac`; run check PASS WITH NON-BLOCKING FINDINGS (R1 P3, fixed; 2026-12-17); next the guard re-shut and the close |
+| RBT-106 | `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1` | DONE (2026-12-17) — the 2026-H1 holdout collected through the RBT-003 path extended as ruled (Bitstamp's host; missing hours re-requested once; values finer than the column rounded as it rounds them) and run once at `968d653` under `trend_launch.sh`: plan `rbt106_holdout_v1`, 18 entries; word **SUPPORTIVE** by the preregistered rule, published with the rule and V8 §15's limitations only (private `19509ac`, public `dbc6488`); every verification byte for byte; run check PASS with R1 P3 fixed; guard re-shut `7b0b3db`, checked; code review closed after 13 re-reviews and a focused check, owner rulings on each; last full suite 9,751 passed, 0 failed |
