@@ -544,8 +544,8 @@ def test_the_policy_identifiers_and_evidence_class_are_pinned() -> None:
     assert replay.RESEARCH_EVIDENCE_CLASS == "RESEARCH_BACKTEST_NON_CERTIFYING"
     assert replay.CANONICAL_REFERENCE_UNRESOLVED == "UNRESOLVED"
     assert replay.REVISION_HISTORY_UNAVAILABLE == "REVISION_HISTORY_UNAVAILABLE"
-    # RBT-106 lifted the guard in its own reviewed commit, for the holdout's one evaluation (policy V8 section 12)
-    assert replay.HOLDOUT_OPENING_AUTHORIZED is True
+    # The holdout guard is shut at this commit; only RBT-008 may lift it.
+    assert replay.HOLDOUT_OPENING_AUTHORIZED is False
 
 
 @pytest.mark.parametrize(
@@ -759,11 +759,9 @@ def test_decision_instant_bars_hold_their_sources_to_the_replay_rules(
     bars: tuple[OhlcvBar, ...],
     window: ReplayWindow,
     reason: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Close-boundary availability alone does not make a bar a replay bar."""
 
-    monkeypatch.setattr(replay, "HOLDOUT_OPENING_AUTHORIZED", False)  # the shut guard's refusal, as before RBT-106 lifted it
     assert_refused(reason, replay_market_bars_at, bars, decision_at=utc(2026, 9, 1), window=window)
 
 
@@ -1878,14 +1876,7 @@ def test_the_last_data_window_hour_is_admitted_even_though_it_closes_in_the_hold
     assert shared(etf_flows=(etf_flow("IBIT", date(2025, 12, 31)),)).etf_flows[0].available_at == utc(2026, 1, 2)
 
 
-def test_the_holdout_window_opens_once_rbt106_lifts_the_guard() -> None:
-    """RBT-106 lifted the guard in its own reviewed commit (policy V8 section 12): the holdout window replays."""
-
-    assert replay.HOLDOUT_OPENING_AUTHORIZED is True and require_replay_window(HOLDOUT_WINDOW) == HOLDOUT_WINDOW
-
-
-def test_the_holdout_window_is_shut_by_its_guard(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(replay, "HOLDOUT_OPENING_AUTHORIZED", False)  # the shut guard, as before RBT-106 lifted it
+def test_the_holdout_window_is_shut_by_its_guard() -> None:
     error = assert_refused("HOLDOUT_WINDOW_NOT_AUTHORIZED", require_replay_window, HOLDOUT_WINDOW)
     assert "RBT-008" in str(error)
     assert_refused("HOLDOUT_WINDOW_NOT_AUTHORIZED", build_shared_replay_snapshot, window=HOLDOUT_WINDOW)

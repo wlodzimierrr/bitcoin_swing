@@ -1313,7 +1313,6 @@ def test_the_dataset_modules_open_no_network_connection() -> None:
 
 
 def test_the_holdout_stays_closed() -> None:
-    # RBT-106 lifted the guard for the holdout's one evaluation; the reader's bounds keep the frozen dataset to the data window
-    assert v1.HOLDOUT_OPENING_AUTHORIZED is True
+    assert v1.HOLDOUT_OPENING_AUTHORIZED is False
     assert (reader.WINDOW_START, reader.WINDOW_END) == (v1.DATA_WINDOW.start, v1.DATA_WINDOW.end)
     assert reader.LAST_HOUR_START == datetime(2025, 12, 31, 23, tzinfo=UTC) and reader.LAST_DAY == date(2025, 12, 31)

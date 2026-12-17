@@ -127,7 +127,7 @@ REPLAY_SOURCE_TIMEFRAME = "1h"
 # Only RBT-008 may set this to True, in its own reviewed commit, after the
 # RBT-007 review passes. Until then a holdout replay is refused outright and
 # every record dated in the holdout is refused from any replay.
-HOLDOUT_OPENING_AUTHORIZED = True
+HOLDOUT_OPENING_AUTHORIZED = False
 
 REPLAY_REFUSAL_REASON_CODES = (
     "UNKNOWN_REPLAY_WINDOW",

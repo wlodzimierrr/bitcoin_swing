@@ -807,17 +807,6 @@ def test_the_loaded_owners_are_the_frozen_commits(monkeypatch):
 
     assert ruled_change_only(record["code_commit"], "btc_predictor/research_backtest/backfill_transport.py")
     monkeypatch.delitem(sys.modules, "btc_predictor.research_backtest.backfill_transport", raising=False)
-    guard = REPOSITORY / "btc_predictor" / "research_backtest" / "replay_inputs.py"
-    lifted = b"\nHOLDOUT_OPENING_AUTHORIZED = True\n"
-    if lifted in guard.read_bytes():
-        # RBT-106 lifted the holdout guard until its close re-shuts it (owner ruling 2026-12-12): that one line is the
-        # only difference from the frozen commit, and the diagnosis refuses on exactly that file
-        shut = guard.read_bytes().replace(lifted, b"\nHOLDOUT_OPENING_AUTHORIZED = False\n")
-        frozen = subprocess.run(["git", "show", f"{record['code_commit']}:btc_predictor/research_backtest/replay_inputs.py"], cwd=REPOSITORY, capture_output=True, check=True).stdout
-        assert guard.read_bytes().count(lifted) == 1 and shut == frozen
-        with pytest.raises(dg.DiagnosisRefused, match=r"FROZEN_CODE_REFUSED: 1 file\(s\) differ from [0-9a-f]+: \['btc_predictor/research_backtest/replay_inputs.py'\]"):
-            dg.require_code(REPOSITORY, record["code_commit"], index["identity"]["run_code_commit"])
-        return
     checked = dg.require_code(REPOSITORY, record["code_commit"], index["identity"]["run_code_commit"])
     assert checked["frozen_code_files_checked"] > 100 and checked["runner_files_checked"] == 4
 
