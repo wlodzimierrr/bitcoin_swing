@@ -1870,8 +1870,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   frozen closure table as the `market_holidays` owner, and freezes a new
   corpus hash. Its design brief, in the EPIC X track, was proposed on
   2026-12-17. The owner ruled on its four decisions the same day, choosing
-  each recommended option. Next: the design's independent xHigh review.
-  No code is written yet.
+  each recommended option. The design review FAILED the same day: six P1
+  findings (DR1-DR6) and two P2 (DR7-DR8), with four owner questions on
+  source admission, the ETF window, the daily composition and the drift
+  scope. Next: the owner's answers and a revised brief. No code is
+  written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
