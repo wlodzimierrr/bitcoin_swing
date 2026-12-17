@@ -1314,6 +1314,16 @@ def test_column_value_is_what_numeric_38_18_stores(value, stored):
     assert (result is None) if stored is None else (result == Decimal(stored))
 
 
+@pytest.mark.parametrize("spelled", ["-0E+1000000000000", "0E+1000000000000", "0E-1000000000000", "-0"])
+def test_a_zero_is_given_a_bounded_scale_whatever_its_spelling(tmp_path, spelled):
+    stored = hc.column_value(Decimal(spelled))
+    assert stored == 0 and stored.as_tuple() == Decimal(0).as_tuple()  # review M1: never a huge exponent into the bind
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    assert {report.status for report in hc.collect(context(VenueApi(volume={hc.FIRST_HOUR: spelled}), store, database))} == {"DONE"}
+    assert json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / "summary.json").read_bytes())["rounded_values"] == 0  # not a change
+    hc.holdout_files(store, database)
+
+
 def test_values_finer_than_the_column_are_rounded_as_it_rounds_and_counted(tmp_path):
     store, database = evidence_store(tmp_path), HoldoutDatabase()
     api = VenueApi(volume={at: spelled for at, (spelled, _) in FINE.items()})

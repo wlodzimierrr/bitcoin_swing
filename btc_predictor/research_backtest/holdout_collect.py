@@ -248,6 +248,8 @@ def column_value(value: Any) -> Decimal | None:
 
     if not isinstance(value, Decimal) or not value.is_finite() or value.copy_abs() >= RAW_NUMERIC_LIMIT:  # exact, never abs()'s context
         return None
+    if value.is_zero():  # review M1: zero with a bounded scale, whatever exponent it was spelled with
+        return Decimal(0)
     exponent = value.as_tuple().exponent
     rounded = value.quantize(_COLUMN_STEP, context=_COLUMN_CONTEXT) if isinstance(exponent, int) and exponent < -RAW_NUMERIC_PLACES else value
     return rounded if rounded.copy_abs() < RAW_NUMERIC_LIMIT else None
