@@ -7568,7 +7568,8 @@ D1-D4 2026-12-17 (each the recommended option); design review FAIL
 recommended option); revised design written 2026-12-17 with one new
 owner question, Q5; owner ruling Q5 2026-12-17 (new R1 wiring); design
 re-review 1 FAIL 2026-12-17 (RR1-RR8 P1, RR9 P2; three owner questions);
-next the owner's answers and a second revision; no code written`
+owner rulings Q6-Q8 2026-12-17 (each the recommended option); next the
+second revision and its re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied
 **Implementation effort:** high
@@ -7924,6 +7925,45 @@ membership over a window (RR8); the rule for simultaneous setups (RR3).
 **Disposition:** the design is revised again after the owner's answers, then
 re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 1's questions (2026-12-17)
+
+The owner chose the recommended option on each:
+6. **Q6 — the capture plan and boundary.**
+   - **The plan:** R1 freezes a versioned capture plan as one of its own
+     children, reviewed with R1's exact-hash review. Per family it lists the
+     expected providers, instruments, expiries and schedules: from V1's
+     source inventory where V1 has them, stated explicitly where V1 is
+     silent.
+   - **The boundary:** an observation is captured by a decision only when
+     it has a record in EPIC X's certified trusted acquisition persistence
+     whose ingestion commit precedes the decision.
+   - **Outcomes:** adverse and absent outcomes are capture records too, and
+     each consumer applies its own missingness rule.
+7. **Q7 — the ETF fund universe: a frozen, dated roster.**
+   - **Content:** a hash-bound roster of the US spot bitcoin ETFs in V1's
+     universe, each with its first trading session and any end session,
+     cited to issuer or exchange publications. It is frozen and reviewed
+     like the closure table.
+   - **Membership:** a fund is required in a window for every session from
+     its first through its end session. A missing required session fails
+     closed.
+   - **Changes:** a launch or a closure needs a new roster version before
+     use.
+8. **Q8 — simultaneous setups: a fixed order, a conflict trades nothing.**
+   This is EPIC X's own ruling, applied identically in both tracks.
+   - **The order:** bull-trend continuation, bullish reset, capitulation
+     reversal.
+   - **Shared geometry:** the first two share geometry, so the first
+     detected governs.
+   - **Conflict:** capitulation reversal together with either other is a
+     geometry conflict, and no trade results.
+
+   It matches the owner's EPIC Y ruling, adopted for EPIC X, not borrowed
+   from it.
+
+Next: the second revision, addressing RR1-RR9 under these rulings, then its
+re-review.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -7997,5 +8037,5 @@ re-reviewed. No code is written.
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9; three owner questions); next a second revision (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; next the second revision (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
