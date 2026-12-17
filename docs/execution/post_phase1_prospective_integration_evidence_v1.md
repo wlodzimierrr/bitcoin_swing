@@ -7566,8 +7566,8 @@ calendar architecture, corpus successor, collector or strategy outcome.
 D1-D4 2026-12-17 (each the recommended option); design review FAIL
 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4 2026-12-17 (each the
 recommended option); revised design written 2026-12-17 with one new
-owner question, Q5 (the composition owner); next Q5, then the re-review;
-no code written`
+owner question, Q5; owner ruling Q5 2026-12-17 (new R1 wiring); next the
+re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied
 **Implementation effort:** high
@@ -7889,6 +7889,16 @@ no hash cycle forms.
    - **New wiring:** this keeps EPIC X self-contained, but writes and
      reviews a second composition.
 
+### POSTP1-001V2R1 owner ruling on Q5 (2026-12-17)
+
+**Q5 — the composition owner: new R1 wiring.** The owner chose the
+recommended option. R1 writes its own action and eligibility composition from
+V1's frozen contract text and the Phase-1 owners' public functions. EPIC X
+stays self-contained, as AGENTS.md separates EPIC Y from EPIC X authority.
+EPIC Y's composers may serve as a reference, never as authority.
+
+Next: the revised design's re-review.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -7962,5 +7972,5 @@ no hash cycle forms.
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written, Q5 open; next Q5 and the re-review (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5 (new R1 wiring); next the re-review (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
