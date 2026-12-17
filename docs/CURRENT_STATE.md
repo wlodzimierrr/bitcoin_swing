@@ -1989,8 +1989,21 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   0 failed). Re-review 13 PASSED WITH NON-BLOCKING FINDINGS on 2026-12-17:
   one P3, M1, a zero spelled with a huge exponent. The owner chose to fix
   it: `79f59f5`; full suite 16 passed (9,752 passed, 0 failed). Its focused
-  check PASSED on 2026-12-17. Next: the collection again, from this
-  record's commit.
+  check PASSED on 2026-12-17. On 2026-12-17, at `968d653`, the holdout
+  was collected (all six units DONE, Bitfinex's six missing hours kept as
+  gaps) and run once.
+  - **Every check held:** `verify` twice, `check-plan`, and the run's and
+    the report's reproductions.
+  - **The classification word is SUPPORTIVE,** by the preregistered rule:
+    over the holdout, at base, the frozen candidate's Calmar compared with
+    B2's on each venue, supportive when higher on all three.
+
+  The per-venue comparisons stay private (`19509ac`). V8 §15's named
+  limitations stand beside the result: the holdout lies in the past; six
+  months is little evidence; the development window was seen before;
+  modelling simplifications. The evidence is non-certifying, and the
+  holdout is spent. Next: the run's independent check, the guard re-shut,
+  and RBT-106 closed.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
