@@ -68,10 +68,12 @@ class VenueApi:
         extra: dict[str, list[Any]] | None = None,
         body: dict[str, bytes] | None = None,
         volume: dict[datetime, str] | None = None,
+        prices: dict[datetime, str] | None = None,
     ):
         self.missing = {unit: set(hours) for unit, hours in (missing or {}).items()}
         self.extra, self.body = extra or {}, body or {}
         self.volume = volume or {}  # Bitfinex's volume at an hour, as the JSON number it spells
+        self.prices = prices or {}  # Bitfinex's four prices at an hour, as the JSON number they spell
         self.urls: list[str] = []
 
     def unit(self, url: str) -> str:
@@ -102,7 +104,10 @@ class VenueApi:
         if unit == "coinbase":  # [time, low, high, open, close, volume]
             rows = [[int(at.timestamp()), str(price(at) - 1), str(price(at) + 1), str(price(at)), str(price(at)), "1.5"] for at in hours]
         else:  # [mts, open, close, high, low, volume]
-            rows = [[int(at.timestamp()) * 1000, str(price(at)), str(price(at)), str(price(at) + 1), str(price(at) - 1), self.volume.get(at, "1.5")] for at in hours]
+            rows = [
+                [int(at.timestamp()) * 1000, *([self.prices[at]] * 4 if at in self.prices else [str(price(at)), str(price(at)), str(price(at) + 1), str(price(at) - 1)]), self.volume.get(at, "1.5")]
+                for at in hours
+            ]
         body = "[" + ",".join("[" + ",".join(str(value) for value in row) + "]" for row in rows + self.extra.get(unit, [])) + "]"
         return TransportResponse(200, body.encode())
 
@@ -1328,6 +1333,39 @@ def test_a_value_the_column_holds_no_rounding_of_still_refuses(tmp_path, spelled
     reports = hc.collect(context(VenueApi(volume={hc.FIRST_HOUR: spelled}), store, HoldoutDatabase()))
     assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED")
     assert "its volume is not a value raw.btc_ohlcv holds" in reports[0].detail
+
+
+def test_a_price_that_rounds_to_zero_refuses_before_anything_is_prepared(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    reports = hc.collect(context(VenueApi(prices={hc.FIRST_HOUR + 7 * HOUR: "4e-19"}), store, database))
+    assert (reports[0].unit, reports[0].status) == ("bitfinex", "REFUSED")
+    assert "once rounded, it breaks raw.btc_ohlcv's own checks" in reports[0].detail  # re-review 12 (L1)
+    assert not store.has_directory(hc.SOURCE, "bitfinex") and database.held(hc.VENUES["bitfinex"]) == []
+
+
+def test_a_long_spelling_of_an_exact_value_is_stored_as_the_column_spells_it(tmp_path):
+    store, database = evidence_store(tmp_path), HoldoutDatabase()
+    long = "1." + "0" * 4400  # re-review 12 (L2): equal to 1, beyond Python's integer-conversion limit as spelled
+    assert {report.status for report in hc.collect(context(VenueApi(volume={hc.FIRST_HOUR: long}), store, database))} == {"DONE"}
+    assert json.loads((store.unit_dir(hc.SOURCE, "bitfinex") / "summary.json").read_bytes())["rounded_values"] == 0  # not a change
+    hc.holdout_files(store, database)
+
+
+@pytest.mark.parametrize(("source", "count"), [("first", 5 * len(ALL_HOURS) + 1), ("again", 1)])
+def test_a_rounded_count_above_the_units_values_is_refused(collected, monkeypatch, source, count):
+    real = collected.store.completed
+    target = hc.SOURCE if source == "first" else hc.MISSING_SOURCE
+
+    def forged(src, unit):
+        record, files = real(src, unit)
+        if (src, unit) == (target, "bitstamp"):  # re-review 12 (L3): its re-request returned no row
+            summary = {**json.loads(files["summary.json"]), "rounded_values": count}
+            return record, {**files, "summary.json": json.dumps(summary).encode()}
+        return record, files
+
+    monkeypatch.setattr(collected.store, "completed", forged)
+    with pytest.raises((run.BackfillRefused, tr.TrendRunnerRefused)):
+        hc.holdout_files(collected.store, collected.database)
 
 
 def test_a_summary_without_its_rounded_count_is_refused(collected, monkeypatch):

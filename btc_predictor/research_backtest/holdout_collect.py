@@ -236,6 +236,7 @@ def runs_of(hours: Sequence[datetime]) -> tuple[tuple[datetime, datetime], ...]:
 
 
 _COLUMN_STEP = Decimal(1).scaleb(-RAW_NUMERIC_PLACES)  # 1E-18, the column's last place
+PRICE_FIELDS = ("open", "high", "low", "close")  # raw.btc_ohlcv checks each above zero, and volume at or above
 _COLUMN_CONTEXT = Context(prec=80, rounding=ROUND_HALF_UP)  # half away from zero, as NUMERIC rounds on insert
 
 
@@ -288,9 +289,14 @@ def read_hours(
                         "RESPONSE_SHAPE_REFUSED", f"{spec.venue.venue_id} {iso(row['timestamp'])}: its {name} is not a value raw.btc_ohlcv holds"
                     )
                 if value != row[name]:  # owner ruling 2026-12-16: rounded as the column rounds it
-                    stored[name] = value
                     rounded += 1
-            rows.append({**row, **stored} if stored else row)
+                stored[name] = value  # re-review 12 (L2): the column's bounded spelling, even of an equal value
+            # re-review 12 (L1): the rounded row meets the table's own checks, before anything is prepared
+            if any(stored[name] <= 0 for name in PRICE_FIELDS) or stored["volume"] < 0:
+                raise BackfillRefused(
+                    "RESPONSE_SHAPE_REFUSED", f"{spec.venue.venue_id} {iso(row['timestamp'])}: once rounded, it breaks raw.btc_ohlcv's own checks"
+                )
+            rows.append({**row, **stored})
     returned = [row["timestamp"] for row in rows]
     if len(set(returned)) != len(returned):  # unreachable: the runs are disjoint and the adapter keys rows by hour
         raise BackfillRefused("DUPLICATE_PROVIDER_RECORD", f"{spec.venue.venue_id}: an hour was returned twice")
@@ -524,7 +530,11 @@ def _first_collection(store: run.EvidenceStore, unit: str, *, persisted: bool) -
     if type(rows) is not int or (persisted and record["persisted"] != {TABLE: rows}):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection is not persisted")
     spec = VENUES[unit]
-    if (summary.get("venue"), summary.get("series")) != (spec.venue.venue_id, spec.series.name) or not _sha256(summary.get("rows_sha256")) or not _count(summary.get("rounded_values")):
+    if (
+        (summary.get("venue"), summary.get("series")) != (spec.venue.venue_id, spec.series.name)
+        or not _sha256(summary.get("rows_sha256"))
+        or not _count(summary.get("rounded_values"), len(VALUE_FIELDS) * rows)  # re-review 12 (L3)
+    ):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection's summary is not this venue's, or binds no rows")
     if _hours_spelled(missing) != summary["missing_hours"] or missing != sorted(set(missing)):
         raise BackfillRefused("PROVIDER_REQUEST_MISMATCH", f"{unit}: its first collection's missing hours are not canonical hours in order")
@@ -542,8 +552,8 @@ def _first_collection(store: run.EvidenceStore, unit: str, *, persisted: bool) -
     return record, summary
 
 
-def _count(value: Any) -> bool:
-    return type(value) is int and value >= 0
+def _count(value: Any, most: int) -> bool:
+    return type(value) is int and 0 <= value <= most
 
 
 def _sha256(value: Any) -> bool:
@@ -953,7 +963,7 @@ def _re_request_summary(store: run.EvidenceStore, unit: str, files: Mapping[str,
         and still == [hour for hour in requested if hour not in set(returned)]
     )
     identity = (again.get("venue"), again.get("series")) == (spec.venue.venue_id, spec.series.name)
-    if not (spelled and partition and identity and type(again.get("rows")) is int and again["rows"] == len(returned) and _sha256(again.get("rows_sha256")) and _count(again.get("rounded_values"))):
+    if not (spelled and partition and identity and type(again.get("rows")) is int and again["rows"] == len(returned) and _sha256(again.get("rows_sha256")) and _count(again.get("rounded_values"), len(VALUE_FIELDS) * len(returned))):
         raise tr.TrendRunnerRefused("HOLDOUT_REFUSED", f"{unit}: its re-request's summary is not a partition of its first collection's missing hours")
     instant = Intent(store, MISSING_SOURCE, unit).ingested_at(again["rows_sha256"])  # re-review 5 (H1)
     if instant is None:
