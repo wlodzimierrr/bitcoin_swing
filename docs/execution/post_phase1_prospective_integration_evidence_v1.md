@@ -7560,6 +7560,120 @@ Epic T = UNCHANGED.** The PASS certifies only this exact closure-table
 constant and satisfies the stated dependencies; it certifies no retired
 calendar architecture, corpus successor, collector or strategy outcome.
 
+## POSTP1-001V2R1 — `CORRECT_AND_REFREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_R1`
+
+**Status:** `IN_PROGRESS — design brief PROPOSED 2026-12-17, awaiting the
+owner's approval; no code written`
+**Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
+at `2292388e...1d1710`), satisfied
+**Implementation effort:** high
+**Required review:** an independent exact-hash xHigh review of the new corpus
+hash.
+**Owner modules:** a new
+`btc_predictor/research/prospective_integration_corpus_v2_r1.py`. It reuses
+`prospective_integration_corpus.py`, `prospective_source_integrity.py`,
+`us_equity_market_closures.py` and the correct parts of
+`prospective_integration_corpus_v2.py` unchanged.
+**Artifacts:** a new `prospective_evidence/prospective_integration_corpus_v2_r1/`
+
+The failed V2 candidate `488251df...0ec0b6d` and the certified V1
+`8915d991...fbfac7d7` stay immutable lineage. Neither is edited or rehashed.
+
+### The findings this corrects
+
+POSTP1-002V2 numbered five findings. The record that unblocked this ticket
+counts seven, because finding 4 bundles separate defects. This brief treats
+them as eight items, so none is lost:
+
+| Item | POSTP1-002V2 finding | Defect in V2 |
+| --- | --- | --- |
+| F1 | 1 | `market_holidays` has no owner; V2 kept the empty default |
+| F2 | 2 | `_resolve_point_in_time` picks the greatest `revision` integer, not V1's latest-available revision |
+| F3 | 3 | an observation's quality status is asserted; its source evidence is checked only for existence |
+| F4a | 4 | the 8/8 metric matrix is declared (`"replayable": "YES"`), never executed |
+| F4b | 4 | regime, setup, action and eligibility outputs are caller-authored and pass slot replay unchecked |
+| F4c | 4 | stop classification is caller-supplied, not rerun |
+| F4d | 4 | a paired sizing opportunity can pass with no bound reference, portfolio or scientific input record |
+| F5 | 5 | the semantic diff compares owner labels only, so an ETF five-day lookback moved to six passes |
+
+### The corrections proposed
+
+- **F1 — the closure table owns `market_holidays`.** A new child binds
+  `US_EQUITY_MARKET_CLOSURE_TABLE_V1` by its hash.
+  - The ETF owner's evaluability, expected evidence and replay pass
+    `load_closures(window)` as `market_holidays`.
+  - A window outside the table's coverage, 2027 onward, refuses. A closure
+    missing from the table fails closed through the flow owner, as the
+    table's frozen amendment rule says.
+  - The "unowned `market_holidays` default" boundary is retired.
+- **F2 — V1's revision rule, for every series.** Among the revisions with
+  `available_at` at or before the decision, select the one with the latest
+  `available_at`, as V1's CVD selector does. Two distinct records sharing
+  that `available_at` refuse, and so do two distinct records under one
+  revision identity. The revision integer is identity only, never order.
+  - The "same-timestamp revision resolution" boundary becomes a refusal.
+- **F3 — quality is derived, never asserted.** Every source observation binds
+  the V1 acquisition and completeness records its source family requires.
+  - Replay resolves them, runs V1's own source-integrity verifiers on them,
+    and derives the observation's status.
+  - A qualifying status without its evidence refuses, and so does a status
+    differing from the derived one. Adverse statuses are derived the same
+    way.
+- **F4 — an executable metric replay, per metric family.**
+  - **The five daily metrics:** replay reruns each track's authoritative
+    owner on the slot's resolved, replayed inputs. Those owners are regime,
+    the four setup detectors, `TRADE_ACTION_COMPARISON_OWNER_V1`,
+    `TRADE_ELIGIBILITY_COMPOSITE_OWNER_V1` and `INITIAL_POSITION_SIZE`.
+    - A persisted output must equal the rerun output. An output is never
+      taken as asserted (F4b).
+    - Universe, comparability and denominator membership are computed by
+      applying V1's own metric contracts to the rerun outputs and the
+      evaluability replay.
+  - **The three stop metrics:** V1's `classify_stop_event` is rerun on the
+    bound raw-provider and reference evidence. A supplied classification
+    must equal it (F4c).
+  - **Risk size:** a paired sizing opportunity binds both reference
+    evaluations, both portfolio states and every scientific input, and the
+    sizing owner is rerun (F4d).
+  - **The closure matrix is a result** (F4a): each metric's replay is run on
+    the acceptance graph. Mutation tests show each replay refuses tampered
+    evidence. A metric counts as replayable only when its replay ran and
+    agreed.
+- **F5 — drift is measured on the owners themselves.** The semantic diff
+  binds two things for every scientific owner the corpus invokes:
+  - each owner module's source digest at the certified V1 commit;
+  - a mechanically extracted table of its material constants: lookbacks,
+    windows, thresholds and versions.
+
+  Any difference refuses the build. The ETF lookback moved from five to six
+  must refuse, as a named test.
+
+### Decisions for the owner
+
+1. **D1 — the drift baseline for F5.** Recommended: both the owner source
+   digests at the certified V1 commit and the material-constant table. Any
+   change to a scientific owner's source is then drift, even one the table
+   does not name.
+2. **D2 — rerun, not read back, for F4.** Recommended: every metric's
+   universe, comparability and denominator rest on owners rerun in replay,
+   never on recorded outputs.
+3. **D3 — a design review before code.** Recommended: an independent xHigh
+   review of this design before implementation, as EPIC X's architecture
+   decisions had.
+4. **D4 — the count.** Confirm the reading of "all seven findings" as the
+   eight items above.
+
+### Unchanged by this ticket
+
+Every certified science stays as V1 froze it. That covers providers and
+sources, acquisition semantics, the 33 features, cadences, the PIT rule,
+warmup predicates, regime and setup definitions, the stop taxonomy,
+portfolio, action, eligibility and sizing semantics, and every Stage-B
+metric, threshold, direction and role. Observations stay 0, and
+collection stays NOT AUTHORIZED. POSTP1-003R3 and POSTP1-004 stay blocked
+until this corpus is certified. BTC-019 stays terminal and its sealed
+sample unopened. Epic T is unchanged.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -7633,5 +7747,5 @@ calendar architecture, corpus successor, collector or strategy outcome.
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | NOT STARTED / DEPENDENCY-SATISFIED — POSTP1-002V2A-T1 PASS |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17, awaiting the owner's approval (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |

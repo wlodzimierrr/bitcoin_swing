@@ -1864,11 +1864,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none in EPIC Y V2. Its planned tickets,
-  RBT-101-RBT-106, are complete. What follows the holdout's SUPPORTIVE
-  word, within the result's non-certifying status and V8 §15's
-  limitations, is for the owner to decide. EPIC X's separate next action
-  remains POSTP1-001V2R1.
+- **Current IN_PROGRESS ticket:** EPIC X **POSTP1-001V2R1**, which the owner
+  chose on 2026-12-17 after EPIC Y V2's planned tickets, RBT-101-RBT-106,
+  completed. It corrects the failed V2 corpus's review findings, with the
+  frozen closure table as the `market_holidays` owner, and freezes a new
+  corpus hash. Its design brief, in the EPIC X track, was proposed on
+  2026-12-17 and awaits the owner's approval. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
