@@ -1876,8 +1876,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   scope. The owner answered all four the same day, each with the
   recommended option. The revised design was written the same day. Its one
   new question, Q5, was ruled: R1 writes its own composition, rather than
-  bind EPIC Y's composers. Next: the revised design's re-review. No code is
-  written yet.
+  bind EPIC Y's composers. The re-review FAILED the same day: eight P1
+  findings (RR1-RR8) and one P2 (RR9), with three owner questions on the
+  capture plan, the ETF fund roster and simultaneous setups. Next: the
+  owner's answers and a second revision. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
