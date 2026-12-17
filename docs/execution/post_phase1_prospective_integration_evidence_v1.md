@@ -7562,8 +7562,9 @@ calendar architecture, corpus successor, collector or strategy outcome.
 
 ## POSTP1-001V2R1 — `CORRECT_AND_REFREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_R1`
 
-**Status:** `IN_PROGRESS — design brief PROPOSED 2026-12-17, awaiting the
-owner's approval; no code written`
+**Status:** `IN_PROGRESS — design brief proposed 2026-12-17; owner rulings
+D1-D4 2026-12-17 (each the recommended option); next the design's
+independent xHigh review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied
 **Implementation effort:** high
@@ -7674,6 +7675,23 @@ collection stays NOT AUTHORIZED. POSTP1-003R3 and POSTP1-004 stay blocked
 until this corpus is certified. BTC-019 stays terminal and its sealed
 sample unopened. Epic T is unchanged.
 
+
+### POSTP1-001V2R1 owner rulings on the design (2026-12-17)
+
+The owner chose the recommended option on each decision:
+1. **D1 — the drift baseline:** each scientific owner module's source digest
+   at the certified V1 commit, and the mechanically extracted material
+   constants. Any change refuses.
+2. **D2 — replay reruns the owners.** Each metric's universe,
+   comparability and denominator rest on owners rerun in replay, never on
+   recorded outputs.
+3. **D3 — a design review before code:** an independent xHigh review of
+   this brief comes before any implementation.
+4. **D4 — the count:** "all seven findings" are read as the eight items F1,
+   F2, F3, F4a-F4d and F5.
+
+Next: the design's independent review.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -7747,5 +7765,5 @@ sample unopened. Epic T is unchanged.
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17, awaiting the owner's approval (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4 (recommended options); next the design review (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
