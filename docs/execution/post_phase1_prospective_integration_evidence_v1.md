@@ -7570,8 +7570,9 @@ owner question, Q5; owner ruling Q5 2026-12-17 (new R1 wiring); design
 re-review 1 FAIL 2026-12-17 (RR1-RR8 P1, RR9 P2; three owner questions);
 owner rulings Q6-Q8 2026-12-17 (each the recommended option); second
 revision written 2026-12-17; design re-review 2 FAIL 2026-12-17 (R2-1..R2-6
-P1, R2-7 P2; four owner questions); next the owner's answers and a third
-revision; no code written`
+P1, R2-7 P2; four owner questions); owner rulings Q9-Q12 2026-12-17 (each
+the recommended option); third revision written 2026-12-17; next its
+re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied
 **Implementation effort:** high
@@ -8118,6 +8119,192 @@ whether warmup is prospective only.
 **Disposition:** the design is revised a third time after the owner's
 answers, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 2's questions (2026-12-17)
+
+The owner chose the recommended option on each:
+9. **Q9 — R1 freezes a typed capture-and-cutoff contract.**
+   - **Records:** per family, the contract defines positive, adverse and
+     failure records.
+   - **The receipt:** a trusted snapshot receipt seals what was committed
+     at each decision's cutoff.
+   - **Absence** is derived from the closed expected-key census at that
+     snapshot, never recorded in advance.
+   - **Implementation:** POSTP1-004 implements the contract under its own
+     review. The certified persistence authority is precedent only.
+10. **Q10 — the ETF window uses a per-window cohort.**
+    - **The cohort:** each window, 5 and 20 sessions separately, takes every
+      roster fund active in at least one of its sessions.
+    - **The sum:** each cohort fund's flows on its active sessions.
+    - **The denominator:** each cohort fund's latest non-null AUM at or
+      before the earlier of the endpoint and its end session.
+    - **Consistency:** the same funds are on top and bottom, as the flow
+      owner does today for a fixed list.
+11. **Q11 — the bearish-distribution setup is compared, never executed.**
+    It is detected and compared in V1's four-detector setup metric. It
+    never opens a trade, as the frozen configuration forbids shorts
+    (`allow_short_trades = false`). It neither selects nor vetoes a long.
+    Q8 governs the three long setups alone.
+12. **Q12 — warmup is prospective only, as V1 freezes it.**
+    - **The rule:** history is built only by prospective capture after the
+      reviews. Slots stay `WARMUP_HISTORY_INCOMPLETE` until each feature's
+      own window fills.
+    - **The closure table:** a T1 successor covering the collection years is
+      a prerequisite of collection, outside R1. R1 refuses beyond T1's
+      coverage.
+
+### POSTP1-001V2R1 third revision (2026-12-17, after re-review 2)
+
+This addresses R2-1..R2-7 under rulings Q1-Q12. Where it differs, it
+replaces the second revision. RR4 and RR9 stand as accepted.
+
+**R2-1 and Q9 — the capture contract.** A new R1 child,
+`PROSPECTIVE_CAPTURE_CONTRACT_V1`.
+- **Capture records:** each family's records are typed and are one of
+  three kinds:
+  - `OBSERVATION`: the family's native key and its typed payload;
+  - `ADVERSE`: a provider answer that the family's own verifier refuses,
+    with its reason;
+  - `FAILURE`: a transport, clock or collector failure, with its stage.
+
+  Every record carries its capture plan entry and its digest.
+- **The snapshot receipt.** One receipt is made per decision instant, at
+  its cutoff. It binds:
+  - the cutoff;
+  - the previous receipt's digest;
+  - the sorted digests of every record committed since that receipt.
+
+  A record is admitted for a decision only when its digest lies in that
+  decision's receipt chain. The hourly and daily decisions at one instant
+  share one receipt.
+- **Absence:** at each receipt, the capture plan's expected keys for that
+  decision, less the admitted keys, are absent. Absence is never recorded
+  in advance. Each consuming owner then applies its own missingness rule.
+- **What R1 proves and what it does not.** R1 verifies the chain, admission
+  and absence, all deterministically. The trust property, that a receipt
+  existed at its cutoff and was not made later, is an explicit obligation
+  of POSTP1-004's reviewed implementation. R1 states that obligation and
+  does not claim it.
+
+**R2-2 and Q10 — the ETF window adapter.** It is a reviewed R1 adapter over
+the flow owner's own helpers:
+- **Record choice:** `_latest_available_flows_by_fund_date`, given records
+  capture admitted as one per raw key.
+- **Sessions:** the closure-table walk from the scheduled endpoint.
+- **AUM:** `_latest_aum_by_fund`, each fund at the earlier of the endpoint
+  and its end session.
+- **Arithmetic:** the owner's summation, zero-AUM and reason-code rules,
+  unchanged.
+- **Parity:** when every cohort fund is active through the whole window,
+  the adapter's result equals `etf_flow_window` with `funds` set to the
+  cohort, field for field.
+- **Tests:** a launch inside the window, an exit inside the window, a
+  missing active session that refuses, and a 5-session cohort that differs
+  from its 20-session cohort.
+
+**R2-3, Q8 and Q11 — the daily composition order**, frozen in
+`PROSPECTIVE_DAILY_COMPOSITION_V1`:
+1. **Inputs:** the admitted source inputs, then the 33 features.
+2. **Regime:** the regime score and the stress and crowding flags.
+3. **Entry conviction:** `calculate_entry_conviction`, which does not
+   depend on the setup.
+4. **Per-setup geometry:** for each of the four setups, its own
+   invalidation, buffer, stop, reward reference and `risk_reward`. These
+   come from `reward_risk_for_stop` with that setup named.
+5. **Detectors:** all four detectors, each on its own geometry and the
+   shared scores. The full vector enters V1's setup metric.
+6. **Selection:** Q8 over the three long setups. Bearish distribution is
+   compared only (Q11).
+7. **Sizing and exposure** for the selected setup. NAV comes from the
+   replayed pre-slot account, marked at the admitted bar.
+8. **The data-quality evaluation,** which produces `data_quality_fail`.
+9. **Then the remaining gates:**
+   1. no-chase;
+   2. the hard veto, on the selected setup;
+   3. the data-quality gate;
+   4. eligibility permission.
+10. **An open position** follows V1's precedence:
+    1. a resting-stop execution comes first;
+    2. an authoritative `EXIT` stands alone in the envelope;
+    3. otherwise `TRIM`, `STOP_MOVE` and `ADD`, in that order. This is the
+       order V1 lists them in, and the order their dependencies need: an
+       `ADD` consumes the moved stop's risk improvement and the projected
+       risk at that stop.
+11. **The ordered envelope,** then the lifecycle owner, which accepts or
+    refuses each element.
+
+Each owner input has a named producer in the child, field by field. The
+decision is one record. Any later fill, or a `MISSED`, is a separate
+execution record that binds it and never alters it.
+
+**R2-4 — the chronology is recomputed, never presented.**
+- **The rule:** each track's state at every scheduled slot, those without a
+  transition included, is a pure function of:
+  - the frozen flat genesis;
+  - the slot census from the frozen schedule;
+  - the receipt-admitted inputs;
+  - the frozen composition and execution owners.
+- **Replay** recomputes the whole track from genesis. A presented state or
+  manifest is only compared with the recomputation, never trusted, so a
+  complete, rehashed alternate presentation is refused. Each step has
+  exactly one successor.
+- **Same-time events** follow the order in R2-3 item 10.
+- **The stop in force** at a bar is the recomputed state's stop after the
+  last slot effective at or before the bar's start.
+
+**R2-5 and Q12 — sessions to slots.** Decisions run five minutes after the
+bar closes, judged by `AVAILABLE_AT_LTE_DECISION_TIME_V1`.
+- **An hourly bar** originates at its hourly decision.
+- **A daily session** originates at the daily decision five minutes after
+  it closes. The last hourly decision of the day shares that instant and
+  that receipt.
+- **A weekly session** originates at the daily decision that follows its
+  Monday `00:00` close. That is the daily slot consuming the just-closed
+  week, so no weekly cadence is added.
+- **The derivation:** each origin runs `build_canonical_market_bars` on the
+  receipt-admitted constituent hours, with `data_available_at` equal to
+  that decision's time.
+- **Later decisions** read the fixed output, bound by the derivation's
+  identity and cutoff. They never rederive it. A bar absent at its origin
+  stays absent.
+- **No history before the epoch:** warmup is prospective only (Q12), so
+  every bar has an origin inside the capture epoch.
+
+**R2-6 — the SQL path selects identities only.**
+- **Running the query:** the certified generic-series and derivatives
+  queries run on in-memory SQLite over identity columns only:
+  - each raw key;
+  - `available_at` and `observation_time`, as fixed-width UTC text whose
+    order is chronological;
+  - `revision`, as the provider's text.
+- **Values:** each selected identity's Decimal and UTC values are taken from
+  the admitted capture record, never from SQLite.
+- **Parity:** tests compare it with a direct reference at the cutoff, a
+  revision tie, and values differing in the 18th place.
+
+**R2-7 — the drift inventory is enumerated, then checked.**
+- **The inventory:** a frozen list of every owner entry point R1 calls. A
+  static scan of R1's own modules must find exactly that set of
+  first-party call targets, and the acceptance trace must stay inside it.
+- **The modules:** every module in the entry points' first-party import
+  closure is compared with `946e393`. Each one that differs is listed in a
+  reviewed table, part of R1's hash, as either not material, with its
+  reason, or material, with the ticket that authorized it. An unlisted
+  difference refuses.
+- **The numerical build:** Python, NumPy and SciPy are bound by version and
+  by the digest of each installed distribution's `RECORD` file.
+- **The mutation controls:** a V1 selector, a transitive tolerance, the ETF
+  lookback, and one branch outside the main synthetic success path, such as
+  the trim owner.
+
+**Acceptance additions.** The highest-value controls each refuse or include
+as frozen:
+- a commit outside the decision's receipt;
+- a fund launching, and a fund exiting, inside an ETF window;
+- a complete, rehashed alternate track presentation;
+- a weekly session with a late final hour;
+- a slot with several detected setups;
+- the existing quorum and sparse-history controls, kept.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8191,5 +8378,5 @@ answers, then re-reviewed. No code is written.
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7; four owner questions); next a third revision (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
