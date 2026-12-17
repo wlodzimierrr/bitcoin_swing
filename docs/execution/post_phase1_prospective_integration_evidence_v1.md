@@ -7568,8 +7568,8 @@ D1-D4 2026-12-17 (each the recommended option); design review FAIL
 recommended option); revised design written 2026-12-17 with one new
 owner question, Q5; owner ruling Q5 2026-12-17 (new R1 wiring); design
 re-review 1 FAIL 2026-12-17 (RR1-RR8 P1, RR9 P2; three owner questions);
-owner rulings Q6-Q8 2026-12-17 (each the recommended option); next the
-second revision and its re-review; no code written`
+owner rulings Q6-Q8 2026-12-17 (each the recommended option); second
+revision written 2026-12-17; next its re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied
 **Implementation effort:** high
@@ -7964,6 +7964,135 @@ The owner chose the recommended option on each:
 Next: the second revision, addressing RR1-RR9 under these rulings, then its
 re-review.
 
+### POSTP1-001V2R1 second revision (2026-12-17, after re-review 1)
+
+This addresses RR1-RR9 under rulings Q1-Q8. Where it differs, it replaces
+the first revision.
+
+**RR2 — each family's certified selector is run, not described.** Replay
+invokes the certified selection code itself on the admitted capture records,
+so its full contract applies as is:
+
+| Family | What replay runs |
+| --- | --- |
+| `spot_perp_cvd` | V1's `replay_prospective_cvd_aggregate_observation` and `select_contiguous_cvd_window`: the 21-hour grid on both sides, the fixed provider and instrument, completeness, inclusive PIT, duplicate-identity refusal, one shared completeness record |
+| `btc_market_cap` | V1's `replay_prospective_market_cap_observation` and `select_market_cap_revisions_for_decision`, over every date through `required_market_cap_observation_time`, with its poll-cycle, duplicate and winning-tie rules |
+| `etf_flows` | the flow owner's public window function, given the roster's funds (Q7) and the schedule endpoint (Q2) explicitly, over records capture admitted as one per raw key, so the helper's first-on-tie order never matters |
+| generic series | the certified query `latest_generic_series_available_at` itself, executed on an in-memory database built from the admitted records, with both PIT filters and the full raw identity |
+| `derivatives_*`, perp volume | the certified query `latest_derivatives_available_at`, executed the same way; rows routed to their feature owners: funding, basis and OI to positioning, and perp volume to the flow owner's participation adapter |
+| `raw_provider_ohlcv` | hourly consumers apply bar-close and ingestion eligibility; canonical bars as RR6 specifies |
+| `liquidations` | V1's census and `prospective_source_integrity` reducer, with interval identities, duplicate and unusable-hour outcomes, and daily availability from the latest admitted hour |
+
+**RR1 and Q6 — the capture plan and the capture boundary.**
+- **The capture plan:** a new R1 child, versioned and hash-bound. Per
+  family, it lists the expected providers, instruments, futures expiries,
+  funding schedules and observation schedules. They come from V1's source
+  inventory where V1 has them, and are stated explicitly, with their
+  source, where V1 is silent.
+- **The capture boundary:** an observation counts for a decision only when
+  its trusted acquisition persistence record's ingestion commit precedes
+  the decision. `available_at` alone never admits a record.
+- **Outcomes:** capture records adverse and absent outcomes too. Each
+  consuming owner applies its own missingness rule, so the stop quorum and
+  the sparse-window contracts stay as certified.
+
+**RR8 and Q7 — the ETF roster.**
+- **The roster:** a new R1 child, frozen with citations. Each fund in V1's
+  universe has its first trading session and any end session.
+- **The window:** a fund is required for every session of the window
+  inside its life. The AUM rule is reused as written, including AUM
+  evidence that precedes the window.
+- **Coverage:** the closure table's coverage check includes the endpoint
+  search as well as the 5- and 20-session walk.
+
+**RR3 and Q8 — the daily composition contract.** A new R1 child freezes:
+- **The order:**
+  1. source inputs;
+  2. features;
+  3. regime and the four setup detectors, with Q8's selection;
+  4. entry conviction;
+  5. stop and reward geometry;
+  6. sizing;
+  7. exposure;
+  8. no-chase;
+  9. the hard veto;
+  10. data quality;
+  11. permission;
+  12. the ordered action envelope;
+  13. the lifecycle owner.
+- **Each owner's inputs:** a field-level producer for every input.
+- **NAV:** from the verified pre-slot account, marked at the mark source
+  the Phase-1 paper and backtest path uses at the decision, replayed from
+  admitted bars.
+- **Decision and execution are separate records.** A later fill or
+  `MISSED` binds its decision and never changes it.
+
+**RR4 — the reference interface.**
+- **In R1:** the interface and synthetic reference implementations are
+  frozen. Each role resolves to a deterministic builder with its settings
+  and PIT provider evidence, passing observed availability through rather
+  than the wrapper's bar-close default.
+- **Later:** the authorized evaluation instance binds at use, under the
+  reissued governance. Nothing later enters R1's parent, so no hash cycle
+  forms.
+
+**RR5 — one chronology per track.**
+- **The chain:** each track's decisions, transitions and states form one
+  append-only chain per epoch. Each entry binds its predecessor's digest,
+  and each slot's evidence manifest commits the track's head, so no fork
+  can be presented.
+- **The stop in force** at a bar is the state reached by replaying the
+  chain through its last entry effective at or before the bar's start.
+  Same-timestamp entries follow V1's frozen precedence: a resting-stop
+  execution precedes a same-slot strategy decision.
+- **The installer** is scoped to the open episode, from its `ENTER`.
+  After an `EXIT` there is none. Resting-stop membership stays distinct
+  from the same-entry-bar bracket mechanics.
+
+**RR6 — the canonical-bar edge rule.**
+- **The decision's own bars,** those ending at the decision, are derived
+  fresh with the decision's cutoff.
+- **Historical bars** feeding lookbacks, and prior smoothed states, are
+  the outputs fixed at their own decisions. Each is bound by its derivation
+  record's identity and cutoff and by the consuming decision's admission,
+  and is never rederived with a later cutoff.
+- **The test:** a later legal derivation is distinguished from a
+  retroactive insertion into a closed decision.
+
+**RR7 and Q4 — the drift boundary, completed.**
+- **The entry points:** the scientific entry points actually invoked are
+  enumerated by a trace of the acceptance demonstration. That includes
+  corpus-resident V1 selectors, replay functions and the classifier, and
+  mixed modules taken whole.
+- **What is bound for each:** its first-party transitive closure, by file
+  digest, with its effective defaults and the configuration bytes it
+  consumes.
+- **The runtime:** Python, NumPy and SciPy versions.
+- **Mutation controls:** changing a V1 selector, a transitive dependency's
+  tolerance, and the ETF lookback must each refuse.
+
+**RR9 — owner-local Decimal contexts.**
+- **What is verified:** each owner-local context's full parameters, such
+  as source integrity's `Context(prec=60)`, against frozen values. That
+  covers precision, rounding, exponent limits, clamping, capitals, traps
+  and flags.
+- **When:** at construction and at replay.
+- **How:** the corpus process sets `decimal.DefaultContext` to the frozen
+  default before any owner is imported.
+- **Tests:** a pre-import default change and a post-import ambient change.
+
+**Acceptance.**
+- **Census and chains:** the graph has an independent expected-key census
+  and a committed chronology per track.
+- **Each metric:** all eight metrics show meaningful inclusion and
+  exclusion.
+- **Refusals:** a rehashed omission, a substitution, a fork, and a later
+  execution altering an earlier decision each refuse.
+- **Kept in:** an eligible quorum and a sparse history still enter their
+  universes.
+- **Shared inputs:** the frozen rule that both tracks share byte-identical
+  exogenous inputs, apart from the reference construction, is kept.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8037,5 +8166,5 @@ re-review.
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; next the second revision (dependency POSTP1-002V2A-T1 PASS satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
