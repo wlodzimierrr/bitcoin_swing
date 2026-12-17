@@ -1985,7 +1985,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **L2:** a long exact spelling;
   - **L3:** the count's bound.
 
-  Next: the fixes, then the collection again.
+  The fixes are `55622a9`..`a51a037`; full suite 15 passed (9,748 passed,
+  0 failed). Next: re-review 13, then the collection again.
 - **Last completed EPIC Y V2 ticket:** **RBT-105**
   `FREEZE_TREND_CORE_AND_PREREGISTER_V1`, closed **DONE** on 2026-12-11.
   The owner ruled on 2026-12-09, before any RBT-105 code:
@@ -3293,8 +3294,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (9,728 passed, 0 failed, `9190e1a`); re-review 11 PASSED (2026-12-15), code review closed; the
   collection's first start refused (2026-12-16, nothing persisted); owner:
   round as the column does; changed, full suite 14 passed (9,744 passed,
-  0 failed, `746e53f`); re-review 12 FAILED (2026-12-17); next the fixes,
-  then the collection again.
+  0 failed, `746e53f`); re-review 12 FAILED (2026-12-17); fixed, full suite 15
+  passed (9,748 passed, 0 failed, `a51a037`); next re-review 13, then the
+  collection again.
   - **RBT-105** closed DONE on 2026-12-11. The freeze `rbt105_freeze_v1`
     was made at code `0351834` by `trend_launch.sh`, before any 2026
     observation:
