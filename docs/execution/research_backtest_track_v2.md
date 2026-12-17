@@ -6726,6 +6726,7 @@ committed evidence is untouched.
 - **Re-review 5's fixes (2026-12-14):** `0eb1828`, `d3c4253` and `04da41e`.
 - **Re-review 6's fixes (2026-12-14):** `6206336`.
 - **Re-review 7's fixes (2026-12-14):** `5449f55`.
+- **Re-review 13's fix (2026-12-17):** `79f59f5`.
 - **Re-review 12's fixes (2026-12-17):** `55622a9`.
 - **The rounding, by the owner's ruling of 2026-12-16:** `98e8a3a` and `18d0813`.
 - **Re-review 10's fix (2026-12-14):** `fd5f911`.
@@ -6773,7 +6774,8 @@ still refused.
   changes are counted. Once rounded, a row must meet the table's own
   checks, each price above zero and the volume at or above it, before
   anything is prepared. A unit's count may not exceed its rows times its
-  five values (re-review 12). A request outside the window
+  five values (re-review 12). A zero is given a bounded scale, whatever
+  exponent it was spelled with (review M1). A request outside the window
   is refused before it is made. A response repeating a JSON object member
   is refused, so no candle hides in a member the decoder would drop
   (review C5).
@@ -6990,12 +6992,12 @@ still refused.
    stop another of the same account from moving its directories.
 
 **The tests.**
-- **`test_research_backtest_holdout_collect.py`, 117 tests** (23 before
+- **`test_research_backtest_holdout_collect.py`, 121 tests** (23 before
   review 1, 45 before re-review 1, 55 before re-review 2, 65 before
   re-review 3, 71 before re-review 4, 74 before re-review 5, 80 before
   re-review 6, 85 before re-review 7, 88 before re-review 8, 91 before
   re-review 9, 95 before re-review 10, 97 before the rounding, 113 before
-  re-review 12). They use a
+  re-review 12, 117 before re-review 13). They use a
   canned venue API answering BTC-020's own adapters' URLs, and a fake
   `raw.btc_ohlcv` that takes BTC-020's own insert statements. They cover:
   - the whole route, with a Coinbase gap re-requested and still missing;
@@ -7094,7 +7096,8 @@ still refused.
     a summary without its count refused; direct tests of what the column
     stores, at its edges; a price rounding to zero, refused before
     anything is prepared; a long spelling of an exact value, stored as
-    the column spells it; a count above the unit's values, refused. The
+    the column spells it; a count above the unit's values, refused; a
+    zero spelled with a huge exponent, given a bounded scale. The
     fake database rounds half
     away from zero, as PostgreSQL's `NUMERIC` does.
 
@@ -7312,6 +7315,12 @@ The tests kill all 4 at their first run, and the control passes.
 - **Full suite 4, at `bf28941`:** 9,686 passed, 3 skipped, 1 xfailed and 0
   failed in 6,739.13s, with the known xfail.
 - **Nothing was fetched or read.**
+
+**Validation of re-review 13's fix (2026-12-17).**
+- **The collection module:** 121 passed. The fix's mutant, removing the
+  zero's bounded scale, is killed.
+- **Nothing was fetched or read** beyond the first start's one refused
+  response.
 
 **Validation of re-review 12's fixes (2026-12-17).**
 - **The collection module:** 117 passed. Its 4 new mutants are all killed.
