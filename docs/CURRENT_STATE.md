@@ -1873,7 +1873,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   each recommended option. The design review FAILED the same day: six P1
   findings (DR1-DR6) and two P2 (DR7-DR8), with four owner questions on
   source admission, the ETF window, the daily composition and the drift
-  scope. Next: the owner's answers and a revised brief. No code is
+  scope. The owner answered all four the same day, each with the
+  recommended option. Next: the revised brief and its re-review. No code is
   written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
