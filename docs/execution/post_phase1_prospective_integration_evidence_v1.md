@@ -7649,8 +7649,9 @@ questions); owner rulings Q23-Q26 2026-12-18 (each the recommended option);
 seventh revision written 2026-12-18; design re-review 7 FAIL 2026-12-18
 (R7-1..R7-3 P1, R7-4 P2; one owner question); owner ruling Q27 2026-12-18
 (the recommended option); eighth revision written 2026-12-18; design
-re-review 8 FAIL 2026-12-18 (R8-1..R8-3 P1; two owner questions); next the
-owner's answers and a ninth revision; no code written`
+re-review 8 FAIL 2026-12-18 (R8-1..R8-3 P1; two owner questions); owner
+rulings Q28-Q29 2026-12-18 (each the recommended option); ninth revision
+written 2026-12-18; next its re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9211,6 +9212,82 @@ same latest verified availability (R8-1).
 **Disposition:** the design is revised a ninth time after the owner's
 answers, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 8's questions (2026-12-18)
+
+The owner chose the recommended option on each:
+28. **Q28 — a late hour is classified at the daily decision's cutoff.** This
+    follows Q13. The hourly decision's own output stays fixed. The daily
+    consumer reads raw evidence under its own receipt, so an hour counts for
+    the daily total if it arrived before the daily cutoff. Historical daily
+    totals in the percentile history stay fixed at their own origins.
+29. **Q29 — a liquidation tie refuses the hour.** When two distinct, valid
+    revisions of one hour share the latest verified `available_at`, the
+    hour refuses, as V1's CVD and market-cap selectors do. That hour is
+    unusable, so its day is `INCOMPLETE`. This fails closed.
+
+### POSTP1-001V2R1 ninth revision (2026-12-18, after re-review 8)
+
+This addresses R8-1..R8-3 under rulings Q1-Q29. Where it differs, it
+replaces the eighth revision. R7-1 and R7-4 stand as accepted.
+
+**R8-1 and Q29 — the liquidation path, in V1's order.** "R1 removes nothing"
+from the eighth revision now means that nothing is dropped from the
+evidence. Each family's certified pre-selection stages still run, in their
+certified order. For liquidations:
+1. **All attempts are kept** for audit.
+2. **Each hourly attempt is verified** by `replay_verified_liquidation_hour`
+   under the cutoff rule below. A conflicting duplicate of one revision,
+   that is one revision identity with different content, is `INVALID` as
+   V1 freezes.
+3. **Per interval,** the latest available verified revision is selected,
+   as V1's adapter contract requires.
+   - **A tie** between distinct valid revisions at the winning
+     availability refuses that hour (Q29). It is recorded as unusable, with
+     the reason `LIQUIDATION_REVISION_TIE`.
+4. **The daily reducer** receives exactly one selected hourly surface per
+   interval, or none.
+
+The tests cover:
+- a legitimate restatement, giving `COMPLETE`;
+- a conflicting duplicate, giving `INVALID`;
+- a winning tie, giving `INCOMPLETE`.
+
+They run along the full path from the receipt to the percentile, not on the
+reducer alone.
+
+**R8-2 and Q28 — the liquidation cutoff.**
+- **The hourly decision's own output:** each hourly surface is classified
+  with `decision_time` equal to that hourly decision's receipt cutoff.
+- **The daily total originating at a daily decision:** it is built from
+  surfaces re-verified with `decision_time` equal to that daily decision's
+  receipt cutoff. An hour that arrived after its hourly cutoff but before
+  the daily cutoff therefore counts.
+- **Verification:** R1 checks that the stored `decision_time` equals the
+  bound receipt's cutoff, and refuses otherwise.
+- **The point-in-time boundary:** R1 enforces `available_at <=
+  decision_time` on the daily value. The reducer reports the daily value's
+  `available_at` as the maximum hourly `available_at`.
+- **The percentile history** uses each earlier day's daily value as fixed at
+  its own origin, with that origin's cutoff verified. A later decision
+  never re-verifies it.
+
+**R8-3 and Q27 — the capitulation window's endpoints.**
+- **The window:** the scheduled daily cutoffs from `t - 14 days` through
+  `t`, inclusive, which is 15 cutoffs. Q27's "within the configured maximum
+  confirmation lag" means a flag no older than 14 days.
+- **The latest flag** must lie inside the window. The run-start walk then
+  continues before `t - 14 days` for as long as the days stay flagged.
+- **The start:** the run starts at its first flagged day. If the day just
+  before it is unknown, `capitulation_detected_at` is `None`.
+- **The tests:**
+  - the only flag at `t - 14 days` with a fresh confirmation at `t`
+    detects;
+  - a run from `t - 15 days` through `t - 14 days` starts at `t - 15 days`
+    and is too stale;
+  - an unknown day just before a run gives `None`;
+  - each case runs through to the setup comparison and the eligibility
+    composition under Q25.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9286,5 +9363,5 @@ answers, then re-reviewed. No code is written.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); next a ninth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
