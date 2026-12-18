@@ -1,0 +1,118 @@
+{
+  "amendment_rule": "A full-day closure that is not listed in this frozen table is never treated as an open day and is never silently corrected. The flow owner btc_predictor.features.flow._trailing_publication_dates counts such a date as a publication date, etf_flow_window finds no flow record for it, and the window fails closed with ETF_FLOW_INPUT_MISSING. That is never a zero and never a fabricated value. A correction inside coverage is an AMENDMENT: a new frozen version with its own reviewed amendment ticket, which opens a new affected epoch under the V1 change procedure and becomes that epoch's baseline (POSTP1-001V2R1 ruling Q26). An extension past coverage is an EXTENSION: a new frozen version that reproduces the rows of its epoch's baseline and of the earlier extensions in that epoch, reviewed by exact hash before use (rulings Q18, Q22, Q26). Evidence produced under an earlier version keeps that version's semantics. This table is never edited in place.",
+  "archived_source_rule": "Past years are no longer on the live official pages. Those rows cite an archived copy of the official publisher's own page or the exchange's own published notice, marked archived_copy true with its capture timestamp. No third-party aggregator is cited. For 2027 Nasdaq is cited through an archived copy as well, for a different reason: at freeze time Nasdaq's live holiday page (nasdaq.com) served its table only to an interactive browser and refused automated clients, and the nasdaqtrader.com calendar URL that V1 cited now redirects there. The 2027 Nasdaq citations therefore use the Internet Archive's capture of Nasdaq's own page taken 2026-12-14, marked archived_copy true with its capture timestamp.",
+  "artifact_kind": "REVIEWED_FROZEN_CONSTANT",
+  "authority_mechanism": "EXACT_HASH_REVIEW_OF_THE_TABLE",
+  "authorized_by": "POSTP1-001V2R1_OWNER_RULING_Q15_EXTEND_THE_CLOSURE_TABLE_NOW",
+  "authorizes": [
+    "POSTP1-002V2A-T2"
+  ],
+  "authorizes_collection": false,
+  "canonical_encoding": {
+    "canonical_serialization_rules": [
+      "ASCII_ONLY",
+      "COMPACT_SEPARATORS",
+      "NO_NAN_OR_INFINITY",
+      "SORTED_KEYS"
+    ],
+    "definition_sha256_excludes_itself": true,
+    "digest_algorithm": "SHA256_OVER_CANONICAL_JSON_BYTES",
+    "file_serialization": "INDENT_2_SORTED_KEYS_ASCII_TRAILING_NEWLINE"
+  },
+  "citation_authority_statement": "The per-venue citations and the stored source bytes in sources/ are audit aids. They let a reviewer re-hash the retrieved documents offline and re-derive every row. They are not an authority mechanism: the authority of this table is the exact-hash review of the table itself, exactly as for any other frozen constant in this repository. There is no runtime acquisition, worker, verifier or origin authority.",
+  "closure_table_file": "closure_table.json",
+  "closure_table_file_sha256": "69d551e8107234b39965308464fd38f66551ea0cc1fcc476be17bbbc5ed01cd8",
+  "consumers": {
+    "EPIC_X": "POSTP1-001V2R1 binds this table's exact hash as the genesis entry of CLOSURE_TABLE_RELEASE_LEDGER_V1; R1's implementation cannot freeze before POSTP1-002V2A-T2 passes.",
+    "EPIC_Y": "Not a consumer. EPIC Y, including RBT-006's frozen code, keeps consuming US_EQUITY_MARKET_CLOSURE_TABLE_V1, which this version leaves byte-identical."
+  },
+  "contract_version": "US_EQUITY_MARKET_CLOSURE_TABLE_V2",
+  "coverage_end": "2027-12-31",
+  "coverage_end_rationale": "Coverage ends at the last year every listing venue had officially published at freeze time. On 2026-12-18 NYSE published 2026, 2027 and 2028 on its live hours-and-calendars page; Cboe's live US equities holiday CSV served 2027 and 2026; and Nasdaq's own holiday-schedule page, in its 2026-12-14 archived capture, listed 2026 and 2027. 2028 is published by NYSE alone, so it is outside coverage and the loader refuses it.",
+  "coverage_start": "2023-01-01",
+  "coverage_start_rationale": "2023-01-01 is a full year before the first US spot bitcoin ETF flows on 2024-01-11, so every trailing flow window that can contain a flow record lies inside coverage.",
+  "coverage_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+  ],
+  "definition_sha256": "e3bb136ced1b10f92401bc44751d7dee1ab8b9169ece78878fe78c9325dbf057",
+  "early_close_rationale": "Early closes (for example the 1:00 p.m. ET sessions after Thanksgiving and before Christmas) are deliberately out of scope. Trading occurs on those days, the listing venues publish them separately from full-day closures, and ETF flow records exist for them. Treating an early close as a closure would remove a real publication date from the flow owner's trailing window and change feature values. Only full-day closures enter this table.",
+  "early_closes_out_of_scope": true,
+  "extended_session_rationale": "NYSE Arca Equities' overnight trading session and Nasdaq's Global Trading Session are out of scope, as early closes are. A full-day closure is a day on which the regular session is closed at every listing venue. The venues' notes on when an overnight session resumes around a holiday change no full-day closure.",
+  "file_hash_rule": "closure_table_file_sha256 and source_index_file_sha256 are SHA-256 over the checked-in file bytes. definition_sha256 is the canonical-JSON digest of this document with definition_sha256 itself excluded.",
+  "in_place_edits_permitted": false,
+  "isolation": "This ticket freezes a new table version and its loader only. The US_EQUITY_MARKET_CLOSURE_TABLE_V1 namespace and module stay byte-identical. It changes no module in btc_predictor.features.flow, no module in the 120-module worker universe, no other frozen namespace, no frozen EPIC Y file, and nothing under data/ or research_artifacts/.",
+  "observations": 0,
+  "official_name_rule": "official_name is the NYSE published holiday row label for a scheduled holiday, and the name used in the venues' own closure notices for an unscheduled closure. Each venue's verbatim wording is preserved in venue_citations[venue].source_name_in_document.",
+  "out_of_coverage_rule": "load_closures refuses any range not wholly inside coverage. An uncovered date is never implied open.",
+  "owner_module": "btc_predictor/research/us_equity_market_closures_v2.py",
+  "owner_parameter": "btc_predictor.features.flow.etf_flow_window(market_holidays=...)",
+  "pre_data": true,
+  "predecessor": {
+    "closure_table_file_sha256": "4a7a5a25d19ead02619e83af6dd99574372450a08d1daac17973947911ee241d",
+    "continuity_check": "Each venue's late-2026 document cited for 2027 also lists exactly V1's ten 2026 closures, so no unscheduled 2026 closure is known at freeze time.",
+    "contract_version": "US_EQUITY_MARKET_CLOSURE_TABLE_V1",
+    "definition_file_sha256": "0692e778a8a20e87cfa9b7c40b0d1af37b201e870d448d683ee467b7124456fe",
+    "definition_sha256": "2292388e4a91c1617275ac20ed9d6b45e4b9678525c020e1ccc6fc36a01d1710",
+    "namespace": "prospective_evidence/us_equity_market_closure_table_v1",
+    "rows_reproduced_rule": "Every V1 row is carried into this table unchanged, and each V1 stored source file is copied byte-for-byte, so the 2023-2026 rows equal V1's rows.",
+    "rows_reproduced_years": [
+      2023,
+      2024,
+      2025,
+      2026
+    ],
+    "source_index_file_sha256": "f939b1d70da2f0543e19c73dcba96471c39735a369c159d4ead1041d7b38ebd3"
+  },
+  "program_ticket": "POSTP1-001V2A-T2",
+  "required_review": "POSTP1-002V2A-T2",
+  "retired_lineage_note": "The ETF calendar proof-architecture program is closed by the PAD5 owner scoping decision. This table imports nothing from that failed lineage.",
+  "row_count": 51,
+  "row_rule": "Every row is a weekday inside coverage, is classified SCHEDULED_HOLIDAY or UNSCHEDULED_CLOSURE, carries an official_name, a per-venue status for each of the three venues, and a per-venue citation with publisher, document title, request URL, final URL, retrieval timestamp and the SHA-256 of the retrieved bytes.",
+  "rows_per_year": {
+    "2023": {
+      "scheduled_holiday": 10,
+      "total": 10,
+      "unscheduled_closure": 0
+    },
+    "2024": {
+      "scheduled_holiday": 10,
+      "total": 10,
+      "unscheduled_closure": 0
+    },
+    "2025": {
+      "scheduled_holiday": 10,
+      "total": 11,
+      "unscheduled_closure": 1
+    },
+    "2026": {
+      "scheduled_holiday": 10,
+      "total": 10,
+      "unscheduled_closure": 0
+    },
+    "2027": {
+      "scheduled_holiday": 10,
+      "total": 10,
+      "unscheduled_closure": 0
+    }
+  },
+  "runtime_acquisition": false,
+  "source_count": 15,
+  "source_index_file": "source_index.json",
+  "source_index_file_sha256": "adb2d6adb92e23c0b29471f73100e87be22bfd7ef249f46043b45fe435235019",
+  "status": "FROZEN_AWAITING_INDEPENDENT_EXACT_HASH_XHIGH_TICKET_REVIEW",
+  "successor_rule": "Under POSTP1-001V2R1's CLOSURE_TABLE_SUCCESSOR_RULE_V1 and CLOSURE_TABLE_RELEASE_LEDGER_V1 (rulings Q18, Q22, Q26) this version is the genesis entry of the release ledger. A later EXTENSION must reproduce the rows of its epoch's baseline and of the earlier extensions in that epoch, and pass its own exact-hash review. An in-coverage correction is an AMENDMENT with its own ticket and a new epoch, whose baseline it becomes.",
+  "venue_agreement_rule": "A date is a closure only when all three listing venues are closed. A covered date on which the venues disagree is recorded with its per-venue rows and agreement VENUE_DISAGREEMENT, and the loader refuses any range containing it until an amended frozen version defines the rule.",
+  "venue_disagreement_count": 0,
+  "venue_disagreement_dates": [],
+  "venue_scope": "NYSE Arca, Nasdaq and Cboe BZX are the US equity listing venues of the US spot bitcoin ETF universe. NYSE publishes one holiday schedule for all NYSE Group markets including NYSE Arca Equities; Nasdaq publishes one US equities schedule; Cboe publishes one US equities schedule covering BZX.",
+  "venues": [
+    "CBOE_BZX",
+    "NASDAQ",
+    "NYSE_ARCA"
+  ],
+  "workstream": "EPIC_X_POST_PHASE_1_PROSPECTIVE_INTEGRATION_EVIDENCE"
+}
