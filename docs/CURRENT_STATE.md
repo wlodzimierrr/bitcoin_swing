@@ -1889,8 +1889,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   timing and the closure-table successor. The owner answered them the same
   day (Q13-Q15, each the recommended option). Q15 adds a new ticket,
   POSTP1-001V2A-T2: the closure table extended past 2026, which R1 binds
-  directly. The fourth revision was written. Next: its re-review. No code is
-  written yet.
+  directly. The fourth revision was written. Its re-review, run on
+  2026-12-18, FAILED: four P1 findings and two P2, with owner questions on
+  the measured move, suppressed-only action differences and T2's horizon.
+  Next: the owner's answers and a fifth revision. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

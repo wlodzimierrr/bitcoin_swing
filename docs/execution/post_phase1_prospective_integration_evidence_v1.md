@@ -7630,7 +7630,9 @@ the recommended option); third revision written 2026-12-17; design
 re-review 3 FAIL 2026-12-17 (R3-1..R3-6 P1, R3-7 P2; three owner questions);
 owner rulings Q13-Q15 2026-12-17 (each the recommended option; Q15 adds
 POSTP1-001V2A-T2 as a dependency of the implementation); fourth revision
-written 2026-12-17; next its re-review; no code written`
+written 2026-12-17; design re-review 4 FAIL 2026-12-18 (R4-1..R4-4 P1, R4-5..R4-6
+P2; owner questions); next the owner's answers and a fifth revision; no code
+written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -8556,6 +8558,32 @@ used.
 - **SQLite:** the library version (`sqlite3.sqlite_version`).
 - **Refusal:** any mismatch refuses.
 
+### POSTP1-001V2R1 design re-review 4 (2026-12-18): FAIL
+
+In the same Codex session, at `49c9b78`. The first attempt on 2026-12-17
+stopped at the reviewer's usage limit before any report; the review ran on
+2026-12-18.
+- **ADDRESSED:** R3-4 (late raw inputs), R3-5 (the closure-table binding)
+  and R3-7 (the runtime binding).
+- **PARTLY ADDRESSED:** R3-1, R3-2, R3-3 and R3-6.
+
+The findings, CONFIRMED with offline probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| R4-1 | P1 | **Capture outcomes** are neither exclusive nor exhaustive. A failed attempt followed by a successful retry is both `FAILED` and `OBSERVED`. A committed observation effective after the cutoff is none of the four. Attempt outcomes must be separated from each key's outcome at a cutoff, with the certified selector run on the eligible candidates. |
+| R4-2 | P1 | **An unowned reward input:** `btc_predictor.levels` is a package, not a producer map. The setup's measured move has no producer, and supplying one turned a failing R/R into a pass. |
+| R4-3 | P1 | **The deferred `ADD` clock:** the cited rule uses the first engine callback after installation, which is the same bar's callback. The fourth revision waited a bar longer, `04:00` against `03:00`. Whether a difference confined to suppressed outputs counts in the action metric is open. |
+| R4-4 | P1 | **T2's horizon:** a table ending 2027 can pass T2, but 386 contiguous daily sessions of prospective warmup put the first fully warmed daily slot in 2028. A T2 artifact is enough for R1's pre-data freeze, but not for collection readiness. |
+| R4-5 | P2 | **T2's overlap rule** requires equality with T1 and also full official coverage. A verified new closure or disagreement in 2023-2026 needs a disposition. |
+| R4-6 | P2 | **SQLite returns naive timestamps,** even for `DateTime(timezone=True)` keys. The returned key must be rebuilt as UTC before lookup, with one schema mapping for the DDL and the queries. |
+
+**Owner questions:** the measured move (R4-2); suppressed-only action
+differences (R4-3); and T2's horizon (R4-4).
+
+**Disposition:** the design is revised a fifth time after the owner's
+answers, then re-reviewed. No code is written.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8631,5 +8659,5 @@ used.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); next a fifth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
