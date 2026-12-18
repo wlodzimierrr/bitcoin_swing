@@ -7598,8 +7598,11 @@ A new version of the closure table, never an edit of T1:
   difference in the overlap, T2 stops and the owner rules before it
   freezes (R1 fifth revision, R4-5).
 - **Successors.** R1 uses T2 and any later version under
-  `CLOSURE_TABLE_SUCCESSOR_RULE_V1` (R1 ruling Q18). A later version must
-  reproduce every earlier row and pass its own exact-hash review.
+  `CLOSURE_TABLE_SUCCESSOR_RULE_V1` (R1 ruling Q18) and
+  `CLOSURE_TABLE_RELEASE_LEDGER_V1` (R1 ruling Q22). T2 is the ledger's
+  genesis entry. A later extension must reproduce every earlier row and pass
+  its own exact-hash review. An in-coverage correction is an amendment with
+  its own ticket and a new epoch.
 - **Everything else as T1:**
   - one row per venue;
   - a disagreement refuses;
@@ -7638,8 +7641,9 @@ POSTP1-001V2A-T2 as a dependency of the implementation); fourth revision
 written 2026-12-17; design re-review 4 FAIL 2026-12-18 (R4-1..R4-4 P1, R4-5..R4-6
 P2; owner questions); owner rulings Q16-Q19 2026-12-18 (each the recommended
 option); fifth revision written 2026-12-18; design re-review 5 FAIL
-2026-12-18 (R5-1..R5-4 P1, R5-5 P2; three owner questions); next the owner's
-answers and a sixth revision; no code written`
+2026-12-18 (R5-1..R5-4 P1, R5-5 P2; three owner questions); owner rulings
+Q20-Q22 2026-12-18 (each the recommended option); sixth revision written
+2026-12-18; next its re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -8761,6 +8765,136 @@ in-coverage corrections (R5-4, R5-5).
 **Disposition:** the design is revised a sixth time after the owner's
 answers, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 5's questions (2026-12-18)
+
+The owner chose the recommended option on each:
+20. **Q20 — the bearish detector's two flags are inert, by a scoped change.**
+    - **The flags:** `distribution_flagged` and `short_trigger_confirmed`
+      are `None` in both tracks, as in EPIC Y, since shorts are forbidden
+      (Q11).
+    - **The change:** a scoped R1 change to V1's setup universe requires
+      every detector input except these two ownerless flags.
+    - **The setup vector** still compares all four detectors' owner
+      outputs. The bearish detector's output is identical in both tracks.
+    - **The conviction threshold:** the 85 short threshold is moot while
+      the detector is inert.
+21. **Q21 — reward tier 3 stays empty.** R1 passes no range highs. Rewards
+    use tier 1, the major weekly and monthly resistance clusters, which
+    already include the breakout/reclaim levels, and tier 2, the prior swing
+    highs.
+22. **Q22 — a closure-table release ledger, committed in the receipts.**
+    - **The ledger:** R1 freezes an append-only closure-table release
+      ledger. Each entry holds the version, its predecessor, the table hash
+      and the review-record digest.
+    - **Activation:** the ledger's head is committed into the capture
+      receipt chain when a release activates. Each decision therefore binds
+      the ledger as it stood at its cutoff, and replay re-derives the
+      original choice or refusal.
+    - **Corrections:** a correction inside frozen coverage needs its own
+      reviewed amendment ticket and a new affected epoch, under V1's change
+      procedure. Earlier labels stand.
+
+### POSTP1-001V2R1 sixth revision (2026-12-18, after re-review 5)
+
+This addresses R5-1..R5-5 under rulings Q1-Q22. Where it differs, it
+replaces the fifth revision. R4-3, R4-5 and R4-6 stand as accepted.
+
+**R5-1 — the capture census and the selector's full scope, in order.**
+1. **Trusted admission.** The attempts admitted are those in the authorized
+   receipt chain, up to the decision's receipt.
+2. **Each key's capture outcome**, from the attempts alone, by the first
+   matching rule. It is exclusive and exhaustive:
+
+   | Outcome | When |
+   | --- | --- |
+   | `ELIGIBLE` | an observation covers the key, the family verifier admits its native identity, payload type and effective availability, and it is effective at or before the cutoff |
+   | `NOT_YET_AVAILABLE` | an observation covers the key but is effective only after the cutoff |
+   | `ADVERSE` | an adverse attempt covers the key |
+   | `FAILED` | a failure attempt covers the key |
+   | `UNATTEMPTED` | nothing covers the key |
+3. **The family's certified selector or reducer** runs once per consuming
+   scope, over its full certified input scope. It takes the admitted,
+   verified attempts its contract consumes:
+   - **CVD:** the 21-hour grid on both sides, with the shared completeness
+     records;
+   - **market cap:** every date through the required date;
+   - **liquidations:** the 24-hour day reducer;
+   - **ETF:** the window adapter;
+   - **generic series and derivatives:** the certified queries;
+   - **OHLCV:** per consumer.
+4. **The scope's result** is recorded at the scope's level: a selection, a
+   missing-input result, or an integrity refusal, with its reason.
+5. **Mapping back to keys:** each key in the scope keeps its capture outcome
+   and gains a scope role:
+   - `SELECTED`;
+   - `ELIGIBLE_NOT_SELECTED`, with the selector's reason;
+   - `NOT_ELIGIBLE`, where the capture outcome says why.
+
+   A selector's missing-input result never replaces a key's capture
+   outcome; both are kept.
+- **The tests:**
+  - a full CVD grid with one late key: that key is `NOT_YET_AVAILABLE`, and
+    the window's missing-input result is recorded at scope level;
+  - market cap with a late-only required observation;
+  - an incomplete liquidation day;
+  - a winning-tie refusal.
+
+**R5-2 and Q20 — the inert bearish flags, a scoped change to V1's setup
+universe.**
+- **The universe:** `SETUP_EVALUABLE` becomes "data-valid daily slots where
+  both tracks hold the complete input set of all four setup detectors,
+  except the bearish-distribution detector's two ownerless short-only
+  flags." Those flags are `None` in both tracks.
+- **The bearish component:** in the four-detector vector it is the owner's
+  output under the inert flags, `NOT_DETECTED`, identical in both tracks.
+- **The dependent universes:** eligibility, trade eligibility and sizing
+  inherit the change unchanged.
+- **The record:** the change is listed in R1's semantic diff from V1, as a
+  scoped change with its ruling.
+- **Tests:** the setup universe is populated when every other input is
+  complete, and it is still refused when a long detector's input is
+  missing.
+
+**R5-3 and Q21 — reward tier 3 empty.** `range_highs=()`. The
+breakout/reclaim levels still enter the clusters, tier 1. The tier-2 swing
+highs are the weekly and monthly swing highs, filtered by
+`MAJOR_REWARD_TIMEFRAMES`. A test checks that a reclaimed swing low above
+entry never becomes a reward reference by itself.
+
+**R5-4, R5-5 and Q22 — `CLOSURE_TABLE_RELEASE_LEDGER_V1`.**
+- **Entries:** each entry is append-only and holds:
+  - its sequence number;
+  - the version identity and its predecessor;
+  - the table's `definition_sha256`;
+  - its coverage;
+  - its kind, `EXTENSION` or `AMENDMENT`;
+  - its review-record digest.
+
+  The genesis entry is T2.
+- **When an entry is admissible:**
+  - **an `EXTENSION`** must reproduce every earlier row;
+  - **an `AMENDMENT`** applies only from the new epoch that its own
+    amendment ticket opens, under V1's change procedure.
+- **The receipts:** each capture receipt binds the ledger head current at
+  its cutoff. That field is added to R3-1's receipt fields. A release
+  activates at the first receipt binding a head that contains it.
+- **What a decision uses:** the ledger as bound in its receipt. It takes the
+  earliest admissible version there whose coverage contains every date it
+  consults. Otherwise it refuses beyond coverage.
+- **Replay** re-derives that choice, or that refusal, from the
+  receipt-bound ledger. An earlier receipt binds an earlier head, so a
+  later release never changes an earlier refusal. A supplied lineage that
+  omits or reorders a version changes the head and refuses.
+- **The acceptance cases** use a synthetic ledger:
+  - T2 through 2027;
+  - T3 and T4 covering 2028, with T3 omitted;
+  - a later release after an earlier coverage refusal;
+  - an amendment opening a new epoch.
+
+**The ATR input.** `atr_from_daily_bars` receives the fixed-origin daily
+bars whose origin is at or before the decision, in order. This enforces the
+point-in-time cutoff when the sequence is prepared.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8836,5 +8970,5 @@ answers, then re-reviewed. No code is written.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); next a sixth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
