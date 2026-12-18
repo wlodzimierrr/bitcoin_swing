@@ -7637,8 +7637,9 @@ owner rulings Q13-Q15 2026-12-17 (each the recommended option; Q15 adds
 POSTP1-001V2A-T2 as a dependency of the implementation); fourth revision
 written 2026-12-17; design re-review 4 FAIL 2026-12-18 (R4-1..R4-4 P1, R4-5..R4-6
 P2; owner questions); owner rulings Q16-Q19 2026-12-18 (each the recommended
-option); fifth revision written 2026-12-18; next its re-review; no code
-written`
+option); fifth revision written 2026-12-18; design re-review 5 FAIL
+2026-12-18 (R5-1..R5-4 P1, R5-5 P2; three owner questions); next the owner's
+answers and a sixth revision; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -8732,6 +8733,34 @@ never touched. (This is added to the T2 ticket block.)
 - **The tests** check that the retrieved key equals the admitted original,
   besides the winning-row order and value precision.
 
+### POSTP1-001V2R1 design re-review 5 (2026-12-18): FAIL
+
+In the same Codex session, at `22e08a0`.
+- **ADDRESSED:** R4-3 (the `ADD` clock and suppressed elements), R4-5 (T2's
+  overlap) and R4-6 (SQLite keys).
+- **PARTLY ADDRESSED:** R4-1, R4-2 and R4-4.
+
+The findings, CONFIRMED with offline probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| R5-1 | P1 | **The selector scope:** a certified selector cannot run per key. CVD needs 21 exact hours on both sides, market cap needs history through the required date, and liquidations need the 24-hour reducer. A selector's missing-input refusal also pre-empts the capture outcome. The order must be: trusted admission, family verification, then the selector or reducer over its full scope, with its result mapped back to per-key evidence. |
+| R5-2 | P1 | **The bearish detector:** `distribution_flagged` and `short_trigger_confirmed` have no Phase-1 producer, so the detector is always incomplete. V1's setup universe requires all four detectors' complete inputs, so it is always empty, and so are the eligibility, trade-eligible and sizing universes built on it. The shared conviction score also tops out at 52.8125 under the bearish gates, against the detector's 85. |
+| R5-3 | P1 | **Range highs:** the breakout producer emits support roles, including `reclaimed_support` from a swing low. Wired as range highs, a reclaimed low at 130 became a `PRIOR_RANGE_HIGH` for a long at 100 with a stop at 90, turning a failing R/R into a 3.0 pass. |
+| R5-4 | P1 | **The successor rule** cannot prove which version was admissible at a cutoff. With the lineage supplied at use, omitting one version changes the earliest admissible choice, and a later review can change an earlier coverage refusal. An independently authorized, cutoff-bound release order is needed. |
+| R5-5 | P2 | **In-coverage corrections:** a verified new closure inside frozen coverage has no route, since Q18 admits only overlap-preserving extensions. |
+
+The review also notes that `atr_from_daily_bars` takes bars and a window, so
+the point-in-time cutoff must be enforced when the admitted daily input
+sequence is prepared.
+
+**Owner questions:** the bearish detector's inputs (R5-2); what counts as a
+prior range high (R5-3); and the successor admission authority and
+in-coverage corrections (R5-4, R5-5).
+
+**Disposition:** the design is revised a sixth time after the owner's
+answers, then re-reviewed. No code is written.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8807,5 +8836,5 @@ never touched. (This is added to the T2 ticket block.)
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); next a sixth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
