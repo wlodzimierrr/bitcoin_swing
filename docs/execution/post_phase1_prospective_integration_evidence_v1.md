@@ -7644,7 +7644,8 @@ option); fifth revision written 2026-12-18; design re-review 5 FAIL
 2026-12-18 (R5-1..R5-4 P1, R5-5 P2; three owner questions); owner rulings
 Q20-Q22 2026-12-18 (each the recommended option); sixth revision written
 2026-12-18; design re-review 6 FAIL 2026-12-18 (R6-1..R6-5 P1; owner
-questions); next the owner's answers and a seventh revision; no code written`
+questions); owner rulings Q23-Q26 2026-12-18 (each the recommended option);
+seventh revision written 2026-12-18; next its re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -8923,6 +8924,147 @@ notes: the capitulation event-absence rule.
 **Disposition:** the design is revised a seventh time after the owner's
 answers, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 6's questions (2026-12-18)
+
+The owner chose the recommended option on each:
+23. **Q23 — the local high: the owner's EPIC Y rule, adopted as EPIC X's
+    own.**
+    - **The value:** the distance below the trailing 52-week high, from the
+      Phase-1 52-week-high-distance owner with its sign flipped.
+    - **When:** at the last completed weekly close visible at the decision.
+    - **The band:** the configuration's [0.08, 0.25] applies unchanged.
+24. **Q24 — severe crowding is the `CROWDING` flag.** This is the owner's
+    EPIC Y rule, adopted as EPIC X's own.
+    - **The value:** `calculate_crowding_flag`'s result with the frozen
+      thresholds, or `None` when that result is incomplete.
+    - **Where it goes:** identically to the hard veto and to Bull Trend
+      Continuation.
+25. **Q25 — capitulation event absence is evaluable, by a scoped change.**
+    - **The scope:** like Q20, and applied through the same single
+      completeness rule.
+    - **The rule:** a detector whose only missing inputs are event times,
+      made inapplicable by a resolved `False` flag, counts as evaluable,
+      with state `NOT_DETECTED`. That is the case of no capitulation, or of
+      no confirmation.
+    - **Still excluded:** a genuinely unknown flag still excludes the day.
+26. **Q26 — release admission is a review PASS, and an amendment sets a
+    baseline.**
+    - **Admission:** a release is admissible only with a frozen review
+      record of its own EPIC X ticket, with verdict PASS, bound to that
+      exact table hash and ledger entry.
+    - **Continuity:** each receipt's ledger head must extend the previous
+      receipt's head.
+    - **An amendment** becomes the baseline of its new epoch, superseding
+      the version it names. Later extensions in that epoch must reproduce
+      the amended rows. The old epoch keeps its original binding.
+    - **Testing:** R1 tests all of this with synthetic records.
+
+### POSTP1-001V2R1 seventh revision (2026-12-18, after re-review 6)
+
+This addresses R6-1..R6-5 under rulings Q1-Q26. Where it differs, it
+replaces the sixth revision. R5-3 stands as accepted.
+
+**R6-1 — the complete capture outcome.**
+- **Each key's capture outcome**, by the first matching rule. All attempts
+  are kept whatever the outcome:
+
+  | Outcome | When |
+  | --- | --- |
+  | `ELIGIBLE_USABLE` | a verified observation, effective at or before the cutoff, that the family's native usability predicate accepts |
+  | `ELIGIBLE_UNUSABLE` | a verified, timely observation that the family's own usability predicate rejects, with its native reason. For CVD, the predicate is `interval_complete`, so an hour with a reconnect lands here |
+  | `NOT_YET_AVAILABLE` | an observation covers the key but is effective only after the cutoff |
+  | `CONTRADICTORY` | an observation attempt whose replay fails family verification of its identity or payload. This is an integrity record: missing to the owner, never treated as adverse, and flagged in the census evidence wherever it appears |
+  | `ADVERSE` | an adverse attempt covers the key |
+  | `FAILED` | a failure attempt covers the key |
+  | `UNATTEMPTED` | nothing covers the key |
+- **Usability predicates:** each family's predicate is named in the capture
+  plan from its certified pre-selection filter.
+- **Scope roles:** each key also gets one of:
+  - `SELECTED`;
+  - `ELIGIBLE_NOT_SELECTED`, with the selector's reason;
+  - `SCOPE_REFUSED`, where every eligible key in a refused scope carries
+    the scope's refusal reason;
+  - `NOT_ELIGIBLE`, where the capture outcome says why.
+- **The tests:** a contradictory observation, a reconnect hour, and a
+  refused scope.
+
+**R6-2, Q20 and Q25 — one completeness rule,
+`SETUP_DETECTOR_EVALUABLE_V1`.**
+- **The rule:** a detector is evaluable on a track when its owner result is
+  complete. It is also evaluable when its only missing inputs are:
+  - the bearish detector's two inert flags (Q20);
+  - `capitulation_detected_at`, when `capitulation_flagged` is resolved
+    `False` (Q25);
+  - `confirmation_at`, when `confirmation_triggered` is resolved `False`
+    (Q25).
+- **Where it applies, alike:**
+  - the `SETUP_EVALUABLE` universe;
+  - the setup metric's denominator;
+  - the detector-vector input of R1's eligibility composition.
+- **What is compared:** each detector's categorical state, `DETECTED` or
+  `NOT_DETECTED`. The full owner result is kept for replay verification.
+- **The record:** the rule is listed in R1's semantic diff from V1, with
+  both rulings.
+- **The tests:**
+  - an ordinary day with no capitulation enters the setup universe;
+  - the exception reaches a resolved eligibility result and a sizing
+    opportunity;
+  - an unknown flag, or a long detector's missing input, still excludes.
+
+**R6-3, Q23 and Q24 — the two long-side producers.**
+- **`correction_from_local_high_fraction`** is the negation of the last
+  value of `fifty_two_week_high_distance_from_weekly_bars`. That owner runs
+  over the fixed-origin canonical weekly bars visible at the decision. The
+  value equals `(H_52W - P) / H_52W`, with `P` the last completed weekly
+  close. The detector applies its band unchanged.
+  - **Warmup:** the owner's own 52-week history requirement enters the
+    warmup table by V1's rule. It does not delay evaluability, which
+    `VOL_PERCENTILE_2Y`'s 386 sessions already exceed.
+- **`severe_crowding_flagged`** is `calculate_crowding_flag(...)`:
+  - **its inputs:** the funding z-score, the basis z-score and the
+    open-interest intensity percentile, from the positioning owners'
+    outputs as the composition already produces them at the decision;
+  - **its thresholds:** `positioning_flags.crowding`;
+  - **its value:** `.flagged` when the result is complete, otherwise
+    `None`;
+  - **where it goes:** identically to the hard veto and to Bull Trend
+    Continuation, with its reason codes as source evidence.
+
+**R6-4, R6-5 and Q26 — release admission and epochs.**
+- **The review record:** `CLOSURE_TABLE_RELEASE_REVIEW_RECORD_V1` is frozen
+  in R1. It holds:
+  - the ticket identity;
+  - the reviewed table's `definition_sha256`;
+  - the ledger entry's digest;
+  - the verdict;
+  - the review date and session.
+
+  An entry is admissible only with a record whose verdict is PASS and whose
+  two digests match it exactly.
+- **Continuity:** each receipt's ledger head must equal the previous
+  receipt's head, or extend it by appending admissible entries. The earlier
+  entry list must be a prefix. A regressed or forked ledger refuses.
+- **Epochs:** each epoch has a baseline. The genesis epoch's baseline is
+  T2.
+  - **An amendment** names the version it supersedes, and its own amendment
+    ticket opens a new epoch under V1's change procedure. In that epoch the
+    amendment is the baseline. The superseded version and its predecessors
+    are not admissible there.
+  - **Within an epoch,** a decision takes the earliest admissible version
+    in the epoch's chain, the baseline and then its extensions, whose
+    coverage contains every date it consults.
+  - **An extension** must reproduce every row of its epoch's baseline and
+    of the earlier extensions in that epoch.
+  - **The old epoch** keeps its original binding. Its selections are
+    re-derived from its receipt-bound ledger and its epoch identity.
+- **The tests:**
+  - a review record for a different table hash, and a FAIL record, each
+    refuse;
+  - a regressed, and a forked, ledger in a later receipt each refuse;
+  - in an amendment epoch, the amended closure is returned, and the old
+    epoch returns the original;
+  - an extension after an amendment reproduces the amended rows.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8998,5 +9140,5 @@ answers, then re-reviewed. No code is written.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); next a seventh revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
