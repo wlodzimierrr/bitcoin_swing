@@ -1911,8 +1911,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   questions on liquidation hours. The owner answered (Q28-Q29, each the
   recommended option), and the ninth revision was written. Its re-review
   FAILED with two narrow P1 findings in the liquidation path and no owner
-  questions. The tenth revision was written. Next: its re-review. No code
-  is written yet.
+  questions. The tenth revision was written, and its re-review (design
+  re-review 10) PASSED WITH NON-BLOCKING FINDINGS. R10-1, a canonical
+  order for conflicting liquidation surfaces, was resolved in the design
+  text. **The design is final.** Next: the implementation. Its freeze
+  waits for POSTP1-002V2A-T2 PASS (the closure table extended past 2026),
+  since R1 binds T2's exact hash. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

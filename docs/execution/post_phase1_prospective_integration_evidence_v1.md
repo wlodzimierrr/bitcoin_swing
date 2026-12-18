@@ -7652,8 +7652,10 @@ seventh revision written 2026-12-18; design re-review 7 FAIL 2026-12-18
 re-review 8 FAIL 2026-12-18 (R8-1..R8-3 P1; two owner questions); owner
 rulings Q28-Q29 2026-12-18 (each the recommended option); ninth revision
 written 2026-12-18; design re-review 9 FAIL 2026-12-18 (R9-1..R9-2 P1; no
-owner questions); tenth revision written 2026-12-18; next its re-review; no
-code written`
+owner questions); tenth revision written 2026-12-18; design re-review 10
+PASS WITH NON-BLOCKING FINDINGS 2026-12-18 (R10-1 P2, resolved in the design
+text): DESIGN FINAL; next the implementation, whose freeze waits for
+POSTP1-002V2A-T2 PASS`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9360,6 +9362,33 @@ The full-path tests check each day's status and its causes. A tied day and
 a conflicted day are both checked, and neither enters the percentile
 history.
 
+### POSTP1-001V2R1 design re-review 10 (2026-12-18): PASS WITH NON-BLOCKING FINDINGS — design final
+
+In the same Codex session, at `b184878`. R9-1 and R9-2 are ADDRESSED, and
+no design blocker remains in the earlier findings. There are no owner
+questions. "The design is ready to implement."
+
+| Id | Severity | Finding | Disposition |
+| --- | --- | --- | --- |
+| R10-1 | P2 | The tenth revision does not order the two conflicting surfaces it hands the reducer. The reducer keeps the first one per interval, so reversing them changes the invalid day's retained digests and record digest. The day is `INVALID` either way and enters no percentile. | **Resolved in the design text**, as an implementation detail under the existing determinism rule. See below. |
+
+**The R10-1 resolution.**
+- **The order:** for a `REVISION_CONFLICT`, the reducer receives the
+  conflicting surfaces sorted by their record digest, ascending.
+- **The evidence:** every conflicting surface is kept in the selection
+  evidence, in the same order.
+- **The test:** the permuted-input check runs on this refusal path, and
+  both input orders give byte-identical day records.
+
+**What the design PASS means:**
+- **Unlocked:** R1's implementation may begin.
+- **Not yet allowed:** R1's freeze waits for `POSTP1-002V2A-T2` PASS (Q15),
+  since R1 binds T2's exact hash.
+- **Required:** the exact-hash review of the implementation.
+
+The implementation follows the design as amended through the tenth
+revision, with rulings D1-D4 and Q1-Q29.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9435,5 +9464,5 @@ history.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; next the implementation, whose freeze waits for T2 (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
