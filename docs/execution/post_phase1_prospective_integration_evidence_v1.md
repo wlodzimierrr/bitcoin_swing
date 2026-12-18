@@ -7651,7 +7651,9 @@ seventh revision written 2026-12-18; design re-review 7 FAIL 2026-12-18
 (the recommended option); eighth revision written 2026-12-18; design
 re-review 8 FAIL 2026-12-18 (R8-1..R8-3 P1; two owner questions); owner
 rulings Q28-Q29 2026-12-18 (each the recommended option); ninth revision
-written 2026-12-18; next its re-review; no code written`
+written 2026-12-18; design re-review 9 FAIL 2026-12-18 (R9-1..R9-2 P1; no
+owner questions); tenth revision written 2026-12-18; next its re-review; no
+code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9288,6 +9290,76 @@ reducer alone.
   - each case runs through to the setup comparison and the eligibility
     composition under Q25.
 
+### POSTP1-001V2R1 design re-review 9 (2026-12-18): FAIL
+
+In the same Codex session, at `abbf364`.
+- **ADDRESSED:** R8-3 (the capitulation window).
+- **PARTLY ADDRESSED:** R8-1 and R8-2.
+
+No owner questions. The findings, CONFIRMED with offline probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| R9-1 | P1 | **The daily-cutoff surface has no derivation.** `replay_verified_liquidation_hour` reads `decision_time` from the persisted surface and must reproduce it, so on the hourly surface it keeps `LATE`. Classifying the same raw completeness evidence at the daily cutoff gives a different surface digest, which the reducer can resolve only if it is a resolvable record. That derivation and its binding must be frozen. |
+| R9-2 | P1 | **The one-or-none handoff** turns a conflicting duplicate into `INCOMPLETE` (`EXACT_24_HOUR_CENSUS_MISMATCH`) instead of `INVALID`. The reducer never sees the revision identity. The conflict must determine `INVALID` before aggregation can collapse it into missingness. |
+
+### POSTP1-001V2R1 tenth revision (2026-12-18, after re-review 9)
+
+This addresses R9-1 and R9-2 under rulings Q1-Q29. Where it differs, it
+replaces the ninth revision. R8-3 stands as accepted.
+
+**R9-1 — the daily-cutoff liquidation surface, derived and resolved.**
+1. **The source:** for each hour of a day consumed by the daily decision at
+   cutoff `d`, the source is the selected hourly revision's committed raw
+   completeness evidence.
+2. **The derivation:** R1 calls `replay_stream_interval_completeness` on
+   that evidence's digest, then `classify_liquidation_interval(completeness,
+   decision_time=d)`. The result is a *daily-cutoff surface*. It has its own
+   record digest, with the same raw evidence and the same effective
+   availability.
+3. **The binding:** each daily-cutoff surface is bound, in a derivation
+   record, to:
+   - the daily receipt, by its sequence, cutoff and digest;
+   - the source revision's record digest;
+   - the completeness evidence digest.
+4. **The resolver:** R1's resolver serves daily-cutoff surfaces as derived
+   records, under `VERIFIED_LIQUIDATION_HOUR_VERSION`. On every replay, R1
+   re-derives each one from its source evidence and its bound receipt's
+   cutoff, and compares digests. A prebuilt surface is never accepted.
+5. **The original hourly surface** keeps its hourly cutoff and its
+   classification, for example `LATE`, for the hourly decision's own use.
+
+The tests cover:
+- one piece of raw evidence, giving two surfaces with two digests: `LATE`
+  at the hourly cutoff, and usable at the daily cutoff;
+- a daily-cutoff surface claiming a cutoff other than its bound receipt's,
+  which refuses;
+- a prebuilt surface that cannot be re-derived from its source evidence,
+  which refuses;
+- a restatement arriving after a historical day's origin, which leaves that
+  day's fixed contribution to the percentile history unchanged.
+
+**R9-2 — selection outcomes carried into the day's status.** Selection
+yields one of four outcomes for each interval:
+
+| Outcome | What the reducer receives |
+| --- | --- |
+| `SELECTED` | the selected revision's daily-cutoff surface |
+| `REVISION_CONFLICT` | both conflicting surfaces, so that its certified duplicate check returns `INVALID` with `DUPLICATE_INTERVAL_IDENTITY` |
+| `REVISION_TIE` | nothing for that interval, so it returns `INCOMPLETE` with `EXACT_24_HOUR_CENSUS_MISMATCH` |
+| `NONE` | nothing for that interval |
+
+- **A `REVISION_CONFLICT`** is one revision identity with different
+  content. It makes the day `INVALID` at the selection stage, with cause
+  `LIQUIDATION_REVISION_CONFLICT`. R1 refuses if the reducer's status
+  disagrees.
+- **A `REVISION_TIE`** carries `LIQUIDATION_REVISION_TIE` in the selection
+  evidence (Q29).
+
+The full-path tests check each day's status and its causes. A tied day and
+a conflicted day are both checked, and neither enters the percentile
+history.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9363,5 +9435,5 @@ reducer alone.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
