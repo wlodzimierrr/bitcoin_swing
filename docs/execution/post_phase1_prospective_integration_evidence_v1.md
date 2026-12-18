@@ -7600,9 +7600,10 @@ A new version of the closure table, never an edit of T1:
 - **Successors.** R1 uses T2 and any later version under
   `CLOSURE_TABLE_SUCCESSOR_RULE_V1` (R1 ruling Q18) and
   `CLOSURE_TABLE_RELEASE_LEDGER_V1` (R1 ruling Q22). T2 is the ledger's
-  genesis entry. A later extension must reproduce every earlier row and pass
-  its own exact-hash review. An in-coverage correction is an amendment with
-  its own ticket and a new epoch.
+  genesis entry. A later extension must reproduce the rows of its epoch's
+  baseline and of the earlier extensions in that epoch, and pass its own
+  exact-hash review. An in-coverage correction is an amendment with its own
+  ticket and a new epoch, whose baseline it becomes (R1 ruling Q26).
 - **Everything else as T1:**
   - one row per venue;
   - a disagreement refuses;
@@ -7646,8 +7647,9 @@ Q20-Q22 2026-12-18 (each the recommended option); sixth revision written
 2026-12-18; design re-review 6 FAIL 2026-12-18 (R6-1..R6-5 P1; owner
 questions); owner rulings Q23-Q26 2026-12-18 (each the recommended option);
 seventh revision written 2026-12-18; design re-review 7 FAIL 2026-12-18
-(R7-1..R7-3 P1, R7-4 P2; one owner question); next the owner's answer and an
-eighth revision; no code written`
+(R7-1..R7-3 P1, R7-4 P2; one owner question); owner ruling Q27 2026-12-18
+(the recommended option); eighth revision written 2026-12-18; next its
+re-review; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9088,6 +9090,104 @@ The findings, CONFIRMED with offline probes:
 **Disposition:** the design is revised an eighth time after the owner's
 answer, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner ruling on re-review 7's question (2026-12-18)
+
+27. **Q27 — the capitulation episode and confirmation: the owner's EPIC Y
+    rule, adopted as EPIC X's own.** The owner chose the recommended
+    option.
+    - **The episode:** a `CAPITULATION` flag at any daily decision within
+      the configured maximum confirmation lag. It starts at the first day
+      of the consecutive flagged run that ends at the latest flag.
+    - **Unknowns:**
+      - with no flag, an unknown day in the window makes the result
+        unknown;
+      - a run preceded by an unknown day has an unknown start, and fails
+        closed.
+    - **The confirmation:** the Phase-1 higher-low trigger, on the latest
+      weekly swing low. It counts only when it fires at the decision.
+
+### POSTP1-001V2R1 eighth revision (2026-12-18, after re-review 7)
+
+This addresses R7-1..R7-4 under rulings Q1-Q27. Where it differs, it
+replaces the seventh revision. R6-2, R6-3 and R6-4 stand as accepted.
+
+**R7-1 — the release digests, in dependency order.**
+1. **The release payload** is canonical JSON hashed before review. It holds
+   the version identity, the predecessor, the table's `definition_sha256`,
+   the coverage, the kind (`EXTENSION` or `AMENDMENT`), the superseded
+   version for an amendment, and the epoch. Its digest is the
+   `release_payload_sha256`.
+2. **The review record** (`CLOSURE_TABLE_RELEASE_REVIEW_RECORD_V1`) binds the
+   `release_payload_sha256`, the table's `definition_sha256`, the verdict,
+   the ticket identity, and the review date and session. It does not hold
+   the entry's digest.
+3. **The ledger entry** binds the sequence number, the payload and the
+   review record's digest. The entry digest is computed last.
+
+There is no cycle. The PASS itself is established by the release ticket's
+review record, committed under EPIC X (Q26). Matching digests establish
+only content identity. The acceptance fixture builds the genesis entry for
+T2 and one later release in this order.
+
+**R7-2 — capture labels describe; they never filter.**
+1. **Admission:** the attempts admitted are those in the receipt chain up
+   to the decision's receipt.
+2. **The native inputs:** each family's certified selector or reducer
+   receives every admitted attempt of its scope in its native form. That
+   includes contradictory, unusable, duplicate and late records. Its own
+   replay, verification, point-in-time filter, duplicate and integrity
+   checks run exactly as certified. R1 removes nothing.
+   - In the CVD case, the native replay of an unresolvable revision
+     refuses the window.
+   - In the liquidation case, a reconnect record beside its retry gives
+     `INVALID` with `DUPLICATE_INTERVAL_IDENTITY`, as certified.
+3. **The scope's result is authoritative:** a selection, a missing input or
+   a refusal.
+4. **Labels come afterwards.** The capture labels and scope roles are then
+   derived from the attempts and the native verification results, for
+   evidence only.
+   - **Effective time** is the one the family's verification derives,
+     before any label of late or eligible.
+   - **A refused scope** gives each of its keys `SCOPE_REFUSED`, with the
+     native reason.
+- **The tests:**
+  - the CVD contradictory-revision refusal;
+  - the liquidation reconnect `INVALID`;
+  - a late-only key;
+  - in each, the scope result equals the certified function's result on
+    the same inputs.
+
+**R7-3 and Q27 — the capitulation inputs, by named owners.** The history is
+the fixed-origin daily decisions' own `calculate_capitulation_flag` results
+in the track's recomputed chronology. A day with no daily decision, or with
+an incomplete flag, is unknown.
+- **`capitulation_flagged` and `capitulation_detected_at`** apply over the
+  window of the last `max_confirmation_lag_days` daily decisions,
+  inclusive, with the frozen value of 14:
+  - **a flag in the window:** `capitulation_flagged = True`, and
+    `capitulation_detected_at` is the first day of the consecutive flagged
+    run ending at the latest flag. If that run is preceded by an unknown
+    day, `capitulation_detected_at` is `None`.
+  - **no flag:** `capitulation_flagged = False` when every day in the
+    window is known, otherwise `None`.
+- **`confirmation_triggered` and `confirmation_at`** come from
+  `evaluate_higher_low_trigger`. It runs on the latest weekly swing low
+  visible at the decision, from the Q19 weekly levels, with the
+  `entry_triggers.higher_low` configuration and the fixed-origin daily bars:
+  - **no visible swing low:** `False` and `None`;
+  - **a missing source bar:** `None` and `None`;
+  - **otherwise:** `True` and its `detected_at` only when it triggers at the
+    decision, else `False` and `None`.
+- **Under Q25,** a resolved `False` makes its timestamp inapplicable.
+- **The tests:**
+  - a 12-day lag detects and a 15-day lag does not;
+  - a run preceded by an unknown day fails closed;
+  - a resolved negative over a fully known window is evaluable.
+
+**R7-4 — T2's successor wording.** It now follows Q26: an extension
+reproduces the rows of its epoch's baseline and of the earlier extensions
+in that epoch. Updated in the T2 ticket block.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9163,5 +9263,5 @@ answer, then re-reviewed. No code is written.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); next an eighth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
