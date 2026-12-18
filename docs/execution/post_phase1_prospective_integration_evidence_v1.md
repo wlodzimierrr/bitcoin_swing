@@ -7648,8 +7648,9 @@ Q20-Q22 2026-12-18 (each the recommended option); sixth revision written
 questions); owner rulings Q23-Q26 2026-12-18 (each the recommended option);
 seventh revision written 2026-12-18; design re-review 7 FAIL 2026-12-18
 (R7-1..R7-3 P1, R7-4 P2; one owner question); owner ruling Q27 2026-12-18
-(the recommended option); eighth revision written 2026-12-18; next its
-re-review; no code written`
+(the recommended option); eighth revision written 2026-12-18; design
+re-review 8 FAIL 2026-12-18 (R8-1..R8-3 P1; two owner questions); next the
+owner's answers and a ninth revision; no code written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9188,6 +9189,28 @@ an incomplete flag, is unknown.
 reproduces the rows of its epoch's baseline and of the earlier extensions
 in that epoch. Updated in the T2 ticket block.
 
+### POSTP1-001V2R1 design re-review 8 (2026-12-18): FAIL
+
+In the same Codex session, at `89c4af9`.
+- **ADDRESSED:** R7-1 (the release digests) and R7-4 (T2's successor
+  wording).
+- **PARTLY ADDRESSED:** R7-2 and R7-3.
+
+The findings, CONFIRMED with offline probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| R8-1 | P1 | **Liquidation revisions:** V1 requires the adapter to select the latest available revision per interval before aggregation, and the daily reducer has no revision selector. Passing an original hour and its legitimate restatement gave `INVALID` (`DUPLICATE_INTERVAL_IDENTITY`); the selected restatement alone gave `COMPLETE`. All attempts must be kept for audit, verified, selected per interval as certified, and only then reduced. |
+| R8-2 | P1 | **The liquidation cutoff:** `replay_verified_liquidation_hour` reclassifies with the surface's stored `decision_time`, and the reducer takes no consuming cutoff. The same evidence replays as `LATE` at the hourly cutoff and `OBSERVED_WITH_EVENTS` at a later stored cutoff, which changes the day from `INCOMPLETE` to `COMPLETE`. The classification cutoff must be bound to an authorized receipt and the consuming point-in-time boundary enforced. |
+| R8-3 | P1 | **The capitulation window** from `t-14d` through `t` inclusive is 15 scheduled cutoffs, not "the last 14 daily decisions". The run-start walk must continue before the boundary while days stay flagged. |
+
+**Owner questions:** the cutoff that classifies a late hour for the daily
+consumer (R8-2); and the tie rule for distinct liquidation revisions with the
+same latest verified availability (R8-1).
+
+**Disposition:** the design is revised a ninth time after the owner's
+answers, then re-reviewed. No code is written.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9263,5 +9286,5 @@ in that epoch. Updated in the T2 ticket block.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); next a ninth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |

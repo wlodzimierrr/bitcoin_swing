@@ -1905,8 +1905,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   the seventh revision was written. Its re-review FAILED: three P1
   findings and one P2, with one owner question on the capitulation episode
   and confirmation, which the owner answered the same day (Q27, the
-  recommended option). The eighth revision was written. Next: its
-  re-review. No code is written yet.
+  recommended option). The eighth revision was written. Its re-review
+  FAILED: three narrow P1 findings (liquidation revision selection and
+  cutoff, and the capitulation window's endpoints), with two owner
+  questions on liquidation hours. Next: the owner's answers and a ninth
+  revision. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
