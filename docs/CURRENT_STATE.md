@@ -1892,7 +1892,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   directly. The fourth revision was written. Its re-review, run on
   2026-12-18, FAILED: four P1 findings and two P2, with owner questions on
   the measured move, suppressed-only action differences and T2's horizon.
-  Next: the owner's answers and a fifth revision. No code is written yet.
+  The owner answered the same day (Q16-Q19, each the recommended option;
+  Q18 lets later closure tables bind at use under a successor rule, so no
+  corpus refreeze per extension), and the fifth revision was written.
+  Next: its re-review. No code is written yet.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

@@ -7594,7 +7594,12 @@ A new version of the closure table, never an edit of T1:
     never inferred from another venue, an aggregator or a rule.
 - **Continuity with T1.** The 2023-2026 rows equal T1's rows, which a test
   checks. Any unscheduled closure since T1's freeze on 2026-09-29 is checked
-  against each venue's own publications.
+  against each venue's own publications. If a check establishes a
+  difference in the overlap, T2 stops and the owner rules before it
+  freezes (R1 fifth revision, R4-5).
+- **Successors.** R1 uses T2 and any later version under
+  `CLOSURE_TABLE_SUCCESSOR_RULE_V1` (R1 ruling Q18). A later version must
+  reproduce every earlier row and pass its own exact-hash review.
 - **Everything else as T1:**
   - one row per venue;
   - a disagreement refuses;
@@ -7631,7 +7636,8 @@ re-review 3 FAIL 2026-12-17 (R3-1..R3-6 P1, R3-7 P2; three owner questions);
 owner rulings Q13-Q15 2026-12-17 (each the recommended option; Q15 adds
 POSTP1-001V2A-T2 as a dependency of the implementation); fourth revision
 written 2026-12-17; design re-review 4 FAIL 2026-12-18 (R4-1..R4-4 P1, R4-5..R4-6
-P2; owner questions); next the owner's answers and a fifth revision; no code
+P2; owner questions); owner rulings Q16-Q19 2026-12-18 (each the recommended
+option); fifth revision written 2026-12-18; next its re-review; no code
 written`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
@@ -8584,6 +8590,148 @@ differences (R4-3); and T2's horizon (R4-4).
 **Disposition:** the design is revised a fifth time after the owner's
 answers, then re-reviewed. No code is written.
 
+### POSTP1-001V2R1 owner rulings on re-review 4's questions (2026-12-18)
+
+The owner chose the recommended option on each:
+16. **Q16 — the measured move is omitted.** R1 passes no measured move,
+    which is the owner's default, so reward tiers 1-3 evaluate unchanged:
+    resistance clusters, swing highs and range highs. This matches the
+    owner's EPIC Y completion-spec ruling, adopted for EPIC X.
+17. **Q17 — a suppressed-only difference counts.** If both tracks emit the
+    same intent and only one records a suppressed output, that slot is an
+    action disagreement. V1 compares ordered envelopes in action,
+    acceptance and lifecycle-event identity, and forbids folding away
+    co-occurring distinct events. A suppressed element is an envelope
+    element with its own acceptance state.
+18. **Q18 — successor closure tables bind at use.**
+    - **What R1 freezes:** T2 by exact hash, plus a successor rule.
+    - **When a later version may be used:** for dates past T2's coverage,
+      only after its own exact-hash review, and only if it reproduces every
+      earlier row.
+    - **The binding:** each decision binds the table version it used.
+    - **No corpus refreeze** is needed per extension, as with the reference
+      interface. This revises Q15's "own rebinding ticket".
+19. **Q19 — the level families: swings and breakouts.**
+    - **The families:** monthly and weekly swing levels, plus
+      breakout/reclaim levels, from the Phase-1 producers with the frozen
+      configuration, clustered by `cluster_price_levels`. This is the
+      owner's EPIC Y set, adopted for EPIC X.
+    - **Omitted:** volume profile and anchored VWAPs, which carry no swing
+      member.
+    - **Monthly sessions** get an origin rule, like weekly sessions.
+
+### POSTP1-001V2R1 fifth revision (2026-12-18, after re-review 4)
+
+This addresses R4-1..R4-6 under rulings Q1-Q19. Where it differs, it
+replaces the fourth revision. R3-4, R3-5 and R3-7 stand as accepted.
+
+**The binding authority for the closure table.** Throughout this section,
+the closure table R1 binds is T2, under the successor rule (Q18). This
+includes the original brief's F1 text. T1's PASS satisfies the design
+dependency only.
+
+**R4-1 — attempts are separate from each key's outcome.**
+- **Attempt records** are immutable and all are kept. Each carries its
+  `attempt_id`, the capture-plan keys it covers, and its kind:
+  `OBSERVATION`, `ADVERSE` or `FAILURE`.
+- **Each expected key's outcome at a cutoff** is computed by the first
+  matching rule below, so it is exclusive and exhaustive by construction:
+  1. **The family's certified selector runs** on every attempt that covers
+     the key, lies in the receipt chain, and has an effective
+     `available_at` at or before the cutoff. Both observation and adverse
+     attempts go in, as that family's contract defines.
+  2. **The outcome**, by the first rule that applies:
+
+     | Outcome | When |
+     | --- | --- |
+     | `OBSERVED` | the selector selects a record, which is bound to the outcome |
+     | `SELECTOR_REFUSED` | the selector refuses, for example on a winning tie or a duplicate identity, with its reason |
+     | `NOT_YET_AVAILABLE` | an observation covers the key but is effective only after the cutoff |
+     | `ADVERSE` | an adverse attempt covers the key |
+     | `FAILED` | a failure attempt covers the key |
+     | `UNATTEMPTED` | nothing covers the key |
+- **The tests:**
+  - a failure, then a successful retry: `OBSERVED`, with the failure kept;
+  - an adverse attempt, then a success: the family's selector decides;
+  - an observation effective only after the cutoff: `NOT_YET_AVAILABLE`;
+  - a winning tie: `SELECTOR_REFUSED`.
+
+**R4-2, Q16 and Q19 — the geometry inputs, every producer named.** The
+configuration values all come from the frozen Phase-1 configuration:
+- **Weekly swings:** `detect_weekly_swing_levels`, on the weekly sessions,
+  with left and right bars from `price_levels.swing_window_weeks`.
+- **Monthly swings:** `detect_monthly_swing_levels`, on the monthly
+  sessions, with `price_levels.swing_window_months`.
+- **Breakouts and reclaims:** `detect_breakout_reclaim_levels`, on the
+  weekly and monthly levels and the daily bars. It uses the
+  `breakout_close_buffer_fraction` and `reclaim_close_buffer_fraction`
+  settings.
+- **Clusters:** `cluster_price_levels`, on all three level sets. The
+  reference price is the decision bar's close, with the configured
+  `cluster_distance_fraction` and `minimum_level_strength`.
+- **ATR:** `atr_from_daily_bars`, with window `stop_buffers.atr_period`.
+- **Reward candidates:**
+  - the clusters;
+  - the weekly and monthly swing highs, filtered by the reward owner's own
+    `MAJOR_REWARD_TIMEFRAMES`, which are `1w` and `1mo`;
+  - the breakout/reclaim levels as range highs;
+  - `measured_move=None` (Q16).
+- **Every producer** receives the decision time as `as_of`.
+- **Shared inputs:** all four setups use the same admitted levels, clusters,
+  ATR and entry price. Each owner's own setup-specific rules then produce
+  that setup's geometry.
+- **Monthly sessions** originate at the first daily decision after the
+  month closes. They are derived like weekly sessions, from the
+  receipt-admitted constituent hours.
+
+**R4-3, Q14 and Q17 — the deferred `ADD` clock, by the Phase-1 engine's
+order.** The engine processes a bar, then calls the strategy on that same
+bar, so:
+1. A `TRAIL` decided at `t` executes at its next eligible bar `b`.
+2. The first callback after installation is the callback on `b`, at `b`'s
+   decision instant on the receipt clock. There, the `ADD`'s projected risk
+   is recomputed, at `b`'s close, with the installed stop and the NAV.
+3. The `ADD` is queued for `b`'s next eligible bar, unless:
+   - `b`'s instant is itself a daily decision instant, in which case it is
+     dropped as `ADD_SUPERSEDED_BY_DECISION`;
+   - or one of the other drop conditions holds.
+- **The tests:** the same-bar callback, giving the `03:00` and not the
+  `04:00` example, and a stop effective exactly at the next bar's open.
+- **The metric (Q17):** the comparison projection includes suppressed
+  elements with their acceptance state. A suppressed `ADD` on one track
+  only is a disagreement, even when both emit the same `TRIM`.
+
+**R4-4 and Q18 — the closure-table successor rule,
+`CLOSURE_TABLE_SUCCESSOR_RULE_V1`, frozen in R1.**
+- **When a successor version is admissible:** it passed its own exact-hash
+  EPIC X review, whose record digest is bound. Its rows over every earlier
+  version's coverage also equal that version's rows.
+- **The binding:** each decision binds the earliest admissible version
+  whose coverage contains every date the decision consults.
+- **Replay** verifies the bound version against the admissible lineage
+  supplied at use, with the review records.
+- **Past the last admissible coverage,** an ETF-dependent slot refuses. It
+  never infers.
+- **What T2 serves:** T2, at no less than 2027, serves R1's pre-data freeze.
+  Collection readiness requires admissible coverage of the dates the run
+  will consult.
+
+**R4-5 — T2's overlap.** T2's 2023-2026 rows must equal T1's. If T2's checks
+establish a difference, such as a new closure or a venue disagreement in
+the overlap, T2 stops and the owner rules before it freezes. T1's bytes are
+never touched. (This is added to the T2 ticket block.)
+
+**R4-6 — SQLite keys rebuilt as UTC.**
+- **The schema:** the certified `raw` schema is attached in SQLite as an
+  in-memory database named `raw`, so the DDL and the unchanged queries use
+  the same qualified names.
+- **The keys:** each returned key's datetime fields come back naive. They
+  are rebuilt as UTC-aware under the frozen UTC rule before lookup. This
+  covers `observation_time`, `available_at`, and futures `expiry` where it
+  is part of a key.
+- **The tests** check that the retrieved key equals the admitted original,
+  besides the winning-row order and value precision.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -8659,5 +8807,5 @@ answers, then re-reviewed. No code is written.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); next a fifth revision (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; next its re-review (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
