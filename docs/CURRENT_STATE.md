@@ -3373,10 +3373,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Next dependency-satisfied EPIC X ticket:** **`POSTP1-002V2A-T2`**, the
   independent exact-hash review of the closure table V2 (2026-12-19), then the
   implementation of **`POSTP1-001V2R1`** (design final 2026-12-18), bounded
-  correction of the seven V2 findings and freeze of the new corpus hash with
-  reviewed `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as `market_holidays` owner.
-  The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its
-  prerequisite. No successor corpus or collector is certified, and no
+  correction of the seven V2 findings and freeze of the new corpus hash.
+  Under owner ruling Q15, its `market_holidays` owner is the closure table
+  V2 (`POSTP1-001V2A-T2`), which it binds as the genesis of its release
+  ledger. The T1 **PASS** at `2292388e...1d1710` satisfies the design
+  dependency only; R1's freeze needs the `POSTP1-002V2A-T2` **PASS**. V1
+  stays EPIC Y's table. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next EPIC Y action:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, IN_PROGRESS: the owner's rulings
