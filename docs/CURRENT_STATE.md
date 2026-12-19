@@ -1936,7 +1936,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       The fixes are `1ea934d` and `4376812`: the notice check, stored and
       tested, found no unscheduled closure, and the definition is now
       `c73b40bf...cc1983e`. Full suite 20: 9,984 passed, 0 failed.
-    - **Next:** the re-review, then R1's implementation.
+      Re-review 1 FAILED the same day: Cboe's notice listings were
+      unchecked, and Nasdaq's alert sequence had no proven end. Review-fix 2
+      (`8b99c4b`) stores both, Cboe's listings and Nasdaq's 2026 alert
+      index, and they show no unscheduled closure. The definition is now
+      `070ad1d8...48b5e5a`. Full suite 21: 9,989 passed, 0 failed.
+    - **Next:** re-review 2, then R1's implementation.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
