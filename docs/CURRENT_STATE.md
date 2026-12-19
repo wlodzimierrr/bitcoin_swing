@@ -1941,7 +1941,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       (`8b99c4b`) stores both, Cboe's listings and Nasdaq's 2026 alert
       index, and they show no unscheduled closure. The definition is now
       `070ad1d8...48b5e5a`. Full suite 21: 9,989 passed, 0 failed.
-    - **Next:** re-review 2, then R1's implementation.
+    - **Closure:** re-review 2 PASSED WITH NON-BLOCKING FINDINGS. N1-N3, all
+      test-only, were fixed in `90b6002`, and a focused check PASSED.
+      **T2 is COMPLETE / PASS (2026-12-19)** at definition
+      `070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a`.
+    - **Next:** R1's implementation, with both dependencies now satisfied.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
@@ -3379,14 +3383,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   **BLOCKED** behind V2R1 and its review. POSTP1-001V2A-I2 is **SUPERSEDED —
   NOT REQUIRED**. Collection is **NOT AUTHORIZED** and observations remain
   **0**. No real Stage-B evaluation ran
-- **Next dependency-satisfied EPIC X ticket:** **`POSTP1-002V2A-T2`**, the
-  independent exact-hash review of the closure table V2 (2026-12-19), then the
-  implementation of **`POSTP1-001V2R1`** (design final 2026-12-18), bounded
+- **Next dependency-satisfied EPIC X ticket:** the implementation of
+  **`POSTP1-001V2R1`** (design final 2026-12-18; `POSTP1-002V2A-T2` PASSED
+  2026-12-19), bounded
   correction of the seven V2 findings and freeze of the new corpus hash.
   Under owner ruling Q15, its `market_holidays` owner is the closure table
   V2 (`POSTP1-001V2A-T2`), which it binds as the genesis of its release
   ledger. The T1 **PASS** at `2292388e...1d1710` satisfies the design
-  dependency only; R1's freeze needs the `POSTP1-002V2A-T2` **PASS**. V1
+  dependency, and the `POSTP1-002V2A-T2` **PASS** (2026-12-19, definition
+  `070ad1d8...48b5e5a`) satisfies the freeze dependency. V1
   stays EPIC Y's table. No successor corpus or collector is certified, and no
   PAD5-R1 or PAD6 is authorized
 - **Next EPIC Y action:** **RBT-106**
