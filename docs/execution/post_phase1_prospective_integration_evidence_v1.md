@@ -7563,8 +7563,8 @@ calendar architecture, corpus successor, collector or strategy outcome.
 ## POSTP1-001V2A-T2 — `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`
 
 **Status:** `IMPLEMENTED 2026-12-19 (050d75f, guard update 8b2a048; full suite
-19 9,950 passed, 0 failed) — AWAITING POSTP1-002V2A-T2 INDEPENDENT EXACT-HASH
-xHIGH TICKET REVIEW`
+19 9,950 passed, 0 failed); POSTP1-002V2A-T2 review 1 FAIL 2026-12-19 (T2-1 P2,
+T2-2..T2-4 P3); review fixes in progress`
 **Authorized by:** owner ruling Q15: extend the closure table now, so that
 R1 binds the successor directly and the corpus is frozen once
 **Implementation effort:** high
@@ -7786,6 +7786,26 @@ suite 19 at `8b2a048`: 9,950 passed, 3 skipped, 1 xfailed, 0 failed**.
 - **Collection** remains NOT AUTHORIZED.
 - **BTC-019** is UNTOUCHED and its sealed sample unopened.
 - **Unchanged:** Epic T, EPIC Y and V1.
+
+### POSTP1-002V2A-T2 review 1 (2026-12-19): FAIL
+
+A fresh Codex session reviewed the exact checkout `c8d6f24`.
+- **What reproduced:** the four frozen hashes, all fifteen stored sources,
+  the ten 2027 dates with all 30 venue labels, the build under three seeds,
+  isolation, the owner effect and the successor rules.
+- **The criteria:** every T2 acceptance criterion is MET except continuity
+  with T1.
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| T2-1 | P2, blocking | **Continuity checked annual schedules only.** T1's own Carter control shows that NYSE and Nasdaq announced the 2025-01-09 closure separately, leaving their annual schedules unchanged. T2 records no dated check of each venue's official notices from T1's freeze through T2's. Closure needs that evidence, and an owner ruling if it shows a difference. |
+| T2-2 | P3 | **The Nasdaq tests check too little.** The archive-identity test passes with the publisher replaced, and the new parser ignores the year heading. V1's parser scopes to the U.S. heading and asserts each row's year. |
+| T2-3 | P3 | **The Nasdaq publisher attribution:** the stored page establishes Nasdaq.com and credits "Nasdaq, Inc."; it does not establish the LLC as publisher. |
+| T2-4 | P3 | **Two handoff summaries still name V1** as R1's table: the "Next EPIC X tasks" text and CURRENT_STATE's next-ticket field. |
+
+No owner questions. **Disposition:** each finding is fixed as a distinct
+commit, then re-reviewed. The notices were checked on 2026-12-19 and show no
+unscheduled closure (Implementation Notes, review-fix 1).
 
 ## POSTP1-001V2R1 — `CORRECT_AND_REFREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_R1`
 
