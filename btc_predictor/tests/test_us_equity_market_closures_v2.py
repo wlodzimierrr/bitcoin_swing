@@ -227,12 +227,13 @@ def _parse_nasdaq_com_html(text: str) -> dict[int, dict[date, str]]:
         parsed[year] = {}
         for row in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", table.group(1)):
             cells = _cells(row)
-            if len(cells) != 3:
-                continue
+            dated = any(re.search(r"[A-Z][a-z]+\s+\d{1,2},\s*\d{4}", cell) for cell in cells)
+            if not dated:
+                continue  # header row
+            assert len(cells) == 3, cells  # a dated row is (holiday, date, status)
             name, when, status = cells
             match = re.match(r"^([A-Z][a-z]+)\s+(\d{1,2}),\s*(\d{4})$", when)
-            if match is None:
-                continue  # header row
+            assert match is not None, cells
             assert int(match.group(3)) == year, (year, when)
             if status.lower() != "closed":
                 continue  # early close: trading occurs, out of scope
@@ -983,9 +984,12 @@ def test_every_v1_source_is_copied_byte_for_byte(source_id: str) -> None:
     ).read_bytes()
 
 
-NOTICE_SOURCE_IDS = ("nyse_trader_updates_20260929_20261219",) + tuple(
-    f"nasdaq_eta2026_{number:03d}" for number in range(54, 81)
-)
+NOTICE_SOURCE_IDS = (
+    "nyse_trader_updates_20260929_20261219",
+    "nasdaq_eta_index_2026",
+    "cboe_schedule_updates_2026",
+    "cboe_system_notices_2026",
+) + tuple(f"nasdaq_eta2026_{number:03d}" for number in range(54, 81))
 
 
 def test_only_the_three_2027_schedules_and_the_notice_evidence_are_new() -> None:
@@ -1164,27 +1168,43 @@ def test_a_2027_window_over_good_friday_needs_v2(window_days: int) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# The post-V1 official-notice check (review finding T2-1)
+# The post-V1 official-notice check (review findings T2-1, re-review 1)
 # --------------------------------------------------------------------------- #
 
 
 NOTICE_CHECK = DEFINITION["continuity_notice_check"]
 WINDOW_START, WINDOW_END = date(2026, 9, 29), date(2026, 12, 19)
+SCHEDULED = load_closures(date(2026, 1, 1), date(2027, 12, 31))
+EXPECTED_ANNOUNCED = {date(2026, 11, 26), date(2026, 12, 25), date(2027, 1, 1)}
 SPOKEN_DATE = (
     r"(?:(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+)?"
     r"(January|February|March|April|May|June|July|August|September|October|November|December)"
     r"\s+(\d{1,2})(?:\s*,\s*(\d{4}))?"
 )
-# A closure clause ends where the notice turns to an early close or the reason.
+# A full-day closure clause, as in "will be closed on", "will close markets on" or
+# "remain closed on"; it ends where the notice turns to an early close or a reason.
 CLOSED_CLAUSE = (
-    r"(?is)\bbe closed on (.{0,200}?)"
-    r"(?=\s*,?\s*and will\b|\s*,?\s*in observance\b|\.(?:\s|$))"
+    r"(?is)\b(?:be closed|close (?:its |all |the |their )?markets|remain closed) on (.{0,200}?)"
+    r"(?=\s*,?\s*and will\b|\s*,?\s*in observance\b|\s*,?\s*to honor\b|\.(?:\s|$))"
 )
+# Closure wording in a headline, as in "Exchanges to Close" or the 2025 "Will
+# Close Markets"; it leaves aside product names such as "Open-Close Volume".
+CLOSURE_SUBJECT = r"(?i)\b(?:to close|will close|close markets|closed|closure|mourning|holidays?)\b"
 
 
-def _announced_closed_dates(text: str, misprints: dict[tuple[str, int, int], date]) -> set[date]:
-    """Dates a notice says the markets 'will be closed on', resolving a known misprint."""
+def _announced_closed_dates(
+    text: str,
+    *,
+    published: date,
+    misprints: dict[tuple[str | None, int, int], date] | None = None,
+) -> set[date]:
+    """Every date a notice says the markets close on for a full day.
 
+    A date without a year is its first occurrence on or after the notice's own
+    publication date. A listed misprint is resolved explicitly.
+    """
+
+    misprints = misprints or {}
     found: set[date] = set()
     for clause in re.finditer(CLOSED_CLAUSE, text):
         for match in re.finditer(SPOKEN_DATE, clause.group(1)):
@@ -1194,11 +1214,17 @@ def _announced_closed_dates(text: str, misprints: dict[tuple[str, int, int], dat
             if key in misprints and (year is None or date(year, month, day).strftime("%A") != weekday):
                 found.add(misprints[key])
                 continue
-            assert year is not None, match.group(0)
+            if year is None:
+                year = published.year if date(published.year, month, day) >= published else published.year + 1
             resolved = date(year, month, day)
             assert weekday is None or resolved.strftime("%A") == weekday, match.group(0)
             found.add(resolved)
     return found
+
+
+def _html_text(raw: str) -> str:
+    raw = re.sub(r"(?is)<(script|style).*?</\1>", " ", raw)
+    return " ".join(html.unescape(re.sub(r"(?s)<[^>]+>", " ", raw)).split())
 
 
 def test_the_notice_check_is_recorded_in_the_definition() -> None:
@@ -1210,86 +1236,146 @@ def test_the_notice_check_is_recorded_in_the_definition() -> None:
     cited = {sid for venue in LISTING_VENUES for sid in NOTICE_CHECK[venue]["source_ids"]}
     assert set(NOTICE_SOURCE_IDS) <= cited <= set(SOURCES)
     assert "continuity_notice_check" in DEFINITION["predecessor"]["continuity_check"]
+    assert "ETA2026-79" in NOTICE_CHECK["NASDAQ"]["endpoint"]
     for source_id in NOTICE_SOURCE_IDS:
         source = SOURCES[source_id]
         assert source["role"] == "CONTINUITY_NOTICE_CHECK"
         assert source["covered_years"] == []
         assert source["check_window"] == NOTICE_CHECK["window"]
         assert source["retrieved_at"].startswith("2026-12-19T")
-
-
-# Closure wording, as in "Exchanges to Close" or the 2025 "Will Close Markets"; it
-# leaves aside product names such as "Open-Close Volume Summary".
-CLOSURE_SUBJECT = r"(?i)\b(?:to close|will close|close markets|closed|closure|mourning|holidays?)\b"
+    index = SOURCES["nasdaq_eta_index_2026"]
+    assert index["request_method"] == "POST"
+    assert json.loads(index["request_body"])["method"] == "BL_NewsListing.GetArchiveHeadlinesPageData"
 
 
 def test_nyse_announced_no_unscheduled_closure_in_the_window() -> None:
     payload = json.loads(_stored_bytes("nyse_trader_updates_20260929_20261219"))
     notices = payload["data"]
     assert payload["totalCount"] == len(notices) == 218  # one complete response
+    assert len({item["id"] for item in notices}) == len(notices)
     published = [datetime.fromtimestamp(item["publishedDate"] / 1000, UTC).date() for item in notices]
     assert all(WINDOW_START <= day <= WINDOW_END for day in published)
-    closures = [
-        item
-        for item in notices
-        if re.search(CLOSURE_SUBJECT, item["subject"])
-        and not item["subject"].startswith("NYSE Bonds")
-    ]
-    assert sorted(item["subject"] for item in closures) == [
+    # every body, parents and nested updates alike, not only closure headlines
+    announced: set[date] = set()
+    announcing: set[str] = set()
+    for item, day in zip(notices, published, strict=True):
+        for body in [item["body"]] + [child["body"] for child in item.get("childNotifications") or []]:
+            found = _announced_closed_dates(_html_text(body or ""), published=day)
+            if found:
+                announcing.add(item["subject"])
+            announced |= found
+    assert announced == EXPECTED_ANNOUNCED
+    assert announced <= SCHEDULED
+    assert announcing == {
         "NYSE Exchanges to Close in Observance of Thanksgiving Holiday",
         "NYSE Exchanges to Close in Observance of the Christmas and New Year\u2019s Holidays",
-    ]
-    announced: set[date] = set()
-    for item in closures:
-        body = " ".join(html.unescape(re.sub(r"(?s)<[^>]+>", " ", item["body"])).split())
-        announced |= _announced_closed_dates(body, {})
-    assert announced == {date(2026, 11, 26), date(2026, 12, 25), date(2027, 1, 1)}
-    assert announced <= load_closures(date(2026, 1, 1), date(2027, 12, 31))
-    # every bond suspension concerns individual bonds, not the equity markets
-    for item in notices:
-        if item["subject"].startswith("NYSE Bonds"):
-            assert "Trading To Be Suspended" in item["subject"] or "clos" not in item["subject"].lower()
+    }
+    headlines = {
+        item["subject"]
+        for item in notices
+        if re.search(CLOSURE_SUBJECT, item["subject"]) and not item["subject"].startswith("NYSE Bonds")
+    }
+    assert headlines == announcing
 
 
-def _alert(source_id: str) -> tuple[str | None, date | None, str, str]:
-    text = _document_text(source_id)
-    number = re.search(r"Equity Trader Alert #\s*2026\s*-\s*(\d+)", text)
-    when = re.search(r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+([A-Z][a-z]+)\s+(\d{1,2}),\s+(2026)", text)
-    day = date(int(when.group(3)), MONTHS[when.group(1)], int(when.group(2))) if when else None
-    subject = ""
-    if number:
-        subject = text[number.end() : number.end() + 200]
-    return (number.group(1) if number else None), day, subject, text
+def _nasdaq_index() -> dict[int, tuple[date, str]]:
+    """{alert number: (publication date, headline)} from the 2026 Equity Trader Alert Index."""
+
+    result = json.loads(_stored_bytes("nasdaq_eta_index_2026"))["result"]
+    assert "2026&nbsp;Equity Trader Alert&nbsp;Index" in result
+    entries: dict[int, tuple[date, str]] = {}
+    for row in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", result):
+        cells = _cells(row)
+        number = next((re.fullmatch(r"#2026-(\d+)", cell) for cell in cells if re.fullmatch(r"#2026-\d+", cell)), None)
+        if number is None:
+            continue
+        when = datetime.strptime(cells[0], "%b %d, %Y").date()
+        entries[int(number.group(1))] = (when, cells[-1])
+    assert entries
+    return entries
+
+
+def _alert_page(number: int) -> tuple[int | None, date | None, str]:
+    raw = _stored_bytes(f"nasdaq_eta2026_{number:03d}").decode("utf-8", "replace")
+    header = re.search(
+        r'(?is)<div id="NewsHeader">\s*<p><strong>[A-Za-z]+,\s+([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})</strong></p>'
+        r"\s*<h2>\s*<strong>Equity Trader Alert&nbsp;#(\d{4})\s*-\s*(\d+)</strong>",
+        raw,
+    )
+    if header is None:
+        return None, None, _html_text(raw)
+    published = date(int(header.group(3)), MONTHS[header.group(1)], int(header.group(2)))
+    assert header.group(4) == "2026"
+    return int(header.group(5)), published, _html_text(raw)
 
 
 def test_nasdaq_announced_no_unscheduled_closure_in_the_window() -> None:
-    not_found = set(NOTICE_CHECK["NASDAQ"]["not_found"])
-    assert not_found == {"ETA2026-55", "ETA2026-80"}
-    dates: list[date] = []
-    closure_alerts = []
+    index = _nasdaq_index()
+    newest = max(index)
+    assert newest == 79 and index[79][0] == date(2026, 12, 15)  # the endpoint at freeze
+    assert set(range(54, 80)) <= set(index)
+    assert 80 not in index
+    assert index[55] == (date(2026, 9, 24), "FINRA/Nasdaq TRF Software Changes Scheduled for November 2nd, 2026")
+    in_window = sorted(number for number, (day, _) in index.items() if WINDOW_START <= day <= WINDOW_END)
+    assert in_window == list(range(57, 80))
+    headline_closures = [n for n in in_window if re.search(CLOSURE_SUBJECT, index[n][1])]
+    assert headline_closures == [69, 79]
+
+    misprint = {("Friday", 1, 1): date(2027, 1, 1)}  # ETA2026-79 writes "Friday, January 1, 2026"
+    announced: set[date] = set()
+    announcing: list[int] = []
     for number in range(54, 81):
-        source_id = f"nasdaq_eta2026_{number:03d}"
-        alert_number, day, subject, text = _alert(source_id)
-        if f"ETA2026-{number}" in not_found:
+        alert_number, published, text = _alert_page(number)
+        if number in (55, 80):
             assert alert_number is None
             assert "Page may have been moved or has been retired" in text
-            assert SOURCES[source_id]["final_url"].endswith("Trader.aspx?id=http404")
+            assert SOURCES[f"nasdaq_eta2026_{number:03d}"]["final_url"].endswith("Trader.aspx?id=http404")
             continue
-        assert alert_number == str(number), source_id  # the page is the alert it claims
-        assert day is not None, source_id
-        dates.append(day)
-        if re.search(r"(?i)holiday|clos(e|ed|ure)|mourning", subject):
-            closure_alerts.append((number, subject, text))
-    assert dates[0] == date(2026, 9, 26) and dates[-1] == date(2026, 12, 15)
-    assert all(day <= WINDOW_END for day in dates)
-    assert [number for number, _, _ in closure_alerts] == [69, 79]
-    misprint = {("Friday", 1, 1): date(2027, 1, 1)}  # ETA2026-79 writes "Friday, January 1, 2026"
-    assert "Friday, January 1, 2026" in closure_alerts[1][2]
-    announced: set[date] = set()
-    for _, _, text in closure_alerts:
-        announced |= _announced_closed_dates(text, misprint)
-    assert announced == {date(2026, 11, 26), date(2026, 12, 25), date(2027, 1, 1)}
-    assert announced <= load_closures(date(2026, 1, 1), date(2027, 12, 31))
+        assert alert_number == number  # the page is the alert it claims to be
+        assert published == index[number][0]  # its publication header agrees with the index
+        found = _announced_closed_dates(text, published=published, misprints=misprint)
+        if found:
+            announcing.append(number)
+        announced |= found
+    assert announcing == [69, 79]
+    assert "Friday, January 1, 2026" in _alert_page(79)[2]
+    assert announced == EXPECTED_ANNOUNCED
+    assert announced <= SCHEDULED
+
+
+def test_cboe_announced_no_unscheduled_closure_in_the_window() -> None:
+    early_closes = {
+        date.fromisoformat(when)
+        for line in _stored_bytes("cboe_bzx_2027_holiday_schedule_csv").decode("utf-8").splitlines()
+        for name, _, when in [line.strip().rpartition(",")]
+        if "early close" in name.lower() and re.fullmatch(r"\d{4}-\d{2}-\d{2}", when)
+    }
+    assert date(2026, 11, 27) in early_closes
+    named: set[date] = set()
+    for source_id in ("cboe_schedule_updates_2026", "cboe_system_notices_2026"):
+        alerts = json.loads(_stored_bytes(source_id))["alerts"]
+        assert alerts
+        for alert in alerts:
+            if "publication_dt" in alert:
+                published = date.fromisoformat(alert["publication_dt"])
+            else:
+                published = datetime.strptime(alert["message_ts"], "%B %d, %Y %H:%M:%S").date()
+            if not WINDOW_START <= published <= WINDOW_END:
+                continue
+            subject = " ".join(alert["subject"].split())
+            text = subject + ". " + _html_text(alert.get("message") or "")
+            # no notice body announces a full-day closure outside the schedule
+            assert _announced_closed_dates(text, published=published) <= SCHEDULED, subject
+            if re.search(r"(?i)holiday|clos(e|ed|ure)|mourning", subject):
+                assert subject.startswith("Cboe Holiday Reminder"), subject
+                for match in re.finditer(SPOKEN_DATE, subject):
+                    month, day = MONTHS[match.group(2)], int(match.group(3))
+                    year = int(match.group(4)) if match.group(4) else None
+                    if year is None:  # "Thursday, November 26 and Friday, November 27, 2026"
+                        year = int(re.findall(r"\b(20\d\d)\b", subject[match.end() :])[0])
+                    named.add(date(year, month, day))
+    assert named == EXPECTED_ANNOUNCED | {date(2026, 11, 27)}
+    assert named <= SCHEDULED | early_closes
 
 
 def test_cboes_csv_carries_unscheduled_closures_and_lists_none_new_for_2026() -> None:
@@ -1299,17 +1385,23 @@ def test_cboes_csv_carries_unscheduled_closures_and_lists_none_new_for_2026() ->
     assert set(december[2026]) == v1_closures.load_closures(date(2026, 1, 1), date(2026, 12, 31))
 
 
-def test_the_notice_detectors_catch_the_2025_carter_closure() -> None:
-    """Control: the same detectors flag V1's stored 2025-01-09 notices, so they can fail."""
+def test_the_notice_detectors_catch_the_2025_carter_closure_at_each_venue() -> None:
+    """Control: each venue's detector flags V1's stored 2025-01-09 notice on its own."""
 
-    nyse_title = SOURCES["nyse_arca_2025_national_day_of_mourning_notice"]["document_title"]
-    assert re.search(CLOSURE_SUBJECT, nyse_title)
-    nyse_text = _document_text("nyse_arca_2025_national_day_of_mourning_notice")
-    assert re.search(CLOSURE_SUBJECT, nyse_text)
-    nasdaq_title = SOURCES["nasdaq_2025_national_day_of_mourning_alert"]["document_title"]
-    assert re.search(CLOSURE_SUBJECT, nasdaq_title)
-    assert re.search(r"(?i)holiday|clos(e|ed|ure)|mourning", nasdaq_title)
-    nasdaq_text = _document_text("nasdaq_2025_national_day_of_mourning_alert")
-    assert date(2025, 1, 9) in _announced_closed_dates(nasdaq_text, {}) | _announced_closed_dates(
-        nyse_text, {}
-    )
+    carter = date(2025, 1, 9)
+    nyse = "nyse_arca_2025_national_day_of_mourning_notice"
+    assert re.search(CLOSURE_SUBJECT, SOURCES[nyse]["document_title"])
+    # The NYSE notice was issued on 2024-12-30 and writes "January 9" without a year.
+    assert _announced_closed_dates(_document_text(nyse), published=date(2024, 12, 30)) == {carter}
+    nasdaq = "nasdaq_2025_national_day_of_mourning_alert"
+    assert re.search(CLOSURE_SUBJECT, SOURCES[nasdaq]["document_title"])
+    assert carter in _announced_closed_dates(_document_text(nasdaq), published=date(2024, 12, 30))
+
+
+def test_a_closure_written_only_in_a_notice_body_is_caught() -> None:
+    """A closure announced in an ordinary headline's body still surfaces."""
+
+    body = "Routine update. The markets will be closed on Monday, October 12, 2026, to honor the day."
+    found = _announced_closed_dates(body, published=date(2026, 10, 5))
+    assert found == {date(2026, 10, 12)}
+    assert not found <= SCHEDULED

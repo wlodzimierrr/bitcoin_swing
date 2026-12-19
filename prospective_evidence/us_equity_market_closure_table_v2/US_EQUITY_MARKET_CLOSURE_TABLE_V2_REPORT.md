@@ -19,10 +19,10 @@ of the table itself. The citations and stored source bytes are audit aids.
 
 | Item | SHA-256 |
 | --- | --- |
-| Definition (canonical JSON digest) | `c73b40bf3bcced85a906379b7657ab83c6781f966bfc1d81af46fbb17cc1983e` |
-| `us_equity_market_closure_table_v2_definition.json` (file bytes) | `dcd865d51bca6dbca31c25e0ff135030eb34ab41cd26607e20cb4eadeb701e15` |
+| Definition (canonical JSON digest) | `070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a` |
+| `us_equity_market_closure_table_v2_definition.json` (file bytes) | `c6a4b268612e5707ec1f7352766f0f3fe0a3586bba6a86ca45d61922221ae7fd` |
 | `closure_table.json` (file bytes) | `6b547e2951537211d78f335de2b56962f117311ea48c411d53d2cba166376277` |
-| `source_index.json` (file bytes) | `eea11568a207ccf7ee164529cc9e5cf6739339ec5c051c68a8a91160f1c68543` |
+| `source_index.json` (file bytes) | `250bbf9ef8e048ee057b9d6a4eb6a2008a6b56565323ae73fa9315305d1f9372` |
 
 ## Coverage
 
@@ -72,13 +72,15 @@ through this version's (2026-12-19), and the evidence is stored here:
 - **NYSE:** all 218 Trader Updates published in the window. The only
   closure notices are Thanksgiving (2026-11-26) and Christmas and New Year
   (2026-12-25 and 2027-01-01).
-- **Nasdaq:** every Equity Trader Alert from ETA2026-54 through ETA2026-80.
-  The only closure notices are the Thanksgiving and Christmas/New Year
-  reminders. ETA2026-55, a gap before the window, and ETA2026-80, the end of
-  the sequence, return Nasdaq Trader's not-found page.
-- **Cboe:** its holiday CSV lists unscheduled closures too (its 2025 edition
-  lists 2025-01-09); the December 2026 edition lists only the ten scheduled
-  2026 closures.
+- **Nasdaq:** its 2026 Equity Trader Alert Index, whose newest alert is
+  ETA2026-79 (2026-12-15), and every alert page from ETA2026-54 through
+  ETA2026-80. The only closure notices are the Thanksgiving and Christmas/New
+  Year reminders. ETA2026-55 (2026-09-24, before the window) is in the index
+  but its page is withdrawn; ETA2026-80 was not yet published.
+- **Cboe:** every 2026 schedule update and system notice. In the window the
+  only closures named are the scheduled holidays. Its holiday CSV, which also
+  lists unscheduled closures (its 2025 edition lists 2025-01-09), lists only
+  the ten scheduled 2026 closures.
 
 No unscheduled closure is known at freeze time.
 

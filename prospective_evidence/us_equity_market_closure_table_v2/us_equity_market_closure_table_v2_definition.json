@@ -28,28 +28,36 @@
   },
   "continuity_notice_check": {
     "CBOE_BZX": {
-      "channel": "Cboe's US equities holiday CSV, which lists unscheduled closures as well as scheduled ones: its 2025 edition, stored for V1, lists the 2025-01-09 National Day of Mourning.",
+      "channel": "Cboe's U.S. Equities notice listings for 2026, schedule updates and system notices (the listings V1's review inspected), and its US equities holiday CSV, which lists unscheduled closures as well: the 2025 edition stored for V1 lists 2025-01-09.",
+      "closure_notices": [
+        "2026-11-10, Thanksgiving: modified hours on 2026-11-26 (closed) and 2026-11-27 (early close)",
+        "2026-12-04, Christmas and New Year: modified hours on 2026-12-25 and 2027-01-01 (closed)"
+      ],
       "result": "NO_UNSCHEDULED_CLOSURE",
       "source_ids": [
         "cboe_bzx_2025_holiday_schedule_csv",
-        "cboe_bzx_2027_holiday_schedule_csv"
+        "cboe_bzx_2027_holiday_schedule_csv",
+        "cboe_schedule_updates_2026",
+        "cboe_system_notices_2026"
       ],
-      "what_was_checked": "The edition retrieved 2026-12-18 lists exactly V1's ten scheduled 2026 closures and no other 2026 date."
+      "what_was_checked": "Every 2026 schedule update and system notice, retrieved 2026-12-19: in the window, the holiday reminders name only scheduled closures and published early closes, and the system notices concern email, a Reg SHO message dissemination issue, a planned disaster-recovery failover and the 23x5 launch. The CSV retrieved 2026-12-18 lists exactly V1's ten scheduled 2026 closures."
     },
     "NASDAQ": {
-      "channel": "Nasdaq Trader Equity Trader Alerts, numbered sequentially (the 2025-01-09 closure was ETA2024-86)",
+      "channel": "Nasdaq Trader Equity Trader Alerts, numbered sequentially (the 2025-01-09 closure was ETA2024-86), and Nasdaq Trader's 2026 Equity Trader Alert Index, which lists every 2026 alert by publication date and headline",
       "closure_notices": [
         "ETA2026-69 (2026-11-13), Thanksgiving: closed 2026-11-26",
         "ETA2026-79 (2026-12-15), Christmas and New Year: closed 2026-12-25 and 2027-01-01"
       ],
+      "endpoint": "ETA2026-79 (published 2026-12-15) is the newest alert in the 2026 Equity Trader Alert Index retrieved 2026-12-19, so the sequence ends there at freeze.",
       "not_found": [
         "ETA2026-55",
         "ETA2026-80"
       ],
-      "not_found_rationale": "Both return Nasdaq Trader's not-found page. ETA2026-80 is the end of the sequence at retrieval. ETA2026-55 is a gap between ETA2026-54 (2026-09-26) and ETA2026-56 (2026-09-28), before the window; no archived copy exists. The Cboe CSV, which lists unscheduled closures for the whole of 2026, and the NYSE notices cover the window independently.",
+      "not_found_rationale": "Both pages return Nasdaq Trader's not-found page. ETA2026-80 is absent from the index: it was not yet published at freeze. ETA2026-55 is in the index, published 2026-09-24 before the window, with the headline 'FINRA/Nasdaq TRF Software Changes Scheduled for November 2nd, 2026'; only its page is withdrawn.",
       "notice_misprint": "ETA2026-79 writes 'Friday, January 1, 2026' for the New Year closure. Friday 1 January falls in 2027, the closure this table lists; 1 January 2026 was a Thursday.",
       "result": "NO_UNSCHEDULED_CLOSURE",
       "source_ids": [
+        "nasdaq_eta_index_2026",
         "nasdaq_eta2026_054",
         "nasdaq_eta2026_055",
         "nasdaq_eta2026_056",
@@ -78,7 +86,7 @@
         "nasdaq_eta2026_079",
         "nasdaq_eta2026_080"
       ],
-      "what_was_checked": "Every alert from ETA2026-54 through ETA2026-80, retrieved 2026-12-19."
+      "what_was_checked": "The 2026 index, and every alert page from ETA2026-54 (published 2026-09-22) through ETA2026-80, all retrieved 2026-12-19. Each page's publication header and alert number agree with the index."
     },
     "NYSE_ARCA": {
       "channel": "NYSE Trader Updates, the notification history every NYSE market posts its notices to",
@@ -111,7 +119,7 @@
     2026,
     2027
   ],
-  "definition_sha256": "c73b40bf3bcced85a906379b7657ab83c6781f966bfc1d81af46fbb17cc1983e",
+  "definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
   "early_close_rationale": "Early closes (for example the 1:00 p.m. ET sessions after Thanksgiving and before Christmas) are deliberately out of scope. Trading occurs on those days, the listing venues publish them separately from full-day closures, and ETF flow records exist for them. Treating an early close as a closure would remove a real publication date from the flow owner's trailing window and change feature values. Only full-day closures enter this table.",
   "early_closes_out_of_scope": true,
   "extended_session_rationale": "NYSE Arca Equities' overnight trading session and Nasdaq's Global Trading Session are out of scope, as early closes are. A full-day closure is a day on which the regular session is closed at every listing venue. The venues' notes on when an overnight session resumes around a holiday change no full-day closure.",
@@ -173,9 +181,9 @@
     }
   },
   "runtime_acquisition": false,
-  "source_count": 43,
+  "source_count": 46,
   "source_index_file": "source_index.json",
-  "source_index_file_sha256": "eea11568a207ccf7ee164529cc9e5cf6739339ec5c051c68a8a91160f1c68543",
+  "source_index_file_sha256": "250bbf9ef8e048ee057b9d6a4eb6a2008a6b56565323ae73fa9315305d1f9372",
   "status": "FROZEN_AWAITING_INDEPENDENT_EXACT_HASH_XHIGH_TICKET_REVIEW",
   "successor_rule": "Under POSTP1-001V2R1's CLOSURE_TABLE_SUCCESSOR_RULE_V1 and CLOSURE_TABLE_RELEASE_LEDGER_V1 (rulings Q18, Q22, Q26) this version is the genesis entry of the release ledger. A later EXTENSION must reproduce the rows of its epoch's baseline and of the earlier extensions in that epoch, and pass its own exact-hash review. An in-coverage correction is an AMENDMENT with its own ticket and a new epoch, whose baseline it becomes.",
   "venue_agreement_rule": "A date is a closure only when all three listing venues are closed. A covered date on which the venues disagree is recorded with its per-venue rows and agreement VENUE_DISAGREEMENT, and the loader refuses any range containing it until an amended frozen version defines the rule.",

@@ -1,8 +1,8 @@
 {
   "contract_version": "US_EQUITY_MARKET_CLOSURE_TABLE_V2_SOURCE_INDEX",
-  "definition_sha256": "c35b3c848bedf3f554adec311dbe05e53b3c9388dc025d5d6d8ce0c1210c7532",
+  "definition_sha256": "b5edb600e87573ba87614967d64886677f1a0c9364bc518ec9e3da4dbce17e8c",
   "program_ticket": "POSTP1-001V2A-T2",
-  "source_count": 43,
+  "source_count": 46,
   "sources": {
     "cboe_bzx_2023_holiday_schedule_csv": {
       "archive_capture_timestamp": "20230330003200",
@@ -121,6 +121,54 @@
       "stored_encoding": "GZIP_THEN_BASE64_WRAPPED_AT_100_COLUMNS",
       "stored_file": "sources/cboe_bzx_2027_holiday_schedule_csv.gz.b64",
       "stored_file_sha256": "38f3a07dd8d406e2200e886ee97c99386f3800eb76355d82d3190971924f37ca",
+      "venue": "CBOE_BZX"
+    },
+    "cboe_schedule_updates_2026": {
+      "archived_copy": false,
+      "check_window": {
+        "end": "2026-12-19",
+        "start": "2026-09-29"
+      },
+      "covered_years": [],
+      "document_title": "Cboe U.S. Equities notices: schedule updates, 2026",
+      "final_url": "https://www.cboe.com/us/equities/notices/data/schedule_update/2026/",
+      "original_publisher_url": "https://www.cboe.com/us/equities/notices/",
+      "publisher": "Cboe Global Markets, Inc.",
+      "request_url": "https://www.cboe.com/us/equities/notices/data/schedule_update/2026/",
+      "retrieval_content_type": "application/json",
+      "retrieval_http_status": 200,
+      "retrieved_at": "2026-12-19T15:07:30Z",
+      "retrieved_bytes": 15840,
+      "retrieved_sha256": "0d76537a2393231331b227f42856c65ca33c07a03add11a985c61dea6df0b7fb",
+      "role": "CONTINUITY_NOTICE_CHECK",
+      "source_format": "CBOE_NOTICE_LISTING_JSON_V1",
+      "stored_encoding": "GZIP_THEN_BASE64_WRAPPED_AT_100_COLUMNS",
+      "stored_file": "sources/cboe_schedule_updates_2026.gz.b64",
+      "stored_file_sha256": "1a2de844ce90040bcd060488f50250a4cc0f025cdbf0df1c51ce7a5f405dd175",
+      "venue": "CBOE_BZX"
+    },
+    "cboe_system_notices_2026": {
+      "archived_copy": false,
+      "check_window": {
+        "end": "2026-12-19",
+        "start": "2026-09-29"
+      },
+      "covered_years": [],
+      "document_title": "Cboe U.S. Equities notices: system notices, 2026",
+      "final_url": "https://www.cboe.com/us/equities/notices/data/system/2026/",
+      "original_publisher_url": "https://www.cboe.com/us/equities/notices/",
+      "publisher": "Cboe Global Markets, Inc.",
+      "request_url": "https://www.cboe.com/us/equities/notices/data/system/2026/",
+      "retrieval_content_type": "application/json",
+      "retrieval_http_status": 200,
+      "retrieved_at": "2026-12-19T15:07:30Z",
+      "retrieved_bytes": 19350,
+      "retrieved_sha256": "ea47f9fbc4b415f76cc66e1d1985c365ad05f4f4666817f3516cd939ac670082",
+      "role": "CONTINUITY_NOTICE_CHECK",
+      "source_format": "CBOE_NOTICE_LISTING_JSON_V1",
+      "stored_encoding": "GZIP_THEN_BASE64_WRAPPED_AT_100_COLUMNS",
+      "stored_file": "sources/cboe_system_notices_2026.gz.b64",
+      "stored_file_sha256": "c63bdea8cab9e0799c8189e223fe5be35cb4a148fd3fe4cfefa56d482dacd81f",
       "venue": "CBOE_BZX"
     },
     "nasdaq_2023_trading_calendar": {
@@ -939,6 +987,33 @@
       "stored_encoding": "GZIP_THEN_BASE64_WRAPPED_AT_100_COLUMNS",
       "stored_file": "sources/nasdaq_eta2026_080.gz.b64",
       "stored_file_sha256": "d9671b6af2b45ef58f985f63b9f1417c390eba3c7a0b0febe2ff0a912220ea34",
+      "venue": "NASDAQ"
+    },
+    "nasdaq_eta_index_2026": {
+      "archived_copy": false,
+      "check_window": {
+        "end": "2026-12-19",
+        "start": "2026-09-29"
+      },
+      "covered_years": [],
+      "document_title": "Nasdaq Trader: 2026 Equity Trader Alert Index",
+      "final_url": "https://www.nasdaqtrader.com/RPCHandler.axd",
+      "original_publisher_url": "https://www.nasdaqtrader.com/Trader.aspx?id=archiveheadlines&cat_id=2",
+      "publisher": "The Nasdaq Stock Market LLC (Nasdaq Trader)",
+      "request_body": "{\"id\":1,\"method\":\"BL_NewsListing.GetArchiveHeadlinesPageData\",\"params\":[\"2\",\"2026\",\"0\"],\"version\":\"1.1\"}",
+      "request_method": "POST",
+      "request_referer": "https://www.nasdaqtrader.com/Trader.aspx?id=archiveheadlines&cat_id=2",
+      "request_url": "https://www.nasdaqtrader.com/RPCHandler.axd",
+      "retrieval_content_type": "application/json; charset=utf-8",
+      "retrieval_http_status": 200,
+      "retrieved_at": "2026-12-19T15:07:54Z",
+      "retrieved_bytes": 28157,
+      "retrieved_sha256": "61fac210d3ca1c5fbd3b9454824212d6025173c850841597c7c03ceac61e9d69",
+      "role": "CONTINUITY_NOTICE_CHECK",
+      "source_format": "NASDAQ_TRADER_ALERT_INDEX_JSONRPC_V1",
+      "stored_encoding": "GZIP_THEN_BASE64_WRAPPED_AT_100_COLUMNS",
+      "stored_file": "sources/nasdaq_eta_index_2026.gz.b64",
+      "stored_file_sha256": "5d974981c02a75ecc4a6ffcd6a491e3acde37582456281da191985839d0bb0a9",
       "venue": "NASDAQ"
     },
     "nyse_arca_2023_2025_hours_calendar": {
