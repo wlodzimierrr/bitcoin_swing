@@ -1931,8 +1931,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       module in their post-freeze lists, which commit `8b2a048` does.
     - **Full suite 19 at `8b2a048`:** 9,950 passed, 3 skipped, 1 xfailed,
       0 failed.
-    - **Next:** its independent exact-hash review, `POSTP1-002V2A-T2`, then
-      R1's implementation.
+    - **Its review:** review 1 FAILED the same day. The blocking finding,
+      T2-1, was the missing post-T1 check of each venue's official notices.
+      The fixes are `1ea934d` and `4376812`: the notice check, stored and
+      tested, found no unscheduled closure, and the definition is now
+      `c73b40bf...cc1983e`. Full suite 20: 9,984 passed, 0 failed.
+    - **Next:** the re-review, then R1's implementation.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
