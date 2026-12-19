@@ -7566,7 +7566,8 @@ calendar architecture, corpus successor, collector or strategy outcome.
 19 9,950 passed, 0 failed); POSTP1-002V2A-T2 review 1 FAIL 2026-12-19 (T2-1 P2,
 T2-2..T2-4 P3); review-fix 1 2026-12-19 (1ea934d, 4376812); re-review 1 FAIL
 (R1-1..R1-2 P2, R1-3..R1-5 P3); review-fix 2 2026-12-19 (8b99c4b; definition
-070ad1d8...48b5e5a; full suite 21 9,989 passed, 0 failed); awaiting re-review 2`
+070ad1d8...48b5e5a; full suite 21 9,989 passed, 0 failed); re-review 2 PASS WITH
+NON-BLOCKING FINDINGS 2026-12-19 (N1-N3 P3, test-only)`
 **Authorized by:** owner ruling Q15: extend the closure table now, so that
 R1 binds the successor directly and the corpus is frozen once
 **Implementation effort:** high
@@ -7926,6 +7927,36 @@ No owner questions.
   2 passed, V5 `95e43ee1...775a89`.
 - **Full suite 21 at `8b99c4b`:** 9,989 passed, 3 skipped, 1 xfailed, 0
   failed.
+
+#### POSTP1-002V2A-T2 re-review 2 (2026-12-19): PASS WITH NON-BLOCKING FINDINGS
+
+In the same Codex session, at `7e9e9b7`. **Every T2 acceptance criterion is
+MET for this exact hash:**
+- **The definition:** `070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a`.
+- **The files:** `c6a4b268...21ae7fd`, `6b547e29...6376277` and
+  `250bbf9e...1f9372`.
+
+The other results:
+- **The prior findings:** R1-1, R1-2, R1-3 and R1-5 are FIXED. R1-4 is
+  PARTLY FIXED; see N3 below. T2-1 to T2-4 are fixed overall.
+- **The notice census:** NYSE's 218 notices with 4 nested updates;
+  Nasdaq's index of 79 entries, ending at ETA2026-79; and Cboe's 19 schedule
+  updates and 24 system notices. Across them, the only full-day closures
+  announced in the window are 2026-11-26, 2026-12-25 and 2027-01-01, all
+  listed.
+- **Reproduction:** all 46 sources verify, and all 50 namespace files
+  reproduce under the three seeds.
+
+The non-blocking findings, all P3 and CONFIRMED:
+
+| Id | Finding |
+| --- | --- |
+| N1 | The notice-clause pattern misses some explicit wording, such as "will close all equity markets on". No closure is missed in the frozen notices. |
+| N2 | The Cboe test does not reconcile each listing with its stated `alerts_count`, so a truncated listing would pass. The stored responses reconcile. |
+| N3 | The Nasdaq.com parser skips a dated row with a blank or unrecognized status, as it does an early close. The stored capture's statuses are all recognized. |
+
+All three concern what the tests would catch in a future replacement
+capture. None touches the frozen namespace or the loader.
 
 #### Safety and authorization result
 
