@@ -44,15 +44,15 @@ SOURCE_INDEX_FILENAME = "source_index.json"
 # Frozen anchors.  A single altered byte in any of these files refuses.
 # *_FILE_SHA256 is SHA-256 over the checked-in file bytes; DEFINITION_SHA256 is
 # the artifact's canonical-JSON definition digest, with the field excluded.
-DEFINITION_SHA256 = "e3bb136ced1b10f92401bc44751d7dee1ab8b9169ece78878fe78c9325dbf057"
+DEFINITION_SHA256 = "c73b40bf3bcced85a906379b7657ab83c6781f966bfc1d81af46fbb17cc1983e"
 DEFINITION_FILE_SHA256 = (
-    "eda96d462d8c14ad1af6ccc37df3378d5844bca9c30064aaa255c245d565a5da"
+    "dcd865d51bca6dbca31c25e0ff135030eb34ab41cd26607e20cb4eadeb701e15"
 )
 CLOSURE_TABLE_FILE_SHA256 = (
-    "69d551e8107234b39965308464fd38f66551ea0cc1fcc476be17bbbc5ed01cd8"
+    "6b547e2951537211d78f335de2b56962f117311ea48c411d53d2cba166376277"
 )
 SOURCE_INDEX_FILE_SHA256 = (
-    "adb2d6adb92e23c0b29471f73100e87be22bfd7ef249f46043b45fe435235019"
+    "eea11568a207ccf7ee164529cc9e5cf6739339ec5c051c68a8a91160f1c68543"
 )
 
 # The predecessor this version reproduces for 2023-2026 (see the definition's

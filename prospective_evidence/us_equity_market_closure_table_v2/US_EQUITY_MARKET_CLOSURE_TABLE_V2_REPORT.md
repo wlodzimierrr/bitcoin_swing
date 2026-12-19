@@ -19,10 +19,10 @@ of the table itself. The citations and stored source bytes are audit aids.
 
 | Item | SHA-256 |
 | --- | --- |
-| Definition (canonical JSON digest) | `e3bb136ced1b10f92401bc44751d7dee1ab8b9169ece78878fe78c9325dbf057` |
-| `us_equity_market_closure_table_v2_definition.json` (file bytes) | `eda96d462d8c14ad1af6ccc37df3378d5844bca9c30064aaa255c245d565a5da` |
-| `closure_table.json` (file bytes) | `69d551e8107234b39965308464fd38f66551ea0cc1fcc476be17bbbc5ed01cd8` |
-| `source_index.json` (file bytes) | `adb2d6adb92e23c0b29471f73100e87be22bfd7ef249f46043b45fe435235019` |
+| Definition (canonical JSON digest) | `c73b40bf3bcced85a906379b7657ab83c6781f966bfc1d81af46fbb17cc1983e` |
+| `us_equity_market_closure_table_v2_definition.json` (file bytes) | `dcd865d51bca6dbca31c25e0ff135030eb34ab41cd26607e20cb4eadeb701e15` |
+| `closure_table.json` (file bytes) | `6b547e2951537211d78f335de2b56962f117311ea48c411d53d2cba166376277` |
+| `source_index.json` (file bytes) | `eea11568a207ccf7ee164529cc9e5cf6739339ec5c051c68a8a91160f1c68543` |
 
 ## Coverage
 
@@ -61,6 +61,26 @@ ten 2026 closures, so no unscheduled 2026 closure is known at freeze time.
 Early closes and the venues' overnight or extended sessions are out of
 scope. The NYSE 2027 table's footnotes concern when NYSE Arca's overnight
 session resumes around a holiday; they change no full-day closure.
+
+## Continuity check
+
+An exchange can announce a full-day closure separately and leave its annual
+schedule unchanged, as NYSE and Nasdaq did for 2025-01-09. Each venue's
+official notice channel was therefore checked from V1's freeze (2026-09-29)
+through this version's (2026-12-19), and the evidence is stored here:
+
+- **NYSE:** all 218 Trader Updates published in the window. The only
+  closure notices are Thanksgiving (2026-11-26) and Christmas and New Year
+  (2026-12-25 and 2027-01-01).
+- **Nasdaq:** every Equity Trader Alert from ETA2026-54 through ETA2026-80.
+  The only closure notices are the Thanksgiving and Christmas/New Year
+  reminders. ETA2026-55, a gap before the window, and ETA2026-80, the end of
+  the sequence, return Nasdaq Trader's not-found page.
+- **Cboe:** its holiday CSV lists unscheduled closures too (its 2025 edition
+  lists 2025-01-09); the December 2026 edition lists only the ten scheduled
+  2026 closures.
+
+No unscheduled closure is known at freeze time.
 
 ## Successors
 

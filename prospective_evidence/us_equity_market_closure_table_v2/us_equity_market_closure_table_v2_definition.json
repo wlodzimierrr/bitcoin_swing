@@ -21,10 +21,83 @@
   },
   "citation_authority_statement": "The per-venue citations and the stored source bytes in sources/ are audit aids. They let a reviewer re-hash the retrieved documents offline and re-derive every row. They are not an authority mechanism: the authority of this table is the exact-hash review of the table itself, exactly as for any other frozen constant in this repository. There is no runtime acquisition, worker, verifier or origin authority.",
   "closure_table_file": "closure_table.json",
-  "closure_table_file_sha256": "69d551e8107234b39965308464fd38f66551ea0cc1fcc476be17bbbc5ed01cd8",
+  "closure_table_file_sha256": "6b547e2951537211d78f335de2b56962f117311ea48c411d53d2cba166376277",
   "consumers": {
     "EPIC_X": "POSTP1-001V2R1 binds this table's exact hash as the genesis entry of CLOSURE_TABLE_RELEASE_LEDGER_V1; R1's implementation cannot freeze before POSTP1-002V2A-T2 passes.",
     "EPIC_Y": "Not a consumer. EPIC Y, including RBT-006's frozen code, keeps consuming US_EQUITY_MARKET_CLOSURE_TABLE_V1, which this version leaves byte-identical."
+  },
+  "continuity_notice_check": {
+    "CBOE_BZX": {
+      "channel": "Cboe's US equities holiday CSV, which lists unscheduled closures as well as scheduled ones: its 2025 edition, stored for V1, lists the 2025-01-09 National Day of Mourning.",
+      "result": "NO_UNSCHEDULED_CLOSURE",
+      "source_ids": [
+        "cboe_bzx_2025_holiday_schedule_csv",
+        "cboe_bzx_2027_holiday_schedule_csv"
+      ],
+      "what_was_checked": "The edition retrieved 2026-12-18 lists exactly V1's ten scheduled 2026 closures and no other 2026 date."
+    },
+    "NASDAQ": {
+      "channel": "Nasdaq Trader Equity Trader Alerts, numbered sequentially (the 2025-01-09 closure was ETA2024-86)",
+      "closure_notices": [
+        "ETA2026-69 (2026-11-13), Thanksgiving: closed 2026-11-26",
+        "ETA2026-79 (2026-12-15), Christmas and New Year: closed 2026-12-25 and 2027-01-01"
+      ],
+      "not_found": [
+        "ETA2026-55",
+        "ETA2026-80"
+      ],
+      "not_found_rationale": "Both return Nasdaq Trader's not-found page. ETA2026-80 is the end of the sequence at retrieval. ETA2026-55 is a gap between ETA2026-54 (2026-09-26) and ETA2026-56 (2026-09-28), before the window; no archived copy exists. The Cboe CSV, which lists unscheduled closures for the whole of 2026, and the NYSE notices cover the window independently.",
+      "notice_misprint": "ETA2026-79 writes 'Friday, January 1, 2026' for the New Year closure. Friday 1 January falls in 2027, the closure this table lists; 1 January 2026 was a Thursday.",
+      "result": "NO_UNSCHEDULED_CLOSURE",
+      "source_ids": [
+        "nasdaq_eta2026_054",
+        "nasdaq_eta2026_055",
+        "nasdaq_eta2026_056",
+        "nasdaq_eta2026_057",
+        "nasdaq_eta2026_058",
+        "nasdaq_eta2026_059",
+        "nasdaq_eta2026_060",
+        "nasdaq_eta2026_061",
+        "nasdaq_eta2026_062",
+        "nasdaq_eta2026_063",
+        "nasdaq_eta2026_064",
+        "nasdaq_eta2026_065",
+        "nasdaq_eta2026_066",
+        "nasdaq_eta2026_067",
+        "nasdaq_eta2026_068",
+        "nasdaq_eta2026_069",
+        "nasdaq_eta2026_070",
+        "nasdaq_eta2026_071",
+        "nasdaq_eta2026_072",
+        "nasdaq_eta2026_073",
+        "nasdaq_eta2026_074",
+        "nasdaq_eta2026_075",
+        "nasdaq_eta2026_076",
+        "nasdaq_eta2026_077",
+        "nasdaq_eta2026_078",
+        "nasdaq_eta2026_079",
+        "nasdaq_eta2026_080"
+      ],
+      "what_was_checked": "Every alert from ETA2026-54 through ETA2026-80, retrieved 2026-12-19."
+    },
+    "NYSE_ARCA": {
+      "channel": "NYSE Trader Updates, the notification history every NYSE market posts its notices to",
+      "closure_notices": [
+        "2026-11-13, Thanksgiving: closed 2026-11-26",
+        "2026-12-14, Christmas and New Year: closed 2026-12-25 and 2027-01-01"
+      ],
+      "result": "NO_UNSCHEDULED_CLOSURE",
+      "source_ids": [
+        "nyse_trader_updates_20260929_20261219"
+      ],
+      "what_was_checked": "All 218 notices published in the window, retrieved in one response on 2026-12-19. The 'trading to be suspended' notices concern individual bonds, not a market closure."
+    },
+    "result": "NO_UNSCHEDULED_CLOSURE_KNOWN_AT_FREEZE",
+    "rule": "An exchange can announce a full-day closure separately and leave its annual schedule unchanged, as NYSE and Nasdaq did for 2025-01-09. So each venue's official notice channel was checked from V1's freeze on 2026-09-29 through this version's freeze on 2026-12-19. The only closures announced were scheduled ones the table lists.",
+    "window": {
+      "end": "2026-12-19",
+      "start": "2026-09-29"
+    }
   },
   "contract_version": "US_EQUITY_MARKET_CLOSURE_TABLE_V2",
   "coverage_end": "2027-12-31",
@@ -38,7 +111,7 @@
     2026,
     2027
   ],
-  "definition_sha256": "e3bb136ced1b10f92401bc44751d7dee1ab8b9169ece78878fe78c9325dbf057",
+  "definition_sha256": "c73b40bf3bcced85a906379b7657ab83c6781f966bfc1d81af46fbb17cc1983e",
   "early_close_rationale": "Early closes (for example the 1:00 p.m. ET sessions after Thanksgiving and before Christmas) are deliberately out of scope. Trading occurs on those days, the listing venues publish them separately from full-day closures, and ETF flow records exist for them. Treating an early close as a closure would remove a real publication date from the flow owner's trailing window and change feature values. Only full-day closures enter this table.",
   "early_closes_out_of_scope": true,
   "extended_session_rationale": "NYSE Arca Equities' overnight trading session and Nasdaq's Global Trading Session are out of scope, as early closes are. A full-day closure is a day on which the regular session is closed at every listing venue. The venues' notes on when an overnight session resumes around a holiday change no full-day closure.",
@@ -53,7 +126,7 @@
   "pre_data": true,
   "predecessor": {
     "closure_table_file_sha256": "4a7a5a25d19ead02619e83af6dd99574372450a08d1daac17973947911ee241d",
-    "continuity_check": "Each venue's late-2026 document cited for 2027 also lists exactly V1's ten 2026 closures, so no unscheduled 2026 closure is known at freeze time.",
+    "continuity_check": "Each venue's late-2026 annual schedule cited for 2027 also lists exactly V1's ten 2026 closures, and each venue's official notice channel, checked from V1's freeze through this version's (continuity_notice_check), announced no unscheduled closure. No unscheduled 2026 closure is known at freeze time.",
     "contract_version": "US_EQUITY_MARKET_CLOSURE_TABLE_V1",
     "definition_file_sha256": "0692e778a8a20e87cfa9b7c40b0d1af37b201e870d448d683ee467b7124456fe",
     "definition_sha256": "2292388e4a91c1617275ac20ed9d6b45e4b9678525c020e1ccc6fc36a01d1710",
@@ -100,9 +173,9 @@
     }
   },
   "runtime_acquisition": false,
-  "source_count": 15,
+  "source_count": 43,
   "source_index_file": "source_index.json",
-  "source_index_file_sha256": "adb2d6adb92e23c0b29471f73100e87be22bfd7ef249f46043b45fe435235019",
+  "source_index_file_sha256": "eea11568a207ccf7ee164529cc9e5cf6739339ec5c051c68a8a91160f1c68543",
   "status": "FROZEN_AWAITING_INDEPENDENT_EXACT_HASH_XHIGH_TICKET_REVIEW",
   "successor_rule": "Under POSTP1-001V2R1's CLOSURE_TABLE_SUCCESSOR_RULE_V1 and CLOSURE_TABLE_RELEASE_LEDGER_V1 (rulings Q18, Q22, Q26) this version is the genesis entry of the release ledger. A later EXTENSION must reproduce the rows of its epoch's baseline and of the earlier extensions in that epoch, and pass its own exact-hash review. An in-coverage correction is an AMENDMENT with its own ticket and a new epoch, whose baseline it becomes.",
   "venue_agreement_rule": "A date is a closure only when all three listing venues are closed. A covered date on which the venues disagree is recorded with its per-venue rows and agreement VENUE_DISAGREEMENT, and the loader refuses any range containing it until an amended frozen version defines the rule.",
