@@ -236,7 +236,10 @@ def _parse_nasdaq_com_html(text: str) -> dict[int, dict[date, str]]:
             assert match is not None, cells
             assert int(match.group(3)) == year, (year, when)
             if status.lower() != "closed":
-                continue  # early close: trading occurs, out of scope
+                # an early close, where trading occurs, is out of scope; any other
+                # status, blank or unknown, refuses rather than being skipped
+                assert re.fullmatch(r"\d{1,2}:\d{2} [ap]\.m\.(?: ET)?", status), cells
+                continue
             parsed[year][date(year, MONTHS[match.group(1)], int(match.group(2)))] = name
     assert parsed and all(parsed.values()), "no Nasdaq closures parsed"
     return parsed
@@ -1184,7 +1187,8 @@ SPOKEN_DATE = (
 # A full-day closure clause, as in "will be closed on", "will close markets on" or
 # "remain closed on"; it ends where the notice turns to an early close or a reason.
 CLOSED_CLAUSE = (
-    r"(?is)\b(?:be closed|close (?:its |all |the |their )?markets|remain closed) on (.{0,200}?)"
+    r"(?is)\b(?:be closed|remain closed|closed for trading|(?:will|to) close"
+    r"|close (?:[\w.&-]+ ){0,4}markets?) on (.{0,200}?)"
     r"(?=\s*,?\s*and will\b|\s*,?\s*in observance\b|\s*,?\s*to honor\b|\.(?:\s|$))"
 )
 # Closure wording in a headline, as in "Exchanges to Close" or the 2025 "Will
@@ -1313,7 +1317,7 @@ def test_nasdaq_announced_no_unscheduled_closure_in_the_window() -> None:
     index = _nasdaq_index()
     newest = max(index)
     assert newest == 79 and index[79][0] == date(2026, 12, 15)  # the endpoint at freeze
-    assert set(range(54, 80)) <= set(index)
+    assert set(index) == set(range(1, 80))  # every 2026 alert, none skipped
     assert 80 not in index
     assert index[55] == (date(2026, 9, 24), "FINRA/Nasdaq TRF Software Changes Scheduled for November 2nd, 2026")
     in_window = sorted(number for number, (day, _) in index.items() if WINDOW_START <= day <= WINDOW_END)
@@ -1353,8 +1357,11 @@ def test_cboe_announced_no_unscheduled_closure_in_the_window() -> None:
     assert date(2026, 11, 27) in early_closes
     named: set[date] = set()
     for source_id in ("cboe_schedule_updates_2026", "cboe_system_notices_2026"):
-        alerts = json.loads(_stored_bytes(source_id))["alerts"]
-        assert alerts
+        listing = json.loads(_stored_bytes(source_id))
+        alerts = listing["alerts"]
+        assert alerts and listing["success"] is True
+        assert len(alerts) == listing["alerts_count"]  # the listing is not truncated
+        assert len({alert["id"] for alert in alerts}) == len(alerts)
         for alert in alerts:
             if "publication_dt" in alert:
                 published = date.fromisoformat(alert["publication_dt"])
@@ -1405,3 +1412,59 @@ def test_a_closure_written_only_in_a_notice_body_is_caught() -> None:
     found = _announced_closed_dates(body, published=date(2026, 10, 5))
     assert found == {date(2026, 10, 12)}
     assert not found <= SCHEDULED
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "will close all equity markets on Monday, December 14, 2026.",
+        "will close on Monday, December 14, 2026, to honor the day.",
+        "will remain closed on Monday, December 14, 2026.",
+        "markets will be closed for trading on Monday, December 14, 2026.",
+    ],
+)
+def test_the_closure_clause_reads_each_explicit_wording(wording: str) -> None:
+    """Review finding N1: each explicit full-day closure wording is read."""
+
+    text = "Routine update. The NYSE " + wording
+    assert _announced_closed_dates(text, published=date(2026, 12, 1)) == {date(2026, 12, 14)}
+
+
+def test_the_closure_clause_leaves_early_closes_aside() -> None:
+    for text in (
+        "Regular trading sessions will close for all markets at 1:00 p.m. Eastern Time (ET).",
+        "Nasdaq will close early on Friday, November 27, in observance of the Thanksgiving holiday.",
+    ):
+        assert _announced_closed_dates(text, published=date(2026, 11, 13)) == set()
+
+
+@pytest.mark.parametrize("status", ["", "Status unavailable"])
+def test_the_nasdaq_com_parser_refuses_an_unreadable_status(status: str) -> None:
+    """Review finding N3: a blank or unknown status refuses, unlike an early close."""
+
+    raw = _stored_bytes("nasdaq_2027_holiday_schedule").decode("utf-8")
+    start = raw.index("March 26, 2027")
+    row_start, row_end = raw.rindex("<tr", 0, start), raw.index("</tr>", start)
+    row = raw[row_start:row_end]
+    last = re.findall(r"(?is)<td[^>]*>.*?</td>", row)[-1]
+    changed = raw[:row_start] + row.replace(last, f"<td>{status}</td>") + raw[row_end:]
+    with pytest.raises(AssertionError):
+        _parse_nasdaq_com_html(changed)
+
+
+def test_a_truncated_cboe_listing_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review finding N2: a listing with fewer notices than its stated count refuses."""
+
+    original = _stored_bytes
+
+    def truncated(source_id: str) -> bytes:
+        data = original(source_id)
+        if source_id != "cboe_system_notices_2026":
+            return data
+        listing = json.loads(data)
+        listing["alerts"] = listing["alerts"][1:]
+        return json.dumps(listing).encode()
+
+    monkeypatch.setitem(globals(), "_stored_bytes", truncated)
+    with pytest.raises(AssertionError):
+        test_cboe_announced_no_unscheduled_closure_in_the_window()
