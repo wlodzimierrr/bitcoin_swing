@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-17
+- **Last updated:** 2026-12-19
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1916,7 +1916,23 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   order for conflicting liquidation surfaces, was resolved in the design
   text. **The design is final.** Next: the implementation. Its freeze
   waits for POSTP1-002V2A-T2 PASS (the closure table extended past 2026),
-  since R1 binds T2's exact hash. No code is written yet.
+  since R1 binds T2's exact hash. No R1 code is written yet.
+  - **POSTP1-001V2A-T2, taken first (owner, 2026-12-18): IMPLEMENTED
+    2026-12-19.** It freezes `US_EQUITY_MARKET_CLOSURE_TABLE_V2`:
+    - **Content:** V1's 41 rows unchanged, plus the ten 2027 closures,
+      2023-01-01 through 2027-12-31.
+    - **Sources:** all three venues publish 2027; Nasdaq is cited through
+      the archived capture of its own page.
+    - **Hashes and commits:** definition `e3bb136c...dbf057`, commit
+      `050d75f`.
+    - **V1:** untouched, and EPIC Y keeps it.
+    - **The guard update:** full suite 18 failed only on two EPIC Y V1
+      frozen-code guards. The owner ruled on 2026-12-19 to list each EPIC X
+      module in their post-freeze lists, which commit `8b2a048` does.
+    - **Full suite 19 at `8b2a048`:** 9,950 passed, 3 skipped, 1 xfailed,
+      0 failed.
+    - **Next:** its independent exact-hash review, `POSTP1-002V2A-T2`, then
+      R1's implementation.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
@@ -3354,7 +3370,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   **BLOCKED** behind V2R1 and its review. POSTP1-001V2A-I2 is **SUPERSEDED —
   NOT REQUIRED**. Collection is **NOT AUTHORIZED** and observations remain
   **0**. No real Stage-B evaluation ran
-- **Next dependency-satisfied EPIC X ticket:** **`POSTP1-001V2R1`**, bounded
+- **Next dependency-satisfied EPIC X ticket:** **`POSTP1-002V2A-T2`**, the
+  independent exact-hash review of the closure table V2 (2026-12-19), then the
+  implementation of **`POSTP1-001V2R1`** (design final 2026-12-18), bounded
   correction of the seven V2 findings and freeze of the new corpus hash with
   reviewed `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as `market_holidays` owner.
   The T1 exact-hash review **PASS** at `2292388e...1d1710` satisfies its

@@ -7562,8 +7562,9 @@ calendar architecture, corpus successor, collector or strategy outcome.
 
 ## POSTP1-001V2A-T2 — `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`
 
-**Status:** `PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15
-(2026-12-17); not started`
+**Status:** `IMPLEMENTED 2026-12-19 (050d75f, guard update 8b2a048; full suite
+19 9,950 passed, 0 failed) — AWAITING POSTP1-002V2A-T2 INDEPENDENT EXACT-HASH
+xHIGH TICKET REVIEW`
 **Authorized by:** owner ruling Q15: extend the closure table now, so that
 R1 binds the successor directly and the corpus is frozen once
 **Implementation effort:** high
@@ -7623,6 +7624,168 @@ A new version of the closure table, never an edit of T1:
 
 A successful implementation authorizes only `POSTP1-002V2A-T2`. A T2 review
 PASS satisfies R1's table dependency. R1 binds T2's exact hash.
+
+### Implementation Notes
+
+**Implementation commit:** `050d75f`, with the guard update `8b2a048`
+**Definition hash:** `e3bb136ced1b10f92401bc44751d7dee1ab8b9169ece78878fe78c9325dbf057`
+**Namespace:** `prospective_evidence/us_equity_market_closure_table_v2/`
+**Owner module:** `btc_predictor/research/us_equity_market_closures_v2.py`
+**Execution classification at implementation freeze:**
+`US_EQUITY_MARKET_CLOSURE_TABLE_V2_READY_FOR_XHIGH_TICKET_REVIEW`
+
+#### What was frozen
+
+Three hash-bound files, plus fifteen stored official source documents: V1's
+twelve, copied byte-for-byte, and three new ones for 2027.
+
+| File | SHA-256 over the file bytes |
+| --- | --- |
+| `us_equity_market_closure_table_v2_definition.json` | `eda96d46...65a5da` |
+| `closure_table.json` | `69d551e8...ed01cd8` |
+| `source_index.json` | `adb2d6ad...235019` |
+
+`definition_sha256` is the canonical-JSON digest of the definition with the
+field excluded, by V1's rule. The definition binds the other two files by their
+byte hashes, and binds V1 as its predecessor: V1's definition hash and all three
+V1 file hashes.
+
+#### Coverage
+
+`2023-01-01` through `2027-12-31`, with all three venues sourced for every
+year. The sources for 2027 were retrieved on 2026-12-18:
+
+| Venue | Source | Years it lists |
+| --- | --- | --- |
+| NYSE Arca | NYSE "Holidays & Trading Hours", live | 2026, 2027, 2028 |
+| Nasdaq | Nasdaq's own holiday-schedule page, through the Internet Archive's 2026-12-14 capture | 2026, 2027 |
+| Cboe BZX | Cboe US equities holiday CSV, live | 2026, 2027 |
+
+2028 is published by NYSE alone, so it stays outside coverage and the loader
+refuses it.
+
+**Why Nasdaq is an archived copy.** Nasdaq's live page serves its table only to
+an interactive browser and refused every automated client tried: `curl` and the
+fetch tool. The `nasdaqtrader.com` calendar URL that V1 cited now redirects
+there. Its last archived captures, of 2026-11-01 to 11-03, still showed 2026
+only. The 2026-12-14 capture is of Nasdaq's own page, which V1's archived-source
+rule permits, and the definition states the reason.
+
+#### Rows
+
+There are 51 rows:
+- **V1's 41**, 2023-2026, carried unchanged as exact JSON objects, citations
+  included;
+- **ten for 2027**, all `SCHEDULED_HOLIDAY` and `ALL_VENUES_CLOSED`.
+
+| Date | Weekday | NYSE | Nasdaq | Cboe |
+| --- | --- | --- | --- | --- |
+| 2027-01-01 | Friday | New Year's Day | New Year's Day | New Year's Day |
+| 2027-01-18 | Monday | Martin Luther King, Jr. Day | MLK, Jr. Day | Martin Luther King Jr. Day |
+| 2027-02-15 | Monday | Washington's Birthday | Presidents Day | Presidents' Day |
+| 2027-03-26 | Friday | Good Friday | Good Friday | Good Friday |
+| 2027-05-31 | Monday | Memorial Day | Memorial Day | Memorial Day |
+| 2027-06-18 | Friday | Juneteenth National Independence Day | Juneteenth | Juneteenth Observed |
+| 2027-07-05 | Monday | Independence Day | Independence Day (Observed) | Independence Day Observed |
+| 2027-09-06 | Monday | Labor Day | Labor Day | Labor Day |
+| 2027-11-25 | Thursday | Thanksgiving Day | Thanksgiving Day | Thanksgiving Day |
+| 2027-12-24 | Friday | Christmas Day | Christmas Eve | Christmas Day Observed |
+
+Each venue's wording is kept verbatim in `source_name_in_document`. For
+2027-12-24 Nasdaq writes "Christmas Eve" with status Closed; NYSE and Cboe
+write the observed Christmas Day.
+
+**No venue disagreements:**
+- **2027:** the three venues agree on all ten dates, and the independent
+  rule-based computation reproduces them.
+- **2026 continuity:** each 2027 document also lists exactly V1's ten 2026
+  closures, so no unscheduled 2026 closure is known at freeze time.
+
+**Out of scope:**
+- **Early closes and extended sessions,** as in V1. This covers NYSE Arca's
+  overnight session and Nasdaq's Global Trading Session.
+- **The NYSE 2027 table's footnotes,** which say when NYSE Arca's overnight
+  session resumes around a holiday. They change no full-day closure.
+
+#### Parsers
+
+The tests re-parse every stored document. Two of the three 2027 documents
+changed format since V1, so they have new parser versions in the test module.
+V1's parsers are unchanged.
+
+| Format | Source | Change |
+| --- | --- | --- |
+| `NYSE_HOURS_CALENDAR_HTML_V2` | NYSE | Footnote markers are now `<sup>` digits glued to the dates, as in "Friday, March 26<sup>3</sup>". V2 strips them, then applies V1's parser. A test shows V1's parser refuses the new page. |
+| `NASDAQ_COM_HOLIDAY_SCHEDULE_HTML_V1` | Nasdaq | One (holiday, date, status) table per year. |
+| `CBOE_EQUITIES_HOLIDAY_CSV_V1` | Cboe | V1's parser, unchanged. |
+
+#### Loader
+
+`btc_predictor/research/us_equity_market_closures_v2.py` exposes
+`load_closures(start, end) -> frozenset[date]`. It mirrors V1's loader line for
+line, with V2's anchors and coverage. It is self-contained and reads nothing
+from V1. It also exposes V1's version and definition hash as
+`PREDECESSOR_TABLE_VERSION` and `PREDECESSOR_DEFINITION_SHA256`, for
+information only.
+
+#### Validation
+
+`btc_predictor/tests/test_us_equity_market_closures_v2.py` has 199
+deterministic offline tests, all passing. It carries every V1 test adapted to
+V2, plus:
+- **V1 untouched:** V1's own frozen anchors still verify.
+- **The predecessor binding:** the definition binds V1 exactly.
+- **Carried unchanged:** every V1 row is carried by exact JSON equality, and
+  every V1 source by equal index entry and equal stored bytes.
+- **The new sources:** only the three 2027 sources are new, one per venue.
+- **The loaders agree** over V1's whole coverage.
+- **2026 continuity:** each 2027 document lists exactly V1's 2026 closures.
+- **2028** is NYSE's alone and refuses.
+- **The 2027 rows** are the ten agreed closures.
+- **The parsers:** the NYSE page needs the V2 parser.
+- **Nasdaq's archived copy:** the source is a capture of Nasdaq's own page.
+- **The definition** records the scope, the consumers and the successor
+  rule.
+- **The owner effect:** a 2027 flow window over Good Friday fails closed
+  with the empty default, completes with V2, and V1 refuses its coverage.
+
+**Isolation regressions,** all passing:
+- **The diff:** `git status` shows only new files, so V1's namespace and
+  module are byte-identical, and nothing under `data/`, `research_artifacts/`
+  or a frozen EPIC Y path changed.
+- **V5, the corpus and ETF flows:** 407 passed with 2 known skips, and V5
+  recomputes to `95e43ee1...775a89`.
+- **PAD5 subset:** 5 passed. **PAD4-R5:** 2 passed.
+- **Checks:** `compileall` and `git diff --check` pass.
+
+**Determinism:**
+- **The build:** the namespace was rebuilt from scratch in three separate
+  roots under `PYTHONHASHSEED` 0, 1 and 8675309, from another working
+  directory, and its fingerprint `931a81ad...9f67993f` matched each time.
+- **The loader** returns identical output in fresh processes run from
+  `/tmp`.
+- **The builder:** `~/rbt105_scratch/postp1/t2/build_t2.py` is a scratch
+  aid, not committed, as with V1.
+
+**The full suite:** full suite 18 at `050d75f` gave 9,948 passed and 2 failed. Both failures
+were EPIC Y V1 frozen-code guards (`test_research_backtest_runner`,
+`test_research_backtest_diagnosis`), which compare every loaded
+`btc_predictor` module with the frozen commit `2be45ad`. The new loader
+postdates that commit. The owner ruled on 2026-12-19 to add each EPIC X
+module to both guards' post-freeze lists, as `holdout_collect` was, rather
+than generalize the guards. Each guard still asserts that a listed module
+is absent from the frozen commit. Commit `8b2a048` makes that change; the
+T2 module and both complete guard modules then gave 355 passed. **Full
+suite 19 at `8b2a048`: 9,950 passed, 3 skipped, 1 xfailed, 0 failed**.
+
+#### Safety and authorization result
+
+- **Data:** pre-data, with zero observations.
+- **What it authorizes:** a successful implementation authorizes only
+  `POSTP1-002V2A-T2`. Its PASS satisfies `POSTP1-001V2R1`'s table dependency.
+- **Collection** remains NOT AUTHORIZED.
+- **BTC-019** is UNTOUCHED and its sealed sample unopened.
+- **Unchanged:** Epic T, EPIC Y and V1.
 
 ## POSTP1-001V2R1 — `CORRECT_AND_REFREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_R1`
 
@@ -9461,8 +9624,8 @@ revision, with rulings D1-D4 and Q1-Q29.
 | PAD5 owner scoping decision | `DECIDE_ETF_CALENDAR_SCOPE_AFTER_PAD5_V1`: owner decision; proof-grade runtime ETF calendar authority is not required and the calendar proof-architecture program is closed | COMPLETE / FROZEN US EQUITY MARKET CLOSURE TABLE SELECTED; I2 SUPERSEDED; NO PAD5-R1 / NO PAD6 |
 | POSTP1-001V2A-T1 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V1`: static, reviewed, hash-bound full-day closure table and loader for the `market_holidays` owner parameter; frozen at `2292388e...1d1710`, 41 rows over 2023-01-01..2026-12-31, no venue disagreement | COMPLETE / PASS — independent exact-hash xHigh ticket review 2026-09-30 |
 | POSTP1-002V2A-T1 | independent exact-hash xHigh ticket review of the closure table `2292388e...1d1710` | COMPLETE / PASS |
-| POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | PROPOSED — authorized by POSTP1-001V2R1 owner ruling Q15 (2026-12-17); BLOCKED if a venue has not published 2027 |
-| POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | NOT STARTED (dependency POSTP1-001V2A-T2) |
+| POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — definition `e3bb136c...dbf057`, 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); awaiting POSTP1-002V2A-T2 |
+| POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | READY — dependency POSTP1-001V2A-T2 implemented |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
 | POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with `US_EQUITY_MARKET_CLOSURE_TABLE_V1` as the `market_holidays` owner; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; next the implementation, whose freeze waits for T2 (dependency POSTP1-002V2A-T1 PASS satisfied; POSTP1-002V2A-T2 PASS required before the implementation freezes) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
