@@ -307,13 +307,13 @@ def test_every_plan_carries_the_facts_v1_states() -> None:
 @pytest.mark.parametrize(
     "entry",
     [
-        {"schedule": C.HOURLY, "family": "nonexistent", "identity": {"provider": "p"}},
+        {"schedule": C.hourly_schedule(), "family": "nonexistent", "identity": {"provider": "p"}},
         {"schedule": {"kind": "INTERVAL", "period_seconds": 3600, "phase_seconds": 3600},
          "family": C.FAMILY_FUNDING,
          "identity": {"exchange": "e", "instrument": "i", "provider": "p", "symbol": "s"}},
         {"schedule": {"kind": "WEEKLY"}, "family": C.FAMILY_FUNDING,
          "identity": {"exchange": "e", "instrument": "i", "provider": "p", "symbol": "s"}},
-        {"schedule": C.HOURLY, "family": C.FAMILY_FUNDING, "identity": {"provider": "p"}},
+        {"schedule": C.hourly_schedule(), "family": C.FAMILY_FUNDING, "identity": {"provider": "p"}},
     ],
 )
 def test_an_invalid_plan_entry_refuses(entry) -> None:
@@ -806,7 +806,7 @@ def test_a_native_record_under_an_adverse_label_still_reaches_the_selector() -> 
 def test_a_plan_cannot_change_a_family_v1_fixes() -> None:
     """S1-4: V1's stated families are frozen exactly."""
 
-    extra_cvd = {"family": C.FAMILY_CVD, "schedule": C.HOURLY,
+    extra_cvd = {"family": C.FAMILY_CVD, "schedule": C.hourly_schedule(),
                  "identity": {"instrument": "XBT/EUR", "market_type": "spot", "provider": "other"}}
     with pytest.raises(C.CaptureRefused, match="changes a family V1 fixes"):
         C.build_capture_plan("extra", [*C.frozen_plan_facts(), extra_cvd])
@@ -825,7 +825,7 @@ def test_the_plan_schedules_express_v1s_poll_clock_and_any_interval() -> None:
     }
     assert mcap["schedule"]["poll_minute"] == v1.MARKET_CAP_POLL_MINUTE
     bad_poll = {"family": C.FAMILY_GENERIC, "identity": {"provider": "p", "series_id": "VIX", "series_type": "macro"},
-                "schedule": {**C.MARKET_CAP_POLL, "poll_minute": 30}}
+                "schedule": {**C.market_cap_poll_schedule(), "poll_minute": 30}}
     with pytest.raises(C.CaptureRefused, match="poll clock"):
         C.build_capture_plan("bad-poll", [*C.frozen_plan_facts(), bad_poll])
     eight_hours = {"family": C.FAMILY_FUNDING, "schedule": {"kind": "INTERVAL", "period_seconds": 28800,
@@ -886,3 +886,115 @@ def test_a_malformed_sealed_native_record_is_a_typed_refusal() -> None:
     assert census.key_outcomes[_mcap_key(required)] == C.OUTCOME_CONTRADICTORY
     assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
     assert bad["record_sha256"] in census.contradictory_attempts
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 re-review 1 findings S1R1-1..S1R1-5
+# --------------------------------------------------------------------------- #
+
+
+def _mcap_run(natives, attempts, *, history_days=3, extra_records=None):
+    resolver = si.PersistedEvidenceResolver.from_objects(*natives)
+    if extra_records:
+        resolver = si.PersistedEvidenceResolver(records={**resolver.records, **extra_records})
+    receipts = _chain([attempts], genesis=MCAP_DECISION)
+    chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"], epoch_id=EPOCH,
+                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION)
+    return C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
+                        attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
+                        scope_arguments={"history_days": history_days}), resolver
+
+
+def test_a_census_length_cannot_hide_a_certified_refusal() -> None:
+    """S1R1-1: V1 receives every admitted native record, whatever history_days asks."""
+
+    required, natives = _mcap_natives()
+    older = required - timedelta(days=2)
+    tie = _prospective_market_cap(older, "1999999999",
+                                  available_at=natives[2].as_record()["available_at"], revision="2")
+    natives = [*natives, tie]
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    census, resolver = _mcap_run(natives, attempts, history_days=1)
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and "share one available_at" in census.scope.reason
+    with pytest.raises(v1.ProspectiveCorpusError, match="share one available_at"):
+        v1.select_market_cap_revisions_for_decision(natives, decision_time=MCAP_DECISION, resolver=resolver)
+
+
+def test_an_unusable_twin_does_not_block_binding_a_valid_winner() -> None:
+    """S1R1-2: the winner is bound under V1's own eligibility rules."""
+
+    natives = _cvd_natives()
+    stamp = START + timedelta(hours=11)
+    winner = natives[22].as_record()  # spot, hour 11
+    completeness = v1.CvdHourCompleteness(
+        spot=_stream_interval(v1.CVD_SPOT_PROVIDER_ID, stamp, epoch_ended_at=stamp + timedelta(minutes=59),
+                              end_reason="RECONNECT", finalized_at=winner["available_at"]),
+        perp=_cvd_hour_completeness(stamp, spot_value="1", perp_value="-12",
+                                    finalized_at=winner["available_at"]).perp,
+    )
+    twin = v1.ProspectiveCvdAggregateObservation(completeness=completeness, market_type="spot", revision=2)
+    assert twin.as_record()["available_at"] == winner["available_at"]
+    natives = [*natives, twin]
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    census, resolver = _census(natives, attempts)
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert len(_direct_cvd(natives, resolver)) == 42
+    assert winner["record_sha256"] in census.selected_native_sha256s
+    assert twin.as_record()["record_sha256"] not in census.selected_native_sha256s
+
+
+def test_an_attempt_declaring_a_false_extra_key_refuses_the_scope() -> None:
+    """S1R1-3: a wired native record's attempt declares exactly its key."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    padded = C.build_attempt(attempt_id="obs-padded", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
+                             covered_key_ids=[_mcap_key(required), _mcap_key(required + timedelta(days=5))],
+                             native_record_sha256=attempts[0]["native_record_sha256"])
+    attempts[0] = padded
+    census, _ = _mcap_run(natives, attempts)
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and census.scope.reason.startswith("CAPTURE_KEY_MISMATCH")
+    assert census.key_mismatch_attempts == (padded["record_sha256"],)
+
+
+def test_a_sealed_observation_without_its_native_record_refuses_the_scope() -> None:
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    hollow = L._sealed({**{k: v for k, v in attempts[1].items() if k != "record_sha256"},
+                        "attempt_id": "obs-hollow", "native_record_sha256": None})
+    census, _ = _mcap_run(natives, [*attempts, hollow])
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert census.scope.reason.startswith("CAPTURE_ATTEMPT_MALFORMED")
+    assert census.malformed_attempts == (hollow["record_sha256"],)
+
+
+def test_changing_a_returned_fact_never_changes_the_frozen_schedule() -> None:
+    """S1R1-4: the poll clock's authority is V1's constants; exports are detached."""
+
+    fact = next(f for f in C.frozen_plan_facts() if f["family"] == C.FAMILY_MARKET_CAP)
+    fact["schedule"]["attempt_offsets_minutes"].append(11)
+    C.market_cap_poll_schedule()["attempt_offsets_minutes"].append(12)
+    assert C.market_cap_poll_schedule()["attempt_offsets_minutes"] == [0, 5, 10]
+    with pytest.raises(C.CaptureRefused):
+        C.build_capture_plan("mutated", [*(f for f in C.frozen_plan_facts() if f["family"] != C.FAMILY_MARKET_CAP),
+                                         fact])
+    C.build_capture_plan("still-valid", C.frozen_plan_facts())
+
+
+def test_a_later_receipt_never_changes_an_earlier_census() -> None:
+    """S1R1-5: the census binds its own receipt, not the chain's later tip."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    resolver = si.PersistedEvidenceResolver.from_objects(*natives)
+    records = []
+    for groups in ([attempts], [attempts, []]):
+        receipts = _chain(groups, genesis=MCAP_DECISION)
+        chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"],
+                                       epoch_id=EPOCH, capture_plan_sha256=PLAN["record_sha256"],
+                                       genesis_cutoff=MCAP_DECISION)
+        census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
+                              attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
+                              scope_arguments={"history_days": 3})
+        records.append(census.as_record())
+    assert records[0] == records[1]

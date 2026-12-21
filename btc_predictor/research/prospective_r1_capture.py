@@ -80,15 +80,29 @@ SCHEDULE_INTERVAL = "INTERVAL"
 SCHEDULE_DAILY_POLL = "DAILY_POLL"
 SCHEDULE_PUBLICATION_DAY = "US_EQUITY_PUBLICATION_DAY"
 SCHEDULE_KINDS = (SCHEDULE_DAILY_POLL, SCHEDULE_INTERVAL, SCHEDULE_PUBLICATION_DAY)
-HOURLY = {"kind": SCHEDULE_INTERVAL, "period_seconds": 3600, "phase_seconds": 0}
-MARKET_CAP_POLL = {
-    "attempt_offsets_minutes": list(_v1.MARKET_CAP_POLL_ATTEMPT_OFFSETS_MINUTES),
-    "hard_cutoff_minute": _v1.MARKET_CAP_POLL_HARD_CUTOFF_MINUTE,
-    "kind": SCHEDULE_DAILY_POLL,
-    "poll_hour": _v1.MARKET_CAP_POLL_HOUR,
-    "poll_minute": _v1.MARKET_CAP_POLL_MINUTE,
-    "response_timeout_seconds": _v1.MARKET_CAP_POLL_RESPONSE_TIMEOUT_SECONDS,
-}
+
+
+def hourly_schedule() -> dict[str, Any]:
+    """A fresh copy of the hourly INTERVAL schedule."""
+
+    return {"kind": SCHEDULE_INTERVAL, "period_seconds": 3600, "phase_seconds": 0}
+
+
+def market_cap_poll_schedule() -> dict[str, Any]:
+    """A fresh copy of V1's market-cap poll clock, built from V1's own constants.
+
+    The authority is V1's constants; every caller receives its own copy, so
+    changing a returned record never changes what validation accepts (S1R1-4).
+    """
+
+    return {
+        "attempt_offsets_minutes": list(_v1.MARKET_CAP_POLL_ATTEMPT_OFFSETS_MINUTES),
+        "hard_cutoff_minute": _v1.MARKET_CAP_POLL_HARD_CUTOFF_MINUTE,
+        "kind": SCHEDULE_DAILY_POLL,
+        "poll_hour": _v1.MARKET_CAP_POLL_HOUR,
+        "poll_minute": _v1.MARKET_CAP_POLL_MINUTE,
+        "response_timeout_seconds": _v1.MARKET_CAP_POLL_RESPONSE_TIMEOUT_SECONDS,
+    }
 
 ATTEMPT_OBSERVATION = "OBSERVATION"
 ATTEMPT_ADVERSE = "ADVERSE"
@@ -175,7 +189,9 @@ def _parse(value: str) -> datetime:
 
 
 def _plan_entry(family: str, identity: Mapping[str, str], schedule: Mapping[str, Any]) -> dict[str, Any]:
-    return {"family": family, "identity": dict(sorted(identity.items())), "schedule": dict(schedule)}
+    return copy.deepcopy(
+        {"family": family, "identity": dict(sorted(identity.items())), "schedule": dict(schedule)}
+    )
 
 
 def _validate_schedule(schedule: Any, family: str) -> None:
@@ -189,7 +205,7 @@ def _validate_schedule(schedule: Any, family: str) -> None:
         if type(period) is not int or type(phase) is not int or period <= 0 or not 0 <= phase < period:
             raise CaptureRefused(f"{family} INTERVAL schedule needs 0 <= phase < period")
     elif kind == SCHEDULE_DAILY_POLL:
-        if dict(schedule) != MARKET_CAP_POLL:
+        if _digest(schedule) != _digest(market_cap_poll_schedule()):
             raise CaptureRefused(f"{family} DAILY_POLL schedule must be V1's market-cap poll clock")
     elif set(schedule) != {"kind"}:
         raise CaptureRefused(f"{family} {kind} schedule takes no parameters")
@@ -199,7 +215,7 @@ def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
     """The capture facts V1 itself states, which every plan instance must carry."""
 
     facts = [
-        _plan_entry(FAMILY_OHLCV, {"provider": provider, "timeframe": "1h"}, HOURLY)
+        _plan_entry(FAMILY_OHLCV, {"provider": provider, "timeframe": "1h"}, hourly_schedule())
         for provider in _rc.REQUIRED_COMPOSITE_PROVIDER_IDS
     ]
     for market_type in ("perp", "spot"):
@@ -211,7 +227,7 @@ def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
                     "market_type": market_type,
                     "provider": _v1.CVD_PROVIDER_BY_MARKET_TYPE[market_type],
                 },
-                HOURLY,
+                hourly_schedule(),
             )
         )
     facts.append(
@@ -222,7 +238,7 @@ def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
                 "series_id": _v1.MARKET_CAP_SERIES_ID,
                 "series_type": _v1.MARKET_CAP_SERIES_TYPE,
             },
-            MARKET_CAP_POLL,
+            market_cap_poll_schedule(),
         )
     )
     facts.append(
@@ -233,7 +249,7 @@ def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
                 "provider": _v1.LIQUIDATION_PROVIDER_ID,
                 "timeframe": "1h",
             },
-            HOURLY,
+            hourly_schedule(),
         )
     )
     return tuple(sorted(facts, key=_digest))
@@ -343,6 +359,24 @@ def expected_keys(
 # ---------------------------------------------------------------------------
 # Attempt records
 # ---------------------------------------------------------------------------
+
+
+def _attempt_envelope_problem(record: Mapping[str, Any]) -> str | None:
+    """The constructor's invariants, checked again on every admitted attempt (S1R1-3)."""
+
+    if record.get("family") not in FAMILIES or record.get("kind") not in ATTEMPT_KINDS:
+        return "unknown family or kind"
+    covered = record.get("covered_key_ids")
+    if not isinstance(covered, list) or not covered or covered != sorted(set(covered)):
+        return "covered keys must be a non-empty sorted unique list"
+    native, stage, reason = record.get("native_record_sha256"), record.get("stage"), record.get("reason")
+    if record["kind"] == ATTEMPT_OBSERVATION and native is None:
+        return "an observation attempt names no native record"
+    if record["kind"] == ATTEMPT_FAILURE and (stage is None or native is not None):
+        return "a failure attempt names no stage, or names a native record"
+    if record["kind"] != ATTEMPT_OBSERVATION and not reason:
+        return "an adverse or failure attempt states no reason"
+    return None
 
 
 def build_attempt(
@@ -577,6 +611,7 @@ class FamilyAdapter:
     verify: Callable[[str, Any], VerifiedObservation]
     run_scope: Callable[..., ScopeResult]
     missing_input_markers: tuple[str, ...]
+    selector_eligible: Callable[[Mapping[str, Any], datetime], bool]
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -689,14 +724,26 @@ def _run_market_cap_scope(
     return ScopeResult(SCOPE_SELECTED, None, selected, tuple(outputs))
 
 
+def _cvd_selector_eligible(native: Mapping[str, Any], decision: datetime) -> bool:
+    """V1's CVD candidates: complete intervals available at or before the decision."""
+
+    return bool(native.get("interval_complete")) and native.get("available_at") <= decision
+
+
+def _market_cap_selector_eligible(native: Mapping[str, Any], decision: datetime) -> bool:
+    """V1's market-cap candidates: available at or before the decision."""
+
+    return native.get("available_at") <= decision
+
+
 FAMILY_ADAPTERS: dict[str, FamilyAdapter] = {
     FAMILY_CVD: FamilyAdapter(
         FAMILY_CVD, cvd_scope_times, _verify_cvd, _run_cvd_scope,
-        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",),
+        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible,
     ),
     FAMILY_MARKET_CAP: FamilyAdapter(
         FAMILY_MARKET_CAP, market_cap_scope_times, _verify_market_cap, _run_market_cap_scope,
-        ("MARKET_CAP_REQUIRED_OBSERVATION_MISSING",),
+        ("MARKET_CAP_REQUIRED_OBSERVATION_MISSING",), _market_cap_selector_eligible,
     ),
 }
 
@@ -718,7 +765,6 @@ class CensusResult:
     cutoff: datetime
     plan_sha256: str
     receipt_sha256: str
-    chain_head_sha256: str
     scope_keys: tuple[str, ...]
     scope: ScopeResult
     selected_native_sha256s: tuple[str, ...]
@@ -727,20 +773,25 @@ class CensusResult:
     attempts_by_key: dict[str, tuple[str, ...]]
     contradictory_attempts: tuple[str, ...]
     key_mismatch_attempts: tuple[str, ...]
+    malformed_attempts: tuple[str, ...]
 
     def as_record(self) -> dict[str, Any]:
-        """The complete census evidence later replay and acceptance verify (S1-6)."""
+        """The complete census evidence later replay and acceptance verify (S1-6).
+
+        Its identity binds the decision's own receipt, which binds the chain's
+        prefix through its predecessors; a later receipt never changes it (S1R1-5).
+        """
 
         return _sealed(
             {
                 "attempts_by_key": {key: list(value) for key, value in sorted(self.attempts_by_key.items())},
-                "chain_head_sha256": self.chain_head_sha256,
                 "contradictory_attempts": list(self.contradictory_attempts),
                 "cutoff": _iso(self.cutoff),
                 "family": self.family,
                 "key_mismatch_attempts": list(self.key_mismatch_attempts),
                 "key_outcomes": dict(sorted(self.key_outcomes.items())),
                 "key_roles": dict(sorted(self.key_roles.items())),
+                "malformed_attempts": list(self.malformed_attempts),
                 "plan_sha256": self.plan_sha256,
                 "receipt_sha256": self.receipt_sha256,
                 "schema_version": CENSUS_VERSION,
@@ -787,7 +838,6 @@ def run_census(
     decision = _require_decision_instant(cutoff)
     arguments = dict(scope_arguments)
     keys = expected_keys(plan, family, adapter.scope_times(decision, **arguments))
-    scope_times = {observation_time for _, observation_time in keys.values()}
 
     # 1. trusted admission
     admitted: list[dict[str, Any]] = []
@@ -799,12 +849,18 @@ def run_census(
             admitted.append(record)
     admitted.sort(key=lambda record: record[DIGEST_FIELD])
 
-    # 2. family verification of every native-bearing attempt, and the scope's inputs
+    # 2. family verification of every native-bearing attempt. The selector receives
+    #    every admitted native record of the family, as V1 would: its own replay,
+    #    point-in-time and window rules decide, never a census length (S1R1-1).
     verified: dict[str, VerifiedObservation | None] = {}
     natives: list[dict[str, Any]] = []
     unresolvable: list[str] = []
     mismatched: list[str] = []
+    malformed: list[str] = []
     for record in admitted:
+        if _attempt_envelope_problem(record) is not None:
+            malformed.append(record[DIGEST_FIELD])
+            continue
         native_sha = record["native_record_sha256"]
         if native_sha is None:
             continue
@@ -813,19 +869,23 @@ def run_census(
         except _NATIVE_FAILURES:
             result = None
         verified[record[DIGEST_FIELD]] = result
-        in_scope = any(covered in keys for covered in record["covered_key_ids"])
-        if result is not None:
-            in_scope = in_scope or result.observation_time in scope_times
-            if _native_key(family, result) not in record["covered_key_ids"]:
-                mismatched.append(record[DIGEST_FIELD])
-        if not in_scope:
-            continue
+        if result is not None and record["covered_key_ids"] != [_native_key(family, result)]:
+            # a wired native record observes exactly one key, and its attempt must
+            # declare exactly that key (S1-2, S1R1-3)
+            mismatched.append(record[DIGEST_FIELD])
         try:
             natives.append(resolver.resolve(native_sha))
         except _source_integrity.ProspectiveSourceIntegrityError:
             unresolvable.append(record[DIGEST_FIELD])
 
-    if unresolvable:
+    if malformed:
+        scope = ScopeResult(
+            SCOPE_INTEGRITY_REFUSED,
+            "CAPTURE_ATTEMPT_MALFORMED: " + ", ".join(sorted(malformed)),
+            (),
+            (),
+        )
+    elif unresolvable:
         scope = ScopeResult(
             SCOPE_INTEGRITY_REFUSED,
             "CAPTURE_OBSERVATION_UNRESOLVABLE: " + ", ".join(sorted(unresolvable)),
@@ -851,12 +911,14 @@ def run_census(
 
     selected_shas: list[str] = []
     for identity_sha, observation_time, available_at in scope.selected:
+        # bind the winner under the selector's own eligibility rules (S1R1-2)
         candidates = [
             native[DIGEST_FIELD]
             for native in natives
             if native.get("observation_time") == observation_time
             and native.get("available_at") == available_at
             and _native_identity_sha(family, native) == identity_sha
+            and adapter.selector_eligible(native, decision)
         ]
         if len(set(candidates)) != 1:
             raise CaptureRefused("a selected output does not identify exactly one native record")
@@ -891,7 +953,6 @@ def run_census(
         cutoff=decision,
         plan_sha256=plan[DIGEST_FIELD],
         receipt_sha256=receipt[DIGEST_FIELD],
-        chain_head_sha256=chain.head_sha256,
         scope_keys=tuple(sorted(keys)),
         scope=scope,
         selected_native_sha256s=tuple(sorted(selected_shas)),
@@ -900,6 +961,7 @@ def run_census(
         attempts_by_key={key: tuple(sorted(value)) for key, value in attempts_by_key.items()},
         contradictory_attempts=tuple(sorted(sha for sha, value in verified.items() if value is None)),
         key_mismatch_attempts=tuple(sorted(mismatched)),
+        malformed_attempts=tuple(sorted(malformed)),
     )
 
 
