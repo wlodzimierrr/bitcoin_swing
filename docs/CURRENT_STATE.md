@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-19
+- **Last updated:** 2026-12-21
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1946,6 +1946,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
       **T2 is COMPLETE / PASS (2026-12-19)** at definition
       `070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a`.
     - **Next:** R1's implementation, with both dependencies now satisfied.
+  - **R1's implementation started 2026-12-21.** It runs in five stages, each
+    committed with its tests and given a focused Codex review before the next
+    starts (owner ruling Q30). The exact-hash review of the frozen whole
+    follows stage 5. Stage 1, the capture contract, the release ledger and
+    the per-family selection, is in progress.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

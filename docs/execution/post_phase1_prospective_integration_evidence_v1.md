@@ -8039,8 +8039,9 @@ rulings Q28-Q29 2026-12-18 (each the recommended option); ninth revision
 written 2026-12-18; design re-review 9 FAIL 2026-12-18 (R9-1..R9-2 P1; no
 owner questions); tenth revision written 2026-12-18; design re-review 10
 PASS WITH NON-BLOCKING FINDINGS 2026-12-18 (R10-1 P2, resolved in the design
-text): DESIGN FINAL; next the implementation, whose freeze waits for
-POSTP1-002V2A-T2 PASS`
+text): DESIGN FINAL; POSTP1-002V2A-T2 PASS 2026-12-19; implementation started
+2026-12-21 in five stages, each with a focused review (owner ruling Q30); stage
+1 in progress`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9775,6 +9776,33 @@ questions. "The design is ready to implement."
 The implementation follows the design as amended through the tenth
 revision, with rulings D1-D4 and Q1-Q29.
 
+### POSTP1-001V2R1 implementation plan and owner ruling Q30 (2026-12-21)
+
+**The implementation follows the final design** as amended through the tenth
+revision, with rulings D1-D4 and Q1-Q29. It binds T2's definition
+`070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a` as the
+genesis of the closure-table release ledger.
+
+**Q30 — review each stage.** The owner chose the recommended option. Each
+stage is committed with its tests and has a focused independent Codex review.
+Its findings are fixed before the next stage starts. The required exact-hash
+xHigh review of the frozen whole follows stage 5.
+
+| Stage | Scope (design references) |
+| --- | --- |
+| 1 | The capture contract (Q6, Q9, R3-1, R4-1, R5-1, R6-1, R7-2), meaning attempt records, the receipt chain against an authorized head, key capture outcomes and scope roles. The closure-table release ledger (Q18, Q22, Q26, R7-1). Per-family selection by V1's certified CVD and market-cap selectors. |
+| 2 | Canonical-bar origins and the fresh/fixed edge rule (R2-5, R3-4, Q13, Q19's monthly sessions); the liquidation path (Q28, Q29, R8-1, R8-2, R9-1, R9-2, R10-1) |
+| 3 | The daily composition (Q8, Q11, Q14, Q16, Q19-Q27, R2-3, R3-2, R3-3, R4-2, R4-3); the recomputed track chronology and the stop in force (R2-4, R3-3) |
+| 4 | The ETF adapter on T2 through the ledger (Q2, Q7, Q10); the SQL key projection (R2-6, R3-6, R4-6); the drift inventory and runtime binding (Q4, R2-7, R3-7); owner-local Decimal pinning (RR9) |
+| 5 | The eight-metric acceptance graph with real owner-derived inclusion and exclusion; the parent and its children; the semantic diff; the namespace and the freeze |
+
+**The modules.** The parent and entry point is
+`btc_predictor/research/prospective_integration_corpus_v2_r1.py`, as the brief
+names it. The stages' machinery sits in companion modules beside it, named for
+their stage, so that no single module grows past review. Each new module is
+added to the two EPIC Y post-freeze guard lists (owner ruling 2026-12-19). The
+V1, V2, source-integrity and closure-table modules are reused unchanged.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9850,5 +9878,5 @@ revision, with rulings D1-D4 and Q1-Q29.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; next the implementation (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, 2026-12-19, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 in progress (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
