@@ -9796,6 +9796,22 @@ xHigh review of the frozen whole follows stage 5.
 | 4 | The ETF adapter on T2 through the ledger (Q2, Q7, Q10); the SQL key projection (R2-6, R3-6, R4-6); the drift inventory and runtime binding (Q4, R2-7, R3-7); owner-local Decimal pinning (RR9) |
 | 5 | The eight-metric acceptance graph with real owner-derived inclusion and exclusion; the parent and its children; the semantic diff; the namespace and the freeze |
 
+**Q31 — the capture plan instance binds at use (2026-12-21).** The owner chose
+the recommended option. It revises Q6 for the families V1 leaves silent.
+- **What R1 freezes:**
+  - the capture plan's schema and its validation;
+  - the facts V1 states: the OHLCV providers and their hourly grid, CVD's fixed
+    provider and instrument, market cap's poll schedule, and Kraken's
+    `PI_XBTUSD` liquidation census.
+- **What POSTP1-004 supplies:** the full plan instance, a separately reviewed
+  version, before collection. It names the providers, instruments, expiries
+  and schedules for derivatives, ETF flows, perp volume and the macro and
+  on-chain series, which no Phase-1 owner chooses today.
+- **The binding:** each epoch's genesis receipt binds the plan instance's
+  digest, as the receipt contract already requires. This parallels the
+  reference instance (RR4) and later closure tables (Q18).
+- **Acceptance:** R1's acceptance uses a synthetic plan instance.
+
 **The modules.** The parent and entry point is
 `btc_predictor/research/prospective_integration_corpus_v2_r1.py`, as the brief
 names it. The stages' machinery sits in companion modules beside it, named for
