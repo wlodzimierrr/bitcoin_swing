@@ -1364,3 +1364,18 @@ def test_the_builder_refuses_a_malformed_key_list_with_a_typed_error(covered) ->
     with pytest.raises(C.CaptureRefused):
         C.build_attempt(attempt_id="fail-k", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
                         covered_key_ids=covered, stage="TRANSPORT", reason="TIMEOUT")
+
+
+def test_the_builder_accepts_any_string_sequence() -> None:
+    """S1R7-1: any Sequence[str] that is not itself a string builds the same envelope."""
+
+    from collections import UserList
+
+    key = _mcap_key(MCAP_DECISION.replace(hour=0, minute=0))
+    kwargs = dict(attempt_id="fail-s", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                  stage="TRANSPORT", reason="TIMEOUT")
+    expected = C.build_attempt(covered_key_ids=[key], **kwargs)
+    assert C.build_attempt(covered_key_ids=UserList([key]), **kwargs) == expected
+    assert C.build_attempt(covered_key_ids=(key,), **kwargs) == expected
+    with pytest.raises(C.CaptureRefused):
+        C.build_attempt(covered_key_ids=key, **kwargs)

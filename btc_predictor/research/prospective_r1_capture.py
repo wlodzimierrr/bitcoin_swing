@@ -432,8 +432,11 @@ def build_attempt(
         raise CaptureRefused(f"unknown source family {family!r}")
     if kind not in ATTEMPT_KINDS:
         raise CaptureRefused(f"unknown attempt kind {kind!r}")
-    if not isinstance(covered_key_ids, (list, tuple)) or not covered_key_ids or not all(
-        isinstance(item, str) for item in covered_key_ids
+    if (
+        not isinstance(covered_key_ids, Sequence)
+        or isinstance(covered_key_ids, (str, bytes))
+        or not covered_key_ids
+        or not all(isinstance(item, str) for item in covered_key_ids)
     ):
         raise CaptureRefused("an attempt must cover at least one plan key, each a digest string")
     if kind == ATTEMPT_OBSERVATION and native_record_sha256 is None:
