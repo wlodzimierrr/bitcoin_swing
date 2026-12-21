@@ -1169,12 +1169,10 @@ def test_an_attempt_missing_a_field_is_typed_never_raised(missing: str) -> None:
                               covered_key_ids=[_mcap_key(required)], stage="TRANSPORT", reason="TIMEOUT")
     broken = L._sealed({k: v for k, v in failure.items() if k not in ("record_sha256", missing)})
     census, _ = _mcap_run(natives, [*attempts, broken])
-    if missing == "family":
-        assert census.unassigned_attempts == (broken["record_sha256"],)
-        assert census.scope.outcome == C.SCOPE_SELECTED
-    else:
-        assert census.malformed_attempts == (broken["record_sha256"],)
-        assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    # it claims the required key, so it is the scope's evidence whatever its label (S1R4-2)
+    assert census.malformed_attempts == (broken["record_sha256"],)
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert census.unassigned_attempts == ()
 
 
 def test_a_later_revisions_reason_never_attaches_to_a_timely_outcome() -> None:
@@ -1196,3 +1194,83 @@ def test_a_later_revisions_reason_never_attaches_to_a_timely_outcome() -> None:
     key = _cvd_key("spot", stamp)
     assert census.key_outcomes[key] == C.OUTCOME_ELIGIBLE_UNUSABLE
     assert census.key_native_reasons[key] == ("SPOT_INTERVAL_INCOMPLETE",)
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 re-review 4 findings S1R4-1..S1R4-4
+# --------------------------------------------------------------------------- #
+
+
+def test_an_off_grid_declaration_never_moves_the_market_cap_key_grid() -> None:
+    """S1R4-1: declared times are floored to the family's grid."""
+
+    required, natives = _mcap_natives()
+    older_date = required - timedelta(days=3)
+    older = _prospective_market_cap(older_date, "1500000000",
+                                    available_at=older_date + timedelta(days=1, minutes=46))
+    sha, noon = _tampered(older, observation_time=older_date.replace(hour=12))
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    bad = C.build_attempt(attempt_id="obs-noon", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
+                          covered_key_ids=[_mcap_key(older_date)], native_record_sha256=sha)
+    census, _ = _mcap_run([*natives, older], [*attempts, bad], extra_records={sha: noon})
+    for offset in range(4):
+        assert _mcap_key(required - timedelta(days=offset)) in census.scope_keys  # midnight keys kept
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+
+
+def test_a_wrong_family_label_never_hides_an_in_scope_attempt() -> None:
+    """S1R4-2: membership follows the claimed key; a disagreeing label is malformed."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    relabelled = L._sealed({**{k: v for k, v in attempts[0].items() if k != "record_sha256"},
+                            "attempt_id": "obs-relabelled", "family": C.FAMILY_CVD})
+    census, _ = _mcap_run(natives, [*attempts, relabelled])
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert relabelled["record_sha256"] in census.malformed_attempts
+
+
+def test_a_mislabelled_failure_alone_on_a_key_reads_contradictory() -> None:
+    required, natives = _mcap_natives()
+    older = required - timedelta(days=1)
+    kept = [n for n in natives if n.as_record()["observation_time"] != older]
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(kept)]
+    failure = C.build_attempt(attempt_id="fail-y", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                              covered_key_ids=[_mcap_key(older)], stage="TRANSPORT", reason="TIMEOUT")
+    mislabelled = L._sealed({**{k: v for k, v in failure.items() if k != "record_sha256"}, "family": C.FAMILY_CVD})
+    census, _ = _mcap_run(kept, [*attempts, mislabelled])
+    assert census.key_outcomes[_mcap_key(older)] == C.OUTCOME_CONTRADICTORY
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+
+
+@pytest.mark.parametrize("stored", [None, [1, 2]])
+def test_an_unreadable_stored_native_record_is_typed(stored) -> None:
+    """S1R4-3: reading a declaration never raises; in scope it refuses, out of scope it is recorded."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    ghost = "9" * 64
+    in_scope = C.build_attempt(attempt_id="obs-ghost-in", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
+                               covered_key_ids=[_mcap_key(required)], native_record_sha256=ghost)
+    census, _ = _mcap_run(natives, [*attempts, in_scope], extra_records={ghost: stored})
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    out_scope = C.build_attempt(attempt_id="obs-ghost-out", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
+                                covered_key_ids=[_mcap_key(required + timedelta(days=30))],
+                                native_record_sha256=ghost)
+    census, _ = _mcap_run(natives, [*attempts, out_scope], extra_records={ghost: stored})
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert out_scope["record_sha256"] in census.contradictory_attempts
+
+
+@pytest.mark.parametrize("field,value", [("attempt_id", None), ("stage", False), ("reason", ["TIMEOUT"])])
+def test_an_envelope_field_with_an_invalid_value_is_malformed(field, value) -> None:
+    """S1R4-4: presence is not enough; values are checked too."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    failure = C.build_attempt(attempt_id="fail-z", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                              covered_key_ids=[_mcap_key(required)], stage="TRANSPORT", reason="TIMEOUT")
+    broken = L._sealed({**{k: v for k, v in failure.items() if k != "record_sha256"}, field: value})
+    census, _ = _mcap_run(natives, [*attempts, broken])
+    assert broken["record_sha256"] in census.malformed_attempts
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED

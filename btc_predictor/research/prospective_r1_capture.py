@@ -396,6 +396,11 @@ def _attempt_envelope_problem(record: Mapping[str, Any]) -> str | None:
         return "the native record reference is not a digest"
     if record.get("family") not in FAMILIES or record.get("kind") not in ATTEMPT_KINDS:
         return "unknown family or kind"
+    if not isinstance(record["attempt_id"], str) or not record["attempt_id"]:
+        return "the attempt_id is not a non-empty string"
+    for name in ("stage", "reason"):
+        if record[name] is not None and (not isinstance(record[name], str) or not record[name]):
+            return f"the {name} is neither null nor a non-empty string"
     covered = record.get("covered_key_ids")
     if not _valid_key_list(covered):
         return "covered keys must be a non-empty sorted unique list of digests"
@@ -642,6 +647,7 @@ class FamilyAdapter:
     run_scope: Callable[..., ScopeResult]
     missing_input_markers: tuple[str, ...]
     selector_eligible: Callable[[Mapping[str, Any], datetime], bool]
+    grid_floor: Callable[[datetime], datetime]
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -778,14 +784,22 @@ def _market_cap_selector_eligible(native: Mapping[str, Any], decision: datetime)
     return native.get("available_at") <= decision
 
 
+def _floor_hour(value: datetime) -> datetime:
+    return value.replace(minute=0, second=0, microsecond=0)
+
+
+def _floor_day(value: datetime) -> datetime:
+    return value.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 FAMILY_ADAPTERS: dict[str, FamilyAdapter] = {
     FAMILY_CVD: FamilyAdapter(
         FAMILY_CVD, cvd_scope_times, _verify_cvd, _run_cvd_scope,
-        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible,
+        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible, _floor_hour,
     ),
     FAMILY_MARKET_CAP: FamilyAdapter(
         FAMILY_MARKET_CAP, market_cap_scope_times, _verify_market_cap, _run_market_cap_scope,
-        ("MARKET_CAP_REQUIRED_OBSERVATION_MISSING",), _market_cap_selector_eligible,
+        ("MARKET_CAP_REQUIRED_OBSERVATION_MISSING",), _market_cap_selector_eligible, _floor_day,
     ),
 }
 
@@ -884,7 +898,7 @@ def run_census(
     decision = _require_decision_instant(cutoff)
     arguments = dict(scope_arguments)
 
-    # 1. trusted admission; every admitted attempt is checked, whatever its family
+    # 1. trusted admission; every admitted attempt is considered, whatever its label
     admitted_all: list[dict[str, Any]] = []
     for attempt_sha in chain.admitted_attempts(decision):
         record = _check_sealed(copy.deepcopy(attempts.get(attempt_sha)), ATTEMPT_VERSION, "attempt")
@@ -892,11 +906,54 @@ def run_census(
             raise CaptureRefused("an admitted attempt does not match its digest")
         admitted_all.append(record)
     admitted_all.sort(key=lambda record: record[DIGEST_FIELD])
-    unassigned = [r[DIGEST_FIELD] for r in admitted_all if r.get("family") not in FAMILIES]
-    admitted = [r for r in admitted_all if r.get("family") == family]
 
-    # 2. envelope checks, and family verification of every well-formed native-bearing attempt
-    malformed = {r[DIGEST_FIELD] for r in admitted if _attempt_envelope_problem(r) is not None}
+    # 2. what each attempt declares, read without replay and without trusting its
+    #    label: its native record's declared identity and observation time
+    plan_identities_set = [dict(identity) for identity in plan_identities(plan, family)]
+    declared: dict[str, tuple[dict[str, Any] | None, datetime | None]] = {
+        r[DIGEST_FIELD]: _declared(r, resolver, family) for r in admitted_all
+    }
+
+    def declared_slot(sha: str) -> datetime | None:
+        identity, time = declared[sha]
+        if identity is None or time is None or identity not in plan_identities_set:
+            return None
+        return adapter.grid_floor(time)  # the family's grid, never an off-grid origin (S1R4-1)
+
+    # 3. the family's certified scope, derived once (S1-2), and the keys it maps to
+    scope_times = adapter.scope_times(
+        decision,
+        epoch_genesis=chain.genesis_cutoff,
+        declared_times_list=[t for t in (declared_slot(sha) for sha in declared) if t is not None],
+        **arguments,
+    )
+    keys = expected_keys(plan, family, scope_times)
+    scope_time_set = set(scope_times)
+
+    def in_scope(record: Mapping[str, Any]) -> bool:
+        """A claimed key of the scope (a key's digest names its family), or a native
+        record declaring one of the family's identities at a slot of the scope;
+        the attempt's family label decides nothing (S1R4-2)."""
+
+        covered = record.get("covered_key_ids")
+        claimed = isinstance(covered, list) and any(isinstance(k, str) and k in keys for k in covered)
+        return claimed or declared_slot(record[DIGEST_FIELD]) in scope_time_set
+
+    scoped = [r for r in admitted_all if in_scope(r)]
+    labelled = [r for r in admitted_all if r.get("family") == family]
+    relevant = {r[DIGEST_FIELD]: r for r in [*scoped, *labelled]}
+    admitted = sorted(relevant.values(), key=lambda record: record[DIGEST_FIELD])
+    unassigned = [
+        r[DIGEST_FIELD] for r in admitted_all
+        if r.get("family") not in FAMILIES and r[DIGEST_FIELD] not in relevant
+    ]
+
+    # 4. envelope checks (an in-scope attempt labelled with another family is
+    #    malformed), and family verification of every well-formed native reference
+    malformed = {
+        r[DIGEST_FIELD] for r in admitted
+        if _attempt_envelope_problem(r) is not None or r.get("family") != family
+    }
     verified: dict[str, VerifiedObservation | None] = {}
     for record in admitted:
         if record[DIGEST_FIELD] in malformed or record["native_record_sha256"] is None:
@@ -906,56 +963,30 @@ def run_census(
         except _NATIVE_FAILURES:
             verified[record[DIGEST_FIELD]] = None
 
-    # 3. what each attempt declares: its claimed keys and its native record's own
-    #    declared observation time, read without replay so membership never
-    #    depends on verification succeeding (S1R3-1, S1R3-2)
-    declared_times: dict[str, datetime | None] = {}
-    for record in admitted:
-        declared_times[record[DIGEST_FIELD]] = _declared_time(record, resolver)
-
-    # 4. the family's certified scope, derived once (S1-2), and the keys it maps to
-    scope_times = adapter.scope_times(
-        decision,
-        epoch_genesis=chain.genesis_cutoff,
-        declared_times_list=[t for t in declared_times.values() if t is not None],
-        **arguments,
-    )
-    keys = expected_keys(plan, family, scope_times)
-    scope_time_set = set(scope_times)
-
-    def in_scope(record: Mapping[str, Any]) -> bool:
-        covered = record.get("covered_key_ids")
-        claimed = isinstance(covered, list) and any(isinstance(k, str) and k in keys for k in covered)
-        return claimed or declared_times[record[DIGEST_FIELD]] in scope_time_set
-
     # 5. the selector's inputs: every admitted native record of the scope, whatever
     #    its label and however many attempts name it (S1-3, R7-2). Only an attempt
     #    of the scope can refuse it; others are recorded, never refusing (S1R3-2).
+    scoped_shas = {r[DIGEST_FIELD] for r in scoped}
     natives: list[dict[str, Any]] = []
     unresolvable: list[str] = []
     mismatched: list[str] = []
-    scope_malformed: list[str] = []
     for record in admitted:
         sha = record[DIGEST_FIELD]
         result = verified.get(sha)
-        if result is not None and sha not in malformed and record["covered_key_ids"] != [_native_key(family, result)]:
+        if result is not None and record["covered_key_ids"] != [_native_key(family, result)]:
             mismatched.append(sha)  # S1-2, S1R1-3
-        if not in_scope(record):
-            continue
-        if sha in malformed:
-            scope_malformed.append(sha)
-            continue
-        if record["native_record_sha256"] is None:
+        if sha not in scoped_shas or sha in malformed or record["native_record_sha256"] is None:
             continue
         try:
             natives.append(resolver.resolve(record["native_record_sha256"]))
-        except _source_integrity.ProspectiveSourceIntegrityError:
+        except _NATIVE_FAILURES:
             unresolvable.append(sha)
-    scope_mismatched = [sha for sha in mismatched if in_scope(next(r for r in admitted if r[DIGEST_FIELD] == sha))]
+    scope_malformed = sorted(sha for sha in malformed if sha in scoped_shas)
+    scope_mismatched = sorted(sha for sha in mismatched if sha in scoped_shas)
 
     if scope_malformed:
         scope = ScopeResult(
-            SCOPE_INTEGRITY_REFUSED, "CAPTURE_ATTEMPT_MALFORMED: " + ", ".join(sorted(scope_malformed)), (), ()
+            SCOPE_INTEGRITY_REFUSED, "CAPTURE_ATTEMPT_MALFORMED: " + ", ".join(scope_malformed), (), ()
         )
     elif unresolvable:
         scope = ScopeResult(
@@ -966,7 +997,7 @@ def run_census(
         )
     elif scope_mismatched:
         scope = ScopeResult(
-            SCOPE_INTEGRITY_REFUSED, "CAPTURE_KEY_MISMATCH: " + ", ".join(sorted(scope_mismatched)), (), ()
+            SCOPE_INTEGRITY_REFUSED, "CAPTURE_KEY_MISMATCH: " + ", ".join(scope_mismatched), (), ()
         )
     else:
         natives.sort(key=lambda native: native[DIGEST_FIELD])
@@ -1057,20 +1088,29 @@ def run_census(
     )
 
 
-def _declared_time(record: Mapping[str, Any], resolver: Any) -> datetime | None:
-    """The observation time a native record declares, read without replaying it."""
+def _declared(
+    record: Mapping[str, Any], resolver: Any, family: str
+) -> tuple[dict[str, Any] | None, datetime | None]:
+    """The identity and observation time a native record declares, read without replay.
+
+    A record that cannot be read declares nothing; reading never raises (S1R4-3).
+    """
 
     native_sha = record.get("native_record_sha256")
     if not isinstance(native_sha, str):
-        return None
+        return None, None
     try:
         native = resolver.resolve(native_sha)
-    except _source_integrity.ProspectiveSourceIntegrityError:
-        return None
+    except _NATIVE_FAILURES:
+        return None, None
+    if not isinstance(native, Mapping):
+        return None, None
+    identity: dict[str, Any] | None = {field: native.get(field) for field in IDENTITY_FIELDS[family]}
+    if not all(isinstance(value, str) for value in identity.values()):
+        identity = None
     value = native.get("observation_time")
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return value.astimezone(UTC)
-    return None
+    time = value.astimezone(UTC) if isinstance(value, datetime) and value.tzinfo is not None else None
+    return identity, time
 
 
 def _native_identity_sha(family: str, native: Mapping[str, Any]) -> str | None:
