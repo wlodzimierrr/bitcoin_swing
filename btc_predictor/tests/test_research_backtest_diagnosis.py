@@ -791,6 +791,9 @@ _POST_FREEZE_V2_MODULES = (
     # EPIC X POSTP1-001V2R1 stage 1 (the same ruling)
     "btc_predictor/research/prospective_r1_capture.py",
     "btc_predictor/research/prospective_r1_ledger.py",
+    # EPIC X POSTP1-001V2R1 stage 2 (the same ruling)
+    "btc_predictor/research/prospective_r1_bars.py",
+    "btc_predictor/research/prospective_r1_liquidation.py",
 )
 
 

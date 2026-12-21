@@ -259,7 +259,9 @@ def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
 # filter (R6-1). A plan instance names them, and they must equal these.
 USABILITY_PREDICATES: dict[str, str] = {
     FAMILY_CVD: "V1_SELECT_CONTIGUOUS_CVD_WINDOW_REQUIRES_INTERVAL_COMPLETE",
+    FAMILY_LIQUIDATIONS: "V1_LIQUIDATION_FEED_STATUS_OBSERVED_AT_THE_REVISIONS_OWN_AVAILABILITY",
     FAMILY_MARKET_CAP: "V1_VALIDATED_MARKET_CAP_RESPONSE_IS_USABLE",
+    FAMILY_OHLCV: "V1_IMMUTABLE_PROVIDER_OHLCV_BAR_IS_USABLE",
 }
 
 # The families whose capture V1 itself fixes: a plan instance carries exactly
@@ -523,11 +525,17 @@ class VerifiedReceiptChain:
         return json.loads(self._receipts_json[-1])[DIGEST_FIELD]
 
     def receipt_at(self, cutoff: datetime) -> dict[str, Any]:
+        """The receipt at one cutoff, read at its scheduled position: the verified
+        chain holds one receipt per hourly cutoff from genesis, with no gap."""
+
         wanted = _iso(cutoff)
-        for receipt in self.receipts:
-            if receipt["cutoff"] == wanted:
-                return receipt
-        raise CaptureRefused(f"no receipt in the chain for the cutoff {wanted}")
+        index, remainder = divmod(_utc(cutoff, "cutoff") - self.genesis_cutoff, RECEIPT_INTERVAL)
+        if remainder or not 0 <= index < len(self._receipts_json):
+            raise CaptureRefused(f"no receipt in the chain for the cutoff {wanted}")
+        receipt = json.loads(self._receipts_json[index])
+        if receipt["cutoff"] != wanted:
+            raise CaptureRefused(f"no receipt in the chain for the cutoff {wanted}")
+        return receipt
 
     def admitted_attempts(self, cutoff: datetime) -> tuple[str, ...]:
         """Every attempt committed in the chain up to and including this cutoff's receipt."""
@@ -888,6 +896,7 @@ def run_census(
     attempts: Mapping[str, Mapping[str, Any]],
     resolver: _source_integrity.PersistedEvidenceResolver,
     scope_arguments: Mapping[str, Any],
+    adapter: FamilyAdapter | None = None,
 ) -> CensusResult:
     """Admission, then the certified selector over one derived scope, then evidence labels.
 
@@ -898,11 +907,17 @@ def run_census(
       as is, so V1's own duplicate, tie and integrity checks decide (S1-3).
     - A native record that does not observe a key its attempt covers is an
       integrity refusal of the scope (S1-2).
+    - A companion module (stage 2 onward) supplies the adapter of a family this
+      module does not wire; it can never replace a wired one.
     """
 
-    adapter = FAMILY_ADAPTERS.get(family)
     if adapter is None:
-        raise CaptureRefused(f"no stage-1 selector is wired for {family}")
+        adapter = FAMILY_ADAPTERS.get(family)
+        if adapter is None:
+            raise CaptureRefused(f"no selector is wired for {family}")
+    elif not isinstance(adapter, FamilyAdapter) or adapter.family != family or family in FAMILY_ADAPTERS:
+        # a companion module's adapter serves only its own family, never one wired here
+        raise CaptureRefused(f"the supplied adapter is not a companion adapter for {family}")
     plan = validate_capture_plan(copy.deepcopy(dict(plan)))
     if chain.capture_plan_sha256 != plan[DIGEST_FIELD]:
         raise CaptureRefused("the census plan is not the plan the receipt chain binds")
