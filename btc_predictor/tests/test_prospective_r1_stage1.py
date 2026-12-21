@@ -1336,3 +1336,31 @@ def test_the_builder_applies_replays_envelope_rules(field) -> None:
     kwargs[field] = ""
     with pytest.raises(C.CaptureRefused):
         C.build_attempt(**kwargs)
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 re-review 6 findings S1R6-1..S1R6-2
+# --------------------------------------------------------------------------- #
+
+
+def test_a_declared_identity_without_a_timestamp_stays_in_the_audit() -> None:
+    """S1R6-1: audit inclusion needs the declared identity alone."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    old_spot, _ = _prospective_cvd_pair(START - timedelta(hours=4), "2", "-2")
+    sha, timeless = _tampered(old_spot, observation_time=None)
+    funding = C.build_attempt(attempt_id="obs-timeless", family=C.FAMILY_FUNDING, kind=C.ATTEMPT_OBSERVATION,
+                              covered_key_ids=[_cvd_key("spot", START - timedelta(hours=4))], native_record_sha256=sha)
+    census = _cvd_run(natives, [*attempts, funding], extra_records={sha: timeless})
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert funding["record_sha256"] in census.malformed_attempts
+
+
+@pytest.mark.parametrize("covered", [[{}], ["a" * 64, 7]])
+def test_the_builder_refuses_a_malformed_key_list_with_a_typed_error(covered) -> None:
+    """S1R6-2: no raw exception before the shared validation."""
+
+    with pytest.raises(C.CaptureRefused):
+        C.build_attempt(attempt_id="fail-k", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                        covered_key_ids=covered, stage="TRANSPORT", reason="TIMEOUT")

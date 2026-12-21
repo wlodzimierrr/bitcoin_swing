@@ -432,8 +432,10 @@ def build_attempt(
         raise CaptureRefused(f"unknown source family {family!r}")
     if kind not in ATTEMPT_KINDS:
         raise CaptureRefused(f"unknown attempt kind {kind!r}")
-    if not covered_key_ids:
-        raise CaptureRefused("an attempt must cover at least one plan key")
+    if not isinstance(covered_key_ids, (list, tuple)) or not covered_key_ids or not all(
+        isinstance(item, str) for item in covered_key_ids
+    ):
+        raise CaptureRefused("an attempt must cover at least one plan key, each a digest string")
     if kind == ATTEMPT_OBSERVATION and native_record_sha256 is None:
         raise CaptureRefused("an observation attempt names its native record")
     if kind == ATTEMPT_FAILURE and (stage is None or native_record_sha256 is not None):
@@ -954,7 +956,8 @@ def run_census(
     labelled = [r for r in admitted_all if r.get("family") == family]
     # an attempt whose native record declares one of the family's identities is the
     # family's evidence wherever it falls, so its problems stay in the audit (S1R5-2)
-    declaring = [r for r in admitted_all if declared_slot(r[DIGEST_FIELD]) is not None]
+    # audit inclusion needs the declared identity alone, never a usable timestamp (S1R6-1)
+    declaring = [r for r in admitted_all if declared[r[DIGEST_FIELD]][0] in plan_identities_set]
     relevant = {r[DIGEST_FIELD]: r for r in [*scoped, *labelled, *declaring]}
     admitted = sorted(relevant.values(), key=lambda record: record[DIGEST_FIELD])
     unassigned = [
