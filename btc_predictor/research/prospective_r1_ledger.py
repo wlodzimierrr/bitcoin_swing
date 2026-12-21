@@ -22,9 +22,12 @@ corrections:
   earliest admissible version whose coverage contains every date it consults.
   Otherwise it refuses beyond coverage and never infers an open day.
 
-This module reads no closure table itself. Table contents reach it through a
-caller-supplied ``closures(definition_sha256, start, end)`` lookup, which in
-production is each version's own hash-verifying loader.
+Ledger admission compares **frozen rows**, never closure dates alone (S1-5):
+an extension must reproduce every earlier row exactly, venue-disagreement rows
+and closure types included. Rows reach it through an authenticated
+``rows(definition_sha256, start, end)`` lookup; for the genesis that is the
+closure table V2's own hash-verifying loader. Decision-time closure lookup,
+which refuses a range containing a disagreement, is a separate interface.
 """
 
 from __future__ import annotations
@@ -232,7 +235,22 @@ def genesis_release() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-ClosureLookup = Callable[[str, date, date], frozenset[date]]
+RowLookup = Callable[[str, date, date], tuple[Mapping[str, Any], ...]]
+
+
+def genesis_rows(definition_sha256: str, start: date, end: date) -> tuple[dict[str, Any], ...]:
+    """The closure table V2's frozen rows in [start, end], verified by its own loader."""
+
+    if definition_sha256 != GENESIS_DEFINITION_SHA256:
+        raise LedgerRefused(f"no authenticated rows for {definition_sha256}")
+    table = _t2._verified_table()  # re-verifies every frozen byte and anchor
+    return tuple(
+        dict(row) for row in table["rows"] if start <= date.fromisoformat(row["date"]) <= end
+    )
+
+
+def _rows_fingerprint(rows: Sequence[Mapping[str, Any]]) -> str:
+    return _source_integrity.digest(sorted((dict(row) for row in rows), key=lambda row: row["date"]))
 
 
 @dataclass(frozen=True)
@@ -265,7 +283,7 @@ def verify_ledger(
     *,
     review_records: Mapping[str, Mapping[str, Any]],
     authorized_review_sha256s: frozenset[str],
-    closures: ClosureLookup,
+    rows: RowLookup,
 ) -> VerifiedLedger:
     """Verify every entry's admission, epoch and continuity, in sequence order."""
 
@@ -325,8 +343,8 @@ def verify_ledger(
                     raise LedgerRefused(
                         f"extension {release.version_id} does not cover {earlier.version_id}'s coverage"
                     )
-                if closures(release.definition_sha256, start, end) != closures(
-                    earlier.definition_sha256, start, end
+                if _rows_fingerprint(rows(release.definition_sha256, start, end)) != _rows_fingerprint(
+                    rows(earlier.definition_sha256, start, end)
                 ):
                     raise LedgerRefused(
                         f"extension {release.version_id} does not reproduce {earlier.version_id}'s rows"

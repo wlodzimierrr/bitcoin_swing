@@ -33,13 +33,29 @@ T2_SHA = L.GENESIS_DEFINITION_SHA256
 GENESIS_PAYLOAD, GENESIS_REVIEW, GENESIS_ENTRY = L.genesis_release()
 
 
-def _closures_lookup(tables: dict[str, frozenset[date]]):
-    def lookup(definition_sha256: str, start: date, end: date) -> frozenset[date]:
+def _row(day: date, *, closure_type: str = "SCHEDULED_HOLIDAY", agreement: str = "ALL_VENUES_CLOSED"):
+    """A synthetic frozen row, in the closure table's row shape."""
+
+    venue_status = {venue: "CLOSED" for venue in t2.LISTING_VENUES}
+    if agreement == "VENUE_DISAGREEMENT":
+        venue_status["NASDAQ"] = "OPEN_OR_NOT_LISTED"
+    return {"agreement": agreement, "closure_type": closure_type, "date": day.isoformat(),
+            "official_name": "Synthetic", "venue_citations": {}, "venue_status": venue_status,
+            "weekday": day.strftime("%A").upper()}
+
+
+def _rows_lookup(tables: dict[str, tuple[dict, ...]]):
+    def lookup(definition_sha256: str, start: date, end: date):
         if definition_sha256 == T2_SHA:
-            return t2.load_closures(start, end)
-        return frozenset(day for day in tables[definition_sha256] if start <= day <= end)
+            return L.genesis_rows(definition_sha256, start, end)
+        return tuple(row for row in tables[definition_sha256]
+                     if start <= date.fromisoformat(row["date"]) <= end)
 
     return lookup
+
+
+def _closure_dates(rows) -> frozenset[date]:
+    return frozenset(date.fromisoformat(row["date"]) for row in rows if row["agreement"] == "ALL_VENUES_CLOSED")
 
 
 def _release(
@@ -75,8 +91,8 @@ def _release(
     return payload, review, L.ledger_entry(sequence=sequence, payload=payload, review=review)
 
 
-T2_ROWS = t2.load_closures(date(2023, 1, 1), date(2027, 12, 31))
-ROWS_2028 = frozenset({date(2028, 1, 17), date(2028, 4, 14), date(2028, 12, 25)})
+T2_ROWS = L.genesis_rows(T2_SHA, date(2023, 1, 1), date(2027, 12, 31))
+ROWS_2028 = tuple(_row(day) for day in (date(2028, 1, 17), date(2028, 4, 14), date(2028, 12, 25)))
 T3_SHA, T4_SHA, A1_SHA, X1_SHA = ("3" * 64, "4" * 64, "a" * 64, "b" * 64)
 EXTRA_2026 = date(2026, 10, 12)  # a synthetic in-coverage correction
 
@@ -93,7 +109,7 @@ def _verify(entries, reviews, tables=None, authorized=None):
         entries,
         review_records=reviews,
         authorized_review_sha256s=frozenset(authorized if authorized is not None else reviews),
-        closures=_closures_lookup(tables or {}),
+        rows=_rows_lookup(tables or {}),
     )
 
 
@@ -101,7 +117,7 @@ T3 = _release(1, version_id="T3", predecessor=L.GENESIS_VERSION_ID, definition=T
               start=date(2023, 1, 1), end=date(2028, 12, 31), kind=L.KIND_EXTENSION, epoch=L.GENESIS_EPOCH)
 T4 = _release(2, version_id="T4", predecessor="T3", definition=T4_SHA,
               start=date(2023, 1, 1), end=date(2028, 12, 31), kind=L.KIND_EXTENSION, epoch=L.GENESIS_EPOCH)
-TABLES = {T3_SHA: T2_ROWS | ROWS_2028, T4_SHA: T2_ROWS | ROWS_2028}
+TABLES = {T3_SHA: T2_ROWS + ROWS_2028, T4_SHA: T2_ROWS + ROWS_2028}
 
 
 def test_the_genesis_binds_the_reviewed_closure_table_v2() -> None:
@@ -167,9 +183,30 @@ def test_a_release_without_its_own_passing_review_refuses(case: str) -> None:
 
 def test_an_extension_must_reproduce_its_epochs_earlier_rows() -> None:
     _verify(*_ledger(T3), TABLES)
-    altered = {T3_SHA: (T2_ROWS - {date(2026, 12, 25)}) | ROWS_2028}
+    dropped = {T3_SHA: tuple(r for r in T2_ROWS if r["date"] != "2026-12-25") + ROWS_2028}
     with pytest.raises(L.LedgerRefused, match="does not reproduce"):
-        _verify(*_ledger(T3), altered)
+        _verify(*_ledger(T3), dropped)
+
+
+def test_an_extension_changing_a_row_but_not_its_date_refuses() -> None:
+    """S1-5: continuity compares frozen rows, not closure dates."""
+
+    retyped = tuple(
+        {**row, "closure_type": "UNSCHEDULED_CLOSURE"} if row["date"] == "2026-12-25" else row
+        for row in T2_ROWS
+    )
+    assert _closure_dates(retyped) == _closure_dates(T2_ROWS)  # same closure dates
+    with pytest.raises(L.LedgerRefused, match="does not reproduce"):
+        _verify(*_ledger(T3), {T3_SHA: retyped + ROWS_2028})
+
+
+def test_identical_venue_disagreement_rows_compare_as_reproduced() -> None:
+    disagreement = _row(date(2028, 7, 3), agreement="VENUE_DISAGREEMENT")
+    base = T2_ROWS + ROWS_2028 + (disagreement,)
+    t5 = _release(2, version_id="T5", predecessor="T3", definition="5" * 64,
+                  start=date(2023, 1, 1), end=date(2029, 12, 31), kind=L.KIND_EXTENSION, epoch=L.GENESIS_EPOCH)
+    tables = {T3_SHA: base, "5" * 64: base + (_row(date(2029, 1, 1)),)}
+    _verify(*_ledger(T3, t5), tables)  # rows, not a decision-time closure lookup, are compared
 
 
 def test_selection_takes_the_earliest_covering_version_within_the_bound_prefix() -> None:
@@ -227,7 +264,8 @@ def test_an_amendment_becomes_its_new_epochs_baseline() -> None:
                   epoch="EPOCH_1", supersedes=L.GENESIS_VERSION_ID)
     x1 = _release(2, version_id="X1", predecessor="A1", definition=X1_SHA,
                   start=date(2023, 1, 1), end=date(2028, 12, 31), kind=L.KIND_EXTENSION, epoch="EPOCH_1")
-    tables = {A1_SHA: T2_ROWS | {EXTRA_2026}, X1_SHA: T2_ROWS | {EXTRA_2026} | ROWS_2028}
+    tables = {A1_SHA: T2_ROWS + (_row(EXTRA_2026, closure_type="UNSCHEDULED_CLOSURE"),),
+              X1_SHA: T2_ROWS + (_row(EXTRA_2026, closure_type="UNSCHEDULED_CLOSURE"),) + ROWS_2028}
     ledger = _verify(*_ledger(a1, x1), tables)
     head = ledger.heads[-1]
     in_new = L.select_version(ledger, head=head, epoch="EPOCH_1",
@@ -235,11 +273,11 @@ def test_an_amendment_becomes_its_new_epochs_baseline() -> None:
     in_old = L.select_version(ledger, head=head, epoch=L.GENESIS_EPOCH,
                               consulted_start=date(2026, 10, 1), consulted_end=date(2026, 10, 30))
     assert in_new.version_id == "A1" and in_old.version_id == t2.TABLE_VERSION
-    lookup = _closures_lookup(tables)
-    assert EXTRA_2026 in lookup(in_new.definition_sha256, date(2026, 10, 1), date(2026, 10, 30))
-    assert EXTRA_2026 not in lookup(in_old.definition_sha256, date(2026, 10, 1), date(2026, 10, 30))
+    lookup = _rows_lookup(tables)
+    assert EXTRA_2026 in _closure_dates(lookup(in_new.definition_sha256, date(2026, 10, 1), date(2026, 10, 30)))
+    assert EXTRA_2026 not in _closure_dates(lookup(in_old.definition_sha256, date(2026, 10, 1), date(2026, 10, 30)))
     # an extension in the new epoch must reproduce the amended rows, not T2's
-    stale = {**tables, X1_SHA: T2_ROWS | ROWS_2028}
+    stale = {**tables, X1_SHA: T2_ROWS + ROWS_2028}
     with pytest.raises(L.LedgerRefused, match="does not reproduce"):
         _verify(*_ledger(a1, x1), stale)
 
@@ -269,10 +307,13 @@ def test_every_plan_carries_the_facts_v1_states() -> None:
 @pytest.mark.parametrize(
     "entry",
     [
-        {"cadence": "PT1H", "family": "nonexistent", "identity": {"provider": "p"}},
-        {"cadence": "PT5M", "family": C.FAMILY_FUNDING,
+        {"schedule": C.HOURLY, "family": "nonexistent", "identity": {"provider": "p"}},
+        {"schedule": {"kind": "INTERVAL", "period_seconds": 3600, "phase_seconds": 3600},
+         "family": C.FAMILY_FUNDING,
          "identity": {"exchange": "e", "instrument": "i", "provider": "p", "symbol": "s"}},
-        {"cadence": "PT1H", "family": C.FAMILY_FUNDING, "identity": {"provider": "p"}},
+        {"schedule": {"kind": "WEEKLY"}, "family": C.FAMILY_FUNDING,
+         "identity": {"exchange": "e", "instrument": "i", "provider": "p", "symbol": "s"}},
+        {"schedule": C.HOURLY, "family": C.FAMILY_FUNDING, "identity": {"provider": "p"}},
     ],
 )
 def test_an_invalid_plan_entry_refuses(entry) -> None:
@@ -281,7 +322,8 @@ def test_an_invalid_plan_entry_refuses(entry) -> None:
 
 
 def test_a_plan_instance_may_add_entries_for_silent_families() -> None:
-    funding = {"cadence": "PT1H", "family": C.FAMILY_FUNDING,
+    funding = {"schedule": {"kind": "INTERVAL", "period_seconds": 28800, "phase_seconds": 0},
+               "family": C.FAMILY_FUNDING,
                "identity": {"exchange": "e", "instrument": "i", "provider": "p", "symbol": "s"}}
     plan = C.build_capture_plan("with-funding", [*C.frozen_plan_facts(), funding])
     assert len(plan["entries"]) == len(C.frozen_plan_facts()) + 1
@@ -437,7 +479,6 @@ def _census(natives, attempts, *, extra_records=None, cutoff=DECISION, groups=No
     return C.run_census(
         family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=cutoff,
         attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
-        scope_times=C.cvd_scope_times(CURRENT),
         scope_arguments={"current_observation_time": CURRENT},
     ), resolver
 
@@ -573,7 +614,6 @@ def test_the_census_refuses_a_plan_the_chain_does_not_bind() -> None:
         C.run_census(family=C.FAMILY_CVD, plan=other, chain=chain, cutoff=DECISION,
                      attempts={a["record_sha256"]: a for a in attempts},
                      resolver=si.PersistedEvidenceResolver.from_objects(*natives),
-                     scope_times=C.cvd_scope_times(CURRENT),
                      scope_arguments={"current_observation_time": CURRENT})
 
 
@@ -588,7 +628,6 @@ def test_an_attempt_admitted_later_is_not_seen_at_an_earlier_cutoff() -> None:
     resolver = si.PersistedEvidenceResolver.from_objects(*natives)
     census = C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=DECISION,
                           attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
-                          scope_times=C.cvd_scope_times(CURRENT),
                           scope_arguments={"current_observation_time": CURRENT})
     missing_key = late_attempt["covered_key_ids"][0]
     assert census.key_outcomes[missing_key] == C.OUTCOME_UNATTEMPTED
@@ -635,7 +674,7 @@ def _mcap_census(natives):
     )
     census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
                           attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
-                          scope_times=C.market_cap_scope_times(MCAP_DECISION, 3))
+                          scope_arguments={"history_days": 3})
     return census, resolver
 
 
@@ -665,3 +704,185 @@ def test_the_capture_contract_is_deterministic_and_states_the_trust_obligation()
     assert contract["capture_outcomes_in_order"][0] == C.OUTCOME_ELIGIBLE_USABLE
     assert contract["capture_outcomes_in_order"][-1] == C.OUTCOME_UNATTEMPTED
     assert "_market_cap_request" in globals()  # the V1 fixture builders are reused, not copied
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 review findings S1-1..S1-7
+# --------------------------------------------------------------------------- #
+
+
+def test_a_verified_chain_ignores_later_changes_to_the_callers_objects() -> None:
+    """S1-1: the authority check binds the exact content later consumed."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    late = attempts[10]
+    receipts = _chain([[a for a in attempts if a is not late], [late]])
+    chain = _verified(receipts)
+    before = chain.admitted_attempts(DECISION)
+    receipts[0]["attempt_sha256s"].append(late["record_sha256"])  # mutate the caller's copy
+    exposed = chain.receipt_at(DECISION)
+    exposed["attempt_sha256s"].append("f" * 64)  # mutate a returned copy
+    assert chain.admitted_attempts(DECISION) == before
+    assert late["record_sha256"] not in chain.admitted_attempts(DECISION)
+
+
+def test_an_edited_plan_carrying_its_old_digest_refuses_at_use() -> None:
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    edited = {**PLAN, "entries": [e for e in PLAN["entries"]
+                                  if not (e["family"] == C.FAMILY_CVD and e["identity"]["market_type"] == "spot")]}
+    with pytest.raises(C.CaptureRefused, match="does not reproduce"):
+        C.run_census(family=C.FAMILY_CVD, plan=edited, chain=_verified(_chain([attempts])), cutoff=DECISION,
+                     attempts={a["record_sha256"]: a for a in attempts},
+                     resolver=si.PersistedEvidenceResolver.from_objects(*natives),
+                     scope_arguments={"current_observation_time": CURRENT})
+
+
+def test_an_observation_bound_to_the_wrong_key_refuses_the_scope() -> None:
+    """S1-2: a native record not observing its committed key reaches the scope's integrity result."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    wrong = _observation(natives[6], 6, key=_cvd_key("spot", START + timedelta(hours=4)))  # hour 3 record
+    attempts[6] = wrong
+    census, _ = _census(natives, attempts)
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert census.scope.reason.startswith("CAPTURE_KEY_MISMATCH")
+    assert census.key_mismatch_attempts == (wrong["record_sha256"],)
+
+
+def test_the_census_and_the_selector_share_one_derived_scope() -> None:
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    census, _ = _census(natives, attempts)
+    assert len(census.scope_keys) == 42 == len(census.selected_native_sha256s)
+    with pytest.raises(TypeError):
+        C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=_verified(_chain([attempts])), cutoff=DECISION,
+                     attempts={}, resolver=si.PersistedEvidenceResolver.from_objects(*natives),
+                     scope_arguments={"current_observation_time": CURRENT},
+                     scope_times=C.cvd_scope_times(DECISION, current_observation_time=CURRENT))
+
+
+def test_two_attempts_naming_one_native_revision_refuse_as_v1_does() -> None:
+    """S1-3: no deduplication; V1's duplicate-revision rule decides."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    again = C.build_attempt(attempt_id="obs-again", family=C.FAMILY_CVD, kind=C.ATTEMPT_OBSERVATION,
+                            covered_key_ids=attempts[8]["covered_key_ids"],
+                            native_record_sha256=attempts[8]["native_record_sha256"])
+    census, resolver = _census(natives, [*attempts, again])
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert "duplicate CVD revision identity" in census.scope.reason
+    with pytest.raises(v1.ProspectiveCorpusError, match="duplicate CVD revision identity"):
+        v1.select_contiguous_cvd_window([*natives, natives[8]], current_observation_time=CURRENT,
+                                        decision_time=DECISION, resolver=resolver)
+
+
+def test_a_native_record_under_an_adverse_label_still_reaches_the_selector() -> None:
+    """S1-3: a collector's label never decides whether native evidence is checked."""
+
+    required, natives = _mcap_natives()
+    tie = _prospective_market_cap(required, "2000000000",
+                                  available_at=natives[0].as_record()["available_at"], revision="2")
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    adverse = C.build_attempt(attempt_id="adv-native", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_ADVERSE,
+                              covered_key_ids=[_mcap_key(required)],
+                              native_record_sha256=tie.as_record()["record_sha256"], reason="COLLECTOR_SAID_ADVERSE")
+    resolver = si.PersistedEvidenceResolver.from_objects(*natives, tie)
+    all_attempts = [*attempts, adverse]
+    receipts = _chain([all_attempts], genesis=MCAP_DECISION)
+    chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"], epoch_id=EPOCH,
+                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION)
+    census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
+                          attempts={a["record_sha256"]: a for a in all_attempts}, resolver=resolver,
+                          scope_arguments={"history_days": 3})
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and "share one available_at" in census.scope.reason
+    with pytest.raises(v1.ProspectiveCorpusError, match="share one available_at"):
+        v1.select_market_cap_revisions_for_decision([*natives, tie], decision_time=MCAP_DECISION, resolver=resolver)
+
+
+def test_a_plan_cannot_change_a_family_v1_fixes() -> None:
+    """S1-4: V1's stated families are frozen exactly."""
+
+    extra_cvd = {"family": C.FAMILY_CVD, "schedule": C.HOURLY,
+                 "identity": {"instrument": "XBT/EUR", "market_type": "spot", "provider": "other"}}
+    with pytest.raises(C.CaptureRefused, match="changes a family V1 fixes"):
+        C.build_capture_plan("extra", [*C.frozen_plan_facts(), extra_cvd])
+    bitstamp = next(f for f in C.frozen_plan_facts()
+                    if f["family"] == C.FAMILY_OHLCV and f["identity"]["provider"] == "bitstamp")
+    second = {**bitstamp, "schedule": {"kind": "INTERVAL", "period_seconds": 86400, "phase_seconds": 0}}
+    with pytest.raises(C.CaptureRefused, match="two schedules"):
+        C.build_capture_plan("second", [*C.frozen_plan_facts(), second])
+
+
+def test_the_plan_schedules_express_v1s_poll_clock_and_any_interval() -> None:
+    mcap = next(f for f in C.frozen_plan_facts() if f["family"] == C.FAMILY_MARKET_CAP)
+    assert mcap["schedule"] == {
+        "attempt_offsets_minutes": [0, 5, 10], "hard_cutoff_minute": 56, "kind": "DAILY_POLL",
+        "poll_hour": 0, "poll_minute": 45, "response_timeout_seconds": 45,
+    }
+    assert mcap["schedule"]["poll_minute"] == v1.MARKET_CAP_POLL_MINUTE
+    bad_poll = {"family": C.FAMILY_GENERIC, "identity": {"provider": "p", "series_id": "VIX", "series_type": "macro"},
+                "schedule": {**C.MARKET_CAP_POLL, "poll_minute": 30}}
+    with pytest.raises(C.CaptureRefused, match="poll clock"):
+        C.build_capture_plan("bad-poll", [*C.frozen_plan_facts(), bad_poll])
+    eight_hours = {"family": C.FAMILY_FUNDING, "schedule": {"kind": "INTERVAL", "period_seconds": 28800,
+                                                            "phase_seconds": 0},
+                   "identity": {"exchange": "e", "instrument": "i", "provider": "p", "symbol": "s"}}
+    C.build_capture_plan("funding-8h", [*C.frozen_plan_facts(), eight_hours])
+
+
+def test_the_census_record_carries_the_selected_evidence_and_its_provenance() -> None:
+    """S1-6: different selections and attempts give different records."""
+
+    required, natives = _mcap_natives()
+    first, _ = _mcap_census(natives)
+    changed = [_prospective_market_cap(required, "1234567890",
+                                       available_at=natives[0].as_record()["available_at"]), *natives[1:]]
+    second, _ = _mcap_census(changed)
+    a, b = first.as_record(), second.as_record()
+    assert a["scope_outcome"] == C.SCOPE_SELECTED
+    assert a["selected_native_sha256s"] == sorted(n.as_record()["record_sha256"] for n in natives)
+    assert a["receipt_sha256"] and a["plan_sha256"] == PLAN["record_sha256"]
+    assert a["record_sha256"] != b["record_sha256"]
+    assert a["scope_outputs"] != b["scope_outputs"]
+
+
+def test_missing_input_and_integrity_refusals_are_typed() -> None:
+    _, late = _mcap_natives(late_required=True)
+    missing, _ = _mcap_census(late)
+    assert missing.scope.outcome == C.SCOPE_MISSING_INPUT
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    again = C.build_attempt(attempt_id="obs-again", family=C.FAMILY_CVD, kind=C.ATTEMPT_OBSERVATION,
+                            covered_key_ids=attempts[8]["covered_key_ids"],
+                            native_record_sha256=attempts[8]["native_record_sha256"])
+    integrity, _ = _census(natives, [*attempts, again])
+    assert integrity.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+
+
+def test_a_malformed_sealed_native_record_is_a_typed_refusal() -> None:
+    """S1-7: nothing escapes the census as an untyped exception."""
+
+    required, natives = _mcap_natives()
+    record = natives[0].as_record()
+    body = {k: v for k, v in record.items() if k not in ("record_sha256", "validated_response_sha256")}
+    malformed_sha = si.digest(body)
+    malformed = {**body, "record_sha256": malformed_sha}
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives[1:], 1)]
+    bad = C.build_attempt(attempt_id="obs-malformed", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
+                          covered_key_ids=[_mcap_key(required)], native_record_sha256=malformed_sha)
+    all_attempts = [*attempts, bad]
+    base = si.PersistedEvidenceResolver.from_objects(*natives)
+    resolver = si.PersistedEvidenceResolver(records={**base.records, malformed_sha: malformed})
+    receipts = _chain([all_attempts], genesis=MCAP_DECISION)
+    chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"], epoch_id=EPOCH,
+                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION)
+    census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
+                          attempts={a["record_sha256"]: a for a in all_attempts}, resolver=resolver,
+                          scope_arguments={"history_days": 3})
+    assert census.key_outcomes[_mcap_key(required)] == C.OUTCOME_CONTRADICTORY
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert bad["record_sha256"] in census.contradictory_attempts
