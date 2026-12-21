@@ -255,6 +255,13 @@ def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
     return tuple(sorted(facts, key=_digest))
 
 
+# Each wired family's usability predicate, from its certified pre-selection
+# filter (R6-1). A plan instance names them, and they must equal these.
+USABILITY_PREDICATES: dict[str, str] = {
+    FAMILY_CVD: "V1_SELECT_CONTIGUOUS_CVD_WINDOW_REQUIRES_INTERVAL_COMPLETE",
+    FAMILY_MARKET_CAP: "V1_VALIDATED_MARKET_CAP_RESPONSE_IS_USABLE",
+}
+
 # The families whose capture V1 itself fixes: a plan instance carries exactly
 # V1's entries for them, never an extra identity or a second schedule (Q31).
 FROZEN_FAMILIES = (FAMILY_CVD, FAMILY_LIQUIDATIONS, FAMILY_MARKET_CAP, FAMILY_OHLCV)
@@ -265,9 +272,10 @@ def build_capture_plan(plan_id: str, entries: Sequence[Mapping[str, Any]]) -> di
 
     plan = _sealed(
         {
-            "entries": sorted((dict(entry) for entry in entries), key=_digest),
+            "entries": sorted((copy.deepcopy(dict(entry)) for entry in entries), key=_digest),
             "plan_id": plan_id,
             "schema_version": CAPTURE_PLAN_VERSION,
+            "usability_predicates": dict(sorted(USABILITY_PREDICATES.items())),
         }
     )
     return validate_capture_plan(plan)
@@ -277,6 +285,8 @@ def validate_capture_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     """Schema, identity fields, cadences, uniqueness, and every V1-stated fact."""
 
     sealed = _check_sealed(plan, CAPTURE_PLAN_VERSION, "capture plan")
+    if sealed.get("usability_predicates") != dict(sorted(USABILITY_PREDICATES.items())):
+        raise CaptureRefused("the capture plan does not name the frozen usability predicates")
     entries = sealed.get("entries")
     if not isinstance(entries, list) or not entries:
         raise CaptureRefused("the capture plan has no entries")
@@ -361,14 +371,23 @@ def expected_keys(
 # ---------------------------------------------------------------------------
 
 
+def _valid_key_list(value: Any) -> bool:
+    if not isinstance(value, list) or not value:
+        return False
+    if not all(isinstance(item, str) and len(item) == 64 and all(c in "0123456789abcdef" for c in item)
+               for item in value):
+        return False
+    return value == sorted(set(value))
+
+
 def _attempt_envelope_problem(record: Mapping[str, Any]) -> str | None:
     """The constructor's invariants, checked again on every admitted attempt (S1R1-3)."""
 
     if record.get("family") not in FAMILIES or record.get("kind") not in ATTEMPT_KINDS:
         return "unknown family or kind"
     covered = record.get("covered_key_ids")
-    if not isinstance(covered, list) or not covered or covered != sorted(set(covered)):
-        return "covered keys must be a non-empty sorted unique list"
+    if not _valid_key_list(covered):
+        return "covered keys must be a non-empty sorted unique list of digests"
     native, stage, reason = record.get("native_record_sha256"), record.get("stage"), record.get("reason")
     if record["kind"] == ATTEMPT_OBSERVATION and native is None:
         return "an observation attempt names no native record"
@@ -624,8 +643,11 @@ def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
     )
 
 
-def cvd_scope_times(decision_time: datetime, *, current_observation_time: datetime) -> tuple[datetime, ...]:
-    """V1's contiguous CVD grid: the current hour and the 20 before it."""
+def cvd_scope_times(
+    decision_time: datetime, *, epoch_genesis: datetime, verified_times: Sequence[datetime],
+    current_observation_time: datetime,
+) -> tuple[datetime, ...]:
+    """CVD's certified scope is V1's contiguous grid: the current hour and the 20 before it."""
 
     current = _utc(current_observation_time, "current observation time")
     return tuple(
@@ -634,13 +656,21 @@ def cvd_scope_times(decision_time: datetime, *, current_observation_time: dateti
     )
 
 
-def market_cap_scope_times(decision_time: datetime, *, history_days: int) -> tuple[datetime, ...]:
-    """The required date and the daily history before it that the consumer reads."""
+def market_cap_scope_times(
+    decision_time: datetime, *, epoch_genesis: datetime, verified_times: Sequence[datetime]
+) -> tuple[datetime, ...]:
+    """Market cap's certified scope is every date through the required date (R5-1).
 
-    if type(history_days) is not int or history_days < 1:
-        raise CaptureRefused("history_days must be a positive integer")
+    The keys run, day by day, from the earlier of the epoch's first required date
+    and the earliest admitted observation through this decision's required date,
+    so every date V1 can select has a key (S1R2-1).
+    """
+
     required = _v1.required_market_cap_observation_time(_utc(decision_time, "decision time"))
-    return tuple(required - timedelta(days=offset) for offset in range(history_days - 1, -1, -1))
+    first = _v1.required_market_cap_observation_time(_utc(epoch_genesis, "epoch genesis"))
+    earliest = min([first, *(time for time in verified_times if time <= required)])
+    days = (required - earliest).days
+    return tuple(earliest + timedelta(days=offset) for offset in range(days + 1))
 
 
 def _verify_cvd(native_sha256: str, resolver: Any) -> VerifiedObservation:
@@ -651,13 +681,14 @@ def _verify_cvd(native_sha256: str, resolver: Any) -> VerifiedObservation:
         "provider": record["provider"],
     }
     usable = bool(record["interval_complete"])
+    reasons = record["completion_evidence"].get("reason_codes") or []
     return VerifiedObservation(
         native=record,
         identity=identity,
         observation_time=record["observation_time"],
         available_at=record["available_at"],
         usable=usable,
-        unusable_reason=None if usable else "CVD_INTERVAL_INCOMPLETE",
+        unusable_reason=None if usable else ",".join(reasons) or "CVD_INTERVAL_INCOMPLETE",
     )
 
 
@@ -705,7 +736,7 @@ def _verify_market_cap(native_sha256: str, resolver: Any) -> VerifiedObservation
 
 
 def _run_market_cap_scope(
-    natives: Sequence[Mapping[str, Any]], *, decision_time: datetime, resolver: Any, history_days: int
+    natives: Sequence[Mapping[str, Any]], *, decision_time: datetime, resolver: Any
 ) -> ScopeResult:
     outputs = _v1.select_market_cap_revisions_for_decision(
         [_NativeRecord(native) for native in natives],
@@ -774,6 +805,7 @@ class CensusResult:
     contradictory_attempts: tuple[str, ...]
     key_mismatch_attempts: tuple[str, ...]
     malformed_attempts: tuple[str, ...]
+    key_native_reasons: dict[str, tuple[str, ...]]
 
     def as_record(self) -> dict[str, Any]:
         """The complete census evidence later replay and acceptance verify (S1-6).
@@ -789,6 +821,7 @@ class CensusResult:
                 "cutoff": _iso(self.cutoff),
                 "family": self.family,
                 "key_mismatch_attempts": list(self.key_mismatch_attempts),
+                "key_native_reasons": {key: list(value) for key, value in sorted(self.key_native_reasons.items())},
                 "key_outcomes": dict(sorted(self.key_outcomes.items())),
                 "key_roles": dict(sorted(self.key_roles.items())),
                 "malformed_attempts": list(self.malformed_attempts),
@@ -837,7 +870,6 @@ def run_census(
         raise CaptureRefused("the census plan is not the plan the receipt chain binds")
     decision = _require_decision_instant(cutoff)
     arguments = dict(scope_arguments)
-    keys = expected_keys(plan, family, adapter.scope_times(decision, **arguments))
 
     # 1. trusted admission
     admitted: list[dict[str, Any]] = []
@@ -845,45 +877,55 @@ def run_census(
         record = _check_sealed(copy.deepcopy(attempts.get(attempt_sha)), ATTEMPT_VERSION, "attempt")
         if record[DIGEST_FIELD] != attempt_sha:
             raise CaptureRefused("an admitted attempt does not match its digest")
-        if record["family"] == family:
+        if record.get("family") == family:
             admitted.append(record)
     admitted.sort(key=lambda record: record[DIGEST_FIELD])
 
-    # 2. family verification of every native-bearing attempt. The selector receives
-    #    every admitted native record of the family, as V1 would: its own replay,
-    #    point-in-time and window rules decide, never a census length (S1R1-1).
+    # 2. envelope checks and family verification of every native-bearing attempt
+    malformed = [r[DIGEST_FIELD] for r in admitted if _attempt_envelope_problem(r) is not None]
     verified: dict[str, VerifiedObservation | None] = {}
+    for record in admitted:
+        if record[DIGEST_FIELD] in malformed or record["native_record_sha256"] is None:
+            continue
+        try:
+            verified[record[DIGEST_FIELD]] = adapter.verify(record["native_record_sha256"], resolver)
+        except _NATIVE_FAILURES:
+            verified[record[DIGEST_FIELD]] = None
+
+    # 3. the family's certified scope, derived once (S1-2), and the keys it maps to
+    verified_times = [v.observation_time for v in verified.values() if v is not None]
+    scope_times = adapter.scope_times(
+        decision, epoch_genesis=chain.genesis_cutoff, verified_times=verified_times, **arguments
+    )
+    keys = expected_keys(plan, family, scope_times)
+    scope_time_set = set(scope_times)
+
+    # 4. the selector's inputs: every admitted native record of the scope, whatever
+    #    its label and however many attempts name it (S1-3, R7-2); a record outside
+    #    the scope is not the scope's evidence (S1R2-2)
     natives: list[dict[str, Any]] = []
     unresolvable: list[str] = []
     mismatched: list[str] = []
-    malformed: list[str] = []
     for record in admitted:
-        if _attempt_envelope_problem(record) is not None:
-            malformed.append(record[DIGEST_FIELD])
+        if record[DIGEST_FIELD] in malformed or record["native_record_sha256"] is None:
             continue
-        native_sha = record["native_record_sha256"]
-        if native_sha is None:
+        result = verified[record[DIGEST_FIELD]]
+        if result is not None:
+            if record["covered_key_ids"] != [_native_key(family, result)]:
+                mismatched.append(record[DIGEST_FIELD])  # S1-2, S1R1-3
+            in_scope = result.observation_time in scope_time_set
+        else:
+            in_scope = any(covered in keys for covered in record["covered_key_ids"])
+        if not in_scope:
             continue
         try:
-            result = adapter.verify(native_sha, resolver)
-        except _NATIVE_FAILURES:
-            result = None
-        verified[record[DIGEST_FIELD]] = result
-        if result is not None and record["covered_key_ids"] != [_native_key(family, result)]:
-            # a wired native record observes exactly one key, and its attempt must
-            # declare exactly that key (S1-2, S1R1-3)
-            mismatched.append(record[DIGEST_FIELD])
-        try:
-            natives.append(resolver.resolve(native_sha))
+            natives.append(resolver.resolve(record["native_record_sha256"]))
         except _source_integrity.ProspectiveSourceIntegrityError:
             unresolvable.append(record[DIGEST_FIELD])
 
     if malformed:
         scope = ScopeResult(
-            SCOPE_INTEGRITY_REFUSED,
-            "CAPTURE_ATTEMPT_MALFORMED: " + ", ".join(sorted(malformed)),
-            (),
-            (),
+            SCOPE_INTEGRITY_REFUSED, "CAPTURE_ATTEMPT_MALFORMED: " + ", ".join(sorted(malformed)), (), ()
         )
     elif unresolvable:
         scope = ScopeResult(
@@ -894,20 +936,19 @@ def run_census(
         )
     elif mismatched:
         scope = ScopeResult(
-            SCOPE_INTEGRITY_REFUSED,
-            "CAPTURE_KEY_MISMATCH: " + ", ".join(sorted(mismatched)),
-            (),
-            (),
+            SCOPE_INTEGRITY_REFUSED, "CAPTURE_KEY_MISMATCH: " + ", ".join(sorted(mismatched)), (), ()
         )
     else:
         natives.sort(key=lambda native: native[DIGEST_FIELD])
         try:
             scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **arguments)
         except _NATIVE_FAILURES as exc:
-            scope = _refusal(adapter.missing_input_markers, f"{type(exc).__name__}: {exc}"
-                             if not isinstance(exc, (_v1.ProspectiveCorpusError,
-                                                     _source_integrity.ProspectiveSourceIntegrityError))
-                             else str(exc))
+            owner_error = isinstance(
+                exc, (_v1.ProspectiveCorpusError, _source_integrity.ProspectiveSourceIntegrityError)
+            )
+            scope = _refusal(
+                adapter.missing_input_markers, str(exc) if owner_error else f"{type(exc).__name__}: {exc}"
+            )
 
     selected_shas: list[str] = []
     for identity_sha, observation_time, available_at in scope.selected:
@@ -927,15 +968,28 @@ def run_census(
     # 3. labels, for evidence only
     attempts_by_key: dict[str, list[str]] = {key: [] for key in keys}
     for record in admitted:
-        for covered in record["covered_key_ids"]:
-            if covered in attempts_by_key:
+        covered_list = record.get("covered_key_ids")
+        if not isinstance(covered_list, list):
+            continue
+        for covered in covered_list:
+            if isinstance(covered, str) and covered in attempts_by_key:
                 attempts_by_key[covered].append(record[DIGEST_FIELD])
     selected = set(scope.selected)
     outcomes: dict[str, str] = {}
     roles: dict[str, str] = {}
+    reasons: dict[str, list[str]] = {}
     for key, (identity, observation_time) in keys.items():
         records = [r for r in admitted if r[DIGEST_FIELD] in attempts_by_key[key]]
-        outcome = _key_outcome(records, verified, decision, identity, observation_time)
+        outcome = _key_outcome(records, verified, decision, identity, observation_time, set(malformed))
+        if outcome == OUTCOME_ELIGIBLE_UNUSABLE:
+            reasons[key] = sorted(
+                {
+                    verified[r[DIGEST_FIELD]].unusable_reason
+                    for r in records
+                    if verified.get(r[DIGEST_FIELD]) is not None
+                    and not verified[r[DIGEST_FIELD]].usable
+                }
+            )
         outcomes[key] = outcome
         if scope.refused:
             roles[key] = ROLE_SCOPE_REFUSED
@@ -962,6 +1016,7 @@ def run_census(
         contradictory_attempts=tuple(sorted(sha for sha, value in verified.items() if value is None)),
         key_mismatch_attempts=tuple(sorted(mismatched)),
         malformed_attempts=tuple(sorted(malformed)),
+        key_native_reasons={key: tuple(value) for key, value in reasons.items()},
     )
 
 
@@ -978,6 +1033,7 @@ def _key_outcome(
     cutoff: datetime,
     identity: Mapping[str, str],
     observation_time: datetime,
+    malformed: set[str],
 ) -> str:
     """The first matching rule of the R6-1 outcome table, over the key's attempts.
 
@@ -988,6 +1044,9 @@ def _key_outcome(
     matching: list[VerifiedObservation] = []
     contradictory = False
     for record in records:
+        if record[DIGEST_FIELD] in malformed:
+            contradictory = True  # a malformed committed attempt is integrity evidence (S1R2-3)
+            continue
         if record["native_record_sha256"] is None:
             continue
         result = verified.get(record[DIGEST_FIELD])
@@ -1044,4 +1103,5 @@ def capture_contract() -> dict[str, Any]:
         "schema_version": CAPTURE_CONTRACT_VERSION,
         "scope_roles": list(SCOPE_ROLES),
         "trust_obligation": TRUST_OBLIGATION,
+        "usability_predicates": dict(sorted(USABILITY_PREDICATES.items())),
     }
