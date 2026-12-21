@@ -391,6 +391,8 @@ def _attempt_envelope_problem(record: Mapping[str, Any]) -> str | None:
 
     if set(record) != ATTEMPT_FIELDS:
         return "the attempt does not carry exactly the attempt fields"
+    if record["schema_version"] != ATTEMPT_VERSION:
+        return "the attempt carries the wrong schema version"
     native = record["native_record_sha256"]
     if native is not None and not _valid_key_list([native]):
         return "the native record reference is not a digest"
@@ -438,7 +440,7 @@ def build_attempt(
         raise CaptureRefused("a failure attempt names its stage and no native record")
     if kind != ATTEMPT_OBSERVATION and not reason:
         raise CaptureRefused("an adverse or failure attempt states its reason")
-    return _sealed(
+    record = _sealed(
         {
             "attempt_id": attempt_id,
             "covered_key_ids": sorted(set(covered_key_ids)),
@@ -450,6 +452,10 @@ def build_attempt(
             "stage": stage,
         }
     )
+    problem = _attempt_envelope_problem(record)  # the same rules replay applies (S1R5-3)
+    if problem is not None:
+        raise CaptureRefused(problem)
+    return record
 
 
 # ---------------------------------------------------------------------------
@@ -901,10 +907,15 @@ def run_census(
     # 1. trusted admission; every admitted attempt is considered, whatever its label
     admitted_all: list[dict[str, Any]] = []
     for attempt_sha in chain.admitted_attempts(decision):
-        record = _check_sealed(copy.deepcopy(attempts.get(attempt_sha)), ATTEMPT_VERSION, "attempt")
-        if record[DIGEST_FIELD] != attempt_sha:
-            raise CaptureRefused("an admitted attempt does not match its digest")
-        admitted_all.append(record)
+        # admission checks only that the committed record reproduces its digest; its
+        # schema and envelope are judged after scope membership (S1R5-1)
+        record = copy.deepcopy(attempts.get(attempt_sha))
+        if not isinstance(record, Mapping):
+            raise CaptureRefused(f"the committed attempt {attempt_sha} is missing from the evidence")
+        body = {key: value for key, value in record.items() if key != DIGEST_FIELD}
+        if record.get(DIGEST_FIELD) != attempt_sha or _digest(body) != attempt_sha:
+            raise CaptureRefused(f"the committed attempt {attempt_sha} does not reproduce its digest")
+        admitted_all.append(dict(record))
     admitted_all.sort(key=lambda record: record[DIGEST_FIELD])
 
     # 2. what each attempt declares, read without replay and without trusting its
@@ -941,7 +952,10 @@ def run_census(
 
     scoped = [r for r in admitted_all if in_scope(r)]
     labelled = [r for r in admitted_all if r.get("family") == family]
-    relevant = {r[DIGEST_FIELD]: r for r in [*scoped, *labelled]}
+    # an attempt whose native record declares one of the family's identities is the
+    # family's evidence wherever it falls, so its problems stay in the audit (S1R5-2)
+    declaring = [r for r in admitted_all if declared_slot(r[DIGEST_FIELD]) is not None]
+    relevant = {r[DIGEST_FIELD]: r for r in [*scoped, *labelled, *declaring]}
     admitted = sorted(relevant.values(), key=lambda record: record[DIGEST_FIELD])
     unassigned = [
         r[DIGEST_FIELD] for r in admitted_all

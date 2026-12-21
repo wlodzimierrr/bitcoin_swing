@@ -1274,3 +1274,65 @@ def test_an_envelope_field_with_an_invalid_value_is_malformed(field, value) -> N
     census, _ = _mcap_run(natives, [*attempts, broken])
     assert broken["record_sha256"] in census.malformed_attempts
     assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 re-review 5 findings S1R5-1..S1R5-3
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("version", [None, "omit", "PROSPECTIVE_CAPTURE_ATTEMPT_V9"])
+def test_a_wrong_schema_version_out_of_scope_never_aborts_a_census(version) -> None:
+    """S1R5-1: the schema is judged after membership; out of scope it is only recorded."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    other = C.build_attempt(attempt_id="cvd-fail", family=C.FAMILY_CVD, kind=C.ATTEMPT_FAILURE,
+                            covered_key_ids=[_cvd_key("spot", START)], stage="TRANSPORT", reason="TIMEOUT")
+    body = {k: v for k, v in other.items() if k != "record_sha256"}
+    if version == "omit":
+        body.pop("schema_version")
+    else:
+        body["schema_version"] = version
+    odd = {**body, "record_sha256": si.digest(body)}
+    census, _ = _mcap_run(natives, [*attempts, odd])
+    assert census.scope.outcome == C.SCOPE_SELECTED
+
+
+def test_a_wrong_schema_version_in_scope_refuses_it() -> None:
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    failure = C.build_attempt(attempt_id="fail-v", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                              covered_key_ids=[_mcap_key(required)], stage="TRANSPORT", reason="TIMEOUT")
+    body = {k: v for k, v in failure.items() if k != "record_sha256"}
+    body["schema_version"] = None
+    odd = {**body, "record_sha256": si.digest(body)}
+    census, _ = _mcap_run(natives, [*attempts, odd])
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert odd["record_sha256"] in census.malformed_attempts
+
+
+def test_an_out_of_scope_mislabelled_attempt_stays_in_the_audit() -> None:
+    """S1R5-2: a record declaring the family's identity is the family's evidence wherever it falls."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    old_spot, _ = _prospective_cvd_pair(START - timedelta(hours=4), "2", "-2")
+    funding = C.build_attempt(attempt_id="obs-funding-label", family=C.FAMILY_FUNDING, kind=C.ATTEMPT_OBSERVATION,
+                              covered_key_ids=[_cvd_key("spot", START - timedelta(hours=4))],
+                              native_record_sha256=old_spot.as_record()["record_sha256"])
+    census = _cvd_run([*natives, old_spot], [*attempts, funding])
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert funding["record_sha256"] in census.malformed_attempts
+
+
+@pytest.mark.parametrize("field", ["attempt_id", "stage"])
+def test_the_builder_applies_replays_envelope_rules(field) -> None:
+    """S1R5-3: a record the builder seals is one replay accepts."""
+
+    kwargs = dict(attempt_id="fail-w", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                  covered_key_ids=[_mcap_key(MCAP_DECISION.replace(hour=0, minute=0))], stage="TRANSPORT",
+                  reason="TIMEOUT")
+    kwargs[field] = ""
+    with pytest.raises(C.CaptureRefused):
+        C.build_attempt(**kwargs)
