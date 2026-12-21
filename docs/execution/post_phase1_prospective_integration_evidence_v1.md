@@ -8041,7 +8041,8 @@ owner questions); tenth revision written 2026-12-18; design re-review 10
 PASS WITH NON-BLOCKING FINDINGS 2026-12-18 (R10-1 P2, resolved in the design
 text): DESIGN FINAL; POSTP1-002V2A-T2 PASS 2026-12-19; implementation started
 2026-12-21 in five stages, each with a focused review (owner ruling Q30); stage
-1 in progress`
+1 implemented 2026-12-21 (682eed7); stage 1 review FAIL (S1-1..S1-6 P1, S1-7 P2);
+fixes in progress`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9818,6 +9819,24 @@ names it. The stages' machinery sits in companion modules beside it, named for
 their stage, so that no single module grows past review. Each new module is
 added to the two EPIC Y post-freeze guard lists (owner ruling 2026-12-19). The
 V1, V2, source-integrity and closure-table modules are reused unchanged.
+
+### POSTP1-001V2R1 stage 1 review (2026-12-21): FAIL
+
+The review resumed the design reviewer's Codex session, at `682eed7`. All 42
+stage-1 tests passed. The findings, CONFIRMED with offline probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S1-1 | P1 | **Verified evidence stays mutable.** The receipt chain kept the caller's nested lists, and `receipt_at` exposed internal records, so an attempt appended after verification was admitted at an earlier cutoff. The census checked only the plan's declared digest, so an edited plan carrying the old digest was used. |
+| S1-2 | P1 | **The committed keys are checked only for labels.** A valid observation bound to the wrong hour was selected. A caller-supplied `scope_times` could also differ from the selector's scope. The census and the selector need one derived scope, and a key mismatch must reach the scope's integrity result. |
+| S1-3 | P1 | **Preprocessing hides native refusals.** Skipping attempts not labelled `OBSERVATION` that carry a native record, and collapsing duplicates by native digest, turned V1's duplicate-revision and winning-tie refusals into selections. |
+| S1-4 | P1 | **Q31 validation.** It treated V1's facts as a subset, so it accepted an extra CVD identity and a second cadence. Its schedule kinds cannot express an eight-hour funding schedule or market cap's 00:45 UTC poll, its retries and its hard cutoff. |
+| S1-5 | P1 | **Ledger continuity** compared closure dates, not frozen rows. A changed `closure_type` was admitted, and identical venue-disagreement rows could not be compared. |
+| S1-6 | P1 | **The census record** omitted the receipt and plan digests, the attempts by key, the selected records and the outputs. Missing input and an integrity refusal shared one flag. |
+| S1-7 | P2 | **A malformed sealed native record** escaped as an untyped `KeyError`. |
+
+No owner questions. **Disposition:** each finding is fixed, as a distinct
+commit, before stage 2.
 
 ## Next EPIC X tasks
 
