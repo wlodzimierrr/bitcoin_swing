@@ -1090,3 +1090,109 @@ def test_the_census_keeps_the_native_usability_reason() -> None:
     stripped = L._sealed({k: v for k, v in PLAN.items() if k not in ("record_sha256", "usability_predicates")})
     with pytest.raises(C.CaptureRefused, match="usability predicates"):
         C.validate_capture_plan(stripped)
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 re-review 3 findings S1R3-1..S1R3-4
+# --------------------------------------------------------------------------- #
+
+
+def _tampered(native, **changes):
+    record = native.as_record()
+    body = {k: v for k, v in record.items() if k != "record_sha256"}
+    body.update(changes)
+    sha = si.digest(body)
+    return sha, {**body, "record_sha256": sha}
+
+
+def test_an_older_contradictory_market_cap_date_stays_in_scope() -> None:
+    """S1R3-1: membership follows the declared date, not verification success."""
+
+    required, natives = _mcap_natives()
+    older_date = required - timedelta(days=3)
+    older = _prospective_market_cap(older_date, "1500000000",
+                                    available_at=older_date + timedelta(days=1, minutes=46))
+    sha, bad_record = _tampered(older, market_cap_usd="1")
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    bad = C.build_attempt(attempt_id="obs-older-bad", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
+                          covered_key_ids=[_mcap_key(older_date)], native_record_sha256=sha)
+    census, resolver = _mcap_run([*natives, older], [*attempts, bad], extra_records={sha: bad_record})
+    assert _mcap_key(older_date) in census.scope_keys
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    with pytest.raises((v1.ProspectiveCorpusError, si.ProspectiveSourceIntegrityError)):
+        v1.select_market_cap_revisions_for_decision([*natives, C._NativeRecord(bad_record)],
+                                                    decision_time=MCAP_DECISION, resolver=resolver)
+
+
+def _cvd_run(natives, attempts, extra_records=None):
+    return _census(natives, attempts, extra_records=extra_records)[0]
+
+
+def test_an_in_grid_contradiction_claiming_an_old_key_still_refuses() -> None:
+    """S1R3-2: a record declaring an in-grid hour is the grid's evidence, whatever it claims."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    sha, bad_record = _tampered(natives[8], cvd_usd="424242", revision=7)  # spot, hour 4
+    bad = C.build_attempt(attempt_id="obs-claims-old", family=C.FAMILY_CVD, kind=C.ATTEMPT_OBSERVATION,
+                          covered_key_ids=[_cvd_key("spot", START - timedelta(hours=3))], native_record_sha256=sha)
+    census = _cvd_run(natives, [*attempts, bad], extra_records={sha: bad_record})
+    assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+
+
+def test_problem_attempts_outside_the_grid_are_recorded_but_never_refuse_it() -> None:
+    """S1R3-2: an old mismatched or malformed attempt does not refuse a later complete grid."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    old_spot, _ = _prospective_cvd_pair(START - timedelta(hours=2), "3", "-3")
+    mismatched = C.build_attempt(attempt_id="obs-old-mismatch", family=C.FAMILY_CVD, kind=C.ATTEMPT_OBSERVATION,
+                                 covered_key_ids=[_cvd_key("spot", START - timedelta(hours=5))],
+                                 native_record_sha256=old_spot.as_record()["record_sha256"])
+    hollow = L._sealed({"attempt_id": "obs-old-hollow", "covered_key_ids": [_cvd_key("spot", START - timedelta(hours=6))],
+                        "family": C.FAMILY_CVD, "kind": C.ATTEMPT_OBSERVATION, "native_record_sha256": None,
+                        "reason": None, "schema_version": C.ATTEMPT_VERSION, "stage": None})
+    resolver_natives = [*natives, old_spot]
+    census = _cvd_run(resolver_natives, [*attempts, mismatched, hollow])
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert census.key_mismatch_attempts == (mismatched["record_sha256"],)
+    assert hollow["record_sha256"] in census.malformed_attempts
+
+
+@pytest.mark.parametrize("missing", ["native_record_sha256", "family"])
+def test_an_attempt_missing_a_field_is_typed_never_raised(missing: str) -> None:
+    """S1R3-3: every admitted attempt is checked; none aborts replay or vanishes."""
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    failure = C.build_attempt(attempt_id="fail-x", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_FAILURE,
+                              covered_key_ids=[_mcap_key(required)], stage="TRANSPORT", reason="TIMEOUT")
+    broken = L._sealed({k: v for k, v in failure.items() if k not in ("record_sha256", missing)})
+    census, _ = _mcap_run(natives, [*attempts, broken])
+    if missing == "family":
+        assert census.unassigned_attempts == (broken["record_sha256"],)
+        assert census.scope.outcome == C.SCOPE_SELECTED
+    else:
+        assert census.malformed_attempts == (broken["record_sha256"],)
+        assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+
+
+def test_a_later_revisions_reason_never_attaches_to_a_timely_outcome() -> None:
+    """S1R3-4: the reason comes from the timely observation that supports the outcome."""
+
+    natives = _cvd_natives(reconnect_spot_hour=9)
+    stamp = START + timedelta(hours=9)
+    later_completeness = v1.CvdHourCompleteness(
+        spot=_cvd_hour_completeness(stamp, spot_value="9", perp_value="-9",
+                                    finalized_at=DECISION + timedelta(minutes=30)).spot,
+        perp=_stream_interval(v1.CVD_PERPETUAL_PROVIDER_ID, stamp, epoch_ended_at=stamp + timedelta(minutes=59),
+                              end_reason="RECONNECT", finalized_at=DECISION + timedelta(minutes=30)),
+    )
+    later = v1.ProspectiveCvdAggregateObservation(completeness=later_completeness, market_type="spot", revision=2)
+    assert later.as_record()["available_at"] > DECISION
+    natives = [*natives, later]
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    census = _cvd_run(natives, attempts)
+    key = _cvd_key("spot", stamp)
+    assert census.key_outcomes[key] == C.OUTCOME_ELIGIBLE_UNUSABLE
+    assert census.key_native_reasons[key] == ("SPOT_INTERVAL_INCOMPLETE",)
