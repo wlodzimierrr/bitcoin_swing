@@ -1949,8 +1949,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   - **R1's implementation started 2026-12-21.** It runs in five stages, each
     committed with its tests and given a focused Codex review before the next
     starts (owner ruling Q30). The exact-hash review of the frozen whole
-    follows stage 5. Stage 1, the capture contract, the release ledger and
-    the per-family selection, is in progress.
+    follows stage 5. **Stage 1 is closed** (2026-12-21): the capture contract,
+    the closure-table release ledger, and V1's CVD and market-cap selectors
+    wired in. Its review FAILED and took seven re-reviews; re-review 7 PASSED
+    WITH NON-BLOCKING FINDINGS, and its one P3 is fixed. It has 94 tests. Next:
+    stage 2, the canonical-bar origins and the liquidation path.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

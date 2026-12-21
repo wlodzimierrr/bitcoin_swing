@@ -8041,8 +8041,9 @@ owner questions); tenth revision written 2026-12-18; design re-review 10
 PASS WITH NON-BLOCKING FINDINGS 2026-12-18 (R10-1 P2, resolved in the design
 text): DESIGN FINAL; POSTP1-002V2A-T2 PASS 2026-12-19; implementation started
 2026-12-21 in five stages, each with a focused review (owner ruling Q30); stage
-1 implemented 2026-12-21 (682eed7); stage 1 review FAIL (S1-1..S1-6 P1, S1-7 P2);
-fixes in progress`
+1 implemented 2026-12-21 (682eed7); stage 1 review FAIL, fixed through seven re-reviews;
+re-review 7 PASS WITH NON-BLOCKING FINDINGS (S1R7-1 P3 fixed): STAGE 1 CLOSED;
+stage 2 next`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9837,6 +9838,53 @@ stage-1 tests passed. The findings, CONFIRMED with offline probes:
 
 No owner questions. **Disposition:** each finding is fixed, as a distinct
 commit, before stage 2.
+
+### POSTP1-001V2R1 stage 1 re-reviews (2026-12-21): PASS WITH NON-BLOCKING FINDINGS — stage 1 closed
+
+The stage-1 review's findings, S1-1 to S1-7, took seven re-reviews in the same
+Codex session. Each round's findings were fixed as a distinct commit:
+
+| Round | Commit | Findings fixed |
+| --- | --- | --- |
+| Review | `e69d564` | S1-1 to S1-7 |
+| Re-review 1 | `18d4967` | S1R1-1 to S1R1-5 |
+| Re-review 2 | `f4a6f41` | S1R2-1 to S1R2-4 |
+| Re-review 3 | `5643e92` | S1R3-1 to S1R3-4 |
+| Re-review 4 | `3a5d5a5` | S1R4-1 to S1R4-4 |
+| Re-review 5 | `66d8fff` | S1R5-1 to S1R5-3 |
+| Re-review 6 | `9d4444c` | S1R6-1 and S1R6-2 |
+
+The rules the fixes settled on:
+- **Verified evidence is held immutable.** The plan is validated again at use.
+- **Each family's selector receives its certified scope:**
+  - CVD receives its 21-hour grid.
+  - Market cap receives every date through the required date. Its keys span
+    that scope, so every date it can select has a key.
+- **Scope membership follows what an attempt declares,** never verification
+  success and never its family label. An attempt is a member when:
+  - it claims one of the scope's keys, whose digest names the family; or
+  - its native record declares one of the family's plan identities at an
+    observation time that, floored to the family's grid, lies in the scope.
+- **Only an attempt of the scope can refuse it.** Problem attempts elsewhere
+  are recorded in the census's lists. An attempt declaring the family's
+  identity stays in the audit wherever it falls.
+- **Every native-bearing attempt reaches V1 as is,** whatever its label and
+  however many attempts name the record, so V1's duplicate, tie and integrity
+  rules decide.
+- **Attempt envelopes** are validated by one shared rule set, in the builder
+  and in replay alike.
+- **The census record binds** the decision's own receipt, the plan, the scope
+  keys, the attempts by key, the selected native records, the outputs, a typed
+  scope outcome and the native unusability reasons.
+- **The ledger** compares frozen rows, never closure dates.
+
+**Re-review 7, at `9d4444c`:** PASS WITH NON-BLOCKING FINDINGS. Every
+stage-1 finding is FIXED, and 93 tests pass. The one P3, S1R7-1, is that the
+builder rejected valid `Sequence[str]` inputs other than lists and tuples. It
+was fixed in the next commit, and the stage-2 review is asked to confirm it.
+
+**Stage 1 is closed.** Stage 2 starts: canonical-bar origins and the liquidation
+path.
 
 ## Next EPIC X tasks
 
