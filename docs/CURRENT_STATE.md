@@ -1952,8 +1952,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     follows stage 5. **Stage 1 is closed** (2026-12-21): the capture contract,
     the closure-table release ledger, and V1's CVD and market-cap selectors
     wired in. Its review FAILED and took seven re-reviews; re-review 7 PASSED
-    WITH NON-BLOCKING FINDINGS, and its one P3 is fixed. It has 94 tests. Next:
-    stage 2, the canonical-bar origins and the liquidation path.
+    WITH NON-BLOCKING FINDINGS, and its one P3 is fixed. It has 94 tests.
+    Full suite 22 at `a2ff1bb`: 10,091 passed, 3 skipped, 1 xfailed, 0 failed.
+    **Stage 2 is implemented** (`72fea6c`, 41 tests): the canonical-bar origins
+    and the fresh/fixed edge rule, and the liquidation path from captured
+    revisions to the percentile. Its focused Codex review is in progress.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

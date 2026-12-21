@@ -8043,7 +8043,7 @@ text): DESIGN FINAL; POSTP1-002V2A-T2 PASS 2026-12-19; implementation started
 2026-12-21 in five stages, each with a focused review (owner ruling Q30); stage
 1 implemented 2026-12-21 (682eed7); stage 1 review FAIL, fixed through seven re-reviews;
 re-review 7 PASS WITH NON-BLOCKING FINDINGS (S1R7-1 P3 fixed): STAGE 1 CLOSED;
-stage 2 next`
+stage 2 implemented 2026-12-21 (72fea6c); stage 2 review in progress`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -9886,6 +9886,103 @@ was fixed in the next commit, and the stage-2 review is asked to confirm it.
 **Stage 1 is closed.** Stage 2 starts: canonical-bar origins and the liquidation
 path.
 
+
+### POSTP1-001V2R1 stage 2 implementation (2026-12-21)
+
+Stage 2 is commit `72fea6c`, with 41 tests in
+`btc_predictor/tests/test_prospective_r1_stage2.py`. Both new modules are on the
+two EPIC Y guard lists.
+
+**Canonical-bar origins and the edge rule** (`prospective_r1_bars.py`; RR6, R2-5
+and Q12, R3-4 and Q13, Q19):
+- **Hourly bars** are captured as `PROSPECTIVE_OHLCV_HOUR_V1` native records: the
+  owner's `OhlcvBar` with its `observation_time`. Their `available_at` is the
+  later of the bar's close and its ingestion, which restates V1's
+  `raw_provider_ohlcv` rule exactly.
+- **The OHLCV selector** runs the owner's own point-in-time predicate, then its
+  one-series and one-bar-per-hour checks, among the eligible bars of each
+  provider.
+- **Origins:** a session is derived at the decision five minutes after it
+  closes. For a day that is V1's `STRATEGY_DAILY` decision, which the day's last
+  hourly decision shares. A week's is Monday `00:05`, and a month's is the first
+  daily decision of the next month.
+- **The derivation** runs `build_canonical_market_bars` once, at the origin, on
+  the constituent hours that origin's receipt admits, with `data_available_at`
+  equal to its cutoff. Its sealed record binds the origin receipt, the census and
+  each provider's bar, or its explicit absence.
+- **Later decisions** read `FixedSessionBars`, built only by verifying each
+  derivation once at its own origin. A session whose origin follows the decision
+  is invisible to it. A rederived record refuses, so a bar absent at its origin
+  stays absent. Every session the chain can derive, from the first whose origin
+  is at or after the genesis through the decision, must be present: an omitted
+  session refuses and never shortens a lookback.
+- **Raw hourly reads,** such as the stop classifier's current and prior hours,
+  are one OHLCV census under the consuming decision's own receipt (Q13).
+- **The edge rules** are frozen in the stage's contract. Each edge is either
+  fresh at the consuming decision or fixed at its origin.
+
+**The liquidation path** (`prospective_r1_liquidation.py`; R8-1 and Q29, R8-2
+and Q28, R9-1, R9-2 and R10-1):
+- **Capture:** each captured revision is a
+  `PROSPECTIVE_LIQUIDATION_HOUR_REVISION_V1` native record. It names the revision,
+  as V1's capture row does, and binds the hourly surface by digest. That surface
+  must be classified at its hourly decision's receipt cutoff.
+- **Selection, per interval,** among the revisions available at the cutoff:
+  - one revision identity with different content is `REVISION_CONFLICT`;
+  - otherwise the latest `available_at` wins;
+  - distinct revisions tied at the winning availability are `REVISION_TIE`;
+  - no candidate is `NONE`.
+- **The daily-cutoff surface:** the selected revision's completeness evidence is
+  classified at the daily decision's cutoff. A derivation record binds the
+  result to the daily receipt, the source revision and the evidence. R1's
+  resolver serves it only by re-deriving it.
+- **The reducer** receives:
+  - one surface per selected interval;
+  - every conflicting surface, sorted by digest;
+  - nothing for a tie or none.
+
+  A conflict must yield `INVALID` with `DUPLICATE_INTERVAL_IDENTITY`. R1 refuses
+  if the reducer disagrees, and checks the daily value's `available_at` against
+  the origin.
+- **The percentile** follows V1's adapter contract. It reads
+  `FixedLiquidationDays`, built only by verifying each day once at its own
+  origin. It uses:
+  - the half-open 730-day window and the 365-observation minimum;
+  - complete days only;
+  - the volatility owner's midrank `_percentile_rank`.
+
+  Every day of the window that the chain can derive must be present, so an
+  omitted day refuses and never moves the percentile. Days originating before
+  the genesis are not derivable, so the history starts with the epoch.
+
+  A current day that is not complete yields no value, with
+  `LIQUIDATION_FEED_UNAVAILABLE`.
+
+**Changes to stage 1's capture module:**
+- `run_census` accepts a companion module's adapter for a family it does not wire.
+  It cannot replace a wired one.
+- The plan's usability predicates add OHLCV and liquidations.
+- `receipt_at` reads the one receipt at its scheduled position.
+
+**Clarifications made in implementing it.** The stage-2 review is asked to judge
+each:
+1. The two native-record schemas.
+2. The OHLCV selector calls the owner's private point-in-time and validation
+   helpers.
+3. One record named twice counts as one liquidation revision.
+4. The hourly surface's cutoff is the hour's `STOP_HOURLY` decision instant.
+5. The usability labels.
+6. `LIQUIDATION_FEED_UNAVAILABLE` covers any current day that is not complete.
+7. The stores are built only by verification.
+8. A store that omits a derivable session or day refuses.
+
+**Validation.**
+- Full suite 22, at stage 1's close (`a2ff1bb`): 10,091 passed, 3 skipped,
+  1 xfailed, 0 failed.
+- At `72fea6c`: the stage-2 module, 41 passed; the stage-1 and stage-2 modules
+  together, 133 passed, before the two store-omission tests were added; the two
+  EPIC Y guard modules, 156 passed.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -9961,5 +10058,5 @@ path.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 in progress (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review in progress (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
