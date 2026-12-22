@@ -1957,7 +1957,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     **Stage 2 is implemented** (`72fea6c`, 41 tests): the canonical-bar origins
     and the fresh/fixed edge rule, and the liquidation path from captured
     revisions to the percentile. Its focused Codex review FAILED (S2-1..S2-3
-    P1, S2-4..S2-6 P2) with two owner questions; fixes are in progress.
+    P1, S2-4..S2-6 P2). The owner ruled on its two questions (Q32: inputs
+    before the epoch are outside every scope, stage 1 included; Q33: the
+    liquidation store is complete from genesis). The fixes are `40c5953`
+    (96 stage-1 and 50 stage-2 tests), and re-review 1 is in progress.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
