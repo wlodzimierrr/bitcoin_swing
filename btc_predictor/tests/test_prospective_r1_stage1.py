@@ -1047,14 +1047,20 @@ def test_an_old_cvd_contradiction_outside_the_grid_does_not_refuse_a_later_windo
     resolver = si.PersistedEvidenceResolver(records={**resolver.records,
                                                      tampered_sha: {**tampered, "record_sha256": tampered_sha}})
     genesis = DECISION - timedelta(hours=1)
-    receipts = _chain([[bad], attempts], genesis=genesis, epoch=CVD_EPOCH)
+    # the epoch starts at the older hour's own origin: the hour is in the epoch but
+    # outside the grid, so only the grid boundary is tested here (S2R1-5)
+    older_origin = v1.decision_time_for(earlier, v1.STOP_HOURLY_CADENCE)
+    receipts = _chain([[bad], attempts], genesis=genesis, epoch=older_origin)
     chain = _verified(receipts)
+    assert chain.genesis_cutoff == older_origin
     census = C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=DECISION,
                           attempts={a["record_sha256"]: a for a in [bad, *attempts]}, resolver=resolver,
                           scope_arguments={"current_observation_time": CURRENT})
     assert census.scope.outcome == C.SCOPE_SELECTED
     assert len(census.selected_native_sha256s) == 42 == len(_direct_cvd(natives, resolver))
     assert bad["record_sha256"] in census.contradictory_attempts
+    assert census.pre_epoch_attempts == ()
+    assert bad["record_sha256"] in census.out_of_scope_attempts
 
 
 @pytest.mark.parametrize("covered", [[{}], None, "omit"])
@@ -1423,6 +1429,9 @@ def test_a_cvd_grid_straddling_the_genesis_is_incomplete_whatever_is_committed()
     assert not pre_epoch & set(census.scope_keys)
     assert census.selected_native_sha256s == ()
     assert census.contradictory_attempts == () and census.malformed_attempts == ()
+    # the excluded attempts stay in the census audit (S2R1-3)
+    excluded = {a["record_sha256"] for a in attempts[:10]}
+    assert set(census.pre_epoch_attempts) == excluded == set(census.out_of_scope_attempts)
     # V1's selector given the epoch's hours alone refuses in the same way
     in_epoch = natives[10:]
     assert {native.as_record()["observation_time"] for native in in_epoch} == {
@@ -1457,3 +1466,49 @@ def test_a_market_cap_date_before_the_epochs_first_required_date_is_outside_the_
     # with the epoch reaching that date, the twins are in scope and refuse it, as V1 does
     reaching, _ = _mcap_run(every, attempts, epoch=MCAP_DECISION - timedelta(days=3))
     assert reaching.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and "share one available_at" in reaching.scope.reason
+
+
+def test_a_pre_epoch_record_claiming_a_current_cvd_key_never_refuses_the_grid() -> None:
+    """S2R1-1: a record declaring an hour before the epoch is outside the scope whatever key
+    it claims; its false claim is audit evidence, never a refusal."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    old_hour = START - timedelta(hours=1)  # its hourly decision precedes CVD_EPOCH
+    old_spot, _ = _prospective_cvd_pair(old_hour, "7", "-7")
+    false_claim = C.build_attempt(attempt_id="obs-old-claims-current", family=C.FAMILY_CVD,
+                                  kind=C.ATTEMPT_OBSERVATION, covered_key_ids=[_cvd_key("spot", START + timedelta(hours=4))],
+                                  native_record_sha256=old_spot.as_record()["record_sha256"])
+    own_claim = C.build_attempt(attempt_id="obs-old-own-key", family=C.FAMILY_CVD, kind=C.ATTEMPT_OBSERVATION,
+                                covered_key_ids=[_cvd_key("spot", old_hour)],
+                                native_record_sha256=old_spot.as_record()["record_sha256"])
+    census, resolver = _census([*natives, old_spot], [*attempts, false_claim, own_claim])
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert census.scope.outputs == _direct_cvd(natives, resolver)
+    assert set(census.pre_epoch_attempts) == {false_claim["record_sha256"], own_claim["record_sha256"]}
+    assert set(census.pre_epoch_attempts) <= set(census.out_of_scope_attempts)
+    assert false_claim["record_sha256"] in census.key_mismatch_attempts
+    assert not set(census.pre_epoch_attempts) & {sha for shas in census.attempts_by_key.values() for sha in shas}
+    assert set(census.key_outcomes.values()) == {C.OUTCOME_ELIGIBLE_USABLE}
+
+
+def test_a_pre_epoch_record_claiming_the_required_market_cap_key_never_refuses() -> None:
+    """S2R1-1: the same for market cap: a date before the epoch's first required date claiming
+    the required key is outside the scope and audited."""
+
+    required, natives = _mcap_natives()
+    older = required - timedelta(days=3)
+    old = _prospective_market_cap(older, "1600000000", available_at=older + timedelta(days=1, minutes=46))
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    false_claim = C.build_attempt(attempt_id="obs-old-claims-required", family=C.FAMILY_MARKET_CAP,
+                                  kind=C.ATTEMPT_OBSERVATION, covered_key_ids=[_mcap_key(required)],
+                                  native_record_sha256=old.as_record()["record_sha256"])
+    census, resolver = _mcap_run([*natives, old], [*attempts, false_claim])
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert census.scope.outputs == v1.select_market_cap_revisions_for_decision(
+        natives, decision_time=MCAP_DECISION, resolver=resolver)
+    assert census.pre_epoch_attempts == (false_claim["record_sha256"],)
+    assert false_claim["record_sha256"] in census.key_mismatch_attempts
+    assert false_claim["record_sha256"] not in census.attempts_by_key.get(_mcap_key(required), ())
+    assert census.key_outcomes[_mcap_key(required)] == C.OUTCOME_ELIGIBLE_USABLE
+    assert census.key_roles[_mcap_key(required)] == C.ROLE_SELECTED

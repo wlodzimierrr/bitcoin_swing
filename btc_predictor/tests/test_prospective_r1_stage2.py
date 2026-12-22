@@ -554,7 +554,7 @@ def test_a_conflicting_duplicate_makes_the_day_invalid_in_either_order() -> None
                 if d["source_revision_sha256"] in interval["conflicting_revision_sha256s"]]
     assert surfaces == sorted(surfaces)
     # the reducer keeps the first surface per interval, so its input order matters ...
-    serving = Q.DailyCutoffResolver(base=resolver, chain=chain,
+    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
                                     derivations={d["surface_sha256"]: d for d in day["derivations"]})
     ordered = [serving.resolve(d["surface_sha256"]) for d in day["derivations"]]
     position = [n for n, d in enumerate(day["derivations"])
@@ -601,7 +601,7 @@ def test_one_raw_evidence_gives_two_surfaces_late_hourly_and_usable_daily() -> N
     assert day["day_census"]["census_status"] == "COMPLETE"
     (derivation,) = [d for d in day["derivations"] if d["source_revision_sha256"] == late["record_sha256"]]
     assert derivation["surface_sha256"] != hourly["record_sha256"]
-    daily = Q.rederive_daily_cutoff_surface(derivation, resolver, chain=chain)
+    daily = Q.rederive_daily_cutoff_surface(derivation, resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups))
     assert daily["feed_status"] == si.FEED_STATUS_OBSERVED_ZERO_EVENTS
     assert daily["completeness_evidence_sha256"] == hourly["completeness_evidence_sha256"]
     # the hourly decision's own output stays fixed: the revision was not yet admitted there
@@ -664,7 +664,8 @@ def test_a_prebuilt_surface_that_does_not_rederive_refuses() -> None:
         Q.verify_liquidation_day(prebuilt, plan=PLAN, chain=chain, attempts=_by_sha(groups), resolver=resolver)
     # R1's resolver never serves a stored surface under a derivation it does not reproduce
     derivation = prebuilt["derivations"][0]
-    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, derivations={hourly: derivation})
+    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                    derivations={hourly: derivation})
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="does not re-derive"):
         serving.resolve(hourly)
 
@@ -904,14 +905,15 @@ def test_the_daily_cutoff_resolver_enforces_its_binding_itself() -> None:
     day = _derive_day(resolver, groups, chain)
     assert day["day_census"]["census_status"] == "COMPLETE"
     derivation = day["derivations"][4]
-    serving = Q.DailyCutoffResolver(base=resolver, chain=chain,
+    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
                                     derivations={d["surface_sha256"]: d for d in day["derivations"]})
     served = serving.resolve(derivation["surface_sha256"], schema_version=si.VERIFIED_LIQUIDATION_HOUR_VERSION)
     assert served["record_sha256"] == derivation["surface_sha256"]
     source = derivation["source_revision_sha256"]
 
     def refused(bad, match, *, on=chain, key=None):
-        probe = Q.DailyCutoffResolver(base=resolver, chain=on, derivations={key or bad["surface_sha256"]: bad})
+        probe = Q.DailyCutoffResolver(base=resolver, chain=on, plan=PLAN, attempts=_by_sha(groups),
+                                      derivations={key or bad["surface_sha256"]: bad})
         with pytest.raises(si.ProspectiveSourceIntegrityError, match=match):
             probe.resolve(key or bad["surface_sha256"])
 
@@ -956,6 +958,15 @@ def test_a_session_straddling_the_genesis_has_no_bar_whatever_is_committed() -> 
     assert census.scope_keys == tuple(sorted(
         C.key_id(C.FAMILY_OHLCV, {"provider": provider, "timeframe": "1h"}, last) for provider in PROVIDERS))
     assert census.contradictory_attempts == () and census.malformed_attempts == ()
+    # the excluded attempts stay in the census audit (S2R1-3)
+    excluded = {a["record_sha256"] for a in groups[ORIGIN] if a["covered_key_ids"][0] not in census.scope_keys}
+    assert len(excluded) == 23 * len(PROVIDERS)
+    assert set(census.pre_epoch_attempts) == excluded == set(census.out_of_scope_attempts)
+    # a request wholly before the epoch is an empty scope, not an error (S2R1-4)
+    early = B.ohlcv_census(plan=PLAN, chain=chain, cutoff=ORIGIN, attempts=_by_sha(groups),
+                           resolver=_resolver(records), first_hour=DAY_START, hour_count=2)
+    assert early.scope_keys == () and early.scope.outcome == C.SCOPE_SELECTED and early.scope.outputs == ()
+    assert len(early.pre_epoch_attempts) == 23 * len(PROVIDERS)
     derivation = _derive("1d", DAY_START, records, groups, chain)
     assert derivation["scope_outcome"] == C.SCOPE_SELECTED
     for provider in PROVIDERS:
@@ -988,6 +999,14 @@ def test_a_day_straddling_the_genesis_is_incomplete_whatever_is_committed() -> N
     with pytest.raises(C.CaptureRefused, match="no receipt in the chain"):
         Q.hourly_liquidation_output(observation_time=LIQ_START, plan=PLAN, chain=chain,
                                     attempts=_by_sha(groups), resolver=resolver)
+    # at an authorized cutoff, a request wholly before the epoch is an empty scope (S2R1-4)
+    early = Q.liquidation_census(plan=PLAN, chain=chain, cutoff=LIQ_ORIGIN, attempts=_by_sha(groups),
+                                 resolver=resolver, first_hour=LIQ_START, hour_count=1)
+    assert early.scope_keys == () and early.scope.outcome == C.SCOPE_SELECTED
+    assert [interval["outcome"] for interval in early.scope.outputs] == [Q.SELECTION_NONE]
+    # the excluded attempts stay in the census audit (S2R1-3)
+    assert len(early.pre_epoch_attempts) == 23
+    assert len(early.out_of_scope_attempts) == 24  # hour 23 is in the epoch but outside this request
 
 
 def test_a_prior_hour_before_the_genesis_is_never_read() -> None:
@@ -1086,3 +1105,75 @@ def test_the_liquidation_store_is_complete_from_the_genesis_not_only_the_window(
         with pytest.raises(C.CaptureRefused, match=f"omits the liquidation day {missing}"):
             Q.liquidation_percentile(decision_time=Q.day_origin(current), fixed=_fixed(remaining, monkeypatch),
                                      chain=chain)
+
+
+def test_a_pre_epoch_record_claiming_a_current_key_never_refuses_a_session_or_a_day() -> None:
+    """S2R1-1: in OHLCV and liquidations, a record declaring an hour before the epoch is outside
+    the scope whatever key it claims; the false claim is audit evidence, never a refusal."""
+
+    records, groups = _capture(DAY_START, 24)
+    old = B.build_ohlcv_hour(_bar(PROVIDERS[0], DAY_START - HOUR, "55"))  # decision precedes the genesis
+    current_key = C.key_id(C.FAMILY_OHLCV, {"provider": PROVIDERS[0], "timeframe": "1h"}, DAY_START + 3 * HOUR)
+    false_claim = _attempt(old, "old-claims-current", family=C.FAMILY_OHLCV, key=current_key)
+    groups[ORIGIN].append(false_claim)
+    chain = _chain(groups, genesis=DAY_START + HOUR + DELAY, head=ORIGIN)
+    every = [*records, old]
+    derivation = _derive("1d", DAY_START, every, groups, chain)
+    assert derivation["scope_outcome"] == C.SCOPE_SELECTED
+    (bar,) = _direct(records, PROVIDERS[0], "1d", ORIGIN)
+    assert derivation["providers"][PROVIDERS[0]]["bar"] == C._jsonable_output(bar.as_record())
+    census = B.ohlcv_census(plan=PLAN, chain=chain, cutoff=ORIGIN, attempts=_by_sha(groups),
+                            resolver=_resolver(every), first_hour=DAY_START, hour_count=24)
+    assert census.pre_epoch_attempts == (false_claim["record_sha256"],)
+    assert false_claim["record_sha256"] in census.key_mismatch_attempts
+
+    old_hour = LIQ_START - HOUR  # its hourly decision precedes LIQ_GENESIS
+    old_revision, old_evidence = _revision(old_hour, "1", quantities=("9",), tag="old")
+    claimed = C.key_id(C.FAMILY_LIQUIDATIONS, LIQ_IDENTITY, LIQ_START + 5 * HOUR)
+    liq_claim = _attempt(old_revision, "old-claims-hour-5", family=C.FAMILY_LIQUIDATIONS, key=claimed)
+    natives, resolver, liq_groups, liq_chain = _liq_day([(old_revision, old_evidence, LIQ_ORIGIN)])
+    liq_groups[LIQ_ORIGIN] = [a for a in liq_groups[LIQ_ORIGIN] if a["native_record_sha256"] != old_revision["record_sha256"]]
+    liq_groups[LIQ_ORIGIN].append(liq_claim)
+    liq_chain = _chain(liq_groups, genesis=LIQ_GENESIS, head=LIQ_ORIGIN)
+    day = _derive_day(resolver, liq_groups, liq_chain)
+    assert day["day_census"]["census_status"] == "COMPLETE"
+    assert Decimal(day["day_census"]["total_liquidation_notional_usd"]) == Decimal("40")
+    liq_census = Q.liquidation_census(plan=PLAN, chain=liq_chain, cutoff=LIQ_ORIGIN, attempts=_by_sha(liq_groups),
+                                      resolver=resolver, first_hour=LIQ_START, hour_count=24)
+    assert liq_census.pre_epoch_attempts == (liq_claim["record_sha256"],)
+    assert liq_claim["record_sha256"] in liq_census.key_mismatch_attempts
+
+
+def test_the_daily_resolver_serves_only_what_the_days_own_selection_hands_over() -> None:
+    """S2R1-2 and R9-1: a revision available by its timestamp but committed after the cutoff,
+    or one refused by a tie, is never served; the resolver runs the day's selection itself."""
+
+    stamp = LIQ_START + 2 * HOUR
+    later = LIQ_ORIGIN + HOUR
+    # available well before the origin, but first committed an hour after it
+    unadmitted, unadmitted_evidence = _revision(stamp, "2", quantities=("4",),
+                                                finalized_at=stamp + HOUR + timedelta(minutes=40), tag="u")
+    tied_stamp = LIQ_START + 9 * HOUR
+    tied, tied_evidence = _revision(tied_stamp, "2", quantities=("3",), tag="t")  # ties revision "1"
+    natives, resolver, groups, chain = _liq_day(
+        [(unadmitted, unadmitted_evidence, later), (tied, tied_evidence, Q.hourly_cutoff(tied_stamp))], head=later)
+    assert unadmitted["available_at"] <= LIQ_ORIGIN
+    day = _derive_day(resolver, groups, chain)
+    (interval,) = [i for i in day["selection"] if i["interval_start"] == C._iso(stamp)]
+    assert interval["selected_revision_sha256"] != unadmitted["record_sha256"]
+    (tie,) = [i for i in day["selection"] if i["interval_start"] == C._iso(tied_stamp)]
+    assert tie["outcome"] == Q.SELECTION_REVISION_TIE
+    for source in (unadmitted["record_sha256"], tied["record_sha256"]):
+        derivation, _ = Q._daily_cutoff_surface(source, resolver, cutoff=LIQ_ORIGIN,
+                                                receipt=chain.receipt_at(LIQ_ORIGIN))
+        probe = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                      derivations={derivation["surface_sha256"]: derivation})
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="does not hand to the reducer"):
+            probe.resolve(derivation["surface_sha256"])
+        with pytest.raises(C.CaptureRefused, match="does not hand to the reducer"):
+            Q.rederive_daily_cutoff_surface(derivation, resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups))
+    # the selected revision of the same hour is served
+    (served,) = [d for d in day["derivations"] if d["source_revision_sha256"] == interval["selected_revision_sha256"]]
+    probe = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                  derivations={served["surface_sha256"]: served})
+    assert probe.resolve(served["surface_sha256"])["record_sha256"] == served["surface_sha256"]

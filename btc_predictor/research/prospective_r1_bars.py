@@ -233,6 +233,7 @@ OHLCV_ADAPTER = C.FamilyAdapter(
     (),  # an absent hour is an explicit gap, never a refusal: the owner emits no bar
     _ohlcv_selector_eligible,
     C._floor_hour,
+    C.hour_in_epoch,
 )
 
 

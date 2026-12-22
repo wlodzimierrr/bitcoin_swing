@@ -359,12 +359,13 @@ def expected_keys(
 ) -> dict[str, tuple[dict[str, str], datetime]]:
     """{key_id: (identity, observation_time)} for every plan entry of the family."""
 
+    identities = plan_identities(plan, family)
+    if not identities:
+        raise CaptureRefused(f"the capture plan has no {family} entry")
     keys: dict[str, tuple[dict[str, str], datetime]] = {}
-    for identity in plan_identities(plan, family):
-        for observation_time in observation_times:
+    for identity in identities:
+        for observation_time in observation_times:  # empty when the whole request precedes the epoch (S2R1-4)
             keys[key_id(family, identity, observation_time)] = (identity, observation_time)
-    if not keys:
-        raise CaptureRefused(f"the capture plan has no {family} entry for this scope")
     return keys
 
 
@@ -680,6 +681,8 @@ class FamilyAdapter:
     missing_input_markers: tuple[str, ...]
     selector_eligible: Callable[[Mapping[str, Any], datetime], bool]
     grid_floor: Callable[[datetime], datetime]
+    # whether a grid slot belongs to the epoch with this genesis (Q32)
+    slot_in_epoch: Callable[[datetime, datetime], bool]
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -734,7 +737,7 @@ def market_cap_scope_times(
 
     required = _v1.required_market_cap_observation_time(_utc(decision_time, "decision time"))
     first = _v1.required_market_cap_observation_time(_utc(epoch_genesis, "epoch genesis"))
-    days = (required - first).days
+    days = (required - first).days  # every date from here on satisfies market_cap_date_in_epoch
     return tuple(first + timedelta(days=offset) for offset in range(days + 1))
 
 
@@ -826,6 +829,14 @@ def _cvd_selector_eligible(native: Mapping[str, Any], decision: datetime) -> boo
     return bool(native.get("interval_complete")) and native.get("available_at") <= decision
 
 
+def market_cap_date_in_epoch(observation_date: datetime, epoch_genesis: datetime) -> bool:
+    """A market-cap date belongs to the epoch from the epoch's first required date (Q32)."""
+
+    return _utc(observation_date, "observation date") >= _v1.required_market_cap_observation_time(
+        _utc(epoch_genesis, "epoch genesis")
+    )
+
+
 def _market_cap_selector_eligible(native: Mapping[str, Any], decision: datetime) -> bool:
     """V1's market-cap candidates: available at or before the decision."""
 
@@ -843,11 +854,12 @@ def _floor_day(value: datetime) -> datetime:
 FAMILY_ADAPTERS: dict[str, FamilyAdapter] = {
     FAMILY_CVD: FamilyAdapter(
         FAMILY_CVD, cvd_scope_times, _verify_cvd, _run_cvd_scope,
-        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible, _floor_hour,
+        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible, _floor_hour, hour_in_epoch,
     ),
     FAMILY_MARKET_CAP: FamilyAdapter(
         FAMILY_MARKET_CAP, market_cap_scope_times, _verify_market_cap, _run_market_cap_scope,
         ("MARKET_CAP_REQUIRED_OBSERVATION_MISSING",), _market_cap_selector_eligible, _floor_day,
+        market_cap_date_in_epoch,
     ),
 }
 
@@ -880,6 +892,8 @@ class CensusResult:
     malformed_attempts: tuple[str, ...]
     key_native_reasons: dict[str, tuple[str, ...]]
     unassigned_attempts: tuple[str, ...]
+    out_of_scope_attempts: tuple[str, ...]
+    pre_epoch_attempts: tuple[str, ...]
 
     def as_record(self) -> dict[str, Any]:
         """The complete census evidence later replay and acceptance verify (S1-6).
@@ -899,7 +913,9 @@ class CensusResult:
                 "key_outcomes": dict(sorted(self.key_outcomes.items())),
                 "key_roles": dict(sorted(self.key_roles.items())),
                 "malformed_attempts": list(self.malformed_attempts),
+                "out_of_scope_attempts": list(self.out_of_scope_attempts),
                 "plan_sha256": self.plan_sha256,
+                "pre_epoch_attempts": list(self.pre_epoch_attempts),
                 "receipt_sha256": self.receipt_sha256,
                 "schema_version": CENSUS_VERSION,
                 "scope_keys": list(self.scope_keys),
@@ -938,6 +954,12 @@ def run_census(
       integrity refusal of the scope (S1-2).
     - A companion module (stage 2 onward) supplies the adapter of a family this
       module does not wire; it can never replace a wired one.
+    - A native record declaring one of the family's identities at a slot before
+      the epoch is outside every scope, whatever key it claims or when it is
+      committed (Q32, S2R1-1). The census records it among the pre-epoch
+      attempts, and every attempt of the family outside the scope among the
+      out-of-scope attempts (S2R1-3). A request wholly before the epoch has an
+      empty scope (S2R1-4).
     """
 
     if adapter is None:
@@ -990,11 +1012,21 @@ def run_census(
     keys = expected_keys(plan, family, scope_times)
     scope_time_set = set(scope_times)
 
+    def pre_epoch(sha: str) -> bool:
+        """A native record declaring one of the family's identities at a slot before
+        the epoch is outside every scope, whatever it claims (Q32, S2R1-1)."""
+
+        slot = declared_slot(sha)
+        return slot is not None and not adapter.slot_in_epoch(slot, chain.genesis_cutoff)
+
     def in_scope(record: Mapping[str, Any]) -> bool:
         """A claimed key of the scope (a key's digest names its family), or a native
         record declaring one of the family's identities at a slot of the scope;
-        the attempt's family label decides nothing (S1R4-2)."""
+        the attempt's family label decides nothing (S1R4-2). A record declaring a
+        slot before the epoch is never a member, so its claim decides nothing (Q32)."""
 
+        if pre_epoch(record[DIGEST_FIELD]):
+            return False
         covered = record.get("covered_key_ids")
         claimed = isinstance(covered, list) and any(isinstance(k, str) and k in keys for k in covered)
         return claimed or declared_slot(record[DIGEST_FIELD]) in scope_time_set
@@ -1011,6 +1043,11 @@ def run_census(
         r[DIGEST_FIELD] for r in admitted_all
         if r.get("family") not in FAMILIES and r[DIGEST_FIELD] not in relevant
     ]
+    # the audit records every attempt of the family outside the scope, and those
+    # excluded because they declare a slot before the epoch (Q32, S2R1-3)
+    scoped_set = {r[DIGEST_FIELD] for r in scoped}
+    out_of_scope = sorted(sha for sha in relevant if sha not in scoped_set)
+    before_epoch = sorted(sha for sha in relevant if pre_epoch(sha))
 
     # 4. envelope checks (an in-scope attempt labelled with another family is
     #    malformed), and family verification of every well-formed native reference
@@ -1091,8 +1128,13 @@ def run_census(
         selected_shas.append(candidates[0])
 
     # 3. labels, for evidence only
+    # only members of the scope stand for its keys: a record outside it, such as one
+    # declaring a slot before the epoch while claiming a current key, is audited in
+    # the lists above and never shapes a key's outcome (Q32, S2R1-1)
     attempts_by_key: dict[str, list[str]] = {key: [] for key in keys}
     for record in admitted:
+        if record[DIGEST_FIELD] not in scoped_set:
+            continue
         covered_list = record.get("covered_key_ids")
         if not isinstance(covered_list, list):
             continue
@@ -1149,6 +1191,8 @@ def run_census(
         malformed_attempts=tuple(sorted(malformed)),
         unassigned_attempts=tuple(sorted(unassigned)),
         key_native_reasons={key: tuple(value) for key, value in reasons.items()},
+        out_of_scope_attempts=tuple(out_of_scope),
+        pre_epoch_attempts=tuple(before_epoch),
     )
 
 
