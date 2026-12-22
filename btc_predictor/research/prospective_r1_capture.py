@@ -701,6 +701,8 @@ def hour_in_epoch(hour: datetime, epoch_genesis: datetime) -> bool:
 
     start = _utc(hour, "hour")
     genesis = _utc(epoch_genesis, "epoch genesis")
+    if start != _floor_hour(start):
+        raise CaptureRefused(f"an hour of the epoch starts on an exact UTC hour, not {_iso(start)}")
     if start >= genesis:
         return True  # it closes, and is decided, after the genesis; no arithmetic can overflow (S2R2-3)
     return _v1.decision_time_for(start, _v1.STOP_HOURLY_CADENCE) >= genesis
@@ -715,6 +717,9 @@ def cvd_scope_times(
     incomplete, as warmup."""
 
     current = _utc(current_observation_time, "current observation time")
+    if current != _floor_hour(current):
+        # V1's grid is exact hours; the request refuses whatever the genesis (S2R3-2)
+        raise CaptureRefused(f"a CVD scope's current hour is an exact UTC hour, not {_iso(current)}")
     return tuple(
         hour
         for hour in (

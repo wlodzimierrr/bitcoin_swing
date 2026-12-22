@@ -23,7 +23,8 @@ Design references: R8-1 and Q29, R8-2 and Q28, R9-1, R9-2 and R10-1.
    resolver serves it only by re-deriving it, checks the binding against the
    authorized chain and the day's own selection itself, and never passes a
    stored hourly surface through (S2-2, S2R1-2). It does all of this when it is
-   built, so it is a verified snapshot (S2R2-2).
+   built, and copies in the evidence V1's reducer will replay, so it is a
+   closed, verified snapshot (S2R2-2, S2R3-1).
 5. **The reducer (R9-2, R10-1)** receives one surface per selected interval,
    every conflicting surface sorted by digest, and nothing for a tie or none.
    A conflict must make the day ``INVALID`` with
@@ -484,22 +485,29 @@ _HOUR_SURFACE_VERSION = _source_integrity.VERIFIED_LIQUIDATION_HOUR_VERSION
 _RESOLVER_MINT = object()  # held by daily_cutoff_resolver alone
 
 
+def _unserved(record_sha256: str) -> _source_integrity.ProspectiveSourceIntegrityError:
+    return _source_integrity.ProspectiveSourceIntegrityError(
+        f"the record {record_sha256} is not in the resolver's verified snapshot; an hourly surface "
+        "is served only by re-derivation"
+    )
+
+
 @dataclass(frozen=True)
 class DailyCutoffResolver:
-    """Base evidence, plus daily-cutoff surfaces served only by re-derivation (R9-1).
+    """Daily-cutoff surfaces served only by re-derivation (R9-1), with the evidence
+    their replay reads, as one closed, verified snapshot.
 
     Only ``daily_cutoff_resolver`` builds one, and it does all the work then: each
     surface is re-derived against the authorized chain and the day's own
-    selection, at construction. The resolver is a verified snapshot of its
-    construction inputs, so what it serves never depends on what was read first,
-    or on later changes to the caller's mappings (S2R2-2). It serves:
-    - each re-derived surface, under its own digest, as a fresh copy;
-    - no other hourly surface, so no prebuilt surface reaches the reducer;
-    - every other record from its base.
+    selection, then replayed as V1's reducer replays it, and every record that
+    replay reads is copied in. The resolver holds no live store, so what it serves
+    never depends on what was read first, on later changes to the caller's
+    mappings or evidence, or on changes to a record it returned (S2R2-2, S2R3-1).
+    Every resolution is a fresh copy. A record outside the snapshot, including
+    any hourly surface it did not re-derive, is refused.
     """
 
-    base: Any
-    _surfaces: tuple[tuple[str, Any], ...]
+    _records: tuple[tuple[str, Any], ...]
     _mint: InitVar[object] = None
 
     def __post_init__(self, _mint: object) -> None:
@@ -507,23 +515,40 @@ class DailyCutoffResolver:
             raise C.CaptureRefused("a daily-cutoff resolver comes only from daily_cutoff_resolver")
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
-        for sha, surface in self._surfaces:
+        for sha, record in self._records:
             if sha == record_sha256:
-                if schema_version is not None and surface.get("schema_version") != schema_version:
+                if schema_version is not None and record.get("schema_version") != schema_version:
                     raise _source_integrity.ProspectiveSourceIntegrityError(
                         f"referenced evidence {record_sha256} has wrong schema/version"
                     )
-                return copy.deepcopy(surface)
+                return copy.deepcopy(record)
+        raise _unserved(record_sha256)
+
+
+class _SnapshotRecorder:
+    """Serves the re-derived surfaces and the base's other records during
+    construction, copying in each record read."""
+
+    def __init__(self, base: Any, surfaces: Mapping[str, Mapping[str, Any]]) -> None:
+        self._base = base
+        self._surfaces = surfaces
+        self.read: dict[str, Any] = {}
+
+    def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
+        surface = self._surfaces.get(record_sha256)
+        if surface is not None:
+            if schema_version is not None and surface.get("schema_version") != schema_version:
+                raise _source_integrity.ProspectiveSourceIntegrityError(
+                    f"referenced evidence {record_sha256} has wrong schema/version"
+                )
+            return copy.deepcopy(dict(surface))
         if schema_version == _HOUR_SURFACE_VERSION:
-            raise _source_integrity.ProspectiveSourceIntegrityError(
-                f"the hourly surface {record_sha256} is served only by re-derivation"
-            )
-        record = self.base.resolve(record_sha256, schema_version=schema_version)
+            raise _unserved(record_sha256)
+        record = self._base.resolve(record_sha256, schema_version=schema_version)
         if isinstance(record, Mapping) and record.get("schema_version") == _HOUR_SURFACE_VERSION:
-            raise _source_integrity.ProspectiveSourceIntegrityError(
-                f"the hourly surface {record_sha256} is served only by re-derivation"
-            )
-        return record
+            raise _unserved(record_sha256)
+        self.read[record_sha256] = copy.deepcopy(record)
+        return copy.deepcopy(record)
 
 
 def daily_cutoff_resolver(
@@ -535,8 +560,9 @@ def daily_cutoff_resolver(
     derivations: Sequence[Mapping[str, Any]],
 ) -> DailyCutoffResolver:
     """Re-derive every daily-cutoff surface now, each checked against the authorized
-    chain and the day's own selection at its cutoff (R9-1, S2-2, S2R1-2); any
-    failure refuses the whole resolver."""
+    chain and the day's own selection at its cutoff (R9-1, S2-2, S2R1-2), and
+    replay each as V1's reducer will, copying in what that replay reads (S2R3-1).
+    Any failure refuses the whole resolver."""
 
     if isinstance(derivations, Mapping) or not isinstance(derivations, Sequence):
         raise C.CaptureRefused("daily-cutoff derivations are a sequence of derivation records")
@@ -545,7 +571,14 @@ def daily_cutoff_resolver(
     for derivation in derivations:
         surface = _rederive(derivation, base, chain=chain, sources_at=sources_at)
         surfaces[surface[C.DIGEST_FIELD]] = copy.deepcopy(surface)
-    return DailyCutoffResolver(base, tuple(sorted(surfaces.items())), _mint=_RESOLVER_MINT)
+    recorder = _SnapshotRecorder(base, surfaces)
+    for sha in sorted(surfaces):
+        try:
+            _source_integrity.replay_verified_liquidation_hour(sha, recorder)
+        except C._NATIVE_FAILURES as exc:
+            raise C.CaptureRefused(f"a daily-cutoff surface does not replay from its evidence: {exc}") from exc
+    records = {**recorder.read, **surfaces}
+    return DailyCutoffResolver(tuple(sorted(records.items())), _mint=_RESOLVER_MINT)
 
 
 # ---------------------------------------------------------------------------

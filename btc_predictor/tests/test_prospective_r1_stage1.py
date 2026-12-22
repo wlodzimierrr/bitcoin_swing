@@ -1548,3 +1548,21 @@ def test_a_pre_epoch_record_of_another_family_claiming_a_current_key_never_refus
     reaching, _ = _mcap_run(natives, [*attempts, claim], extra_records=extra, epoch=MCAP_DECISION - timedelta(days=3))
     assert reaching.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
     assert reaching.pre_epoch_attempts == ()
+
+
+@pytest.mark.parametrize("epoch", ["early", "inside"])
+def test_an_off_grid_cvd_request_refuses_whatever_the_genesis(epoch: str) -> None:
+    """S2R3-2: V1's grid is exact hours, so an off-grid current hour refuses at scope
+    construction, never emitting off-grid keys, wherever the genesis falls."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    genesis = CVD_EPOCH if epoch == "early" else DECISION - timedelta(hours=3)
+    chain = _verified(_chain([attempts], epoch=genesis))
+    with pytest.raises(C.CaptureRefused, match="exact UTC hour"):
+        C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=DECISION,
+                     attempts={a["record_sha256"]: a for a in attempts},
+                     resolver=si.PersistedEvidenceResolver.from_objects(*natives),
+                     scope_arguments={"current_observation_time": CURRENT + timedelta(minutes=30)})
+    with pytest.raises(C.CaptureRefused, match="exact UTC hour"):
+        C.hour_in_epoch(CURRENT + timedelta(minutes=30), genesis)

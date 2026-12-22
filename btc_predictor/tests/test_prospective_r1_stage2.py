@@ -936,7 +936,7 @@ def test_the_daily_cutoff_resolver_enforces_its_binding_itself() -> None:
                                 derivations={"f" * 64: derivation})
     # and it comes only from its factory
     with pytest.raises(C.CaptureRefused, match="only from daily_cutoff_resolver"):
-        Q.DailyCutoffResolver(resolver, ((derivation["surface_sha256"], served),))
+        Q.DailyCutoffResolver(((derivation["surface_sha256"], served),))
     # a prebuilt hourly surface in the base is never passed through
     hourly = natives[4]["surface_sha256"]
     assert resolver.resolve(hourly)["schema_version"] == si.VERIFIED_LIQUIDATION_HOUR_VERSION
@@ -1207,6 +1207,37 @@ def test_a_built_daily_resolver_is_a_snapshot_that_no_read_order_or_later_change
     # a resolver built from the changed inputs refuses at once, never on some later read
     with pytest.raises(C.CaptureRefused):
         Q.daily_cutoff_resolver(resolver, chain=chain, plan=plan, attempts=attempts, derivations=day["derivations"])
+
+
+def test_the_daily_resolver_holds_the_evidence_its_reducer_replays(monkeypatch) -> None:
+    """S2R3-1: the snapshot covers V1's reducer replay too, so neither a change to a returned
+    completeness record nor the loss of one from the caller's store moves the day."""
+
+    natives, resolver, groups, chain = _liq_day()
+    day = _derive_day(resolver, groups, chain)
+    backing = dict(resolver.records)
+    base = si.PersistedEvidenceResolver(records=backing)
+    serving = Q.daily_cutoff_resolver(base, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                      derivations=day["derivations"])
+    surfaces = [serving.resolve(d["surface_sha256"]) for d in day["derivations"]]
+
+    def reduce():
+        return si.aggregate_liquidation_utc_day(LIQ_DAY, [dict(s) for s in surfaces], resolver=serving)
+
+    reduced = reduce()
+    assert reduced["census_status"] == "COMPLETE"
+    assert C._jsonable_output(reduced) == day["day_census"]
+    evidence = surfaces[0]["completeness_evidence_sha256"]
+    returned = serving.resolve(evidence)
+    for value in returned.values():
+        if isinstance(value, list):
+            value.clear()  # a change to a returned record ...
+    del backing[evidence]  # ... and the loss of the record from the caller's store
+    with pytest.raises(si.ProspectiveSourceIntegrityError):
+        base.resolve(evidence)
+    assert C._jsonable_output(reduce()) == day["day_census"]  # ... move nothing
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="not in the resolver's verified snapshot"):
+        serving.resolve(next(sha for sha in resolver.records if sha not in dict(serving._records)))
 
 
 def test_an_unrelated_record_at_the_last_representable_hour_never_aborts_a_census() -> None:
