@@ -8044,7 +8044,7 @@ text): DESIGN FINAL; POSTP1-002V2A-T2 PASS 2026-12-19; implementation started
 1 implemented 2026-12-21 (682eed7); stage 1 review FAIL, fixed through seven re-reviews;
 re-review 7 PASS WITH NON-BLOCKING FINDINGS (S1R7-1 P3 fixed): STAGE 1 CLOSED;
 stage 2 implemented 2026-12-21 (72fea6c); stage 2 review FAIL (S2-1..S2-3 P1,
-S2-4..S2-6 P2; two owner questions); fixes in progress`
+S2-4..S2-6 P2; two owner questions); owner rulings Q32-Q33; fixes in progress`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -10011,6 +10011,24 @@ Two non-blocking notes:
    the derivation?
 2. Should the liquidation store's completeness cover every derivable day since
    genesis, or the current day and the 730-day window?
+
+**Owner rulings Q32-Q33 (2026-12-22):**
+- **Q32: pre-epoch inputs are outside every scope, in all four families.** An
+  input whose own origin precedes the epoch's genesis is outside every census
+  scope. That covers:
+  - an OHLCV, liquidation or CVD hour whose hourly decision precedes the
+    genesis;
+  - a market-cap date before the epoch's first required date.
+
+  Such an input is recorded in the census's audit lists and never selected. A
+  session, day or window straddling the genesis is therefore absent or
+  incomplete, as warmup. This changes stage 1's CVD and market-cap scopes:
+  market cap's keys now start at the epoch's first required date, never at an
+  earlier admitted date.
+- **Q33: the liquidation store is complete from genesis.** When the percentile
+  reads the store, every day the chain can derive must be present, from the
+  first whose origin is at or after the genesis through the decision. The
+  session store follows the same rule.
 
 ## Next EPIC X tasks
 
