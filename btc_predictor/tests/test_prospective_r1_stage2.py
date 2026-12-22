@@ -7,6 +7,7 @@ with the owner or V1 function run directly on the same inputs.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 from datetime import UTC, date, datetime, timedelta
@@ -298,7 +299,7 @@ def test_an_omitted_session_refuses_and_a_store_holds_one_timeframe() -> None:
     late_store = B.fix_session_bars([late_second], timeframe="1d", plan=PLAN, chain=late_chain,
                                     attempts=_by_sha(late_groups), resolver=_resolver(records))
     assert B.read_fixed_session_bars(late_store, decision_time=second_origin, chain=late_chain) == (late_second,)
-    relabelled = B.FixedSessionBars("1w", only_first._records_json)
+    relabelled = B.FixedSessionBars("1w", only_first._records_json, _mint=B._MINT)  # a defect, simulated
     with pytest.raises(C.CaptureRefused, match="held as 1w"):
         B.read_fixed_session_bars(relabelled, decision_time=ORIGIN, chain=chain)
 
@@ -553,7 +554,8 @@ def test_a_conflicting_duplicate_makes_the_day_invalid_in_either_order() -> None
                 if d["source_revision_sha256"] in interval["conflicting_revision_sha256s"]]
     assert surfaces == sorted(surfaces)
     # the reducer keeps the first surface per interval, so its input order matters ...
-    serving = Q.DailyCutoffResolver(base=resolver, derivations={d["surface_sha256"]: d for d in day["derivations"]})
+    serving = Q.DailyCutoffResolver(base=resolver, chain=chain,
+                                    derivations={d["surface_sha256"]: d for d in day["derivations"]})
     ordered = [serving.resolve(d["surface_sha256"]) for d in day["derivations"]]
     position = [n for n, d in enumerate(day["derivations"])
                 if d["source_revision_sha256"] in interval["conflicting_revision_sha256s"]]
@@ -599,7 +601,7 @@ def test_one_raw_evidence_gives_two_surfaces_late_hourly_and_usable_daily() -> N
     assert day["day_census"]["census_status"] == "COMPLETE"
     (derivation,) = [d for d in day["derivations"] if d["source_revision_sha256"] == late["record_sha256"]]
     assert derivation["surface_sha256"] != hourly["record_sha256"]
-    daily = Q.rederive_daily_cutoff_surface(derivation, resolver)
+    daily = Q.rederive_daily_cutoff_surface(derivation, resolver, chain=chain)
     assert daily["feed_status"] == si.FEED_STATUS_OBSERVED_ZERO_EVENTS
     assert daily["completeness_evidence_sha256"] == hourly["completeness_evidence_sha256"]
     # the hourly decision's own output stays fixed: the revision was not yet admitted there
@@ -662,7 +664,7 @@ def test_a_prebuilt_surface_that_does_not_rederive_refuses() -> None:
         Q.verify_liquidation_day(prebuilt, plan=PLAN, chain=chain, attempts=_by_sha(groups), resolver=resolver)
     # R1's resolver never serves a stored surface under a derivation it does not reproduce
     derivation = prebuilt["derivations"][0]
-    serving = Q.DailyCutoffResolver(base=resolver, derivations={hourly: derivation})
+    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, derivations={hourly: derivation})
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="does not re-derive"):
         serving.resolve(hourly)
 
@@ -705,7 +707,9 @@ def _synthetic_day(day: date, chain, *, total: str | None, status: str = "COMPLE
 @pytest.fixture(scope="module")
 def long_chain():
     current = HISTORY_START + timedelta(days=400)
-    return _chain({}, genesis=Q.day_origin(HISTORY_START), head=Q.day_origin(current) + 2 * timedelta(days=1)), current
+    # the chain runs past two years, so a day before the window is still in the epoch (Q33)
+    head = Q.day_origin(HISTORY_START + timedelta(days=735))
+    return _chain({}, genesis=Q.day_origin(HISTORY_START), head=head), current
 
 
 def _fixed(records, monkeypatch):
@@ -777,6 +781,12 @@ def test_the_percentile_refuses_unbound_or_missing_days(long_chain, monkeypatch)
     with pytest.raises(C.CaptureRefused, match="fix_liquidation_days"):
         Q.liquidation_percentile(decision_time=Q.day_origin(current),
                                  fixed=(_synthetic_day(current, chain, total="1"),), chain=chain)
+    # S2-4: the consuming decision must hold its own receipt
+    beyond = C._parse(chain.receipts[-1]["cutoff"]) + timedelta(days=1)
+    assert beyond == Q.day_origin(HISTORY_START + timedelta(days=736))
+    with pytest.raises(C.CaptureRefused, match="no receipt in the chain"):
+        Q.liquidation_percentile(decision_time=beyond,
+                                 fixed=_fixed([_synthetic_day(current, chain, total="1")], monkeypatch), chain=chain)
 
 
 def test_an_omitted_day_of_the_epoch_refuses_and_days_before_it_are_not_needed(long_chain, monkeypatch) -> None:
@@ -832,3 +842,247 @@ def test_the_liquidation_contract_is_deterministic() -> None:
     assert contract["percentile_adapter_definition_sha256"] == (
         v1.prospective_liquidation_percentile_adapter_contract()["definition_sha256"]
     )
+
+
+# --------------------------------------------------------------------------- #
+# Stage 2 review fixes S2-1..S2-6 and owner rulings Q32-Q33
+# --------------------------------------------------------------------------- #
+
+
+def test_the_stores_and_the_chain_come_only_from_their_verifying_factories() -> None:
+    """S2-1: a directly built store or chain, or a replaced copy, refuses; the readers
+    therefore see only records their factories verified."""
+
+    records, groups = _capture(DAY_START, 24)
+    chain = _chain(groups, genesis=DAY_START + HOUR + DELAY, head=ORIGIN)
+    derivation = _derive("1d", DAY_START, records, groups, chain)
+    fixed = B.fix_session_bars([derivation], timeframe="1d", plan=PLAN, chain=chain,
+                               attempts=_by_sha(groups), resolver=_resolver(records))
+    providers = dict(derivation["providers"])
+    providers[PROVIDERS[0]] = {**providers[PROVIDERS[0]],
+                               "bar": {**providers[PROVIDERS[0]]["bar"], "close": "999"}}
+    assert providers[PROVIDERS[0]]["bar"] != derivation["providers"][PROVIDERS[0]]["bar"]
+    forged = L._sealed({**{k: v for k, v in derivation.items() if k != "record_sha256"}, "providers": providers})
+    with pytest.raises(C.CaptureRefused, match="does not reproduce at its origin"):
+        B.fix_session_bars([forged], timeframe="1d", plan=PLAN, chain=chain, attempts=_by_sha(groups),
+                           resolver=_resolver(records))
+    forged_json = (json.dumps(forged, sort_keys=True),)
+    with pytest.raises(C.CaptureRefused, match="come only from fix_session_bars"):
+        B.FixedSessionBars("1d", forged_json)
+    with pytest.raises(C.CaptureRefused, match="come only from fix_session_bars"):
+        dataclasses.replace(fixed, _records_json=forged_json)
+
+    natives, resolver, liq_groups, liq_chain = _liq_day()
+    day = _derive_day(resolver, liq_groups, liq_chain)
+    days = Q.fix_liquidation_days([day], plan=PLAN, chain=liq_chain, attempts=_by_sha(liq_groups),
+                                  resolver=resolver)
+    census = {**day["day_census"], "total_liquidation_notional_usd": "999"}
+    inflated = L._sealed({**{k: v for k, v in day.items() if k != "record_sha256"}, "day_census": census})
+    with pytest.raises(C.CaptureRefused, match="does not reproduce at its origin"):
+        Q.fix_liquidation_days([inflated], plan=PLAN, chain=liq_chain, attempts=_by_sha(liq_groups),
+                               resolver=resolver)
+    with pytest.raises(C.CaptureRefused, match="come only from fix_liquidation_days"):
+        Q.FixedLiquidationDays((json.dumps(inflated, sort_keys=True),))
+    with pytest.raises(C.CaptureRefused, match="come only from fix_liquidation_days"):
+        dataclasses.replace(days, _records_json=(json.dumps(inflated, sort_keys=True),))
+
+    with pytest.raises(C.CaptureRefused, match="only from verify_receipt_chain"):
+        C.VerifiedReceiptChain(epoch_id=chain.epoch_id, capture_plan_sha256=chain.capture_plan_sha256,
+                               genesis_cutoff=chain.genesis_cutoff, _receipts_json=chain._receipts_json)
+    with pytest.raises(C.CaptureRefused, match="only from verify_receipt_chain"):
+        dataclasses.replace(chain, _receipts_json=chain._receipts_json[:-1])
+
+
+def test_the_daily_cutoff_resolver_enforces_its_binding_itself() -> None:
+    """S2-2 and R9-1: each served surface is re-derived against the authorized chain, under
+    its own digest; nothing else of the hourly schema is served."""
+
+    later = LIQ_ORIGIN + HOUR
+    stamp = LIQ_START + 2 * HOUR
+    pending, pending_evidence = _revision(stamp, "2", finalized_at=LIQ_ORIGIN + timedelta(minutes=30), tag="n")
+    natives, resolver, groups, chain = _liq_day([(pending, pending_evidence, later)], head=later)
+    day = _derive_day(resolver, groups, chain)
+    assert day["day_census"]["census_status"] == "COMPLETE"
+    derivation = day["derivations"][4]
+    serving = Q.DailyCutoffResolver(base=resolver, chain=chain,
+                                    derivations={d["surface_sha256"]: d for d in day["derivations"]})
+    served = serving.resolve(derivation["surface_sha256"], schema_version=si.VERIFIED_LIQUIDATION_HOUR_VERSION)
+    assert served["record_sha256"] == derivation["surface_sha256"]
+    source = derivation["source_revision_sha256"]
+
+    def refused(bad, match, *, on=chain, key=None):
+        probe = Q.DailyCutoffResolver(base=resolver, chain=on, derivations={key or bad["surface_sha256"]: bad})
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match=match):
+            probe.resolve(key or bad["surface_sha256"])
+
+    # classified an hour late while citing the origin's receipt
+    stale, _ = Q._daily_cutoff_surface(source, resolver, cutoff=later, receipt=chain.receipt_at(LIQ_ORIGIN))
+    refused(stale, "other than its bound receipt's")
+    # bound to its own receipt, but not at its day's origin
+    moved, _ = Q._daily_cutoff_surface(source, resolver, cutoff=later, receipt=chain.receipt_at(later))
+    refused(moved, "other than its day's origin")
+    # a revision not yet available at the cutoff
+    early, _ = Q._daily_cutoff_surface(pending["record_sha256"], resolver, cutoff=LIQ_ORIGIN,
+                                       receipt=chain.receipt_at(LIQ_ORIGIN))
+    refused(early, "not yet available at its cutoff")
+    # an hour before the epoch of the consuming chain
+    late_epoch = _chain({}, genesis=LIQ_START + 6 * HOUR + DELAY, head=LIQ_ORIGIN)  # hour 4 precedes it
+    pre_epoch, _ = Q._daily_cutoff_surface(source, resolver, cutoff=LIQ_ORIGIN,
+                                           receipt=late_epoch.receipt_at(LIQ_ORIGIN))
+    refused(pre_epoch, "before the epoch", on=late_epoch)
+    # a correct derivation served under another digest
+    refused(derivation, "re-derives another surface", key="f" * 64)
+    # a prebuilt hourly surface in the base is never passed through
+    hourly = natives[4]["surface_sha256"]
+    assert resolver.resolve(hourly)["schema_version"] == si.VERIFIED_LIQUIDATION_HOUR_VERSION
+    for kwargs in ({}, {"schema_version": si.VERIFIED_LIQUIDATION_HOUR_VERSION}):
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="only by re-derivation"):
+            serving.resolve(hourly, **kwargs)
+    # other evidence still comes from the base
+    evidence = derivation["completeness_evidence_sha256"]
+    assert serving.resolve(evidence) == resolver.resolve(evidence)
+
+
+def test_a_session_straddling_the_genesis_has_no_bar_whatever_is_committed() -> None:
+    """S2-3 and Q32: an hour whose own decision precedes the genesis is outside the scope, even
+    committed in the epoch's first receipt, so the straddling session has no bar."""
+
+    records, _ = _capture(DAY_START, 24)
+    groups = {ORIGIN: [_attempt(record, f"first-{n}", family=C.FAMILY_OHLCV) for n, record in enumerate(records)]}
+    chain = _chain(groups, genesis=ORIGIN, head=ORIGIN)
+    census = B.ohlcv_census(plan=PLAN, chain=chain, cutoff=ORIGIN, attempts=_by_sha(groups),
+                            resolver=_resolver(records), first_hour=DAY_START, hour_count=24)
+    last = DAY_START + 23 * HOUR  # the one hour whose decision is the genesis
+    assert census.scope_keys == tuple(sorted(
+        C.key_id(C.FAMILY_OHLCV, {"provider": provider, "timeframe": "1h"}, last) for provider in PROVIDERS))
+    assert census.contradictory_attempts == () and census.malformed_attempts == ()
+    derivation = _derive("1d", DAY_START, records, groups, chain)
+    assert derivation["scope_outcome"] == C.SCOPE_SELECTED
+    for provider in PROVIDERS:
+        assert derivation["providers"][provider]["bar"] is None
+        assert len(derivation["providers"][provider]["constituent_native_sha256s"]) == 1
+    # the owner itself would have built the bar from all 24 hours
+    assert len(_direct(records, PROVIDERS[0], "1d", ORIGIN)) == 1
+    fixed = B.fix_session_bars([derivation], timeframe="1d", plan=PLAN, chain=chain,
+                               attempts=_by_sha(groups), resolver=_resolver(records))
+    assert B.read_fixed_session_bars(fixed, decision_time=ORIGIN, chain=chain) == (derivation,)
+
+
+def test_a_day_straddling_the_genesis_is_incomplete_whatever_is_committed() -> None:
+    """S2-3 and Q32: the liquidation hours before the genesis are NONE, so the day is incomplete."""
+
+    records, groups = {}, {}
+    for index in range(24):
+        native, evidence = _revision(LIQ_START + index * HOUR, "1", tag=f"q{index}")
+        records.update(evidence)
+        groups.setdefault(LIQ_ORIGIN, []).append(_liq_attempt(native, f"q{index}"))
+    chain = _chain(groups, genesis=LIQ_ORIGIN, head=LIQ_ORIGIN)
+    resolver = si.PersistedEvidenceResolver(records=records)
+    day = _derive_day(resolver, groups, chain)
+    assert day["day_census"]["census_status"] == "INCOMPLETE"
+    assert "EXACT_24_HOUR_CENSUS_MISMATCH" in day["day_census"]["reason_codes"]
+    outcomes = {interval["interval_start"]: interval["outcome"] for interval in day["selection"]}
+    assert outcomes.pop(C._iso(LIQ_START + 23 * HOUR)) == Q.SELECTION_SELECTED
+    assert set(outcomes.values()) == {Q.SELECTION_NONE}
+    assert len(day["derivations"]) == 1
+    with pytest.raises(C.CaptureRefused, match="no receipt in the chain"):
+        Q.hourly_liquidation_output(observation_time=LIQ_START, plan=PLAN, chain=chain,
+                                    attempts=_by_sha(groups), resolver=resolver)
+
+
+def test_a_prior_hour_before_the_genesis_is_never_read() -> None:
+    """Q32: the prior hour's own decision precedes the genesis, so the stop classifier never
+    reads it, though it is committed in the epoch's first receipt."""
+
+    records, groups = _stop_capture(prior_admitted_at=SLOT_DECISION)
+    chain = _chain(groups, genesis=SLOT_DECISION, head=SLOT_DECISION)
+    census, (providers, prior) = B.stop_slot_observations(observation_time=SLOT, plan=PLAN, chain=chain,
+                                                          attempts=_by_sha(groups), resolver=_resolver(records))
+    assert prior == () and len(providers) == len(PROVIDERS)
+    assert _classify(records, groups, chain)["gap_through_state"] == v1.GAP_THROUGH_NOT_EVALUABLE
+
+
+def test_fixed_bars_are_read_only_at_a_decision_the_chain_admits() -> None:
+    """S2-4 and RR6: the consuming decision's own receipt is required, as each origin's is."""
+
+    records, groups = _capture(DAY_START, 24)
+    chain = _chain(groups, genesis=DAY_START + HOUR + DELAY, head=ORIGIN)
+    derivation = _derive("1d", DAY_START, records, groups, chain)
+    fixed = B.fix_session_bars([derivation], timeframe="1d", plan=PLAN, chain=chain,
+                               attempts=_by_sha(groups), resolver=_resolver(records))
+    assert B.read_fixed_session_bars(fixed, decision_time=ORIGIN, chain=chain) == (derivation,)
+    with pytest.raises(C.CaptureRefused, match="no receipt in the chain"):
+        B.read_fixed_session_bars(fixed, decision_time=ORIGIN + HOUR, chain=chain)
+
+
+def test_a_returned_contract_shares_nothing_with_the_next() -> None:
+    """S2-5: changing a returned contract never changes a later one."""
+
+    bars, liquidation = B.bars_contract(), Q.liquidation_contract()
+    returned = B.bars_contract()
+    returned["edge_rules"][0]["design"].append("TAMPERED")
+    returned["edge_rules"][1]["statement"] = "changed"
+    returned["session_timeframes"].append("2d")
+    returned_liquidation = Q.liquidation_contract()
+    returned_liquidation["selection_outcomes"].append("TAMPERED")
+    returned_liquidation["selection_causes"]["TAMPERED"] = "changed"
+    assert B.bars_contract() == bars
+    assert Q.liquidation_contract() == liquidation
+
+
+def test_a_restatement_carries_along_the_full_path_into_the_percentile(monkeypatch) -> None:
+    """S2-6 and R8-1: from receipts to the percentile, the selected restatement's day enters the
+    history with its restated total."""
+
+    stamp = LIQ_START + 4 * HOUR
+    restated, restated_evidence = _revision(stamp, "2", quantities=("5", "8"),
+                                            finalized_at=stamp + HOUR + timedelta(minutes=40), tag="r")
+    head = Q.day_origin(LIQ_DAY + timedelta(days=1))
+    records, groups = {}, {}
+    for day_offset in range(2):
+        for index in range(24):
+            hour = LIQ_START + timedelta(days=day_offset, hours=index)
+            native, evidence = _revision(hour, "1", quantities=("5",) if index % 3 == 0 else (),
+                                         tag=f"p{day_offset}-{index}")
+            records.update(evidence)
+            groups.setdefault(Q.hourly_cutoff(hour), []).append(_liq_attempt(native, f"p{day_offset}h{index}"))
+    records.update(restated_evidence)
+    groups.setdefault(Q.hourly_cutoff(stamp) + HOUR, []).append(_liq_attempt(restated, "restated"))
+    chain = _chain(groups, genesis=LIQ_GENESIS, head=head)
+    resolver = si.PersistedEvidenceResolver(records=records)
+    days = [_derive_day(resolver, groups, chain, day=LIQ_DAY + timedelta(days=n)) for n in range(2)]
+    assert [d["day_census"]["census_status"] for d in days] == ["COMPLETE", "COMPLETE"]
+    (interval,) = [i for i in days[0]["selection"] if i["interval_start"] == C._iso(stamp)]
+    assert interval["selected_revision_sha256"] == restated["record_sha256"]
+    restated_total = Decimal(days[0]["day_census"]["total_liquidation_notional_usd"])
+    assert restated_total == Decimal("53")  # 40 + 5 + 8
+    fixed = Q.fix_liquidation_days(days, plan=PLAN, chain=chain, attempts=_by_sha(groups), resolver=resolver)
+    result = Q.liquidation_percentile(decision_time=head, fixed=fixed, chain=chain)
+    current = Decimal(days[1]["day_census"]["total_liquidation_notional_usd"])
+    assert result["history_day_sha256s"] == [days[0]["record_sha256"]]
+    assert result["value"] == str(current)
+    assert result["reason_codes"] == [Q.REASON_INSUFFICIENT_HISTORY]
+    # with V1's minimum lowered to this one day, the rank is the owner's midrank over the restated total
+    monkeypatch.setattr(v1, "LIQUIDATION_PERCENTILE_MIN_OBSERVATIONS", 1)
+    ranked = Q.liquidation_percentile(decision_time=head, fixed=fixed, chain=chain)
+    assert ranked["reason_codes"] == []
+    assert Decimal(ranked["liquidation_percentile"]) == volatility._percentile_rank(current, [restated_total])
+
+
+def test_the_liquidation_store_is_complete_from_the_genesis_not_only_the_window(long_chain, monkeypatch) -> None:
+    """Q33: a day the chain can derive must be present even before the 730-day window."""
+
+    chain, _ = long_chain
+    current = HISTORY_START + timedelta(days=733)
+    assert current - timedelta(days=730) > HISTORY_START  # the window starts inside the epoch
+    days = [_synthetic_day(HISTORY_START + timedelta(days=n), chain, total=str(n % 11)) for n in range(733)]
+    days.append(_synthetic_day(current, chain, total="5"))
+    result = Q.liquidation_percentile(decision_time=Q.day_origin(current), fixed=_fixed(days, monkeypatch),
+                                      chain=chain)
+    assert result["history_observation_count"] == 730
+    for dropped in (0, 2):  # both before the window
+        remaining = days[:dropped] + days[dropped + 1:]
+        missing = (HISTORY_START + timedelta(days=dropped)).isoformat()
+        with pytest.raises(C.CaptureRefused, match=f"omits the liquidation day {missing}"):
+            Q.liquidation_percentile(decision_time=Q.day_origin(current), fixed=_fixed(remaining, monkeypatch),
+                                     chain=chain)

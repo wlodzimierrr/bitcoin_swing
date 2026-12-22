@@ -343,14 +343,24 @@ LEDGER_HEAD = L.ledger_head([GENESIS_ENTRY])
 EPOCH = "synthetic-epoch-1"
 
 
-def _chain(attempt_groups, *, genesis=DECISION, plan=PLAN):
+# the epoch's genesis for the CVD fixtures: the hourly decision of the grid's first
+# hour, so every fixture hour is in the epoch (Q32)
+CVD_EPOCH = v1.decision_time_for(START, v1.STOP_HOURLY_CADENCE)
+
+
+def _chain(attempt_groups, *, genesis=DECISION, plan=PLAN, epoch=None):
+    """Hourly receipts from the epoch's genesis (``epoch``, by default ``genesis``):
+    empty ones until ``genesis``, then one per attempt group."""
+
+    start = genesis if epoch is None else epoch
+    lead = int((genesis - start) / timedelta(hours=1))
     receipts, previous = [], None
-    for sequence, group in enumerate(attempt_groups):
+    for sequence, group in enumerate([*([[]] * lead), *attempt_groups]):
         receipt = C.build_receipt(
             epoch_id=EPOCH,
             capture_plan_sha256=plan["record_sha256"],
             sequence=sequence,
-            cutoff=C.scheduled_cutoff(genesis, sequence),
+            cutoff=C.scheduled_cutoff(start, sequence),
             previous_receipt_sha256=previous,
             attempt_sha256s=[a["record_sha256"] for a in group],
             ledger_head_sha256=LEDGER_HEAD,
@@ -360,13 +370,13 @@ def _chain(attempt_groups, *, genesis=DECISION, plan=PLAN):
     return receipts
 
 
-def _verified(receipts, *, genesis=DECISION, plan=PLAN, head=None):
+def _verified(receipts, *, genesis=None, plan=PLAN, head=None):
     return C.verify_receipt_chain(
         receipts,
         authorized_head_sha256=head or receipts[-1]["record_sha256"],
         epoch_id=EPOCH,
         capture_plan_sha256=plan["record_sha256"],
-        genesis_cutoff=genesis,
+        genesis_cutoff=genesis if genesis is not None else C._parse(receipts[0]["cutoff"]),
     )
 
 
@@ -475,7 +485,7 @@ def _census(natives, attempts, *, extra_records=None, cutoff=DECISION, groups=No
     resolver = si.PersistedEvidenceResolver.from_objects(*natives)
     if extra_records:
         resolver = si.PersistedEvidenceResolver(records={**resolver.records, **extra_records})
-    chain = _verified(_chain(groups or [attempts]))
+    chain = _verified(_chain(groups or [attempts], epoch=CVD_EPOCH))
     return C.run_census(
         family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=cutoff,
         attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
@@ -623,7 +633,7 @@ def test_an_attempt_admitted_later_is_not_seen_at_an_earlier_cutoff() -> None:
     late_attempt = attempts[10]
     early = [a for a in attempts if a is not late_attempt]
     genesis = DECISION
-    receipts = _chain([early, [late_attempt]], genesis=genesis)
+    receipts = _chain([early, [late_attempt]], genesis=genesis, epoch=CVD_EPOCH)
     chain = _verified(receipts)
     resolver = si.PersistedEvidenceResolver.from_objects(*natives)
     census = C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=DECISION,
@@ -645,6 +655,9 @@ MCAP_IDENTITY = {
     "series_type": v1.MARKET_CAP_SERIES_TYPE,
 }
 MCAP_DECISION = datetime(2026, 3, 10, 1, 5, tzinfo=UTC)
+# the epoch's genesis for the market-cap fixtures: its first required date is the
+# oldest fixture date, so every fixture date is in the epoch (Q32)
+MCAP_EPOCH = MCAP_DECISION - timedelta(days=2)
 
 
 def _mcap_key(stamp: datetime) -> str:
@@ -668,9 +681,9 @@ def _mcap_census(natives):
     attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
     resolver = si.PersistedEvidenceResolver.from_objects(*natives)
     chain = C.verify_receipt_chain(
-        _chain([attempts], genesis=MCAP_DECISION),
-        authorized_head_sha256=_chain([attempts], genesis=MCAP_DECISION)[-1]["record_sha256"],
-        epoch_id=EPOCH, capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION,
+        _chain([attempts], genesis=MCAP_DECISION, epoch=MCAP_EPOCH),
+        authorized_head_sha256=_chain([attempts], genesis=MCAP_DECISION, epoch=MCAP_EPOCH)[-1]["record_sha256"],
+        epoch_id=EPOCH, capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_EPOCH,
     )
     census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
                           attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
@@ -792,9 +805,9 @@ def test_a_native_record_under_an_adverse_label_still_reaches_the_selector() -> 
                               native_record_sha256=tie.as_record()["record_sha256"], reason="COLLECTOR_SAID_ADVERSE")
     resolver = si.PersistedEvidenceResolver.from_objects(*natives, tie)
     all_attempts = [*attempts, adverse]
-    receipts = _chain([all_attempts], genesis=MCAP_DECISION)
+    receipts = _chain([all_attempts], genesis=MCAP_DECISION, epoch=MCAP_EPOCH)
     chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"], epoch_id=EPOCH,
-                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION)
+                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_EPOCH)
     census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
                           attempts={a["record_sha256"]: a for a in all_attempts}, resolver=resolver,
                           scope_arguments={})
@@ -877,9 +890,9 @@ def test_a_malformed_sealed_native_record_is_a_typed_refusal() -> None:
     all_attempts = [*attempts, bad]
     base = si.PersistedEvidenceResolver.from_objects(*natives)
     resolver = si.PersistedEvidenceResolver(records={**base.records, malformed_sha: malformed})
-    receipts = _chain([all_attempts], genesis=MCAP_DECISION)
+    receipts = _chain([all_attempts], genesis=MCAP_DECISION, epoch=MCAP_EPOCH)
     chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"], epoch_id=EPOCH,
-                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION)
+                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_EPOCH)
     census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
                           attempts={a["record_sha256"]: a for a in all_attempts}, resolver=resolver,
                           scope_arguments={})
@@ -893,13 +906,13 @@ def test_a_malformed_sealed_native_record_is_a_typed_refusal() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _mcap_run(natives, attempts, *, extra_records=None):
+def _mcap_run(natives, attempts, *, extra_records=None, epoch=MCAP_EPOCH):
     resolver = si.PersistedEvidenceResolver.from_objects(*natives)
     if extra_records:
         resolver = si.PersistedEvidenceResolver(records={**resolver.records, **extra_records})
-    receipts = _chain([attempts], genesis=MCAP_DECISION)
+    receipts = _chain([attempts], genesis=MCAP_DECISION, epoch=epoch)
     chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"], epoch_id=EPOCH,
-                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=MCAP_DECISION)
+                                   capture_plan_sha256=PLAN["record_sha256"], genesis_cutoff=epoch)
     return C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
                         attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
                         scope_arguments={}), resolver
@@ -989,10 +1002,10 @@ def test_a_later_receipt_never_changes_an_earlier_census() -> None:
     resolver = si.PersistedEvidenceResolver.from_objects(*natives)
     records = []
     for groups in ([attempts], [attempts, []]):
-        receipts = _chain(groups, genesis=MCAP_DECISION)
+        receipts = _chain(groups, genesis=MCAP_DECISION, epoch=MCAP_EPOCH)
         chain = C.verify_receipt_chain(receipts, authorized_head_sha256=receipts[-1]["record_sha256"],
                                        epoch_id=EPOCH, capture_plan_sha256=PLAN["record_sha256"],
-                                       genesis_cutoff=MCAP_DECISION)
+                                       genesis_cutoff=MCAP_EPOCH)
         census = C.run_census(family=C.FAMILY_MARKET_CAP, plan=PLAN, chain=chain, cutoff=MCAP_DECISION,
                               attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
                               scope_arguments={})
@@ -1034,8 +1047,8 @@ def test_an_old_cvd_contradiction_outside_the_grid_does_not_refuse_a_later_windo
     resolver = si.PersistedEvidenceResolver(records={**resolver.records,
                                                      tampered_sha: {**tampered, "record_sha256": tampered_sha}})
     genesis = DECISION - timedelta(hours=1)
-    receipts = _chain([[bad], attempts], genesis=genesis)
-    chain = _verified(receipts, genesis=genesis)
+    receipts = _chain([[bad], attempts], genesis=genesis, epoch=CVD_EPOCH)
+    chain = _verified(receipts)
     census = C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=DECISION,
                           attempts={a["record_sha256"]: a for a in [bad, *attempts]}, resolver=resolver,
                           scope_arguments={"current_observation_time": CURRENT})
@@ -1116,7 +1129,9 @@ def test_an_older_contradictory_market_cap_date_stays_in_scope() -> None:
     attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
     bad = C.build_attempt(attempt_id="obs-older-bad", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
                           covered_key_ids=[_mcap_key(older_date)], native_record_sha256=sha)
-    census, resolver = _mcap_run([*natives, older], [*attempts, bad], extra_records={sha: bad_record})
+    # the epoch reaches the older date, so it is in scope (Q32)
+    census, resolver = _mcap_run([*natives, older], [*attempts, bad], extra_records={sha: bad_record},
+                                 epoch=MCAP_DECISION - timedelta(days=3))
     assert _mcap_key(older_date) in census.scope_keys
     assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
     with pytest.raises((v1.ProspectiveCorpusError, si.ProspectiveSourceIntegrityError)):
@@ -1212,7 +1227,9 @@ def test_an_off_grid_declaration_never_moves_the_market_cap_key_grid() -> None:
     attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
     bad = C.build_attempt(attempt_id="obs-noon", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_OBSERVATION,
                           covered_key_ids=[_mcap_key(older_date)], native_record_sha256=sha)
-    census, _ = _mcap_run([*natives, older], [*attempts, bad], extra_records={sha: noon})
+    # the epoch reaches the older date, so its midnight key is in scope (Q32)
+    census, _ = _mcap_run([*natives, older], [*attempts, bad], extra_records={sha: noon},
+                          epoch=MCAP_DECISION - timedelta(days=3))
     for offset in range(4):
         assert _mcap_key(required - timedelta(days=offset)) in census.scope_keys  # midnight keys kept
     assert census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
@@ -1379,3 +1396,64 @@ def test_the_builder_accepts_any_string_sequence() -> None:
     assert C.build_attempt(covered_key_ids=(key,), **kwargs) == expected
     with pytest.raises(C.CaptureRefused):
         C.build_attempt(covered_key_ids=key, **kwargs)
+
+
+# --------------------------------------------------------------------------- #
+# Owner ruling Q32 (stage-2 review): inputs before the epoch are outside every scope
+# --------------------------------------------------------------------------- #
+
+
+def test_a_cvd_grid_straddling_the_genesis_is_incomplete_whatever_is_committed() -> None:
+    """Q32: an hour whose hourly decision precedes the genesis is outside the scope, even
+    committed in the epoch's first receipt, so the grid is incomplete, as warmup."""
+
+    natives = _cvd_natives()
+    attempts = [_observation(native, n) for n, native in enumerate(natives)]
+    resolver = si.PersistedEvidenceResolver.from_objects(*natives)
+    epoch = CVD_EPOCH + timedelta(hours=5)  # hours 0-4 of the grid precede it
+    chain = _verified(_chain([attempts], epoch=epoch))
+    census = C.run_census(family=C.FAMILY_CVD, plan=PLAN, chain=chain, cutoff=DECISION,
+                          attempts={a["record_sha256"]: a for a in attempts}, resolver=resolver,
+                          scope_arguments={"current_observation_time": CURRENT})
+    assert census.scope.outcome == C.SCOPE_MISSING_INPUT
+    assert census.scope.reason.startswith("CVD_CONTIGUOUS_GRID_INCOMPLETE")
+    assert len(census.scope_keys) == 2 * 16
+    pre_epoch = {_cvd_key(market_type, START + timedelta(hours=hour))
+                 for market_type in ("spot", "perp") for hour in range(5)}
+    assert not pre_epoch & set(census.scope_keys)
+    assert census.selected_native_sha256s == ()
+    assert census.contradictory_attempts == () and census.malformed_attempts == ()
+    # V1's selector given the epoch's hours alone refuses in the same way
+    in_epoch = natives[10:]
+    assert {native.as_record()["observation_time"] for native in in_epoch} == {
+        START + timedelta(hours=hour) for hour in range(5, 21)}
+    with pytest.raises(v1.ProspectiveCorpusError, match="CVD_CONTIGUOUS_GRID_INCOMPLETE"):
+        v1.select_contiguous_cvd_window(in_epoch, current_observation_time=CURRENT, decision_time=DECISION,
+                                        resolver=resolver)
+    # the same commitments with the whole grid in the epoch are selected
+    assert _census(natives, attempts)[0].scope.outcome == C.SCOPE_SELECTED
+
+
+def test_a_market_cap_date_before_the_epochs_first_required_date_is_outside_the_scope() -> None:
+    """Q32: the keys start at the epoch's first required date; an earlier admitted date, even
+    one V1 would refuse, never reaches the selector and is only recorded."""
+
+    required, natives = _mcap_natives()
+    older = required - timedelta(days=3)  # before MCAP_EPOCH's first required date
+    available = older + timedelta(days=1, minutes=46)
+    twins = [_prospective_market_cap(older, "1500000000", available_at=available),
+             _prospective_market_cap(older, "1500000001", available_at=available, revision="2")]
+    every = [*natives, *twins]
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(every)]
+    census, resolver = _mcap_run(every, attempts)
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert set(census.scope_keys) == {_mcap_key(required - timedelta(days=offset)) for offset in range(3)}
+    assert census.scope.outputs == v1.select_market_cap_revisions_for_decision(
+        natives, decision_time=MCAP_DECISION, resolver=resolver)
+    twin_shas = {twin.as_record()["record_sha256"] for twin in twins}
+    assert not twin_shas & set(census.selected_native_sha256s)
+    with pytest.raises(v1.ProspectiveCorpusError, match="share one available_at"):
+        v1.select_market_cap_revisions_for_decision(every, decision_time=MCAP_DECISION, resolver=resolver)
+    # with the epoch reaching that date, the twins are in scope and refuse it, as V1 does
+    reaching, _ = _mcap_run(every, attempts, epoch=MCAP_DECISION - timedelta(days=3))
+    assert reaching.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and "share one available_at" in reaching.scope.reason

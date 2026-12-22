@@ -23,13 +23,19 @@ Design references: RR6, R2-5 and Q12, R3-4 and Q13, and Q19's monthly sessions.
   cutoff, so a bar absent at its origin stays absent (RR6, R3-4).
 - **Raw hourly reads,** such as the stop classifier's current and prior hours,
   follow the consuming decision's own receipt, as V1 does (Q13).
+- **No history before the epoch** (R2-5, Q12, Q32): an hour whose own hourly
+  decision precedes the chain's genesis is outside every OHLCV scope, whenever
+  it is committed, so a session straddling the genesis has no bar.
+- **The store** of fixed derivations comes only from verification (S2-1), is
+  read only at a decision the chain admits (S2-4), and must hold every session
+  the chain can derive.
 """
 
 from __future__ import annotations
 
 import copy
 import json
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
@@ -137,8 +143,18 @@ def ohlcv_scope_times(
     first_hour: datetime,
     hour_count: int,
 ) -> tuple[datetime, ...]:
-    """An OHLCV scope is a run of exact hours: a session's constituents, or a raw read."""
+    """An OHLCV scope is a run of exact hours, a session's constituents or a raw read,
+    less any hour before the epoch (Q32): a session straddling the genesis has no
+    bar, as warmup."""
 
+    return tuple(
+        hour
+        for hour in _requested_hours(decision_time, first_hour=first_hour, hour_count=hour_count)
+        if C.hour_in_epoch(hour, epoch_genesis)
+    )
+
+
+def _requested_hours(decision_time: datetime, *, first_hour: datetime, hour_count: int) -> tuple[datetime, ...]:
     first = C._utc(first_hour, "first hour")
     if first != C._floor_hour(first):
         raise C.CaptureRefused("an OHLCV scope starts on an exact UTC hour")
@@ -174,15 +190,8 @@ def _run_ohlcv_scope(
     source series and one bar per source hour among the eligible bars, exactly as
     ``build_canonical_market_bars`` applies them."""
 
-    hours = set(
-        ohlcv_scope_times(
-            decision_time,
-            epoch_genesis=decision_time,
-            declared_times_list=(),
-            first_hour=first_hour,
-            hour_count=hour_count,
-        )
-    )
+    # the census passes only the scope's records, the epoch's hours among these
+    hours = set(_requested_hours(decision_time, first_hour=first_hour, hour_count=hour_count))
     by_provider: dict[str, list[OhlcvBar]] = {}
     for native in natives:
         record = replay_ohlcv_hour(native[C.DIGEST_FIELD], resolver)
@@ -392,17 +401,26 @@ def verify_session_derivation(
     return derived
 
 
+_MINT = object()  # held by fix_session_bars alone (S2-1)
+
+
 @dataclass(frozen=True)
 class FixedSessionBars:
     """Session derivations, each verified once at its own origin (RR6).
 
-    Built only by ``fix_session_bars``. The records are held as canonical JSON, so
-    nothing can change them afterwards; a later decision reads them and never
-    rederives them.
+    Built only by ``fix_session_bars``: a direct construction, or a copy made by
+    ``dataclasses.replace``, lacks its private token and refuses (S2-1). The
+    records are held as canonical JSON, so nothing can change them afterwards; a
+    later decision reads them and never rederives them.
     """
 
     timeframe: str
     _records_json: tuple[str, ...]
+    _mint: InitVar[object] = None
+
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _MINT:
+            raise C.CaptureRefused("fixed session bars come only from fix_session_bars")
 
     @property
     def records(self) -> tuple[dict[str, Any], ...]:
@@ -432,7 +450,7 @@ def fix_session_bars(
             raise C.CaptureRefused(f"the {timeframe} session {C._iso(start)} is derived twice")
         by_start[start] = verified
     return FixedSessionBars(
-        timeframe, tuple(json.dumps(by_start[start], sort_keys=True) for start in sorted(by_start))
+        timeframe, tuple(json.dumps(by_start[start], sort_keys=True) for start in sorted(by_start)), _mint=_MINT
     )
 
 
@@ -444,7 +462,8 @@ def read_fixed_session_bars(
 ) -> tuple[dict[str, Any], ...]:
     """The fixed derivations a decision reads, oldest first (RR6).
 
-    A session whose origin follows the decision is a later legal derivation, which
+    The consuming decision must hold its own receipt in the chain (RR6, S2-4). A
+    session whose origin follows the decision is a later legal derivation, which
     this decision never sees. Each visible record must be bound to the receipt the
     consuming chain holds at its origin. Every session the chain can derive, from
     the first whose origin is at or after the chain's genesis through the last
@@ -456,6 +475,7 @@ def read_fixed_session_bars(
     if not isinstance(fixed, FixedSessionBars):
         raise C.CaptureRefused("fixed session bars come only from fix_session_bars")
     decision = C._require_decision_instant(decision_time)
+    chain.receipt_at(decision)  # the consuming decision is admitted by the chain (S2-4)
     visible: list[dict[str, Any]] = []
     for record in fixed.records:
         sealed, _, origin = _check_record(record)
@@ -585,7 +605,7 @@ EDGE_RULES: tuple[dict[str, Any], ...] = (
 def bars_contract() -> dict[str, Any]:
     return C._sealed(
         {
-            "edge_rules": [dict(rule) for rule in EDGE_RULES],
+            "edge_rules": copy.deepcopy([dict(rule) for rule in EDGE_RULES]),  # nothing shared (S2-5)
             "ohlcv_hour_schema_version": OHLCV_HOUR_VERSION,
             "ohlcv_point_in_time_rule": _v1.PRICE_INPUT_SOURCES[C.FAMILY_OHLCV]["pit_rule"],
             "origin_rule": "a canonical session originates at the decision five minutes after it "

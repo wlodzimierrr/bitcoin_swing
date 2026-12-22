@@ -34,7 +34,7 @@ import copy
 import dataclasses
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -507,14 +507,26 @@ def build_receipt(
     )
 
 
+_MINT = object()  # held by verify_receipt_chain alone: a chain is never built directly (S2-1)
+
+
 @dataclass(frozen=True)
 class VerifiedReceiptChain:
-    """A verified chain, held as canonical JSON so nothing can change it afterwards (S1-1)."""
+    """A verified chain, held as canonical JSON so nothing can change it afterwards (S1-1).
+
+    Only ``verify_receipt_chain`` builds one: a direct construction, or a copy made
+    by ``dataclasses.replace``, lacks its private token and refuses (S2-1).
+    """
 
     epoch_id: str
     capture_plan_sha256: str
     genesis_cutoff: datetime
     _receipts_json: tuple[str, ...]
+    _mint: InitVar[object] = None
+
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _MINT:
+            raise CaptureRefused("a verified receipt chain comes only from verify_receipt_chain")
 
     @property
     def receipts(self) -> tuple[dict[str, Any], ...]:
@@ -598,6 +610,7 @@ def verify_receipt_chain(
         capture_plan_sha256=capture_plan_sha256,
         genesis_cutoff=genesis,
         _receipts_json=tuple(verified),
+        _mint=_MINT,
     )
     chain.admitted_attempts(_parse(json.loads(verified[-1])["cutoff"]))  # no attempt committed twice
     return chain
@@ -679,34 +692,50 @@ def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
     )
 
 
+def hour_in_epoch(hour: datetime, epoch_genesis: datetime) -> bool:
+    """An hour belongs to the epoch when its own origin, its hourly decision, is at or
+    after the genesis (Q32). An earlier hour is outside every scope, whenever it is
+    committed, so no history precedes the epoch (R2-5, Q12)."""
+
+    return _v1.decision_time_for(_utc(hour, "hour"), _v1.STOP_HOURLY_CADENCE) >= _utc(
+        epoch_genesis, "epoch genesis"
+    )
+
+
 def cvd_scope_times(
     decision_time: datetime, *, epoch_genesis: datetime, declared_times_list: Sequence[datetime],
     current_observation_time: datetime,
 ) -> tuple[datetime, ...]:
-    """CVD's certified scope is V1's contiguous grid: the current hour and the 20 before it."""
+    """CVD's certified scope is V1's contiguous grid, the current hour and the 20 before
+    it, less any hour before the epoch (Q32): a grid straddling the genesis is
+    incomplete, as warmup."""
 
     current = _utc(current_observation_time, "current observation time")
     return tuple(
-        current - timedelta(hours=offset)
-        for offset in range(_v1.CVD_REQUIRED_CONTIGUOUS_HOURS - 1, -1, -1)
+        hour
+        for hour in (
+            current - timedelta(hours=offset)
+            for offset in range(_v1.CVD_REQUIRED_CONTIGUOUS_HOURS - 1, -1, -1)
+        )
+        if hour_in_epoch(hour, epoch_genesis)
     )
 
 
 def market_cap_scope_times(
     decision_time: datetime, *, epoch_genesis: datetime, declared_times_list: Sequence[datetime]
 ) -> tuple[datetime, ...]:
-    """Market cap's certified scope is every date through the required date (R5-1).
+    """Market cap's certified scope is every date of the epoch through the required date (R5-1).
 
-    The keys run, day by day, from the earlier of the epoch's first required date
-    and the earliest admitted observation through this decision's required date,
-    so every date V1 can select has a key (S1R2-1).
+    The keys run, day by day, from the epoch's first required date through this
+    decision's required date. A date before the epoch's first required date is
+    outside the scope (Q32): its records never reach V1's selector, so every date
+    V1 can select has a key (S1R2-1).
     """
 
     required = _v1.required_market_cap_observation_time(_utc(decision_time, "decision time"))
     first = _v1.required_market_cap_observation_time(_utc(epoch_genesis, "epoch genesis"))
-    earliest = min([first, *(time for time in declared_times_list if time <= required)])  # declared, not verified
-    days = (required - earliest).days
-    return tuple(earliest + timedelta(days=offset) for offset in range(days + 1))
+    days = (required - first).days
+    return tuple(first + timedelta(days=offset) for offset in range(days + 1))
 
 
 def _verify_cvd(native_sha256: str, resolver: Any) -> VerifiedObservation:

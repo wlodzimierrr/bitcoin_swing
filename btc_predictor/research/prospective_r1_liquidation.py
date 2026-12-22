@@ -14,25 +14,30 @@ Design references: R8-1 and Q29, R8-2 and Q28, R9-1, R9-2 and R10-1.
    one revision identity with different content is ``REVISION_CONFLICT``;
    otherwise the latest ``available_at`` wins, and a tie between distinct
    revisions at the winning availability is ``REVISION_TIE`` (Q29). No
-   candidate is ``NONE``.
+   candidate is ``NONE``, as for an hour before the epoch, which is outside
+   the scope whenever it is committed (Q32).
 4. **The daily-cutoff surface (R9-1).** For each hour of a day consumed by its
    daily decision, the selected revision's completeness evidence is replayed and
    classified at the daily decision's cutoff. A derivation record binds that
    surface to the daily receipt, the source revision and the evidence. R1's
-   resolver serves it only by re-deriving it.
+   resolver serves it only by re-deriving it, checks the binding against the
+   authorized chain itself, and never passes a stored hourly surface through
+   (S2-2).
 5. **The reducer (R9-2, R10-1)** receives one surface per selected interval,
    every conflicting surface sorted by digest, and nothing for a tie or none.
    A conflict must make the day ``INVALID`` with
    ``DUPLICATE_INTERVAL_IDENTITY``; R1 refuses if the reducer disagrees.
 6. **The percentile** follows V1's adapter contract over the day values fixed at
-   their own origins (R8-2): a later decision never re-derives them.
+   their own origins (R8-2): a later decision never re-derives them. Their
+   store comes only from verification (S2-1), is read only at a decision the
+   chain admits (S2-4), and must hold every day since the genesis (Q33).
 """
 
 from __future__ import annotations
 
 import copy
 import json
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
@@ -136,6 +141,17 @@ def liquidation_scope_times(
     first_hour: datetime,
     hour_count: int,
 ) -> tuple[datetime, ...]:
+    """A run of exact hours, less any hour before the epoch (Q32): a day straddling
+    the genesis is incomplete, as warmup."""
+
+    return tuple(
+        hour
+        for hour in _requested_hours(decision_time, first_hour=first_hour, hour_count=hour_count)
+        if C.hour_in_epoch(hour, epoch_genesis)
+    )
+
+
+def _requested_hours(decision_time: datetime, *, first_hour: datetime, hour_count: int) -> tuple[datetime, ...]:
     first = C._utc(first_hour, "first hour")
     if first != C._floor_hour(first):
         raise C.CaptureRefused("a liquidation scope starts on an exact UTC hour")
@@ -195,13 +211,9 @@ def _run_liquidation_scope(
     first_hour: datetime,
     hour_count: int,
 ) -> C.ScopeResult:
-    hours = liquidation_scope_times(
-        decision_time,
-        epoch_genesis=decision_time,
-        declared_times_list=(),
-        first_hour=first_hour,
-        hour_count=hour_count,
-    )
+    # the census passes only the scope's records, so an hour before the epoch has
+    # no candidate here and its outcome is NONE
+    hours = _requested_hours(decision_time, first_hour=first_hour, hour_count=hour_count)
     by_hour: dict[datetime, list[dict[str, Any]]] = {hour: [] for hour in hours}
     for native in natives:
         revision, _ = replay_liquidation_revision(native[C.DIGEST_FIELD], resolver)
@@ -340,43 +352,88 @@ def _daily_cutoff_surface(
     return derivation, surface
 
 
-def rederive_daily_cutoff_surface(derivation: Mapping[str, Any], resolver: Any) -> dict[str, Any]:
-    """A daily-cutoff surface, re-derived from its source evidence and its bound cutoff."""
+def rederive_daily_cutoff_surface(
+    derivation: Mapping[str, Any], resolver: Any, *, chain: C.VerifiedReceiptChain
+) -> dict[str, Any]:
+    """A daily-cutoff surface, re-derived from its source evidence at its bound cutoff (R9-1).
+
+    The binding is checked against the authorized chain itself (S2-2):
+    - the cutoff is the receipt the derivation cites, as the chain holds it;
+    - the cutoff is the origin of the day holding the hour;
+    - the hour's own hourly receipt is in the chain, so the hour is in the epoch;
+    - the source revision was available at the cutoff.
+    """
 
     sealed = C._check_sealed(copy.deepcopy(derivation), DAILY_CUTOFF_DERIVATION_VERSION, "daily-cutoff derivation")
-    _, hourly = replay_liquidation_revision(sealed["source_revision_sha256"], resolver)
+    try:
+        cutoff = C._parse(sealed["daily_cutoff"])
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise C.CaptureRefused("a daily-cutoff derivation does not name its cutoff") from exc
+    receipt = chain.receipt_at(cutoff)
+    if (sealed.get("receipt_sha256"), sealed.get("receipt_sequence")) != (receipt[C.DIGEST_FIELD], receipt["sequence"]):
+        raise C.CaptureRefused("a daily-cutoff surface claims a cutoff other than its bound receipt's")
+    revision, hourly = replay_liquidation_revision(sealed["source_revision_sha256"], resolver)
+    hour = C._utc(hourly["observation_time"], "observation time")
+    if cutoff != day_origin(hour.date()):
+        raise C.CaptureRefused("a daily-cutoff surface is classified at a cutoff other than its day's origin")
+    if not C.hour_in_epoch(hour, chain.genesis_cutoff):
+        raise C.CaptureRefused("a daily-cutoff surface derives from an hour before the epoch")
+    chain.receipt_at(hourly_cutoff(hour))  # the hour's own hourly receipt is authorized
+    if revision["available_at"] > cutoff:
+        raise C.CaptureRefused("a daily-cutoff surface derives from a revision not yet available at its cutoff")
     if hourly["completeness_evidence_sha256"] != sealed["completeness_evidence_sha256"]:
         raise C.CaptureRefused("a daily-cutoff derivation names evidence its source revision does not cite")
     completeness = _source_integrity.replay_stream_interval_completeness(
         sealed["completeness_evidence_sha256"], resolver
     )
     surface = _source_integrity.classify_liquidation_interval(
-        completeness, decision_time=C._parse(sealed["daily_cutoff"])
+        completeness, decision_time=cutoff
     )
     if surface[C.DIGEST_FIELD] != sealed["surface_sha256"]:
         raise C.CaptureRefused("a daily-cutoff surface does not re-derive from its source evidence")
     return surface
 
 
+_HOUR_SURFACE_VERSION = _source_integrity.VERIFIED_LIQUIDATION_HOUR_VERSION
+
+
 @dataclass(frozen=True)
 class DailyCutoffResolver:
     """Base evidence, plus daily-cutoff surfaces served only by re-derivation (R9-1).
 
-    A surface named by a derivation record is never read from storage: every
-    resolution re-derives it from its source evidence and bound cutoff.
+    The resolver enforces the binding itself (S2-2):
+    - a surface named by a derivation record is never read from storage: every
+      resolution re-derives it, checked against the authorized chain;
+    - the re-derived surface must carry the very digest requested;
+    - an hourly surface no derivation names is refused, never passed through
+      from the base, so no prebuilt surface reaches the reducer.
     """
 
     base: Any
+    chain: C.VerifiedReceiptChain
     derivations: Mapping[str, Mapping[str, Any]]
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
         derivation = self.derivations.get(record_sha256)
         if derivation is None:
-            return self.base.resolve(record_sha256, schema_version=schema_version)
+            if schema_version == _HOUR_SURFACE_VERSION:
+                raise _source_integrity.ProspectiveSourceIntegrityError(
+                    f"the hourly surface {record_sha256} is served only by re-derivation"
+                )
+            record = self.base.resolve(record_sha256, schema_version=schema_version)
+            if isinstance(record, Mapping) and record.get("schema_version") == _HOUR_SURFACE_VERSION:
+                raise _source_integrity.ProspectiveSourceIntegrityError(
+                    f"the hourly surface {record_sha256} is served only by re-derivation"
+                )
+            return record
         try:
-            surface = rederive_daily_cutoff_surface(derivation, self.base)
+            surface = rederive_daily_cutoff_surface(derivation, self.base, chain=self.chain)
         except C.CaptureRefused as exc:
             raise _source_integrity.ProspectiveSourceIntegrityError(str(exc)) from exc
+        if surface[C.DIGEST_FIELD] != record_sha256:
+            raise _source_integrity.ProspectiveSourceIntegrityError(
+                f"a derivation served under {record_sha256} re-derives another surface"
+            )
         if schema_version is not None and surface.get("schema_version") != schema_version:
             raise _source_integrity.ProspectiveSourceIntegrityError(
                 f"referenced evidence {record_sha256} has wrong schema/version"
@@ -437,7 +494,7 @@ def derive_liquidation_day(
                 derivations.append(derivation)
                 surfaces.append(surface)
         daily_resolver = DailyCutoffResolver(
-            base=resolver, derivations={d["surface_sha256"]: d for d in derivations}
+            base=resolver, chain=chain, derivations={d["surface_sha256"]: copy.deepcopy(d) for d in derivations}
         )
         reduced = _source_integrity.aggregate_liquidation_utc_day(day, surfaces, resolver=daily_resolver)
         if CAUSE_REVISION_CONFLICT in causes and (
@@ -510,7 +567,7 @@ def verify_liquidation_day(
             sealed["receipt_sequence"],
         ):
             raise C.CaptureRefused("a daily-cutoff surface claims a cutoff other than its bound receipt's")
-        rederive_daily_cutoff_surface(checked, resolver)
+        rederive_daily_cutoff_surface(checked, resolver, chain=chain)
     derived = derive_liquidation_day(day=day, plan=plan, chain=chain, attempts=attempts, resolver=resolver)
     if derived != sealed:
         raise C.CaptureRefused("a liquidation day does not reproduce at its origin")
@@ -536,15 +593,24 @@ def _day_value(sealed: Mapping[str, Any]) -> Decimal | None:
     return value
 
 
+_MINT = object()  # held by fix_liquidation_days alone (S2-1)
+
+
 @dataclass(frozen=True)
 class FixedLiquidationDays:
     """Day values, each verified once at its own origin (R8-2).
 
-    Built only by ``fix_liquidation_days`` and held as canonical JSON; a later
-    decision reads them and never re-derives them.
+    Built only by ``fix_liquidation_days``: a direct construction, or a copy made by
+    ``dataclasses.replace``, lacks its private token and refuses (S2-1). Held as
+    canonical JSON; a later decision reads them and never re-derives them.
     """
 
     _records_json: tuple[str, ...]
+    _mint: InitVar[object] = None
+
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _MINT:
+            raise C.CaptureRefused("fixed liquidation days come only from fix_liquidation_days")
 
     @property
     def records(self) -> tuple[dict[str, Any], ...]:
@@ -568,7 +634,9 @@ def fix_liquidation_days(
         if day in by_day:
             raise C.CaptureRefused(f"the liquidation day {day.isoformat()} is offered twice")
         by_day[day] = verified
-    return FixedLiquidationDays(tuple(json.dumps(by_day[day], sort_keys=True) for day in sorted(by_day)))
+    return FixedLiquidationDays(
+        tuple(json.dumps(by_day[day], sort_keys=True) for day in sorted(by_day)), _mint=_MINT
+    )
 
 
 def liquidation_percentile(
@@ -580,10 +648,12 @@ def liquidation_percentile(
     """``liquidation_percentile`` at one daily decision, from day values fixed at their origins.
 
     - The current observation is the day whose origin is this decision.
+    - The consuming decision must hold its own receipt in the chain (S2-4).
     - The history is every earlier fixed day in V1's half-open trailing window,
-      bound to the receipt the consuming chain holds at its origin. Every day of
-      the window the chain can derive (its origin at or after the genesis) must
-      be present, so an omitted day refuses and never moves the percentile.
+      bound to the receipt the consuming chain holds at its origin.
+    - Every day the chain can derive, from the first whose origin is at or after
+      the genesis through the decision, must be present (Q33), so an omitted day
+      refuses and never moves the percentile.
     - Only complete days enter; a day that is not complete yields no current
       value (``LIQUIDATION_FEED_UNAVAILABLE``), never a zero.
     - V1's midrank convention is the volatility owner's ``_percentile_rank``.
@@ -595,6 +665,7 @@ def liquidation_percentile(
     current_day = (decision - _v1.DECISION_DELAY - timedelta(days=1)).date()
     if day_origin(current_day) != decision:
         raise C.CaptureRefused("a liquidation percentile is computed at a daily decision")
+    chain.receipt_at(decision)  # the consuming decision is admitted by the chain (S2-4)
     window_start = current_day - timedelta(days=_v1.LIQUIDATION_PERCENTILE_WINDOW_DAYS)
     visible: dict[date, dict[str, Any]] = {}
     for record in fixed.records:
@@ -606,12 +677,15 @@ def liquidation_percentile(
     current = visible.get(current_day)
     if current is None:
         raise C.CaptureRefused("the decision's own liquidation day is missing")
-    for offset in range((current_day - window_start).days):
-        day = window_start + timedelta(days=offset)
-        # every day the chain can derive is present; a day originating before the
-        # genesis is not derivable, so the history starts with the epoch
-        if day_origin(day) >= chain.genesis_cutoff and day not in visible:
+    # every day the chain can derive is present (Q33); a day originating before the
+    # genesis is not derivable, so the history starts with the epoch
+    day = (chain.genesis_cutoff - _v1.DECISION_DELAY - timedelta(days=1)).date()
+    if day_origin(day) < chain.genesis_cutoff:
+        day += timedelta(days=1)
+    while day < current_day:
+        if day not in visible:
             raise C.CaptureRefused(f"the fixed history omits the liquidation day {day.isoformat()}")
+        day += timedelta(days=1)
     history: list[tuple[str, Decimal]] = []
     for day in sorted(visible):
         if window_start <= day < current_day:
