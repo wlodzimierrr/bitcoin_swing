@@ -45,7 +45,7 @@ from btc_predictor.data.ohlcv import OhlcvBar
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_capture as C
 
-OHLCV_HOUR_VERSION = "PROSPECTIVE_OHLCV_HOUR_V1"
+OHLCV_HOUR_VERSION = C.OHLCV_HOUR_SCHEMA_VERSION  # registered with its family in the capture contract
 SESSION_DERIVATION_VERSION = "PROSPECTIVE_CANONICAL_SESSION_DERIVATION_V1"
 BARS_CONTRACT_VERSION = "PROSPECTIVE_R1_CANONICAL_BAR_ORIGINS_V1"
 
@@ -233,7 +233,6 @@ OHLCV_ADAPTER = C.FamilyAdapter(
     (),  # an absent hour is an explicit gap, never a refusal: the owner emits no bar
     _ohlcv_selector_eligible,
     C._floor_hour,
-    C.hour_in_epoch,
 )
 
 

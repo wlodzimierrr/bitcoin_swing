@@ -21,8 +21,9 @@ Design references: R8-1 and Q29, R8-2 and Q28, R9-1, R9-2 and R10-1.
    classified at the daily decision's cutoff. A derivation record binds that
    surface to the daily receipt, the source revision and the evidence. R1's
    resolver serves it only by re-deriving it, checks the binding against the
-   authorized chain itself, and never passes a stored hourly surface through
-   (S2-2).
+   authorized chain and the day's own selection itself, and never passes a
+   stored hourly surface through (S2-2, S2R1-2). It does all of this when it is
+   built, so it is a verified snapshot (S2R2-2).
 5. **The reducer (R9-2, R10-1)** receives one surface per selected interval,
    every conflicting surface sorted by digest, and nothing for a tie or none.
    A conflict must make the day ``INVALID`` with
@@ -38,7 +39,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Callable
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
@@ -48,7 +49,7 @@ from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_source_integrity as _source_integrity
 
-LIQUIDATION_REVISION_VERSION = "PROSPECTIVE_LIQUIDATION_HOUR_REVISION_V1"
+LIQUIDATION_REVISION_VERSION = C.LIQUIDATION_REVISION_SCHEMA_VERSION  # registered in the capture contract
 HOURLY_OUTPUT_VERSION = "PROSPECTIVE_LIQUIDATION_HOURLY_OUTPUT_V1"
 DAILY_CUTOFF_DERIVATION_VERSION = "PROSPECTIVE_LIQUIDATION_DAILY_CUTOFF_SURFACE_DERIVATION_V1"
 LIQUIDATION_DAY_VERSION = "PROSPECTIVE_LIQUIDATION_DAY_V1"
@@ -259,7 +260,6 @@ LIQUIDATION_ADAPTER = C.FamilyAdapter(
     (),  # a missing hour is an explicit NONE outcome, never a refusal
     _liquidation_selector_eligible,
     C._floor_hour,
-    C.hour_in_epoch,
 )
 
 
@@ -396,11 +396,10 @@ def _sources_reader(
     chain: C.VerifiedReceiptChain,
     attempts: Mapping[str, Mapping[str, Any]],
     resolver: Any,
-    cache: dict[str, dict[str, frozenset[str]]] | None = None,
 ) -> Callable[[datetime], Mapping[str, frozenset[str]]]:
-    """Each daily cutoff's selection, computed once."""
+    """Each daily cutoff's selection, computed once within one verification."""
 
-    held = {} if cache is None else cache
+    held: dict[str, dict[str, frozenset[str]]] = {}
 
     def read(cutoff: datetime) -> Mapping[str, frozenset[str]]:
         key = C._iso(cutoff)
@@ -482,55 +481,71 @@ def _rederive(
 _HOUR_SURFACE_VERSION = _source_integrity.VERIFIED_LIQUIDATION_HOUR_VERSION
 
 
+_RESOLVER_MINT = object()  # held by daily_cutoff_resolver alone
+
+
 @dataclass(frozen=True)
 class DailyCutoffResolver:
     """Base evidence, plus daily-cutoff surfaces served only by re-derivation (R9-1).
 
-    The resolver enforces the binding itself (S2-2):
-    - a surface named by a derivation record is never read from storage: every
-      resolution re-derives it, checked against the authorized chain and the
-      day's own selection there, which the resolver runs itself (S2R1-2);
-    - the re-derived surface must carry the very digest requested;
-    - an hourly surface no derivation names is refused, never passed through
-      from the base, so no prebuilt surface reaches the reducer.
+    Only ``daily_cutoff_resolver`` builds one, and it does all the work then: each
+    surface is re-derived against the authorized chain and the day's own
+    selection, at construction. The resolver is a verified snapshot of its
+    construction inputs, so what it serves never depends on what was read first,
+    or on later changes to the caller's mappings (S2R2-2). It serves:
+    - each re-derived surface, under its own digest, as a fresh copy;
+    - no other hourly surface, so no prebuilt surface reaches the reducer;
+    - every other record from its base.
     """
 
     base: Any
-    chain: C.VerifiedReceiptChain
-    derivations: Mapping[str, Mapping[str, Any]]
-    plan: Mapping[str, Any]
-    attempts: Mapping[str, Mapping[str, Any]]
-    _sources: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _surfaces: tuple[tuple[str, Any], ...]
+    _mint: InitVar[object] = None
+
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _RESOLVER_MINT:
+            raise C.CaptureRefused("a daily-cutoff resolver comes only from daily_cutoff_resolver")
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
-        derivation = self.derivations.get(record_sha256)
-        if derivation is None:
-            if schema_version == _HOUR_SURFACE_VERSION:
-                raise _source_integrity.ProspectiveSourceIntegrityError(
-                    f"the hourly surface {record_sha256} is served only by re-derivation"
-                )
-            record = self.base.resolve(record_sha256, schema_version=schema_version)
-            if isinstance(record, Mapping) and record.get("schema_version") == _HOUR_SURFACE_VERSION:
-                raise _source_integrity.ProspectiveSourceIntegrityError(
-                    f"the hourly surface {record_sha256} is served only by re-derivation"
-                )
-            return record
-        try:
-            sources_at = _sources_reader(
-                plan=self.plan, chain=self.chain, attempts=self.attempts, resolver=self.base, cache=self._sources
-            )
-            surface = _rederive(derivation, self.base, chain=self.chain, sources_at=sources_at)
-        except C.CaptureRefused as exc:
-            raise _source_integrity.ProspectiveSourceIntegrityError(str(exc)) from exc
-        if surface[C.DIGEST_FIELD] != record_sha256:
+        for sha, surface in self._surfaces:
+            if sha == record_sha256:
+                if schema_version is not None and surface.get("schema_version") != schema_version:
+                    raise _source_integrity.ProspectiveSourceIntegrityError(
+                        f"referenced evidence {record_sha256} has wrong schema/version"
+                    )
+                return copy.deepcopy(surface)
+        if schema_version == _HOUR_SURFACE_VERSION:
             raise _source_integrity.ProspectiveSourceIntegrityError(
-                f"a derivation served under {record_sha256} re-derives another surface"
+                f"the hourly surface {record_sha256} is served only by re-derivation"
             )
-        if schema_version is not None and surface.get("schema_version") != schema_version:
+        record = self.base.resolve(record_sha256, schema_version=schema_version)
+        if isinstance(record, Mapping) and record.get("schema_version") == _HOUR_SURFACE_VERSION:
             raise _source_integrity.ProspectiveSourceIntegrityError(
-                f"referenced evidence {record_sha256} has wrong schema/version"
+                f"the hourly surface {record_sha256} is served only by re-derivation"
             )
-        return surface
+        return record
+
+
+def daily_cutoff_resolver(
+    base: Any,
+    *,
+    chain: C.VerifiedReceiptChain,
+    plan: Mapping[str, Any],
+    attempts: Mapping[str, Mapping[str, Any]],
+    derivations: Sequence[Mapping[str, Any]],
+) -> DailyCutoffResolver:
+    """Re-derive every daily-cutoff surface now, each checked against the authorized
+    chain and the day's own selection at its cutoff (R9-1, S2-2, S2R1-2); any
+    failure refuses the whole resolver."""
+
+    if isinstance(derivations, Mapping) or not isinstance(derivations, Sequence):
+        raise C.CaptureRefused("daily-cutoff derivations are a sequence of derivation records")
+    sources_at = _sources_reader(plan=plan, chain=chain, attempts=attempts, resolver=base)
+    surfaces: dict[str, dict[str, Any]] = {}
+    for derivation in derivations:
+        surface = _rederive(derivation, base, chain=chain, sources_at=sources_at)
+        surfaces[surface[C.DIGEST_FIELD]] = copy.deepcopy(surface)
+    return DailyCutoffResolver(base, tuple(sorted(surfaces.items())), _mint=_RESOLVER_MINT)
 
 
 # ---------------------------------------------------------------------------
@@ -580,12 +595,8 @@ def derive_liquidation_day(
             for derivation, surface in derived:
                 derivations.append(derivation)
                 surfaces.append(surface)
-        daily_resolver = DailyCutoffResolver(
-            base=resolver,
-            chain=chain,
-            derivations={d["surface_sha256"]: copy.deepcopy(d) for d in derivations},
-            plan=plan,
-            attempts=attempts,
+        daily_resolver = daily_cutoff_resolver(
+            resolver, chain=chain, plan=plan, attempts=attempts, derivations=derivations
         )
         reduced = _source_integrity.aggregate_liquidation_utc_day(day, surfaces, resolver=daily_resolver)
         if CAUSE_REVISION_CONFLICT in causes and (
@@ -650,7 +661,7 @@ def verify_liquidation_day(
 
     sealed, day, origin = _check_day(record)
     _check_day_receipt(sealed, origin, chain)
-    sources_at = _sources_reader(plan=plan, chain=chain, attempts=attempts, resolver=resolver)
+    checked_derivations = []
     for derivation in sealed.get("derivations") or []:
         checked = C._check_sealed(copy.deepcopy(derivation), DAILY_CUTOFF_DERIVATION_VERSION, "daily-cutoff derivation")
         if (checked.get("daily_cutoff"), checked.get("receipt_sha256"), checked.get("receipt_sequence")) != (
@@ -659,7 +670,9 @@ def verify_liquidation_day(
             sealed["receipt_sequence"],
         ):
             raise C.CaptureRefused("a daily-cutoff surface claims a cutoff other than its bound receipt's")
-        _rederive(checked, resolver, chain=chain, sources_at=sources_at)
+        checked_derivations.append(checked)
+    # every derivation re-derives from its source evidence and the day's own selection
+    daily_cutoff_resolver(resolver, chain=chain, plan=plan, attempts=attempts, derivations=checked_derivations)
     derived = derive_liquidation_day(day=day, plan=plan, chain=chain, attempts=attempts, resolver=resolver)
     if derived != sealed:
         raise C.CaptureRefused("a liquidation day does not reproduce at its origin")

@@ -1512,3 +1512,39 @@ def test_a_pre_epoch_record_claiming_the_required_market_cap_key_never_refuses()
     assert false_claim["record_sha256"] not in census.attempts_by_key.get(_mcap_key(required), ())
     assert census.key_outcomes[_mcap_key(required)] == C.OUTCOME_ELIGIBLE_USABLE
     assert census.key_roles[_mcap_key(required)] == C.ROLE_SELECTED
+
+
+def test_a_pre_epoch_record_of_another_family_claiming_a_current_key_never_refuses() -> None:
+    """S2R2-1: a record's own origin, read from its own schema, decides in every census, whichever
+    family's key it claims."""
+
+    from decimal import Decimal
+
+    from btc_predictor.data.ohlcv import OhlcvBar
+    from btc_predictor.research import prospective_r1_bars as B
+
+    required, natives = _mcap_natives()
+    attempts = [_observation(native, n, family=C.FAMILY_MARKET_CAP) for n, native in enumerate(natives)]
+    old_hour = datetime(2026, 3, 7, 22, tzinfo=UTC)  # its hourly decision, 23:05, precedes MCAP_EPOCH
+    assert not C.hour_in_epoch(old_hour, MCAP_EPOCH)
+    one = Decimal("1")
+    old = B.build_ohlcv_hour(OhlcvBar(
+        timestamp=old_hour, exchange="synthetic", symbol="BTC/USD", timeframe="1h", open=one, high=one, low=one,
+        close=one, volume=one, provider=C.plan_identities(PLAN, C.FAMILY_OHLCV)[0]["provider"],
+        ingested_at=old_hour + timedelta(hours=1, minutes=1)))
+    claim = C.build_attempt(attempt_id="ohlcv-old-claims-mcap", family=C.FAMILY_MARKET_CAP,
+                            kind=C.ATTEMPT_OBSERVATION, covered_key_ids=[_mcap_key(required)],
+                            native_record_sha256=old["record_sha256"])
+    extra = {old["record_sha256"]: old}
+    census, resolver = _mcap_run(natives, [*attempts, claim], extra_records=extra)
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    assert census.scope.outputs == v1.select_market_cap_revisions_for_decision(
+        natives, decision_time=MCAP_DECISION, resolver=resolver)
+    assert census.pre_epoch_attempts == (claim["record_sha256"],)
+    assert claim["record_sha256"] in census.out_of_scope_attempts
+    assert claim["record_sha256"] not in census.attempts_by_key[_mcap_key(required)]
+    assert census.key_roles[_mcap_key(required)] == C.ROLE_SELECTED
+    # inside the epoch the same claim is an in-scope contradiction and refuses, as before Q32
+    reaching, _ = _mcap_run(natives, [*attempts, claim], extra_records=extra, epoch=MCAP_DECISION - timedelta(days=3))
+    assert reaching.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert reaching.pre_epoch_attempts == ()

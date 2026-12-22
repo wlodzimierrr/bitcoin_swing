@@ -635,6 +635,7 @@ _NATIVE_FAILURES = (
     TypeError,
     ValueError,
     AttributeError,
+    OverflowError,  # an extreme declared timestamp, never an untyped abort (S2R2-3)
 )
 
 
@@ -681,8 +682,6 @@ class FamilyAdapter:
     missing_input_markers: tuple[str, ...]
     selector_eligible: Callable[[Mapping[str, Any], datetime], bool]
     grid_floor: Callable[[datetime], datetime]
-    # whether a grid slot belongs to the epoch with this genesis (Q32)
-    slot_in_epoch: Callable[[datetime, datetime], bool]
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -700,9 +699,11 @@ def hour_in_epoch(hour: datetime, epoch_genesis: datetime) -> bool:
     after the genesis (Q32). An earlier hour is outside every scope, whenever it is
     committed, so no history precedes the epoch (R2-5, Q12)."""
 
-    return _v1.decision_time_for(_utc(hour, "hour"), _v1.STOP_HOURLY_CADENCE) >= _utc(
-        epoch_genesis, "epoch genesis"
-    )
+    start = _utc(hour, "hour")
+    genesis = _utc(epoch_genesis, "epoch genesis")
+    if start >= genesis:
+        return True  # it closes, and is decided, after the genesis; no arithmetic can overflow (S2R2-3)
+    return _v1.decision_time_for(start, _v1.STOP_HOURLY_CADENCE) >= genesis
 
 
 def cvd_scope_times(
@@ -851,15 +852,35 @@ def _floor_day(value: datetime) -> datetime:
     return value.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+# Each family's own grid and epoch rule (Q32), by which a native record's own origin
+# is judged in every census, whichever family's scope it claims (S2R2-1).
+EPOCH_GRIDS: dict[str, tuple[Callable[[datetime], datetime], Callable[[datetime, datetime], bool]]] = {
+    FAMILY_CVD: (_floor_hour, hour_in_epoch),
+    FAMILY_LIQUIDATIONS: (_floor_hour, hour_in_epoch),
+    FAMILY_MARKET_CAP: (_floor_day, market_cap_date_in_epoch),
+    FAMILY_OHLCV: (_floor_hour, hour_in_epoch),
+}
+
+# The native schemas R1 captures, by family. A later stage adding a family's
+# native schema adds it here with the family's epoch grid.
+OHLCV_HOUR_SCHEMA_VERSION = "PROSPECTIVE_OHLCV_HOUR_V1"
+LIQUIDATION_REVISION_SCHEMA_VERSION = "PROSPECTIVE_LIQUIDATION_HOUR_REVISION_V1"
+NATIVE_SCHEMA_FAMILIES: dict[str, str] = {
+    _v1.PROSPECTIVE_CVD_AGGREGATE_OBSERVATION_VERSION: FAMILY_CVD,
+    LIQUIDATION_REVISION_SCHEMA_VERSION: FAMILY_LIQUIDATIONS,
+    _v1.PROSPECTIVE_MARKET_CAP_OBSERVATION_VERSION: FAMILY_MARKET_CAP,
+    OHLCV_HOUR_SCHEMA_VERSION: FAMILY_OHLCV,
+}
+
+
 FAMILY_ADAPTERS: dict[str, FamilyAdapter] = {
     FAMILY_CVD: FamilyAdapter(
         FAMILY_CVD, cvd_scope_times, _verify_cvd, _run_cvd_scope,
-        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible, _floor_hour, hour_in_epoch,
+        ("CVD_CONTIGUOUS_GRID_INCOMPLETE",), _cvd_selector_eligible, _floor_hour,
     ),
     FAMILY_MARKET_CAP: FamilyAdapter(
         FAMILY_MARKET_CAP, market_cap_scope_times, _verify_market_cap, _run_market_cap_scope,
         ("MARKET_CAP_REQUIRED_OBSERVATION_MISSING",), _market_cap_selector_eligible, _floor_day,
-        market_cap_date_in_epoch,
     ),
 }
 
@@ -954,10 +975,11 @@ def run_census(
       integrity refusal of the scope (S1-2).
     - A companion module (stage 2 onward) supplies the adapter of a family this
       module does not wire; it can never replace a wired one.
-    - A native record declaring one of the family's identities at a slot before
-      the epoch is outside every scope, whatever key it claims or when it is
-      committed (Q32, S2R1-1). The census records it among the pre-epoch
-      attempts, and every attempt of the family outside the scope among the
+    - A native record whose own declared slot, by its own schema and family,
+      precedes the epoch is outside every scope, whatever key of whichever
+      family it claims, and whenever it is committed (Q32, S2R1-1, S2R2-1). The
+      census records it among the pre-epoch attempts, and every attempt of the
+      family, or claiming one of the scope's keys, outside the scope among the
       out-of-scope attempts (S2R1-3). A request wholly before the epoch has an
       empty scope (S2R1-4).
     """
@@ -1012,12 +1034,19 @@ def run_census(
     keys = expected_keys(plan, family, scope_times)
     scope_time_set = set(scope_times)
 
-    def pre_epoch(sha: str) -> bool:
-        """A native record declaring one of the family's identities at a slot before
-        the epoch is outside every scope, whatever it claims (Q32, S2R1-1)."""
+    # each native record's own origin, by its own schema and family, whichever
+    # family's scope it claims (Q32, S2R2-1)
+    origins = {r[DIGEST_FIELD]: _native_origin(r, resolver, plan) for r in admitted_all}
 
-        slot = declared_slot(sha)
-        return slot is not None and not adapter.slot_in_epoch(slot, chain.genesis_cutoff)
+    def pre_epoch(sha: str) -> bool:
+        """A native record whose own declared slot precedes the epoch is outside every
+        scope, whatever it claims (Q32, S2R1-1, S2R2-1)."""
+
+        origin = origins[sha]
+        if origin is None:
+            return False
+        own_family, slot = origin
+        return not EPOCH_GRIDS[own_family][1](slot, chain.genesis_cutoff)
 
     def in_scope(record: Mapping[str, Any]) -> bool:
         """A claimed key of the scope (a key's digest names its family), or a native
@@ -1033,11 +1062,18 @@ def run_census(
 
     scoped = [r for r in admitted_all if in_scope(r)]
     labelled = [r for r in admitted_all if r.get("family") == family]
+    # an attempt claiming one of the scope's keys belongs in its audit even when it is
+    # excluded, as a record from before the epoch is (S2R2-1)
+    claiming = [
+        r for r in admitted_all
+        if isinstance(r.get("covered_key_ids"), list)
+        and any(isinstance(k, str) and k in keys for k in r["covered_key_ids"])
+    ]
     # an attempt whose native record declares one of the family's identities is the
     # family's evidence wherever it falls, so its problems stay in the audit (S1R5-2)
     # audit inclusion needs the declared identity alone, never a usable timestamp (S1R6-1)
     declaring = [r for r in admitted_all if declared[r[DIGEST_FIELD]][0] in plan_identities_set]
-    relevant = {r[DIGEST_FIELD]: r for r in [*scoped, *labelled, *declaring]}
+    relevant = {r[DIGEST_FIELD]: r for r in [*scoped, *labelled, *declaring, *claiming]}
     admitted = sorted(relevant.values(), key=lambda record: record[DIGEST_FIELD])
     unassigned = [
         r[DIGEST_FIELD] for r in admitted_all
@@ -1219,6 +1255,38 @@ def _declared(
     value = native.get("observation_time")
     time = value.astimezone(UTC) if isinstance(value, datetime) and value.tzinfo is not None else None
     return identity, time
+
+
+def _native_origin(
+    record: Mapping[str, Any], resolver: Any, plan: Mapping[str, Any]
+) -> tuple[str, datetime] | None:
+    """The family and grid slot a native record declares for itself, read without replay.
+
+    The family comes from the record's own schema, and its identity must be one of
+    that family's plan entries; the slot is its observation time on that family's
+    grid. A record that cannot be read, or whose schema R1 does not capture,
+    declares no origin; reading never raises (S1R4-3).
+    """
+
+    native_sha = record.get("native_record_sha256")
+    if not isinstance(native_sha, str):
+        return None
+    try:
+        native = resolver.resolve(native_sha)
+        if not isinstance(native, Mapping):
+            return None
+        own_family = NATIVE_SCHEMA_FAMILIES.get(native.get("schema_version"))
+        if own_family is None:
+            return None
+        identity = {field: native.get(field) for field in IDENTITY_FIELDS[own_family]}
+        if identity not in [dict(entry) for entry in plan_identities(plan, own_family)]:
+            return None
+        value = native.get("observation_time")
+        if not isinstance(value, datetime) or value.tzinfo is None:
+            return None
+        return own_family, EPOCH_GRIDS[own_family][0](value.astimezone(UTC))
+    except (*_NATIVE_FAILURES, CaptureRefused):
+        return None
 
 
 def _native_identity_sha(family: str, native: Mapping[str, Any]) -> str | None:

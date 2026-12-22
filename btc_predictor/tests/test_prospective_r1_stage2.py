@@ -554,8 +554,8 @@ def test_a_conflicting_duplicate_makes_the_day_invalid_in_either_order() -> None
                 if d["source_revision_sha256"] in interval["conflicting_revision_sha256s"]]
     assert surfaces == sorted(surfaces)
     # the reducer keeps the first surface per interval, so its input order matters ...
-    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
-                                    derivations={d["surface_sha256"]: d for d in day["derivations"]})
+    serving = Q.daily_cutoff_resolver(resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                      derivations=day["derivations"])
     ordered = [serving.resolve(d["surface_sha256"]) for d in day["derivations"]]
     position = [n for n, d in enumerate(day["derivations"])
                 if d["source_revision_sha256"] in interval["conflicting_revision_sha256s"]]
@@ -662,12 +662,10 @@ def test_a_prebuilt_surface_that_does_not_rederive_refuses() -> None:
     prebuilt = _resealed_day(day, 0, surface_sha256=hourly)
     with pytest.raises(C.CaptureRefused, match="does not re-derive"):
         Q.verify_liquidation_day(prebuilt, plan=PLAN, chain=chain, attempts=_by_sha(groups), resolver=resolver)
-    # R1's resolver never serves a stored surface under a derivation it does not reproduce
+    # R1's resolver is never built over a derivation it does not reproduce
     derivation = prebuilt["derivations"][0]
-    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
-                                    derivations={hourly: derivation})
-    with pytest.raises(si.ProspectiveSourceIntegrityError, match="does not re-derive"):
-        serving.resolve(hourly)
+    with pytest.raises(C.CaptureRefused, match="does not re-derive"):
+        Q.daily_cutoff_resolver(resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups), derivations=[derivation])
 
 
 def test_a_restatement_after_a_days_origin_leaves_its_fixed_value_unchanged() -> None:
@@ -905,17 +903,15 @@ def test_the_daily_cutoff_resolver_enforces_its_binding_itself() -> None:
     day = _derive_day(resolver, groups, chain)
     assert day["day_census"]["census_status"] == "COMPLETE"
     derivation = day["derivations"][4]
-    serving = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
-                                    derivations={d["surface_sha256"]: d for d in day["derivations"]})
+    serving = Q.daily_cutoff_resolver(resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                      derivations=day["derivations"])
     served = serving.resolve(derivation["surface_sha256"], schema_version=si.VERIFIED_LIQUIDATION_HOUR_VERSION)
     assert served["record_sha256"] == derivation["surface_sha256"]
     source = derivation["source_revision_sha256"]
 
-    def refused(bad, match, *, on=chain, key=None):
-        probe = Q.DailyCutoffResolver(base=resolver, chain=on, plan=PLAN, attempts=_by_sha(groups),
-                                      derivations={key or bad["surface_sha256"]: bad})
-        with pytest.raises(si.ProspectiveSourceIntegrityError, match=match):
-            probe.resolve(key or bad["surface_sha256"])
+    def refused(bad, match, *, on=chain):
+        with pytest.raises(C.CaptureRefused, match=match):
+            Q.daily_cutoff_resolver(resolver, chain=on, plan=PLAN, attempts=_by_sha(groups), derivations=[bad])
 
     # classified an hour late while citing the origin's receipt
     stale, _ = Q._daily_cutoff_surface(source, resolver, cutoff=later, receipt=chain.receipt_at(LIQ_ORIGIN))
@@ -932,8 +928,15 @@ def test_the_daily_cutoff_resolver_enforces_its_binding_itself() -> None:
     pre_epoch, _ = Q._daily_cutoff_surface(source, resolver, cutoff=LIQ_ORIGIN,
                                            receipt=late_epoch.receipt_at(LIQ_ORIGIN))
     refused(pre_epoch, "before the epoch", on=late_epoch)
-    # a correct derivation served under another digest
-    refused(derivation, "re-derives another surface", key="f" * 64)
+    # a surface is served only under its own re-derived digest: nothing else is held
+    with pytest.raises(si.ProspectiveSourceIntegrityError):
+        serving.resolve("f" * 64)
+    with pytest.raises(C.CaptureRefused, match="a sequence of derivation records"):
+        Q.daily_cutoff_resolver(resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                derivations={"f" * 64: derivation})
+    # and it comes only from its factory
+    with pytest.raises(C.CaptureRefused, match="only from daily_cutoff_resolver"):
+        Q.DailyCutoffResolver(resolver, ((derivation["surface_sha256"], served),))
     # a prebuilt hourly surface in the base is never passed through
     hourly = natives[4]["surface_sha256"]
     assert resolver.resolve(hourly)["schema_version"] == si.VERIFIED_LIQUIDATION_HOUR_VERSION
@@ -1166,14 +1169,61 @@ def test_the_daily_resolver_serves_only_what_the_days_own_selection_hands_over()
     for source in (unadmitted["record_sha256"], tied["record_sha256"]):
         derivation, _ = Q._daily_cutoff_surface(source, resolver, cutoff=LIQ_ORIGIN,
                                                 receipt=chain.receipt_at(LIQ_ORIGIN))
-        probe = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
-                                      derivations={derivation["surface_sha256"]: derivation})
-        with pytest.raises(si.ProspectiveSourceIntegrityError, match="does not hand to the reducer"):
-            probe.resolve(derivation["surface_sha256"])
+        with pytest.raises(C.CaptureRefused, match="does not hand to the reducer"):
+            Q.daily_cutoff_resolver(resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                    derivations=[derivation])
         with pytest.raises(C.CaptureRefused, match="does not hand to the reducer"):
             Q.rederive_daily_cutoff_surface(derivation, resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups))
     # the selected revision of the same hour is served
     (served,) = [d for d in day["derivations"] if d["source_revision_sha256"] == interval["selected_revision_sha256"]]
-    probe = Q.DailyCutoffResolver(base=resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
-                                  derivations={served["surface_sha256"]: served})
+    probe = Q.daily_cutoff_resolver(resolver, chain=chain, plan=PLAN, attempts=_by_sha(groups),
+                                    derivations=[served])
     assert probe.resolve(served["surface_sha256"])["record_sha256"] == served["surface_sha256"]
+
+
+def test_a_built_daily_resolver_is_a_snapshot_that_no_read_order_or_later_change_moves() -> None:
+    """S2R2-2: the resolver verifies everything when it is built; two built from the same inputs
+    serve the same surfaces in any order, and later changes to the caller's mappings move nothing."""
+
+    natives, resolver, groups, chain = _liq_day()
+    day = _derive_day(resolver, groups, chain)
+    attempts = _by_sha(groups)
+    plan = json.loads(json.dumps(PLAN))
+    first = Q.daily_cutoff_resolver(resolver, chain=chain, plan=plan, attempts=attempts, derivations=day["derivations"])
+    second = Q.daily_cutoff_resolver(resolver, chain=chain, plan=plan, attempts=attempts,
+                                     derivations=list(reversed(day["derivations"])))
+    shas = [d["surface_sha256"] for d in day["derivations"]]
+    forward = [first.resolve(sha) for sha in shas]
+    backward = [second.resolve(sha) for sha in reversed(shas)][::-1]
+    assert forward == backward
+    # later changes to the caller's objects reach nothing the resolver holds
+    removed = day["derivations"][0]["source_revision_sha256"]
+    for sha in [sha for sha, attempt in attempts.items() if attempt["native_record_sha256"] == removed]:
+        del attempts[sha]
+    plan["entries"] = []
+    served = first.resolve(shas[0])
+    served["feed_status"] = "TAMPERED"
+    assert [first.resolve(sha) for sha in shas] == forward
+    # a resolver built from the changed inputs refuses at once, never on some later read
+    with pytest.raises(C.CaptureRefused):
+        Q.daily_cutoff_resolver(resolver, chain=chain, plan=plan, attempts=attempts, derivations=day["derivations"])
+
+
+def test_an_unrelated_record_at_the_last_representable_hour_never_aborts_a_census() -> None:
+    """S2R2-3: an extreme declared timestamp is a typed audit entry, never an untyped abort."""
+
+    records, groups = _capture(DAY_START, 24)
+    body = {k: v for k, v in records[0].items() if k != "record_sha256"}
+    extreme = L._sealed({**body, "observation_time": datetime(9999, 12, 31, 23, 30, tzinfo=UTC)})
+    groups[ORIGIN].append(_attempt(extreme, "extreme", family=C.FAMILY_OHLCV))
+    chain = _chain(groups, genesis=DAY_START + HOUR + DELAY, head=ORIGIN)
+    census = B.ohlcv_census(plan=PLAN, chain=chain, cutoff=ORIGIN, attempts=_by_sha(groups),
+                            resolver=_resolver([*records, extreme]), first_hour=DAY_START, hour_count=24)
+    assert census.scope.outcome == C.SCOPE_SELECTED
+    (sha,) = [a["record_sha256"] for a in groups[ORIGIN] if a["native_record_sha256"] == extreme["record_sha256"]]
+    assert sha in census.contradictory_attempts and sha in census.out_of_scope_attempts
+    assert sha not in census.pre_epoch_attempts
+    derivation = _derive("1d", DAY_START, [*records, extreme], groups, chain)
+    for provider in PROVIDERS:
+        (bar,) = _direct(records, provider, "1d", ORIGIN)
+        assert derivation["providers"][provider]["bar"] == C._jsonable_output(bar.as_record())
