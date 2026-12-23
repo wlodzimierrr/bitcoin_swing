@@ -1966,8 +1966,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     S2R2-2 P1, S2R2-3 P2; no owner questions). The fixes are `f28e8eb` (99
     stage-1 and 54 stage-2 tests). Re-review 3 FAILED (S2R3-1 P2, S2R3-2 P3;
     no owner questions). The fixes are `31057dd` (101 stage-1 and 55 stage-2
-    tests). **Re-review 4 PASSED; stage 2 is closed** (2026-12-22). Next:
-    stage 3, daily composition and the stop in force.
+    tests). **Re-review 4 PASSED; stage 2 is closed** (2026-12-22). Full suite
+    23 at `03d114f`: 10,153 passed, 3 skipped, 1 xfailed, 0 failed.
+    **Stage 3** (daily composition and the stop in force) is in progress under
+    owner rulings Q34 (one stage), Q35 (EPIC Y's completion-spec and
+    RBT-004/005 composition rules adopted where EPIC X is silent) and Q36
+    (Bitstamp level volume for both tracks).
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
