@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-21
+- **Last updated:** 2026-12-25
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1968,10 +1968,22 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     no owner questions). The fixes are `31057dd` (101 stage-1 and 55 stage-2
     tests). **Re-review 4 PASSED; stage 2 is closed** (2026-12-22). Full suite
     23 at `03d114f`: 10,153 passed, 3 skipped, 1 xfailed, 0 failed.
-    **Stage 3** (daily composition and the stop in force) is in progress under
-    owner rulings Q34 (one stage), Q35 (EPIC Y's completion-spec and
-    RBT-004/005 composition rules adopted where EPIC X is silent) and Q36
-    (Bitstamp level volume for both tracks).
+    **Stage 3 is implemented** (`10461c9`, 35 tests). It covers the reference
+    interface, the daily composition, the recomputed track chronology and the
+    stop in force. It follows owner rulings Q34 (one stage), Q35 (EPIC Y's
+    completion-spec and RBT-004/005 composition rules adopted where EPIC X is
+    silent) and Q36 (Bitstamp level volume for both tracks). Six more rulings
+    were made while wiring it, on 2026-12-25:
+    - Q37: core ETF flow;
+    - Q38: SPOT_DOMINANCE takes Bitstamp's spot volume;
+    - Q39: a flat track is pre-position;
+    - Q40: WATCH means a ready setup in the 70-79 band;
+    - Q41: a missing reward/risk ratio caused by geometry counts as resolved;
+    - Q42: the engine runs on the close clock, and each intent is handed to it
+      one bar later.
+
+    The stage-1/2/3 and guard regression passed 345 tests. **Next:** stage 3's
+    focused Codex review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

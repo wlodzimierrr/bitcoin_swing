@@ -8050,7 +8050,8 @@ S2R1-5 P3; no owner questions); fixed (fbabd3a); stage 2 re-review 2 FAIL
 (S2R2-1..S2R2-2 P1, S2R2-3 P2; no owner questions); fixed (f28e8eb); stage 2
 re-review 3 FAIL (S2R3-1 P2, S2R3-2 P3; no owner questions); fixed (31057dd); stage 2
 re-review 4 PASS 2026-12-22: STAGE 2 CLOSED; owner rulings Q34-Q36 for stage 3;
-stage 3 in progress`
+owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9); stage 3
+review next`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -10200,6 +10201,195 @@ recommended option each time:
   therefore share it, and it never differs between them because of the
   reference.
 
+### POSTP1-001V2R1 stage 3 owner rulings Q37-Q42 (2026-12-25)
+
+While wiring the daily composition, six choices were found open: V1's
+contracts, EPIC X's rulings and the adopted EPIC Y rules left them unsettled.
+The owner chose the recommended option on each:
+- **Q37: core ETF flow.** The Rulebook's full flow needs z(CVDSpread) and
+  z(SpotDominance), and no owner or adopted rule defines those two z windows:
+  the completion spec's uniform z rule names only the four trend and three ETF
+  inputs. The flow owner therefore selects `ETF_CORE`, as in EPIC Y.
+  `CVD_SPREAD` and `SPOT_DOMINANCE` are still computed and recorded as
+  features.
+- **Q38: SPOT_DOMINANCE's spot side is Bitstamp's.** Its spot volume comes from
+  Bitstamp's receipt-admitted bars at the perp-volume rows' timeframe, as Q36
+  rules for level volume. Both tracks share it.
+- **Q39: a flat track is pre-position.** A track that has never traded, has
+  closed, or had a fill missed evaluates its next entry from a fresh `WATCH`
+  lifecycle, as the Phase-1 engine does. V1's `NOT_PERMITTED` for "an open,
+  closed or missed track" applies only while a position is open. Read
+  literally, each track could trade once per epoch.
+- **Q40: WATCH is a ready setup in the WATCH band.** A long setup is selected,
+  and every permission condition holds except the entry bucket, which
+  `classify_entry_action` rates `WATCH` (70-79). Otherwise the slot is
+  `NO_TRADE`. Risk capacity is not a WATCH condition: the risk-budget owner
+  gives no budget below its lowest band, by design.
+- **Q41: a missing ratio is resolved when geometry causes it.** A detector whose
+  only extra missing input is `risk_reward` counts as evaluable, with state
+  `NOT_DETECTED`, in two cases: that setup's reward owner is complete with no
+  ratio (no reward reference, or an invalid risk), or its stop is missing for a
+  geometry cause. A data-caused missing stop (RBT-004 ruling 4's data causes)
+  still excludes the slot. This is applied through the same single rule,
+  `SETUP_DETECTOR_EVALUABLE_V1`, as Q20 and Q25.
+  - **How it was found:** in the synthetic market near new highs, the inert
+    short setup has no stop (no resistance above), and a long setup's reward
+    owner finds no reward reference. Permission was `NOT_COMPARABLE`, and no
+    long could enter even when Bull Trend Continuation was detected with R/R
+    3.3.
+- **Q42: the engine runs on the close clock, with intents handed over one bar
+  later.** This revises R4-3's `ingested_at = decision instant`.
+  - **The problem:** with receipt-clock ingestion, the frozen Phase-1 engine
+    failed at the first entry. The fill's `ENTER` is recorded at close + 5 min,
+    so its resting stop becomes eligible only two bars later, and
+    `stop_execution_for_position` refuses the next bar ("execution_bar must not
+    precede the stop's first eligible bar").
+  - **The rule:** engine bars are ingested at their close, and the engine is
+    unmodified, so a stop rests from the next bar. R1 still decides at the
+    receipt instant (close + 5 min), on the state after the bar. It hands each
+    intent to the engine at the next callback, so the intent executes on the
+    first full bar after its decision: the same bar as on the receipt clock.
+  - **When that next hour is missing:** the intent expires (fail closed), and R1
+    records it.
+
+### POSTP1-001V2R1 stage 3 implementation (2026-12-25)
+
+Stage 3 is commit `10461c9`. It implements the daily composition and the recomputed track
+chronology. It also implements the reference interface (RR4), which they need.
+It is written under rulings D1-D4 and Q1-Q42. It adds three modules, a fixture
+module and their tests. No frozen file changed.
+
+| Module | What it implements |
+| --- | --- |
+| `btc_predictor/research/prospective_r1_reference.py` | RR4's reference interface: frozen synthetic identities (`SYNTHETIC_SINGLE_PROVIDER_PASS_THROUGH_V1`), a reference hour built from one census at one cutoff with observed availability passed through, engine bars fixed at their hour's origin (Q42 close clock), and reference sessions derived once at their origin from the hours that origin's receipt admits (R2-5, RR6, Q13). The fixed store is minted, complete from the genesis, and read only at admitted decisions. |
+| `btc_predictor/research/prospective_r1_composition.py` | `PROSPECTIVE_DAILY_COMPOSITION_V1` (R2-3): the 33 features, regime, flags, conviction, per-setup geometry for all four setups, the four detectors with `SETUP_DETECTOR_EVALUABLE_V1`, Q8's selection, sizing and exposure as the engine sizes, data quality, no-chase, the hard veto, the data-quality gate, `TRADE_ELIGIBILITY_COMPOSITE_OWNER_V1` and the ordered envelope in V1's vocabulary; the open-position path `EXIT` > `TRIM` > `TRAIL`/`ADD` with suppressed elements kept (Q14, Q17) and the deferred `ADD` (R4-3). |
+| `btc_predictor/research/prospective_r1_chronology.py` | R2-4's recomputed chronology: the Phase-1 `run_backtest` from the flat genesis with the composition as strategy; one hash-chained entry per scheduled hourly slot, slots without a bar included; Q42's deferred hand-off; replay that recomputes and compares; the stop in force (RR5); and `ChainInputSource`, which binds every family with an R1 selector to the receipt chain. |
+
+**The adopted rules, one by one (Q35).** The EPIC X rule wins wherever EPIC X has
+one. Each rule is listed with how R1 applies it.
+
+| # | Adopted rule (source) | How R1 applies it |
+| --- | --- | --- |
+| 1 | `UNIFORM_ZSCORE_V1` (completion spec section 2) | The last 20 defined prior native observations, minimum 20, population SD; a constant history refused before any float conversion. Used for `TREND_Z_M4/M12/20W/52H` and `FLOW_Z_ETF_NORM_5D/20D/FLOW_ACCEL`. |
+| 2 | `UNIFORM_PERCENTILE_V1` (section 2) | History selected by time in `[D - 730 days, D)`, at least 365 values, the owner's midrank helper. Used for `RANGE_PERCENTILE` and `LEVEL_VOLUME_PERCENTILE`. |
+| 3 | Trend z inputs (spec entries) | The momentum, MA-distance and 52-week-high owners over the fixed daily and weekly sessions; the trend owner is called only when all four z values and the weekly structure exist. |
+| 4 | ETF z inputs (spec entries) | Per US publication day, newest first, from the window adapter's results (stage 4 supplies them). Flow acceleration comes from the flow owner, and the z history is the prior publication days. |
+| 5 | `RANGE_PERCENTILE` | `TR(d) / close(d - 1 day)` over the fixed daily sessions. |
+| 6 | `DOWNSIDE_RETURN` / `UPSIDE_RETURN` | One signed `R_7` from `price_momentum_from_daily_bars(lookback_periods=7)`, used by orderliness, STRESS, CAPITULATION and EUPHORIA. |
+| 7 | `LEVEL_REACTION_MAGNITUDE` | The minimum net reaction over the support cluster's swing members, to the close of each member's last confirming bar. |
+| 8 | `LEVEL_VOLUME_PERCENTILE` (section 4, Q36) | Bitstamp's hourly volume as the decision's receipt admits it, summed over each member's pivot span and compared with the same span at each prior UTC day; the minimum over members. |
+| 9 | The three zero-variance guards (section 5) | The funding, basis and OI-growth guards on each owner's own history; a refusal withholds the z-score and health, with its guard id recorded. |
+| 10 | `SEVERE_CROWDING_STATE` (Q24, adopted earlier) | `CROWDING.flagged` if complete, else `None`; to the hard veto and Bull Trend Continuation. |
+| 11 | `CORRECTION_FROM_LOCAL_HIGH` (Q23) | `-HIGH_DISTANCE_52W` at the last completed weekly close. |
+| 12 | `MOMENTUM_PERSISTENCE_SCORE` / `ADD_MOMENTUM_SCORE` | `100 * Phi(TREND_Z_M12)` and `100 * Phi(TREND_Z_M4)`. |
+| 13 | `NEW_STRUCTURE_SCORE` | The structure owner at `P_t` under the raised trailing stop. |
+| 14 | `NEW_STRUCTURAL_CONFIRMATION` | The trailing owner advanced on a higher low formed after the last accepted `ENTER` or `ADD`. |
+| 15 | `REGIME_SUPPORTIVE` / `FLOW_SUPPORTIVE` / `REGIME_INVALIDATION` / `DATA_RISK_EXIT` | `BULL`/`STRONG_BULL`; flow score at least 60; a bear band now but not at entry; `False`. |
+| 16 | The entry zone (RBT-004 ruling 1) | `[P_t, P_t]`. `P_t` is the close of the day's last hour, fixed at its own decision. The first full bar after `00:05` fills it only if it trades through. |
+| 17 | Data quality on the last completed UTC day (ruling 3, adapted to R2-5) | Reference hours `[D-1 00:00, D-1 23:00]` as the daily receipt admits them; funding, OI and perp-volume rows observed in `(D-1 00:00, D 00:00]`, available at the decision. |
+| 18 | The no-stop cause (ruling 4) | When no long setup has a stop, a data cause leaves the decision unresolved and a geometry cause gives `NO_TRADE` / `NO_VALID_STRUCTURAL_STOP`. Per setup, Q41 uses the same split. |
+| 19 | Fresh triggers (ruling 6) | The reclaim trigger and the higher-low confirmation count only when they fire at the decision. |
+| 20 | Native-cadence reset histories (ruling 7) | Funding and OI health at the prior daily decisions, as fixed at those decisions (RR6); flow acceleration at the prior publication days. |
+| 21 | The no-chase zone (ruling 8) | The invalidation-selected support cluster. |
+| 22 | The V4 STRESS and CAPITULATION mappings (rulings 2 and 8) | Flagged when only the discretionary systemic input is missing. EUPHORIA is read the same way for NO ADDING. |
+| 23 | Management (RBT-005 rulings, Q14) | One intent per decision, `EXIT` > `TRIM` > `TRAIL`/`ADD`; the add is evaluated before this decision's stop move and held for its trail; risk is rechecked at the hand-off callback; `ADD_SUPERSEDED_BY_DECISION`. |
+| 24 | Rulebook 24 NO ADDING (RBT-005 design) | STRESS mapped, CROWDING severe, EUPHORIA mapped; an active or unknown flag blocks the add. |
+| 25 | The trail buffer (RBT-005 design) | The ATR-only buffer of a point structure. |
+| 26 | Sizing as the engine sizes (RBT-005 design) | `calculate_risk_budget` on the pre-slot NAV marked at the decision bar, then `initial_position_size_for_trade`, tranche 1 at `P_t`, and `calculate_risk_at_stop` for exposure. |
+| 27 | The OI unit (inventory pin) | `USD`. |
+
+**EPIC X rules applied over the EPIC Y ones:**
+- decisions at `00:05` (R2-5);
+- monthly and weekly swings plus breakouts as the level families (Q19);
+- weekly and monthly swing highs, filtered by `MAJOR_REWARD_TIMEFRAMES`, as
+  tier 2 (R4-2);
+- `range_highs=()` (Q21) and `measured_move=None` (Q16);
+- all four setups have their own geometry (R2-3, R3-2). The bearish setup gets
+  the same admitted levels and is compared only (Q11);
+- the bearish setup's two flags are inert (Q20);
+- the capitulation episode is taken over the 15 cutoffs from `t - 14 days`
+  through `t`, with the run walked back past the window (Q27, R7-3, R8-3);
+- `SETUP_DETECTOR_EVALUABLE_V1` (Q20, Q25, Q41) applies alike to the detector
+  vector, the setup universe and permission;
+- Q8's selection;
+- core flow (Q37);
+- Bitstamp's volume for level volume and SPOT_DOMINANCE (Q36, Q38);
+- a flat track is pre-position (Q39);
+- `WATCH` follows Q40;
+- the engine clock follows Q42.
+
+**Derived from V1, with nothing chosen:**
+- **The regime model.** No Phase-1 owner produces the macro, on-chain or
+  liquidity score, so the regime owner selects its core model. The
+  `generic_series` family has no consumer in the owner chain.
+- **Reference availability.** Permission's input names "both authorized
+  reference roles", so each track's permission reads both roles' decision bars.
+- **The data-quality failure.** It blocks through the hard veto and through the
+  data-quality gate alike.
+
+**Design decisions, for the review:**
+- A reference has no volume, so its bars carry `0`, the owner's non-negative
+  placeholder. Nothing reads it: the engine reads no volume, and level volume
+  and SPOT_DOMINANCE take Bitstamp's.
+- **Stage 4's families.** The derivatives, perp-volume and ETF families reach
+  the composition as typed owner records, through `stage4`, one mapping per
+  decision. Stage 3's tests synthesize them, and the chain source refuses any
+  family stage 4 does not own.
+- **RV_20 history.** RV_20 at each earlier session is computed from the fixed
+  sessions up to that session. That prefix is complete, because a later session
+  is not visible at that session's origin. A per-track memo may share these
+  values between decisions and never changes a result.
+- **Hand-off staleness.** An intent whose lifecycle changed between decision and
+  hand-off is recorded `STALE` by R1, with the engine's own key: state, last
+  event time and quantity.
+- **Records.** The decision record binds the digests of the track inputs, the
+  shared inputs and the pre-slot state, every owner result's completion and
+  reason codes, and the full records of the setups, geometry, sizing, gates and
+  management signals.
+
+**What the synthetic run shows (control track, 2025-04-19 to 2025-05-20):**
+- the warmup is unresolved for 15 days, until the capitulation window is known;
+- after that, resolved `NO_TRADE`, then a `WATCH`, then a permitted
+  Bull-Trend-Continuation entry, decided at `00:05`, handed over at `01:00` and
+  filled on the `01:00` bar;
+- daily `TRIM`s and `HOLD`s, with resting stops every hour;
+- a structural stop-out.
+
+**Tests.** `btc_predictor/tests/test_prospective_r1_stage3.py` has 35 tests, and
+`btc_predictor/tests/r1_stage3_fixtures.py` builds the closed-form market. The
+tests cover:
+- reference identities, pass-through hours, engine bars absent at their origin,
+  and session derivation, verification, store and reads;
+- the adopted constants, compared with EPIC Y's spec values, and the uniform
+  rules;
+- the evaluability rule, including Q41, and the 15-cutoff episode;
+- the full composition against the owners: CVD_SPREAD, SPOT_DOMINANCE, core
+  flow, the permitted entry, an empty tier 3, the inert bearish setup, an open
+  position, a closed one (Q39), an unavailable reference, a data-quality
+  failure, WATCH (Q40), ruling 4's geometry `NO_TRADE` against a data cause
+  that stays unresolved, boundary refusals and determinism;
+- the deferred `ADD`: waiting, trail not applied, superseded, the ceiling at
+  the callback, emitted, position changed;
+- the chronology: chained entries for every slot, the execution bar, the stop
+  in force with its installer before, during and after the position, management
+  order, replay against a rehashed alternate chain and a truncated one, the
+  close-clock and role checks, an expired hand-off and a missing decision bar,
+  and the shared inputs;
+- the chain-bound source over a two-day epoch: a late hour counted at the daily
+  cutoff but absent from the engine bars, sessions, Bitstamp volume, selectors
+  that report missing, stage 2's percentile, and a full chronology on it.
+
+Both EPIC Y guard lists name the three new modules.
+
+**Commands run.**
+- The stage-1, stage-2 and stage-3 modules with both EPIC Y guard modules: 345
+  passed.
+- After the ruling-4 fix: the stage-3 module and the two guard tests, 37
+  passed.
+
+**Next:** the focused Codex review of stage 3.
+
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -10275,5 +10465,5 @@ recommended option each time:
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; stage 3 in progress (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
