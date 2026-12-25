@@ -8053,7 +8053,8 @@ re-review 4 PASS 2026-12-22: STAGE 2 CLOSED; owner rulings Q34-Q36 for stage 3;
 owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9); stage 3
 review FAIL (S3-1..S3-6 P1, S3-7..S3-10 P2; two owner questions); owner rulings
 Q43-Q44; fixed (44438a1); stage 3 re-review 1 FAIL (S3R1-1..S3R1-4 P1,
-S3R1-5..S3R1-8 P2, S3R1-9 P3; no owner questions); fixed (20293be); stage 3 re-review 2 next`
+S3R1-5..S3R1-8 P2, S3R1-9 P3; no owner questions); fixed (20293be); stage 3 re-review 2 FAIL
+(S3R2-1..S3R2-3 P1, S3R2-4..S3R2-5 P2; no owner questions)`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -10541,6 +10542,28 @@ modules: 366 passed.
 
 **Next:** stage 3 re-review 2.
 
+### POSTP1-001V2R1 stage 3 re-review 2 (2026-12-25): FAIL
+
+In the same Codex session, at `2581ab9` (the fixes are `20293be`).
+- **What passed:** all 54 stage-3 tests and eight focused owner tests.
+- **Fixed:** S3R1-2, S3R1-5, S3R1-8, S3R1-9 and S3-10.
+- **Partly fixed:** S3R1-1, S3R1-3, S3R1-4, S3R1-6 and S3R1-7.
+- **The two new full-path tests** are meaningful branch-integration tests.
+
+The new findings, CONFIRMED with probes:
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S3R2-1 | P1 | **The builder digest loses type information.** Its canonical JSON serializes `Decimal("1")` and `"1"` alike. A builder whose setting changed type changed its output under an unchanged digest. |
+| S3R2-2 | P1 | **A timestamp's mutable `tzinfo` can change the shared inputs.** Changing the offset of a retained timezone object after the digest made the level-volume lookup miss, while the cached digest stayed the same. |
+| S3R2-3 | P1 | **Q44's cadence is cached before the plan's chain binding is established.** A source built with an hourly plan over a chain bound to a daily plan kept the hourly cadence. |
+| S3R2-4 | P2 | **An execution expiry can contradict the engine.** An entry the engine refused (`ENTRY_UNSIZED`) was still recorded as expiring at the next, absent slot. |
+| S3R2-5 | P2 | **The producer table omits executed owner inputs.** Examples are the flag thresholds, the regime and flow weights, and the quality validators' windows. The test checks a selected list, not the calls the code actually makes. |
+
+**Owner questions:** none.
+
+**Disposition:** fixed as a distinct commit, then re-reviewed.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -10616,5 +10639,5 @@ modules: 366 passed.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5) (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
