@@ -1992,8 +1992,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     owner questions). The fixes are `20293be`: 54 stage-3 tests, and 366 passed
     across stages 1-3 and the guards. Re-review 2 FAILED (S3R2-1..S3R2-3 P1,
     S3R2-4..S3R2-5 P2; no owner questions). The fixes are `185a810`: 57 stage-3
-    tests, and 369 passed across stages 1-3 and the guards. **Next:** stage 3
-    re-review 3.
+    tests, and 369 passed across stages 1-3 and the guards. Re-review 3 FAILED
+    (S3R3-1..S3R3-3 P1, S3R3-4 P2; no owner questions). **Next:** the fixes,
+    then re-review 4.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
