@@ -8051,7 +8051,8 @@ S2R1-5 P3; no owner questions); fixed (fbabd3a); stage 2 re-review 2 FAIL
 re-review 3 FAIL (S2R3-1 P2, S2R3-2 P3; no owner questions); fixed (31057dd); stage 2
 re-review 4 PASS 2026-12-22: STAGE 2 CLOSED; owner rulings Q34-Q36 for stage 3;
 owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9); stage 3
-review FAIL (S3-1..S3-6 P1, S3-7..S3-10 P2; two owner questions)`
+review FAIL (S3-1..S3-6 P1, S3-7..S3-10 P2; two owner questions); owner rulings
+Q43-Q44; fixes in progress`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -10419,6 +10420,30 @@ In the same Codex session, at `da7d289` (stage 3's code is `10461c9`).
 
 **Disposition:** after the owner's answers, fixed as distinct commits, then
 re-reviewed.
+
+### POSTP1-001V2R1 owner rulings on the stage-3 review's questions (2026-12-25)
+
+The owner chose the recommended option on each:
+- **Q43: geometry before conviction.** The frozen contract states the executed
+  order:
+  1. features;
+  2. regime and flags;
+  3. per-setup geometry;
+  4. structure, at the first complete long stop;
+  5. conviction;
+  6. the four detectors;
+  7. then Q8's selection and the gates.
+
+  This is recorded as a clarification of R2-3, forced by the owners' own
+  inputs: conviction needs the structure score, and the structure owner needs a
+  stop.
+- **Q44: one perp-volume timeframe per plan.** Q38 is wired for both its
+  cadences:
+  - `1h`: Bitstamp's hourly bars, as the decision's receipt admits them;
+  - `1d`: Bitstamp's fixed daily sessions.
+
+  A decision whose perp rows mix timeframes refuses, so the plan instance must
+  name exactly one.
 
 ## Next EPIC X tasks
 
