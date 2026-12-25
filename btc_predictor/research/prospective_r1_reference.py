@@ -37,7 +37,7 @@ import copy
 import dataclasses
 import json
 from dataclasses import InitVar, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Mapping, Protocol, Sequence
 
@@ -170,20 +170,47 @@ class BuilderRegistry:
         return C._sealed({"builders": {name: digest for name, _, digest in self._builders}, "schema_version": BUILDER_REGISTRY_VERSION})
 
 
-def _builder_digest(builder: Any) -> str:
-    """A builder's identity: its declared contract, its class and every field value."""
+def _typed(value: Any) -> Any:
+    """A type-preserving canonical form: every value carries its own type, so
+    ``Decimal("1")``, ``"1"``, ``1`` and ``1.0`` never share a digest (S3R2-1)."""
 
-    try:
-        fields = dataclasses.asdict(builder)
-        payload = {
-            "class": f"{type(builder).__module__}.{type(builder).__qualname__}",
-            "contract": builder.contract(),
-            "fields": fields,
-            "schema_version": BUILDER_CONTRACT_VERSION,
-        }
-        return C._sealed(json.loads(C._source_integrity.canonical_json(payload)))[C.DIGEST_FIELD]
-    except (TypeError, ValueError) as exc:
-        raise ReferenceRefused("a reference builder's contract and fields are canonical JSON") from exc
+    kind = type(value)
+    if value is None or kind is bool or kind is int or kind is str:
+        return [kind.__name__ if value is not None else "None", value]
+    if kind is Decimal:
+        return ["Decimal", str(value)]
+    if kind is float:
+        return ["float", repr(value)]
+    if kind is datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ReferenceRefused("a builder holds a naive datetime")
+        return ["datetime", value.astimezone(timezone.utc).isoformat()]
+    if kind is date:
+        return ["date", value.isoformat()]
+    if kind is list or kind is tuple:
+        return [kind.__name__, [_typed(item) for item in value]]
+    if kind is dict:
+        items = [[_typed(key), _typed(item)] for key, item in value.items()]
+        return ["dict", sorted(items, key=lambda pair: json.dumps(pair, sort_keys=True))]
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return [
+            f"dataclass:{type(value).__module__}.{type(value).__qualname__}",
+            [[field.name, _typed(getattr(value, field.name))] for field in dataclasses.fields(value)],
+        ]
+    raise ReferenceRefused(f"a reference builder holds a {kind.__name__}, which has no canonical form")
+
+
+def _builder_digest(builder: Any) -> str:
+    """A builder's identity: its class, its declared contract and every field value,
+    each with its type (S3R1-1, S3R2-1)."""
+
+    payload = {
+        "class": f"{type(builder).__module__}.{type(builder).__qualname__}",
+        "contract": _typed(builder.contract()),
+        "fields": _typed(builder),
+        "schema_version": BUILDER_CONTRACT_VERSION,
+    }
+    return C._sealed(payload)[C.DIGEST_FIELD]
 
 
 def builder_registry(builders: Sequence[Any]) -> BuilderRegistry:

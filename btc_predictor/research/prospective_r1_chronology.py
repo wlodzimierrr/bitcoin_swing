@@ -394,7 +394,17 @@ def run_track_chronology(
         # this absent one expires here, as the engine will record at its next bar (S3R1-6)
         execution_expiry = None
         previous = callbacks.get(instant - _HOUR)
-        if callback is None and previous is not None and (previous["handoff"] or {}).get("outcome") == HANDOFF_HANDED:
+        queued = [
+            event
+            for event in events_by_instant.get(instant - _HOUR, [])
+            if event["event_type"] == "INTENT"
+            and event["status"] == "QUEUED"
+            and event["evidence"].get("eligible_bar_at") == hour.isoformat()
+        ]
+        # only an intent the engine actually queued for this bar can expire here (S3R2-4)
+        if callback is None and previous is not None and (previous["handoff"] or {}).get("outcome") == HANDOFF_HANDED and queued:
+            if [event["source_id"] for event in queued] != [previous["handoff"]["intent"]["source_id"]]:
+                raise ChronologyRefused("the engine queued another intent than the one handed to it")  # pragma: no cover
             execution_expiry = M.sealed(
                 {
                     "handed_at": instant - _HOUR,
@@ -585,6 +595,11 @@ class ChainInputSource:
         bitstamp_daily: B.FixedSessionBars | None = None,
         registry: R.BuilderRegistry | None = None,
     ) -> None:
+        # S3R2-3: the source keeps its own validated copy of the plan the chain binds, and
+        # every rule it reads, Q44's cadence included, comes from that copy
+        plan = C.validate_capture_plan(copy.deepcopy(dict(plan)))
+        if not isinstance(chain, C.VerifiedReceiptChain) or plan[C.DIGEST_FIELD] != chain.capture_plan_sha256:
+            raise ChronologyRefused("the source's plan is not the plan its receipt chain binds")
         bound = R._check_identities(identities, plan, registry)
         self.identities = tuple(item.identity for item in bound)
         self.registry = registry
@@ -600,10 +615,7 @@ class ChainInputSource:
             raise ChronologyRefused("Bitstamp's daily spot sessions are stage 2's fixed 1d derivations")
         # Q44: the plan names one perp-volume timeframe, which fixes SPOT_DOMINANCE's
         # cadence for the whole evaluation, whatever any one decision's rows hold (S3R1-4)
-        perp = {
-            identity["timeframe"]
-            for identity in C.plan_identities(C.validate_capture_plan(copy.deepcopy(dict(plan))), C.FAMILY_PERP_VOLUME)
-        }
+        perp = {identity["timeframe"] for identity in C.plan_identities(plan, C.FAMILY_PERP_VOLUME)}
         if len(perp) > 1:
             raise ChronologyRefused("the capture plan names several perp-volume timeframes; Q44 allows one")
         if perp - {"1h", "1d"}:
@@ -611,7 +623,7 @@ class ChainInputSource:
         self.perp_timeframe = next(iter(perp)) if perp else None
         if self.perp_timeframe == "1d" and bitstamp_daily is None:
             raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
-        self.plan = plan
+        self._plan_json = json.dumps(plan, sort_keys=True)
         self.chain = chain
         self.attempts = attempts
         self.resolver = resolver
@@ -621,6 +633,12 @@ class ChainInputSource:
         self.bitstamp_daily = bitstamp_daily
         self._shared: dict[datetime, M.SharedInputs] = {}
         self._decision_hours: dict[datetime, R.ReferenceHours] = {}
+
+    @property
+    def plan(self) -> dict[str, Any]:
+        """A fresh copy of the chain-bound plan; nothing outside can change the source's own."""
+
+        return json.loads(self._plan_json)
 
     def _kwargs(self) -> dict[str, Any]:
         return {"plan": self.plan, "chain": self.chain, "attempts": self.attempts, "resolver": self.resolver, "registry": self.registry}

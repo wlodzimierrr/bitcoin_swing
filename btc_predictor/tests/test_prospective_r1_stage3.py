@@ -699,6 +699,22 @@ def test_a_handed_intent_whose_execution_bar_is_missing_expires_at_that_slot() -
     assert later  # the engine's own record follows at its next bar
 
 
+def test_an_intent_the_engine_refused_has_no_execution_expiry(monkeypatch) -> None:
+    """S3R2-4: only an intent the engine queued can expire at a missing execution bar."""
+
+    from btc_predictor.backtest import engine
+    from btc_predictor.risk.budget import calculate_risk_budget
+
+    monkeypatch.setattr(engine, "calculate_risk_budget", lambda **kwargs: calculate_risk_budget(**{**kwargs, "entry_conviction": None}))
+    gapped = F.Market(flow_phase=4.0, missing={CONTROL: frozenset({T0 - DELAY + HOUR})})
+    chronology = _run(gapped, last=T0 + 2 * HOUR)
+    handed = _entry(chronology, T0 + HOUR)
+    assert handed["handoff"]["outcome"] == X.HANDOFF_HANDED
+    assert [(e["event_type"], e["status"], e["reason_codes"]) for e in handed["events"]] == [("INTENT", "REFUSED", ["ENTRY_UNSIZED"])]
+    missed = _entry(chronology, T0 + 2 * HOUR)
+    assert missed["bar"] == X.SLOT_BAR_ABSENT and missed["execution_expiry"] is None
+
+
 def test_the_two_tracks_share_exogenous_inputs_and_differ_by_reference(market) -> None:
     source = F.MarketSource(market)
     control_track, control_shared = source.daily_inputs(T0, CONTROL)
@@ -845,6 +861,31 @@ def test_fixed_reference_stores_must_belong_to_the_sources_identities(chain_worl
         R.session_bars(record, swapped[0])
 
 
+def test_a_retained_timezone_cannot_move_a_shared_timestamp(market) -> None:
+    """S3R2-2: every timestamp is held on the immutable UTC singleton."""
+
+    import datetime as dt
+
+    class Movable(dt.tzinfo):
+        def __init__(self):
+            self.offset = dt.timedelta(0)
+
+        def utcoffset(self, when):
+            return self.offset
+
+        def dst(self, when):
+            return dt.timedelta(0)
+
+    zone = Movable()
+    hour = (T0 - DELAY - 3 * HOUR).replace(tzinfo=zone)
+    shared = market.shared(T0, bitstamp_hourly_volume=((hour, Decimal("5")),))
+    digest = shared.sha256
+    zone.offset = dt.timedelta(hours=1)
+    ((held, value),) = shared.bitstamp_hourly_volume
+    assert held.tzinfo is UTC and held == T0 - DELAY - 3 * HOUR and value == Decimal("5")
+    assert shared.as_record()["record_sha256"] == digest
+
+
 def test_shared_inputs_cannot_change_under_their_digest(market) -> None:
     """S3-4: every family is held immutably, and stage 2's mapping as canonical text."""
 
@@ -897,8 +938,16 @@ def test_q44_the_plan_fixes_one_perp_timeframe_and_daily_takes_bitstamps_daily_s
         hourly_rows.daily_inputs(CHAIN_HEAD, CONTROL)
     with pytest.raises(X.ChronologyRefused, match="does not name"):
         _chain_source(chain_world, stage4=lambda _: {"perp_volumes": (_perp("1h", DAY_START),)}).daily_inputs(CHAIN_HEAD, CONTROL)
+    mixed = _perp_plan("1h", "1d")
     with pytest.raises(X.ChronologyRefused, match="several perp-volume timeframes"):
-        _chain_source(chain_world, plan=_perp_plan("1h", "1d"))
+        _chain_source(chain_world, plan=mixed, chain=_chain_for(mixed, {}, genesis=CHAIN_GENESIS, head=CHAIN_HEAD))
+    # S3R2-3: the plan must be the chain's, and the source keeps its own copy
+    with pytest.raises(X.ChronologyRefused, match="not the plan its receipt chain binds"):
+        _chain_source(world, plan=_perp_plan("1h"), bitstamp_daily=world["bitstamp_daily"])
+    held = _chain_source(world, bitstamp_daily=world["bitstamp_daily"])
+    copy_ = held.plan
+    copy_["entries"] = []
+    assert held.plan == C.validate_capture_plan(world["kwargs"]["plan"]) and held.perp_timeframe == "1d"
     with pytest.raises(M.CompositionRefused, match="mix timeframes"):
         M.SharedInputs(decision_time=CHAIN_HEAD, perp_volumes=(_perp("1d", DAY_START), _perp("1h", DAY_START)),
                        reference_available=((CONTROL, True), (CANDIDATE, True)))
@@ -946,6 +995,34 @@ def test_a_registered_authorized_builder_binds_at_use_and_its_output_is_checked(
         R.BuilderRegistry(())
     with pytest.raises(R.ReferenceRefused, match="frozen dataclass"):
         R.builder_registry([type("Loose", (), {"name": "X", "synthetic": False, "validate_settings": None})()])
+
+
+def test_the_builder_digest_keeps_each_values_type() -> None:
+    """S3R2-1: Decimal("1") and "1" never share a digest."""
+
+    @dataclasses.dataclass(frozen=True)
+    class Typed:
+        name: str = "TEST_TYPED_V1"
+        synthetic: bool = False
+        factor: list = dataclasses.field(default_factory=lambda: [Decimal("1")])
+
+        def validate_settings(self, settings, planned_providers):
+            return None
+
+        def build(self, settings, hour, provider_records):
+            return None
+
+        def contract(self):
+            return {"builder": self.name, "factor": list(self.factor)}
+
+    numeric, textual = Typed(), Typed(factor=["1"])
+    assert R._builder_digest(numeric) != R._builder_digest(textual)
+    registry = R.builder_registry([numeric])
+    digest = registry.contract_sha256(Typed.name)
+    numeric.factor[0] = "1"
+    with pytest.raises(R.ReferenceRefused, match="no longer matches"):
+        registry.resolve(Typed.name, digest)
+    assert R._typed([1, 1.0, True, None]) == ["list", [["int", 1], ["float", "1.0"], ["bool", True], ["None", None]]]
 
 
 def test_a_builder_cannot_change_after_registration_or_alter_its_evidence(chain_world) -> None:
@@ -1023,17 +1100,27 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
               HardVetoInput, hold.HoldScoreInput, AddScoreInput)
     missing = [f"{cls.__name__}.{f.name}" for cls in inputs for f in dataclasses.fields(cls) if f"{cls.__name__}.{f.name}" not in M.PRODUCERS]
     assert missing == []
+    import ast
     import inspect
 
-    owners = [getattr(M, name) for name in (
-        "detect_weekly_swing_levels", "detect_monthly_swing_levels", "detect_breakout_reclaim_levels", "cluster_price_levels",
-        "atr_from_daily_bars", "select_structural_invalidation", "volatility_buffer_for_invalidation", "initial_stop_for_setup",
-        "reward_risk_for_stop", "calculate_structure_score_from_clusters", "calculate_level_strength_from_cluster",
-        "evaluate_reclaim_trigger", "evaluate_higher_low_trigger", "calculate_risk_budget", "initial_position_size_for_trade",
-        "calculate_tranche_size", "calculate_risk_at_stop", "apply_no_chase_filter", "apply_data_quality_gate",
-        "exit_rules_for_position", "trim_rules_from_results", "trail_stop_for_position", "add_requirements_from_results",
-        "next_tranche_for_position", "risk_improvement_component_score")]
-    missing = [f"{f.__name__}.{p}" for f in owners for p in inspect.signature(f).parameters if f"{f.__name__}.{p}" not in M.PRODUCERS]
+    # S3R2-5: the inventory is the calls the composition actually makes, read from its source
+    tree = ast.parse(open(M.__file__).read())
+    owners = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("btc_predictor")
+        for alias in node.names
+    }
+    called = {node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in owners}
+    assert {"calculate_stress_flag", "calculate_regime_score", "validate_ohlcv_quality", "exit_rules_for_position"} <= called
+    missing = []
+    for name in sorted(called):
+        owner = getattr(M, name)
+        if isinstance(owner, type) and dataclasses.is_dataclass(owner):
+            keys = [f"{owner.__name__}.{f.name}" for f in dataclasses.fields(owner)]
+        else:
+            keys = [f"{name}.{p}" for p in inspect.signature(owner).parameters]
+        missing.extend(key for key in keys if key not in M.PRODUCERS)
     assert missing == []
     assert all(f"permission.{name}" in M.PRODUCERS for name in M.TRADE_ELIGIBILITY_INPUTS)
     contract = M.composition_contract()
