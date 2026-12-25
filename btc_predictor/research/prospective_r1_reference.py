@@ -34,6 +34,7 @@ V1's ``REFERENCE_IDENTITY_REQUIREMENTS``.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 from dataclasses import InitVar, dataclass
 from datetime import datetime, timedelta
@@ -153,6 +154,9 @@ class BuilderRegistry:
             if builder_name == name:
                 if digest != contract_sha256:
                     raise ReferenceRefused(f"the identity binds another contract of the builder {name}")
+                if _builder_digest(builder) != digest:
+                    # recomputed at every use: a builder that changed since registration refuses (S3R1-1)
+                    raise ReferenceRefused(f"the builder {name} no longer matches its registered contract")
                 return builder
         raise ReferenceRefused(f"no builder {name} is registered for this evaluation")
 
@@ -166,410 +170,36 @@ class BuilderRegistry:
         return C._sealed({"builders": {name: digest for name, _, digest in self._builders}, "schema_version": BUILDER_REGISTRY_VERSION})
 
 
-def builder_registry(builders: Sequence[Any]) -> BuilderRegistry:
-    entries = []
-    for builder in builders:
-        for member in ("validate_settings", "build", "contract"):
-            if not callable(getattr(builder, member, None)):
-                raise ReferenceRefused("a reference builder implements the frozen interface")
-        if not isinstance(builder.name, str) or not builder.name or not isinstance(builder.synthetic, bool):
-            raise ReferenceRefused("a reference builder names itself and whether it is synthetic")
-        entries.append((builder.name, builder, C._sealed({**builder.contract(), "schema_version": BUILDER_CONTRACT_VERSION})[C.DIGEST_FIELD]))
-    names = [entry[0] for entry in entries]
-    if not names or len(set(names)) != len(names):
-        raise ReferenceRefused("a registry holds each builder once")
-    return BuilderRegistry(tuple(sorted(entries, key=lambda entry: entry[0])), _mint=_REGISTRY_MINT)
+def _builder_digest(builder: Any) -> str:
+    """A builder's identity: its declared contract, its class and every field value."""
 
-
-SYNTHETIC_REGISTRY = builder_registry([SingleProviderPassThrough()])
-
-
-@dataclass(frozen=True)
-class ReferenceIdentity:
-    """One role's builder, by name and contract digest, and its settings, frozen and hashed."""
-
-    role: str
-    builder: str
-    settings_json: str
-    builder_contract_sha256: str
-
-    def __post_init__(self) -> None:
-        if self.role not in _v1.REFERENCE_ROLES:
-            raise ReferenceRefused(f"a reference role is one of {_v1.REFERENCE_ROLES}")
-        if not isinstance(self.builder, str) or not self.builder:
-            raise ReferenceRefused("a reference identity names its builder")
-        digest = self.builder_contract_sha256
-        if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
-            raise ReferenceRefused("a reference identity binds its builder's contract digest")
-        try:
-            settings = json.loads(self.settings_json)
-        except (TypeError, ValueError) as exc:
-            raise ReferenceRefused("reference settings are canonical JSON") from exc
-        if not isinstance(settings, dict) or json.dumps(settings, sort_keys=True) != self.settings_json:
-            raise ReferenceRefused("reference settings are canonical JSON")
-
-    @property
-    def settings(self) -> dict[str, Any]:
-        return json.loads(self.settings_json)
-
-    def as_record(self) -> dict[str, Any]:
-        return C._sealed(
-            {
-                "builder": self.builder,
-                "builder_contract_sha256": self.builder_contract_sha256,
-                "role": self.role,
-                "schema_version": REFERENCE_IDENTITY_VERSION,
-                "settings": self.settings,
-            }
-        )
-
-    @property
-    def identity_sha256(self) -> str:
-        return self.as_record()[C.DIGEST_FIELD]
-
-
-def synthetic_single_provider(role: str, provider: str) -> ReferenceIdentity:
-    """A synthetic reference for acceptance: one planned provider's hour, passed through."""
-
-    return ReferenceIdentity(
-        role,
-        BUILDER_SINGLE_PROVIDER,
-        json.dumps({"provider": provider}, sort_keys=True),
-        SYNTHETIC_REGISTRY.contract_sha256(BUILDER_SINGLE_PROVIDER),
-    )
-
-
-@dataclass(frozen=True)
-class _Bound:
-    identity: ReferenceIdentity
-    builder: Any
-
-
-def _check_identities(
-    identities: Sequence[ReferenceIdentity], plan: Mapping[str, Any], registry: BuilderRegistry = None
-) -> tuple[_Bound, ...]:
-    """Each identity bound to its registered builder, checked against the plan."""
-
-    registry = SYNTHETIC_REGISTRY if registry is None else registry
-    if not isinstance(registry, BuilderRegistry):
-        raise ReferenceRefused("builders come from a BuilderRegistry")
-    identities = tuple(identities)
-    if not identities or any(not isinstance(item, ReferenceIdentity) for item in identities):
-        raise ReferenceRefused("references are frozen ReferenceIdentity values")
-    roles = [item.role for item in identities]
-    if len(set(roles)) != len(roles):
-        raise ReferenceRefused("each reference role resolves to one identity")
-    providers = frozenset(
-        item["provider"] for item in C.plan_identities(C.validate_capture_plan(copy.deepcopy(dict(plan))), C.FAMILY_OHLCV)
-    )
-    bound = []
-    for item in identities:
-        builder = registry.resolve(item.builder, item.builder_contract_sha256)
-        builder.validate_settings(item.settings, providers)
-        bound.append(_Bound(item, builder))
-    return tuple(sorted(bound, key=lambda entry: entry.identity.role))
-
-
-# ---------------------------------------------------------------------------
-# A reference hour, at one cutoff
-# ---------------------------------------------------------------------------
-
-
-def _price(value: Any, name: str) -> Decimal:
-    if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
-        raise ReferenceRefused(f"a reference hour's {name} is a positive finite Decimal")
-    return value
-
-
-def reference_hour_record(
-    bound: _Bound, hour: datetime, cutoff: datetime, provider_records: Sequence[Mapping[str, Any]]
-) -> dict[str, Any] | None:
-    """The sealed reference hour, or ``None`` when the builder has no input.
-
-    R1 checks the builder's output against the interface: its sources are records
-    of this hour the census selected, its prices form a valid bar, and its observed
-    availability is the latest source's, passed through (RR4).
-    """
-
-    built = bound.builder.build(bound.identity.settings, hour, provider_records)
-    if built is None:
-        return None
-    if not isinstance(built, Mapping) or set(built) != {"open", "high", "low", "close", "source_native_sha256s"}:
-        raise ReferenceRefused("a reference builder returns exactly its prices and sources")
-    by_sha = {record[C.DIGEST_FIELD]: record for record in provider_records}
-    sources = built["source_native_sha256s"]
-    if not isinstance(sources, list) or not sources or len(set(sources)) != len(sources) or any(sha not in by_sha for sha in sources):
-        raise ReferenceRefused("a reference hour cites only selected provider records of its hour")
-    prices = {name: _price(built[name], name) for name in ("open", "high", "low", "close")}
-    if not prices["low"] <= min(prices["open"], prices["close"]) <= max(prices["open"], prices["close"]) <= prices["high"]:
-        raise ReferenceRefused("a reference hour's prices do not form a bar")
-    observed = max(by_sha[sha]["available_at"] for sha in sources)
-    if observed > cutoff:
-        raise ReferenceRefused("a reference hour used a provider hour unavailable at its cutoff")
-    return C._sealed(
-        {
-            **C._jsonable_output({**prices, "observed_available_at": observed}),
-            "cutoff": C._iso(cutoff),
-            "identity_sha256": bound.identity.identity_sha256,
-            "observation_time": C._iso(hour),
-            "role": bound.identity.role,
-            "schema_version": REFERENCE_HOUR_VERSION,
-            "source_native_sha256s": sorted(sources),
-        }
-    )
-
-
-@dataclass(frozen=True)
-class ReferenceHours:
-    """The reference hours of one OHLCV census, per role."""
-
-    census: C.CensusResult
-    hours: tuple[datetime, ...]
-    by_role: dict[str, dict[datetime, dict[str, Any] | None]]
-
-    @property
-    def census_sha256(self) -> str:
-        return self.census.as_record()[C.DIGEST_FIELD]
-
-
-def reference_hours(
-    identities: Sequence[ReferenceIdentity],
-    *,
-    cutoff: datetime,
-    first_hour: datetime,
-    hour_count: int,
-    plan: Mapping[str, Any],
-    chain: C.VerifiedReceiptChain,
-    attempts: Mapping[str, Mapping[str, Any]],
-    resolver: Any,
-    registry: BuilderRegistry | None = None,
-) -> ReferenceHours:
-    """One OHLCV census at ``cutoff``, then each role's builder on every hour.
-
-    A refused census gives every role no hour: nothing is built from a scope the
-    certified checks refused.
-    """
-
-    bound = _check_identities(identities, plan, registry)
-    decision = C._require_decision_instant(cutoff)
-    census = B.ohlcv_census(
-        plan=plan,
-        chain=chain,
-        cutoff=decision,
-        attempts=attempts,
-        resolver=resolver,
-        first_hour=first_hour,
-        hour_count=hour_count,
-    )
-    hours = B._requested_hours(decision, first_hour=first_hour, hour_count=hour_count)
-    by_hour: dict[datetime, list[dict[str, Any]]] = {}
-    if not census.scope.refused:
-        for record in census.scope.outputs:
-            by_hour.setdefault(record["observation_time"], []).append(record)
-    by_role = {
-        item.identity.role: {hour: reference_hour_record(item, hour, decision, by_hour.get(hour, [])) for hour in hours}
-        for item in bound
-    }
-    return ReferenceHours(census, hours, by_role)
-
-
-def _hour_bar(record: Mapping[str, Any], *, ingested_at: datetime) -> OhlcvBar:
-    return OhlcvBar(
-        timestamp=C._parse(record["observation_time"]),
-        exchange=REFERENCE_EXCHANGE,
-        symbol=REFERENCE_SYMBOL,
-        timeframe=SOURCE_TIMEFRAME,
-        open=Decimal(record["open"]),
-        high=Decimal(record["high"]),
-        low=Decimal(record["low"]),
-        close=Decimal(record["close"]),
-        volume=REFERENCE_VOLUME,
-        provider=record["role"],
-        ingested_at=ingested_at,
-    )
-
-
-def reference_source_bar(record: Mapping[str, Any]) -> OhlcvBar:
-    """A reference hour as a session constituent, with its observed availability (RR4)."""
-
-    return _hour_bar(record, ingested_at=C._parse(record["observed_available_at"]))
-
-
-def engine_bar(record: Mapping[str, Any]) -> OhlcvBar:
-    """A reference hour fixed at its own hourly decision, presented on the close clock (Q42)."""
-
-    hour = C._parse(record["observation_time"])
-    origin = _v1.decision_time_for(hour, _v1.STOP_HOURLY_CADENCE)
-    if record["cutoff"] != C._iso(origin):
-        raise ReferenceRefused("an engine bar is the reference hour built at its own hourly decision")
-    return _hour_bar(record, ingested_at=hour + _HOUR)
-
-
-# ---------------------------------------------------------------------------
-# Engine bars: each hour at its own origin (R2-5), on the close clock (Q42)
-# ---------------------------------------------------------------------------
-
-
-def engine_hour(
-    identities: Sequence[ReferenceIdentity],
-    *,
-    hour: datetime,
-    plan: Mapping[str, Any],
-    chain: C.VerifiedReceiptChain,
-    attempts: Mapping[str, Mapping[str, Any]],
-    resolver: Any,
-    registry: BuilderRegistry | None = None,
-) -> ReferenceHours:
-    """The reference hours of one hour, built at that hour's hourly decision."""
-
-    start = C._utc(hour, "hour")
-    origin = _v1.decision_time_for(start, _v1.STOP_HOURLY_CADENCE)
-    return reference_hours(
-        identities,
-        cutoff=origin,
-        first_hour=start,
-        hour_count=1,
-        plan=plan,
-        chain=chain,
-        attempts=attempts,
-        resolver=resolver,
-        registry=registry,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Reference sessions, fixed at their origins (R2-5, RR6, Q19)
-# ---------------------------------------------------------------------------
-
-
-def derive_reference_sessions(
-    identities: Sequence[ReferenceIdentity],
-    *,
-    timeframe: str,
-    session_start: datetime,
-    plan: Mapping[str, Any],
-    chain: C.VerifiedReceiptChain,
-    attempts: Mapping[str, Mapping[str, Any]],
-    resolver: Any,
-    registry: BuilderRegistry | None = None,
-) -> dict[str, Any]:
-    """One session's reference bars, derived at its origin, sealed.
-
-    The reference hours are built from the census the origin's receipt admits;
-    the owner then derives the session per role with ``data_available_at`` equal
-    to the origin. A role with any hour missing at the origin has no bar.
-    """
-
-    bound = _check_identities(identities, plan, registry)
-    hours = B.session_hours(timeframe, session_start)
-    origin = B.session_origin(timeframe, session_start)
-    built = reference_hours(
-        [item.identity for item in bound],
-        cutoff=origin,
-        first_hour=hours[0],
-        hour_count=len(hours),
-        plan=plan,
-        chain=chain,
-        attempts=attempts,
-        resolver=resolver,
-        registry=registry,
-    )
-    receipt = chain.receipt_at(origin)
-    roles: dict[str, dict[str, Any]] = {}
-    for identity in (item.identity for item in bound):
-        records = [record for record in built.by_role[identity.role].values() if record is not None]
-        derived = _ohlcv.build_canonical_market_bars(
-            [reference_source_bar(record) for record in records],
-            data_available_at=origin,
-            timeframes=(timeframe,),
-        )
-        bars = [bar for bar in derived if bar.timestamp == hours[0]]
-        roles[identity.role] = {
-            "bar": C._jsonable_output(bars[0].as_record()) if bars else None,
-            "constituent_reference_hour_sha256s": sorted(record[C.DIGEST_FIELD] for record in records),
-            "identity_sha256": identity.identity_sha256,
-        }
-    return C._sealed(
-        {
-            "census_sha256": built.census_sha256,
-            "origin_cutoff": C._iso(origin),
-            "receipt_sequence": receipt["sequence"],
-            "receipt_sha256": receipt[C.DIGEST_FIELD],
-            "roles": dict(sorted(roles.items())),
-            "schema_version": REFERENCE_SESSION_DERIVATION_VERSION,
-            "scope_outcome": built.census.scope.outcome,
-            "scope_reason": built.census.scope.reason,
-            "session_definition": _ohlcv.CANONICAL_BTC_MARKET_BAR_SESSION.as_record(),
-            "session_start": C._iso(hours[0]),
-            "timeframe": timeframe,
-        }
-    )
-
-
-def _check_record(record: Any) -> tuple[dict[str, Any], datetime, datetime]:
-    sealed = C._check_sealed(copy.deepcopy(record), REFERENCE_SESSION_DERIVATION_VERSION, "reference session derivation")
     try:
-        start = C._parse(sealed["session_start"])
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise ReferenceRefused("a reference session derivation does not name its session") from exc
-    origin = B.session_origin(sealed.get("timeframe"), start)
-    if sealed.get("origin_cutoff") != C._iso(origin):
-        raise ReferenceRefused("a reference session derivation was not made at its session's origin")
-    return sealed, start, origin
-
-
-def _check_receipt(sealed: Mapping[str, Any], origin: datetime, chain: C.VerifiedReceiptChain) -> None:
-    receipt = chain.receipt_at(origin)
-    if (sealed.get("receipt_sha256"), sealed.get("receipt_sequence")) != (receipt[C.DIGEST_FIELD], receipt["sequence"]):
-        raise ReferenceRefused("a reference session derivation is not bound to the authorized receipt at its origin")
-
-
-_MINT = object()
-
-
-@dataclass(frozen=True)
-class BuilderRegistry:
-    """The builders an evaluation may bind, each by its contract's digest (RR4).
-
-    R1 freezes ``SYNTHETIC_REGISTRY``. An authorized registry is supplied at use,
-    under the reissued governance; nothing later enters R1. Built only by
-    ``builder_registry``.
-    """
-
-    _builders: tuple[tuple[str, Any, str], ...]
-    _mint: InitVar[object] = None
-
-    def __post_init__(self, _mint: object) -> None:
-        if _mint is not _REGISTRY_MINT:
-            raise ReferenceRefused("a builder registry comes only from builder_registry")
-
-    def resolve(self, name: str, contract_sha256: str) -> Any:
-        for builder_name, builder, digest in self._builders:
-            if builder_name == name:
-                if digest != contract_sha256:
-                    raise ReferenceRefused(f"the identity binds another contract of the builder {name}")
-                return builder
-        raise ReferenceRefused(f"no builder {name} is registered for this evaluation")
-
-    def contract_sha256(self, name: str) -> str:
-        for builder_name, _, digest in self._builders:
-            if builder_name == name:
-                return digest
-        raise ReferenceRefused(f"no builder {name} is registered for this evaluation")
-
-    def as_record(self) -> dict[str, Any]:
-        return C._sealed({"builders": {name: digest for name, _, digest in self._builders}, "schema_version": BUILDER_REGISTRY_VERSION})
+        fields = dataclasses.asdict(builder)
+        payload = {
+            "class": f"{type(builder).__module__}.{type(builder).__qualname__}",
+            "contract": builder.contract(),
+            "fields": fields,
+            "schema_version": BUILDER_CONTRACT_VERSION,
+        }
+        return C._sealed(json.loads(C._source_integrity.canonical_json(payload)))[C.DIGEST_FIELD]
+    except (TypeError, ValueError) as exc:
+        raise ReferenceRefused("a reference builder's contract and fields are canonical JSON") from exc
 
 
 def builder_registry(builders: Sequence[Any]) -> BuilderRegistry:
+    """Register builders. Each is a frozen dataclass implementing the interface; its
+    digest covers its contract, its class and its field values (S3R1-1)."""
+
     entries = []
     for builder in builders:
+        if not dataclasses.is_dataclass(builder) or isinstance(builder, type) or not type(builder).__dataclass_params__.frozen:
+            raise ReferenceRefused("a reference builder is a frozen dataclass")
         for member in ("validate_settings", "build", "contract"):
             if not callable(getattr(builder, member, None)):
                 raise ReferenceRefused("a reference builder implements the frozen interface")
         if not isinstance(builder.name, str) or not builder.name or not isinstance(builder.synthetic, bool):
             raise ReferenceRefused("a reference builder names itself and whether it is synthetic")
-        entries.append((builder.name, builder, C._sealed({**builder.contract(), "schema_version": BUILDER_CONTRACT_VERSION})[C.DIGEST_FIELD]))
+        entries.append((builder.name, builder, _builder_digest(builder)))
     names = [entry[0] for entry in entries]
     if not names or len(set(names)) != len(names):
         raise ReferenceRefused("a registry holds each builder once")
@@ -686,15 +316,25 @@ def reference_hour_record(
     availability is the latest source's, passed through (RR4).
     """
 
-    built = bound.builder.build(bound.identity.settings, hour, provider_records)
+    # the checks run against the census's own records, which the builder never sees (S3R1-2)
+    originals = {record[C.DIGEST_FIELD]: copy.deepcopy(dict(record)) for record in provider_records}
+    built = bound.builder.build(bound.identity.settings, hour, copy.deepcopy([dict(record) for record in provider_records]))
+    if _builder_digest(bound.builder) != bound.identity.builder_contract_sha256:
+        raise ReferenceRefused(f"the builder {bound.identity.builder} changed while building")
     if built is None:
         return None
     if not isinstance(built, Mapping) or set(built) != {"open", "high", "low", "close", "source_native_sha256s"}:
         raise ReferenceRefused("a reference builder returns exactly its prices and sources")
-    by_sha = {record[C.DIGEST_FIELD]: record for record in provider_records}
     sources = built["source_native_sha256s"]
-    if not isinstance(sources, list) or not sources or len(set(sources)) != len(sources) or any(sha not in by_sha for sha in sources):
+    if (
+        not isinstance(sources, list)
+        or not sources
+        or any(not isinstance(sha, str) for sha in sources)
+        or len(set(sources)) != len(sources)
+        or any(sha not in originals for sha in sources)
+    ):
         raise ReferenceRefused("a reference hour cites only selected provider records of its hour")
+    by_sha = originals
     prices = {name: _price(built[name], name) for name in ("open", "high", "low", "close")}
     if not prices["low"] <= min(prices["open"], prices["close"]) <= max(prices["open"], prices["close"]) <= prices["high"]:
         raise ReferenceRefused("a reference hour's prices do not form a bar")

@@ -29,6 +29,7 @@ Design references: RR5, R2-4, R3-3 with Q14, R4-3, RR3, and V1's two-track rules
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import InitVar, dataclass
 from datetime import datetime, timedelta
@@ -389,6 +390,20 @@ def run_track_chronology(
         callback = callbacks.get(instant)
         if callback is not None:
             state = callback["state"]
+        # an intent handed to the engine at the previous slot whose first eligible bar is
+        # this absent one expires here, as the engine will record at its next bar (S3R1-6)
+        execution_expiry = None
+        previous = callbacks.get(instant - _HOUR)
+        if callback is None and previous is not None and (previous["handoff"] or {}).get("outcome") == HANDOFF_HANDED:
+            execution_expiry = M.sealed(
+                {
+                    "handed_at": instant - _HOUR,
+                    "intent": previous["handoff"]["intent"],
+                    "outcome": HANDOFF_EXPIRED,
+                    "reasons": [HANDOFF_NEXT_HOUR_MISSING],
+                    "schema_version": HANDOFF_VERSION,
+                }
+            )
         daily = None
         if M.is_daily_decision_instant(instant):
             daily = {
@@ -402,6 +417,7 @@ def run_track_chronology(
                 "decision": callback["decision"] if callback is not None else None,
                 "decision_time": instant,
                 "events": events_by_instant.get(instant, []),
+                "execution_expiry": execution_expiry,
                 "decided_intent": callback["decided_intent"] if callback is not None else None,
                 "followup": callback["followup"] if callback is not None else None,
                 "handoff": callback["handoff"] if callback is not None else expiries.get(instant),
@@ -582,6 +598,19 @@ class ChainInputSource:
                 raise ChronologyRefused(f"the fixed {timeframe} reference sessions belong to other reference identities")
         if bitstamp_daily is not None and (not isinstance(bitstamp_daily, B.FixedSessionBars) or bitstamp_daily.timeframe != "1d"):
             raise ChronologyRefused("Bitstamp's daily spot sessions are stage 2's fixed 1d derivations")
+        # Q44: the plan names one perp-volume timeframe, which fixes SPOT_DOMINANCE's
+        # cadence for the whole evaluation, whatever any one decision's rows hold (S3R1-4)
+        perp = {
+            identity["timeframe"]
+            for identity in C.plan_identities(C.validate_capture_plan(copy.deepcopy(dict(plan))), C.FAMILY_PERP_VOLUME)
+        }
+        if len(perp) > 1:
+            raise ChronologyRefused("the capture plan names several perp-volume timeframes; Q44 allows one")
+        if perp - {"1h", "1d"}:
+            raise ChronologyRefused("SPOT_DOMINANCE's Bitstamp side is wired for 1h and 1d perp volume (Q38, Q44)")
+        self.perp_timeframe = next(iter(perp)) if perp else None
+        if self.perp_timeframe == "1d" and bitstamp_daily is None:
+            raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
         self.plan = plan
         self.chain = chain
         self.attempts = attempts
@@ -673,11 +702,9 @@ class ChainInputSource:
             B.ohlcv_bar_from_record(record) for record in census.scope.outputs if record["provider"] == BITSTAMP_PROVIDER
         )
         perp_timeframes = {row.timeframe for row in families.get("perp_volumes", ())}
-        if len(perp_timeframes) > 1:
-            raise ChronologyRefused("the perp-volume rows mix timeframes; the plan names exactly one (Q44)")
-        if perp_timeframes - {"1h", "1d"}:
-            raise ChronologyRefused("SPOT_DOMINANCE's Bitstamp side is wired for 1h and 1d perp volume (Q38, Q44)")
-        spot = self._bitstamp_daily(decision) if perp_timeframes == {"1d"} else bitstamp
+        if perp_timeframes - ({self.perp_timeframe} if self.perp_timeframe is not None else set()):
+            raise ChronologyRefused("perp-volume rows at a timeframe the plan does not name (Q44)")
+        spot = self._bitstamp_daily(decision) if self.perp_timeframe == "1d" else bitstamp
         available = {
             role: next(iter(self._decision_hour(decision).by_role[role].values())) is not None for role in _v1.REFERENCE_ROLES
         }

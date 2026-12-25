@@ -223,6 +223,9 @@ _STOP_DATA_CAUSES = frozenset(
 # R6-2: inputs whose absence alone leaves a detector evaluable
 _INERT_BEARISH_INPUTS = frozenset({"distribution_flagged", "short_trigger_confirmed"})  # Q20
 
+# V1's TRADE_ELIGIBILITY_COMPOSITE_OWNER_V1 inputs, each with a producer in PRODUCERS
+TRADE_ELIGIBILITY_INPUTS = tuple(_v1.TRADE_ELIGIBILITY_COMPOSITE_CONTRACT["authoritative_inputs"])
+
 PERMITTED = "PERMITTED"
 NOT_PERMITTED = "NOT_PERMITTED"
 NOT_COMPARABLE = "NOT_COMPARABLE"
@@ -402,6 +405,32 @@ class EtfPublicationDay:
     twenty_day: EtfFlowFeatureResult | None
 
 
+_IMMUTABLE_SCALARS = (str, int, bool, Decimal, date, datetime, type(None))
+
+
+def _immutable_value(value: Any) -> Any:
+    if isinstance(value, _IMMUTABLE_SCALARS):
+        return value
+    if isinstance(value, (list, tuple)):
+        return tuple(_immutable_value(item) for item in value)
+    raise CompositionRefused(f"an input holds a {type(value).__name__}, which can change under its digest")
+
+
+def _immutable_row(row: Any, kind: type) -> Any:
+    """An exact-type frozen owner record whose every field is immutable, rebuilt with
+    tuples where a caller passed lists (S3R1-3)."""
+
+    if type(row) is not kind:
+        raise CompositionRefused(f"{kind.__name__} records only")
+    changes = {}
+    for item in dataclasses.fields(row):
+        value = getattr(row, item.name)
+        frozen = _immutable_value(value)
+        if frozen is not value:
+            changes[item.name] = frozen
+    return dataclasses.replace(row, **changes) if changes else row
+
+
 _SHARED_ROW_TYPES = {
     "funding_rates": FundingRate,
     "futures_basis": FuturesBasis,
@@ -447,17 +476,18 @@ class SharedInputs:
         # S3-4: nothing a caller holds can change these inputs after their digest: every
         # family is a tuple of frozen owner records, and stage 2's mapping is held as text
         for name, kind in _SHARED_ROW_TYPES.items():
-            rows = tuple(getattr(self, name))
-            if any(type(row) is not kind for row in rows):
-                raise CompositionRefused(f"{name} holds {kind.__name__} records only")
+            try:
+                rows = tuple(_immutable_row(row, kind) for row in getattr(self, name))
+            except CompositionRefused as exc:
+                raise CompositionRefused(f"{name}: {exc}") from exc
             object.__setattr__(self, name, rows)
-        days = tuple(self.etf_days)
-        for day in days:
+        days = []
+        for day in tuple(self.etf_days):
             if type(day) is not EtfPublicationDay or not isinstance(day.observation_date, date) or isinstance(day.observation_date, datetime):
                 raise CompositionRefused("ETF days are EtfPublicationDay records")
-            for window in (day.five_day, day.twenty_day):
-                if window is not None and type(window) is not EtfFlowFeatureResult:
-                    raise CompositionRefused("an ETF window is the flow owner's result")
+            windows = [None if window is None else _immutable_row(window, EtfFlowFeatureResult) for window in (day.five_day, day.twenty_day)]
+            days.append(EtfPublicationDay(day.observation_date, *windows))
+        days = tuple(days)
         object.__setattr__(self, "etf_days", days)
         dates = [day.observation_date for day in days]
         if any(newer <= older for newer, older in zip(dates, dates[1:])):
@@ -549,12 +579,9 @@ class TrackInputs:
 
     def __post_init__(self) -> None:
         for name in ("quality_hours", "daily", "weekly", "monthly"):
-            bars = tuple(getattr(self, name))
-            if any(type(bar) is not OhlcvBar for bar in bars):
-                raise CompositionRefused(f"the {name} are owner bars")
+            bars = tuple(_immutable_row(bar, OhlcvBar) for bar in getattr(self, name))
             object.__setattr__(self, name, bars)
-        if type(self.decision_bar) is not OhlcvBar:
-            raise CompositionRefused("the decision bar is an owner bar")
+        object.__setattr__(self, "decision_bar", _immutable_row(self.decision_bar, OhlcvBar))
         decision = _utc(self.decision_time, "decision_time")
         if not is_daily_decision_instant(decision):
             raise CompositionRefused("track inputs belong to a daily decision instant")
@@ -1895,10 +1922,11 @@ class _DailyRun:
     # -- no-chase, hard veto, data-quality gate (R2-3 step 9) ----------------------------
 
     def _gates(self, selection: dict[str, Any], geometry: dict[str, Any], setups: Mapping[str, Any]) -> dict[str, Any]:
-        dq_gate = apply_data_quality_gate("ENTER", self.quality_failures)
-        record: dict[str, Any] = {"data_quality_gate": {"action": dq_gate.action, "data_quality_fail": dq_gate.data_quality_fail}}
+        # R2-3's order: no-chase, the hard veto, then the data-quality gate (S3R1-7)
         setup = selection["selected"]
         if setup is None:
+            dq_gate = apply_data_quality_gate("ENTER", self.quality_failures)
+            record = {"data_quality_gate": {"action": dq_gate.action, "data_quality_fail": dq_gate.data_quality_fail}}
             return {"dq_gate": dq_gate, "no_chase": None, "record": {**record, "hard_veto": None, "no_chase": None}, "veto": None}
         item = geometry["per_setup"][setup]
         stop, reward, invalidation = item["stop"], item["reward_risk"], item["invalidation"]
@@ -1947,8 +1975,9 @@ class _DailyRun:
                 strategy_config=self.config,
             ),
         )
+        dq_gate = apply_data_quality_gate("ENTER", self.quality_failures)
         record = {
-            **record,
+            "data_quality_gate": {"action": dq_gate.action, "data_quality_fail": dq_gate.data_quality_fail},
             "hard_veto": veto.as_record(),
             "no_chase": no_chase.as_record() if no_chase is not None else None,
         }
@@ -2623,8 +2652,10 @@ def retime_trail(intent: BacktestIntent, trail_inputs: tuple[Any, Any, Decimal],
     structure, buffer, price = trail_inputs
     result = trail_stop_for_position(lifecycle, structure=structure, buffer=buffer, current_price=price, as_of=_utc(as_of, "as_of"))
     decided = intent.trailing_stop
-    keys = ("advanced", "stop_price", "candidate_stop", "previous_stop", "stage", "structure_id", "buffer")
-    if any(getattr(result, key) != getattr(decided, key) for key in keys):
+    # every field but the evaluation time, the structure's provenance and the price included (S3R1-5)
+    mine = {key: value for key, value in result.as_record().items() if key != "evaluated_at"}
+    theirs = {key: value for key, value in decided.as_record().items() if key != "evaluated_at"}
+    if mine != theirs or decided.evaluated_at > result.evaluated_at:
         return None
     return dataclasses.replace(intent, trailing_stop=result)
 
@@ -2664,6 +2695,9 @@ COMPOSITION_ORDER = (
 )
 
 _T = "the track's fixed sessions visible at the decision"
+_CFG = "the frozen strategy configuration"
+_META = "the frozen configuration's run metadata"
+_DEFAULT = "the owner's default"
 _S = "the shared inputs"
 # RR3/R2-3: every owner input and its named producer, field by field
 PRODUCERS: dict[str, str] = {
@@ -2724,14 +2758,6 @@ PRODUCERS: dict[str, str] = {
     "EntryConvictionInput.positioning_score": "calculate_positioning_score, when complete",
     "EntryConvictionInput.volatility_score": "calculate_volatility_score, when complete",
     "EntryConvictionInput.structure_score": "calculate_structure_score_from_clusters at the first complete long stop",
-    "levels": "detect_weekly_swing_levels and detect_monthly_swing_levels on " + _T + ", detect_breakout_reclaim_levels on them and the daily sessions (Q19)",
-    "clusters": "cluster_price_levels on the three level sets at P_t",
-    "atr": "atr_from_daily_bars on " + _T,
-    "select_structural_invalidation": "clusters, the setup, P_t, the decision, ATR",
-    "volatility_buffer_for_invalidation": "the invalidation, ATR, the configured multiplier and period",
-    "initial_stop_for_setup": "the invalidation and the buffer",
-    "reward_risk_for_stop": "the stop, the clusters, weekly and monthly swing highs in MAJOR_REWARD_TIMEFRAMES, range_highs=() (Q21), measured_move=None (Q16), the setup",
-    "level_strength": "calculate_level_strength_from_cluster with LEVEL_REACTION_MAGNITUDE and LEVEL_VOLUME_PERCENTILE (Bitstamp, Q36)",
     "BullTrendContinuationInput.regime_score": "the smoothed regime score",
     "BullTrendContinuationInput.trend_score": "calculate_trend_score",
     "BullTrendContinuationInput.flow_score": "calculate_flow_score, when complete",
@@ -2767,11 +2793,6 @@ PRODUCERS: dict[str, str] = {
     "BearishDistributionInput.distribution_flagged": "None (Q20: inert)",
     "BearishDistributionInput.short_trigger_confirmed": "None (Q20: inert)",
     "BearishDistributionInput.stress_flagged": "STRESS, V4 mapping",
-    "calculate_risk_budget": "entry conviction and the pre-slot NAV marked at the decision bar",
-    "initial_position_size_for_trade": "the risk budget and the selected setup's stop",
-    "calculate_tranche_size": "tranche 1 of the position notional at P_t",
-    "calculate_risk_at_stop": "the projected first tranche at P_t, the stop and the NAV",
-    "apply_no_chase_filter": "the invalidation-selected support cluster, P_t at the decision, the configured mode and ATR",
     "HardVetoInput.data_quality_fail": "the data-quality evaluation",
     "HardVetoInput.valid_structural_stop": "the selected setup's stop, True when complete",
     "HardVetoInput.reward_risk_passes": "the selected setup's reward/risk, when complete",
@@ -2780,21 +2801,196 @@ PRODUCERS: dict[str, str] = {
     "HardVetoInput.no_chase_blocked": "apply_no_chase_filter, when complete",
     "HardVetoInput.setup": "the selected setup",
     "HardVetoInput.source_reason_codes": "each input's owner reason codes",
-    "apply_data_quality_gate": "the requested ENTER (or ADD) and the quality failures",
     "HoldScoreInput.trend_score": "calculate_trend_score",
     "HoldScoreInput.flow_score": "calculate_flow_score, when complete",
     "HoldScoreInput.positioning_score": "calculate_positioning_score, when complete",
     "HoldScoreInput.structure_score": "the structure owner at P_t under the standing stop",
     "HoldScoreInput.momentum_persistence_score": "100 * Phi(TREND_Z_M12)",
-    "exit_rules_for_position": "the lifecycle, the decision bar's low, the hold score, REGIME_INVALIDATION, DATA_RISK_EXIT=False, no override",
-    "trim_rules_from_results": "the lifecycle, the hold score, EUPHORIA, CROWDING, this and the previous decision's flow (fixed at it)",
-    "trail_stop_for_position": "the lifecycle, the higher-low structure on the latest weekly swing low, the ATR-only buffer, P_t",
     "AddScoreInput.new_structure_score": "the structure owner at P_t under the raised stop",
     "AddScoreInput.flow_score": "calculate_flow_score, when complete",
     "AddScoreInput.positioning_score": "calculate_positioning_score, when complete",
     "AddScoreInput.momentum_score": "100 * Phi(TREND_Z_M4)",
     "AddScoreInput.risk_improvement_score": "risk_improvement_component_score on the risk at the standing and the raised stop",
-    "add_requirements_from_results": "the add score, the risk improvement, the projected risk at the raised stop, NEW_STRUCTURAL_CONFIRMATION, the regime, flow and positioning predicates",
+    "permission.reference_availability": "each role's reference hour of the day's last hour at its own origin (both roles, V1)",
+    "permission.lifecycle_state": "the engine's lifecycle at the decision bar's close; a flat track is pre-position (Q39)",
+    "permission.setup_eligibility": "the four detector states under SETUP_DETECTOR_EVALUABLE_V1 and Q8's selection",
+    "permission.entry_conviction": 'classify_entry_action on the entry conviction',
+    "permission.regime_context": 'the regime classification, STRESS (V4 mapping) and SEVERE_CROWDING_STATE',
+    "permission.reward_risk": "the selected setup's reward_risk_for_stop",
+    "permission.hard_veto": 'evaluate_hard_veto',
+    "permission.data_quality": 'apply_data_quality_gate for ENTER',
+    "permission.no_chase": 'apply_no_chase_filter',
+    "permission.risk_capacity": 'initial_position_size_for_trade and calculate_risk_at_stop for the selected setup',
+    "detect_weekly_swing_levels.bars": _T + ' (1w)',
+    "detect_weekly_swing_levels.as_of": 'the decision',
+    "detect_weekly_swing_levels.left_bars": _CFG + ' price_levels.swing_window_weeks',
+    "detect_weekly_swing_levels.right_bars": _CFG + ' price_levels.swing_window_weeks',
+    "detect_monthly_swing_levels.bars": _T + ' (1mo)',
+    "detect_monthly_swing_levels.as_of": 'the decision',
+    "detect_monthly_swing_levels.left_bars": _CFG + ' price_levels.swing_window_months',
+    "detect_monthly_swing_levels.right_bars": _CFG + ' price_levels.swing_window_months',
+    "detect_breakout_reclaim_levels.source_levels": 'the weekly and monthly swing levels',
+    "detect_breakout_reclaim_levels.bars": _T + ' (1d)',
+    "detect_breakout_reclaim_levels.as_of": 'the decision',
+    "detect_breakout_reclaim_levels.breakout_close_buffer_fraction": _CFG + ' price_levels.breakout_close_buffer_fraction',
+    "detect_breakout_reclaim_levels.reclaim_close_buffer_fraction": _CFG + ' price_levels.reclaim_close_buffer_fraction',
+    "cluster_price_levels.levels": 'the weekly, monthly and breakout/reclaim levels (Q19)',
+    "cluster_price_levels.as_of": 'the decision',
+    "cluster_price_levels.reference_price": 'P_t',
+    "cluster_price_levels.cluster_distance_fraction": _CFG + ' price_levels.cluster_distance_fraction',
+    "cluster_price_levels.cluster_atr": _DEFAULT + ' (None, RBT-004 ruling 8)',
+    "cluster_price_levels.cluster_atr_distance_threshold": _DEFAULT,
+    "cluster_price_levels.minimum_level_strength": _CFG + ' price_levels.minimum_level_strength',
+    "atr_from_daily_bars.bars": _T + ' (1d)',
+    "atr_from_daily_bars.window": _CFG + ' stop_buffers.atr_period',
+    "select_structural_invalidation.clusters": 'cluster_price_levels',
+    "select_structural_invalidation.setup": 'each of the four setups',
+    "select_structural_invalidation.entry_price": 'P_t',
+    "select_structural_invalidation.as_of": 'the decision',
+    "select_structural_invalidation.atr": 'atr_from_daily_bars',
+    "select_structural_invalidation.max_distance_fraction": _DEFAULT,
+    "select_structural_invalidation.min_confluence": _DEFAULT,
+    "select_structural_invalidation.min_member_count": _DEFAULT,
+    "select_structural_invalidation.config_metadata": _META,
+    "volatility_buffer_for_invalidation.invalidation": 'select_structural_invalidation; for the trail, none (a point structure)',
+    "volatility_buffer_for_invalidation.atr": 'atr_from_daily_bars',
+    "volatility_buffer_for_invalidation.atr_multiplier": _CFG + ' stop_buffers.atr_multiplier',
+    "volatility_buffer_for_invalidation.atr_window": _CFG + ' stop_buffers.atr_period',
+    "volatility_buffer_for_invalidation.config_metadata": _META,
+    "initial_stop_for_setup.invalidation": 'select_structural_invalidation',
+    "initial_stop_for_setup.buffer": 'volatility_buffer_for_invalidation',
+    "initial_stop_for_setup.config_metadata": _META,
+    "reward_risk_for_stop.stop": 'initial_stop_for_setup',
+    "reward_risk_for_stop.resistance_clusters": "cluster_price_levels' clusters (tier 1)",
+    "reward_risk_for_stop.swing_highs": 'the weekly and monthly swing highs in MAJOR_REWARD_TIMEFRAMES (tier 2, R4-2)',
+    "reward_risk_for_stop.range_highs": '() (Q21)',
+    "reward_risk_for_stop.measured_move": 'None (Q16)',
+    "reward_risk_for_stop.as_of": 'the decision',
+    "reward_risk_for_stop.setup": 'the setup',
+    "reward_risk_for_stop.minimum_reward_risk": _DEFAULT + " (the configuration's per-setup minimum)",
+    "reward_risk_for_stop.config": _CFG,
+    "reward_risk_for_stop.config_metadata": _META,
+    "calculate_structure_score_from_clusters.clusters": 'cluster_price_levels',
+    "calculate_structure_score_from_clusters.entry_price": 'P_t',
+    "calculate_structure_score_from_clusters.stop_price": 'the first complete long stop; the standing stop (hold); the raised stop (add)',
+    "calculate_structure_score_from_clusters.version": 'STRUCTURE_SCORE_CONTRACT_VERSION',
+    "calculate_structure_score_from_clusters.level_strength_score": _DEFAULT,
+    "calculate_structure_score_from_clusters.level_strength_result": "calculate_level_strength_from_cluster on the owner's own support selection",
+    "calculate_structure_score_from_clusters.weights": _CFG + ' scoring_weights.structure_score',
+    "calculate_structure_score_from_clusters.entry_location_full_score_distance_fraction": _CFG + ' price_levels',
+    "calculate_structure_score_from_clusters.entry_location_zero_score_distance_fraction": _CFG + ' price_levels',
+    "calculate_structure_score_from_clusters.rr_minimum": _CFG + ' price_levels.rr_minimum',
+    "calculate_structure_score_from_clusters.rr_preferred_min": _CFG + ' price_levels.rr_preferred_min',
+    "calculate_structure_score_from_clusters.rr_preferred_max": _CFG + ' price_levels.rr_preferred_max',
+    "calculate_structure_score_from_clusters.config_metadata": _META,
+    "calculate_level_strength_from_cluster.cluster": "the structure owner's selected support cluster",
+    "calculate_level_strength_from_cluster.touch_count": _DEFAULT + " (the cluster's own)",
+    "calculate_level_strength_from_cluster.reaction_magnitude_fraction": 'LEVEL_REACTION_MAGNITUDE',
+    "calculate_level_strength_from_cluster.volume_percentile": 'LEVEL_VOLUME_PERCENTILE (Bitstamp, Q36)',
+    "calculate_level_strength_from_cluster.weights": _CFG + ' price_levels.level_strength_weights',
+    "calculate_level_strength_from_cluster.timeframe_scores": _CFG + ' price_levels.level_strength_timeframe_scores',
+    "calculate_level_strength_from_cluster.touch_count_full": _CFG + ' price_levels.level_strength_touch_count_full',
+    "calculate_level_strength_from_cluster.reaction_full_fraction": _CFG + ' price_levels.level_strength_reaction_full_fraction',
+    "calculate_level_strength_from_cluster.config_metadata": _META,
+    "evaluate_reclaim_trigger.reclaim_level": 'the latest reclaim level detected by the decision',
+    "evaluate_reclaim_trigger.bars": 'the daily, weekly and monthly sessions',
+    "evaluate_reclaim_trigger.as_of": 'the decision',
+    "evaluate_reclaim_trigger.confirmation_bars": _CFG + ' entry_triggers.reclaim',
+    "evaluate_reclaim_trigger.hold_buffer_fraction": _CFG + ' entry_triggers.reclaim',
+    "evaluate_reclaim_trigger.close_buffer_fraction": _CFG + ' entry_triggers.reclaim',
+    "evaluate_reclaim_trigger.config_metadata": _META,
+    "evaluate_higher_low_trigger.source_swing_low": 'the latest weekly swing low visible at the decision (R7-3)',
+    "evaluate_higher_low_trigger.daily_bars": _T + ' (1d)',
+    "evaluate_higher_low_trigger.as_of": 'the decision',
+    "evaluate_higher_low_trigger.pivot_left_bars": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.pivot_right_bars": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.higher_low_left_bars": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.higher_low_right_bars": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.max_pattern_bars": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.max_breakout_bars": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.higher_low_buffer_fraction": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.pivot_break_buffer_fraction": _CFG + ' entry_triggers.higher_low',
+    "evaluate_higher_low_trigger.config_metadata": _META,
+    "calculate_risk_budget.entry_conviction": 'calculate_entry_conviction',
+    "calculate_risk_budget.nav": "the pre-slot NAV marked at the decision bar's close",
+    "calculate_risk_budget.config": _CFG,
+    "calculate_risk_budget.schedule": _DEFAULT + " (the configuration's)",
+    "calculate_risk_budget.maximum_risk_fraction_nav": _DEFAULT + " (the configuration's)",
+    "calculate_risk_budget.config_metadata": _DEFAULT,
+    "initial_position_size_for_trade.risk_budget": 'calculate_risk_budget',
+    "initial_position_size_for_trade.stop": "the selected setup's initial_stop_for_setup",
+    "initial_position_size_for_trade.maximum_notional_fraction_nav": _DEFAULT,
+    "initial_position_size_for_trade.config_metadata": _META,
+    "calculate_tranche_size.tranche_number": '1',
+    "calculate_tranche_size.final_position_notional": "initial_position_size_for_trade's position notional",
+    "calculate_tranche_size.entry_price": "the stop's entry price, P_t",
+    "calculate_tranche_size.schedule": _DEFAULT + " (the configuration's)",
+    "calculate_tranche_size.config": _CFG,
+    "calculate_tranche_size.config_metadata": _META,
+    "calculate_risk_at_stop.tranches": "the projected first tranche (entry); the lifecycle's tranches, with the projected add (management)",
+    "calculate_risk_at_stop.stop_price": 'the selected stop (entry); the standing, raised or installed stop (management)',
+    "calculate_risk_at_stop.nav": "the pre-slot NAV; at the hand-off recheck, that callback's NAV",
+    "calculate_risk_at_stop.direction": "the stop's or the lifecycle's direction",
+    "calculate_risk_at_stop.convention": _DEFAULT,
+    "calculate_risk_at_stop.target_fraction_nav": _DEFAULT + " (the configuration's)",
+    "calculate_risk_at_stop.maximum_fraction_nav": _DEFAULT + " (the configuration's)",
+    "calculate_risk_at_stop.config": _CFG,
+    "calculate_risk_at_stop.config_metadata": _META,
+    "apply_no_chase_filter.entry_zone": 'the invalidation-selected support cluster (RBT-004 ruling 8)',
+    "apply_no_chase_filter.current_price": 'P_t',
+    "apply_no_chase_filter.current_price_available_at": 'the decision',
+    "apply_no_chase_filter.as_of": 'the decision',
+    "apply_no_chase_filter.direction": 'long',
+    "apply_no_chase_filter.distance_mode": _CFG + ' entry_triggers.no_chase.distance_mode',
+    "apply_no_chase_filter.max_distance_atr": _CFG + ' entry_triggers.no_chase.max_distance_atr',
+    "apply_no_chase_filter.max_distance_fraction": _CFG + ' entry_triggers.no_chase.max_distance_fraction',
+    "apply_no_chase_filter.atr": 'atr_from_daily_bars, in ATR mode only',
+    "apply_no_chase_filter.atr_available_at": 'the decision, in ATR mode only',
+    "apply_no_chase_filter.config_metadata": _META,
+    "apply_data_quality_gate.requested_action": 'ENTER (entry) or ADD (management)',
+    "apply_data_quality_gate.failures": 'failures_from_quality_reports on the OHLCV and derivatives reports',
+    "apply_data_quality_gate.existing_position_state": _DEFAULT,
+    "exit_rules_for_position.lifecycle": "the engine's lifecycle at the decision bar's close",
+    "exit_rules_for_position.current_price": "the decision bar's low",
+    "exit_rules_for_position.hold_score": 'calculate_hold_score',
+    "exit_rules_for_position.regime_invalidated": "REGIME_INVALIDATION_PREDICATE against the armed entry's regime",
+    "exit_rules_for_position.data_risk_exit_required": 'False (DATA_RISK_EXIT_PREDICATE)',
+    "exit_rules_for_position.manual_research_override": 'None',
+    "exit_rules_for_position.manual_override_reason": 'None',
+    "exit_rules_for_position.strategy_config": _CFG,
+    "exit_rules_for_position.evaluated_at": 'the decision',
+    "exit_rules_for_position.source_reason_codes": "the ADD data-quality gate's codes",
+    "trim_rules_from_results.lifecycle": "the engine's lifecycle at the decision bar's close",
+    "trim_rules_from_results.hold_score": 'calculate_hold_score',
+    "trim_rules_from_results.euphoria": 'calculate_euphoria_flag',
+    "trim_rules_from_results.crowding": 'calculate_crowding_flag',
+    "trim_rules_from_results.current_flow": 'calculate_flow_score at this decision',
+    "trim_rules_from_results.prior_flow": "the previous daily decision's flow, fixed at it; the owner's all-missing result when absent",
+    "trim_rules_from_results.strategy_config": _CFG,
+    "trail_stop_for_position.lifecycle": "the engine's lifecycle at the decision bar's close",
+    "trail_stop_for_position.structure": 'ConfirmedTrailingStructure from the higher-low trigger, when it triggered',
+    "trail_stop_for_position.buffer": 'volatility_buffer_for_invalidation with no zone (ATR only)',
+    "trail_stop_for_position.current_price": 'P_t',
+    "trail_stop_for_position.as_of": "the decision; at the Q42 hand-off, the engine's queue time (retime_trail)",
+    "add_requirements_from_results.lifecycle": "the engine's lifecycle, before this decision's stop move",
+    "add_requirements_from_results.current_price": 'P_t',
+    "add_requirements_from_results.add_score": 'calculate_add_score',
+    "add_requirements_from_results.risk_improvement": 'risk_improvement_component_score',
+    "add_requirements_from_results.projected_risk_at_stop": 'calculate_risk_at_stop on the projected post-add book at the raised stop',
+    "add_requirements_from_results.new_structural_confirmation": 'NEW_STRUCTURAL_CONFIRMATION',
+    "add_requirements_from_results.regime_supportive": 'REGIME_SUPPORTIVE_PREDICATE',
+    "add_requirements_from_results.flow_supportive": 'FLOW_SUPPORTIVE_PREDICATE',
+    "add_requirements_from_results.positioning_healthy": 'not CROWDING.flagged, when complete',
+    "add_requirements_from_results.strategy_config": _CFG,
+    "add_requirements_from_results.source_reason_codes": "the ADD data-quality gate's codes",
+    "next_tranche_for_position.lifecycle": "the engine's lifecycle",
+    "next_tranche_for_position.position_size": "the armed entry's initial position size",
+    "next_tranche_for_position.entry_price": "P_t; at the hand-off recheck, that callback's bar close",
+    "next_tranche_for_position.schedule": _DEFAULT + " (the configuration's)",
+    "next_tranche_for_position.config": _CFG,
+    "next_tranche_for_position.config_metadata": _META,
+    "risk_improvement_component_score.current_risk": 'calculate_risk_at_stop at the standing stop',
+    "risk_improvement_component_score.proposed_risk": 'calculate_risk_at_stop at the raised stop',
 }
 
 

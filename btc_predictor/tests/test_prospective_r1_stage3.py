@@ -684,6 +684,21 @@ def test_a_missing_next_hour_expires_the_intent_at_that_slot_and_a_missing_decis
     assert absent["decision"] is None
 
 
+def test_a_handed_intent_whose_execution_bar_is_missing_expires_at_that_slot() -> None:
+    """S3R1-6: the engine queued the entry at 01:00; the 01:00 bar is absent."""
+
+    gapped = F.Market(flow_phase=4.0, missing={CONTROL: frozenset({T0 - DELAY + HOUR})})
+    for last in (T0 + 2 * HOUR, T0 + 4 * HOUR):
+        chronology = _run(gapped, last=last)
+        assert _entry(chronology, T0 + HOUR)["handoff"]["outcome"] == X.HANDOFF_HANDED
+        missed = _entry(chronology, T0 + 2 * HOUR)
+        assert missed["bar"] == X.SLOT_BAR_ABSENT
+        assert missed["execution_expiry"]["outcome"] == X.HANDOFF_EXPIRED
+        assert missed["execution_expiry"]["intent"]["action"] == "ARM_ENTRY"
+    later = [ev for e in chronology.entries for ev in e["events"] if ev["status"] == "EXPIRED"]
+    assert later  # the engine's own record follows at its next bar
+
+
 def test_the_two_tracks_share_exogenous_inputs_and_differ_by_reference(market) -> None:
     source = F.MarketSource(market)
     control_track, control_shared = source.daily_inputs(T0, CONTROL)
@@ -702,8 +717,29 @@ CHAIN_HEAD = DAY_START + 2 * DAY + DELAY
 LATE_HOUR = DAY_START + 30 * HOUR  # admitted after its own decision, before the next daily cutoff
 
 
-@pytest.fixture(scope="module")
-def chain_world():
+def _perp_plan(*timeframes: str) -> dict:
+    entries = [C._plan_entry(C.FAMILY_PERP_VOLUME, {"exchange": "binance", "provider": "binance", "symbol": "BTCUSDT", "timeframe": tf},
+                             {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 3600 if tf == "1h" else 86400, "phase_seconds": 0})
+               for tf in timeframes]
+    return C.build_capture_plan("synthetic-stage3-perp-" + "-".join(timeframes), [*C.frozen_plan_facts(), *entries])
+
+
+def _chain_for(plan, groups, *, genesis, head):
+    receipts, previous, cutoff = [], None, genesis
+    from btc_predictor.tests.test_prospective_r1_stage2 import EPOCH, LEDGER_HEAD
+
+    while cutoff <= head:
+        receipt = C.build_receipt(epoch_id=EPOCH, capture_plan_sha256=plan["record_sha256"], sequence=len(receipts), cutoff=cutoff,
+                                  previous_receipt_sha256=previous, attempt_sha256s=[a["record_sha256"] for a in groups.get(cutoff, [])],
+                                  ledger_head_sha256=LEDGER_HEAD)
+        receipts.append(receipt)
+        previous = receipt["record_sha256"]
+        cutoff += HOUR
+    return C.verify_receipt_chain(receipts, authorized_head_sha256=previous, epoch_id=EPOCH, capture_plan_sha256=plan["record_sha256"],
+                                  genesis_cutoff=genesis)
+
+
+def _build_world(plan):
     records, groups = _capture(DAY_START - HOUR, 2 * 24 + 1)
     for group in list(groups.values()):
         for attempt in list(group):
@@ -712,8 +748,8 @@ def chain_world():
                 group.remove(attempt)
                 groups.setdefault(DAY_START + 47 * HOUR + DELAY, []).append(attempt)
     groups = {k: v for k, v in groups.items() if v}
-    chain = _chain(groups, genesis=CHAIN_GENESIS, head=CHAIN_HEAD)
-    kwargs = dict(plan=PLAN, chain=chain, attempts=_by_sha(groups), resolver=_resolver(records))
+    chain = _chain_for(plan, groups, genesis=CHAIN_GENESIS, head=CHAIN_HEAD)
+    kwargs = dict(plan=plan, chain=chain, attempts=_by_sha(groups), resolver=_resolver(records))
     starts = [DAY_START - DAY + k * DAY for k in range(3)]
 
     def fixed(identities):
@@ -726,6 +762,16 @@ def chain_world():
         [B.derive_session_bars(timeframe="1d", session_start=start, **kwargs) for start in starts], timeframe="1d", **kwargs
     )
     return {"kwargs": kwargs, "fixed": fixed, "sessions": fixed(IDENTITIES), "liquidation": liquidation, "bitstamp_daily": bitstamp_daily}
+
+
+@pytest.fixture(scope="module")
+def chain_world():
+    return _build_world(PLAN)
+
+
+@pytest.fixture(scope="module")
+def daily_perp_world():
+    return _build_world(_perp_plan("1d"))
 
 
 def _chain_source(world, stage4=lambda _: {}, **changes):
@@ -814,26 +860,47 @@ def test_shared_inputs_cannot_change_under_their_digest(market) -> None:
         shared.liquidation_percentile = "{}"
     with pytest.raises(M.CompositionRefused, match="FundingRate records only"):
         market.shared(T0, funding_rates=(object(),))
+    # S3R1-3: an exact-type owner record built with a list is held with a tuple
+    days = market.etf_days(T0)
+    codes = list(days[0].five_day.reason_codes)
+    listed = dataclasses.replace(days[0], five_day=dataclasses.replace(days[0].five_day, reason_codes=codes))
+    held = market.shared(T0, etf_days=(listed, *days[1:]))
+    digest = held.sha256
+    codes.append("ETF_FLOW_INPUT_MISSING")
+    assert isinstance(held.etf_days[0].five_day.reason_codes, tuple) and "ETF_FLOW_INPUT_MISSING" not in held.etf_days[0].five_day.reason_codes
+    assert held.as_record()["record_sha256"] == digest
+    with pytest.raises(M.CompositionRefused, match="can change under its digest"):
+        market.shared(T0, etf_days=(dataclasses.replace(days[0], five_day=dataclasses.replace(days[0].five_day, reason_codes={"x": 1})),))
 
 
-def test_q44_perp_volume_has_one_timeframe_and_daily_takes_bitstamps_daily_sessions(chain_world) -> None:
+def _perp(timeframe, stamp):
     from btc_predictor.data import PerpVolume
 
-    def perp(timeframe, stamp):
-        return PerpVolume(observation_time=stamp, exchange="binance", symbol="BTCUSDT", timeframe=timeframe, volume=Decimal("10"),
-                          volume_unit="BTC", notional_usd=Decimal("650000"), provider="binance", source="fixture",
-                          available_at=stamp + HOUR, ingested_at=stamp + HOUR)
+    return PerpVolume(observation_time=stamp, exchange="binance", symbol="BTCUSDT", timeframe=timeframe, volume=Decimal("10"),
+                      volume_unit="BTC", notional_usd=Decimal("650000"), provider="binance", source="fixture",
+                      available_at=stamp + HOUR, ingested_at=stamp + HOUR)
 
-    daily = lambda _: {"perp_volumes": (perp("1d", DAY_START),)}  # noqa: E731
+
+def test_q44_the_plan_fixes_one_perp_timeframe_and_daily_takes_bitstamps_daily_sessions(chain_world, daily_perp_world) -> None:
+    """S3R1-4: the plan's one perp-volume timeframe fixes SPOT_DOMINANCE's cadence for the evaluation."""
+
+    world = daily_perp_world
     with pytest.raises(X.ChronologyRefused, match="fixed daily sessions"):
-        _chain_source(chain_world, stage4=daily).daily_inputs(CHAIN_HEAD, CONTROL)
-    _, shared = _chain_source(chain_world, stage4=daily, bitstamp_daily=chain_world["bitstamp_daily"]).daily_inputs(CHAIN_HEAD, CONTROL)
+        _chain_source(world)  # a daily plan needs Bitstamp's daily sessions at construction
+    source = _chain_source(world, bitstamp_daily=world["bitstamp_daily"], stage4=lambda _: {"perp_volumes": (_perp("1d", DAY_START),)})
+    _, shared = source.daily_inputs(CHAIN_HEAD, CONTROL)
     assert [(bar.timeframe, bar.timestamp, bar.provider) for bar in shared.spot_bars] == [("1d", DAY_START, "bitstamp"), ("1d", DAY_START + DAY, "bitstamp")]
-    mixed = lambda _: {"perp_volumes": (perp("1d", DAY_START), perp("1h", DAY_START))}  # noqa: E731
-    with pytest.raises(X.ChronologyRefused, match="mix timeframes"):
-        _chain_source(chain_world, stage4=mixed).daily_inputs(CHAIN_HEAD, CONTROL)
+    quiet = _chain_source(world, bitstamp_daily=world["bitstamp_daily"])  # no rows at this decision: still the plan's cadence
+    assert {bar.timeframe for bar in quiet.daily_inputs(CHAIN_HEAD, CONTROL)[1].spot_bars} == {"1d"}
+    hourly_rows = _chain_source(world, bitstamp_daily=world["bitstamp_daily"], stage4=lambda _: {"perp_volumes": (_perp("1h", DAY_START),)})
+    with pytest.raises(X.ChronologyRefused, match="does not name"):
+        hourly_rows.daily_inputs(CHAIN_HEAD, CONTROL)
+    with pytest.raises(X.ChronologyRefused, match="does not name"):
+        _chain_source(chain_world, stage4=lambda _: {"perp_volumes": (_perp("1h", DAY_START),)}).daily_inputs(CHAIN_HEAD, CONTROL)
+    with pytest.raises(X.ChronologyRefused, match="several perp-volume timeframes"):
+        _chain_source(chain_world, plan=_perp_plan("1h", "1d"))
     with pytest.raises(M.CompositionRefused, match="mix timeframes"):
-        M.SharedInputs(decision_time=CHAIN_HEAD, perp_volumes=(perp("1d", DAY_START), perp("1h", DAY_START)),
+        M.SharedInputs(decision_time=CHAIN_HEAD, perp_volumes=(_perp("1d", DAY_START), _perp("1h", DAY_START)),
                        reference_available=((CONTROL, True), (CANDIDATE, True)))
 
 
@@ -877,6 +944,54 @@ def test_a_registered_authorized_builder_binds_at_use_and_its_output_is_checked(
         R.reference_hours((forged,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=forging, **kwargs)
     with pytest.raises(R.ReferenceRefused, match="only from builder_registry"):
         R.BuilderRegistry(())
+    with pytest.raises(R.ReferenceRefused, match="frozen dataclass"):
+        R.builder_registry([type("Loose", (), {"name": "X", "synthetic": False, "validate_settings": None})()])
+
+
+def test_a_builder_cannot_change_after_registration_or_alter_its_evidence(chain_world) -> None:
+    """S3R1-1 and S3R1-2."""
+
+    @dataclasses.dataclass(frozen=True)
+    class Scaled:
+        name: str = "TEST_SCALED_PASS_THROUGH_V1"
+        synthetic: bool = False
+        factor: list = dataclasses.field(default_factory=lambda: [1])
+        rewrite: bool = False
+        bad_sources: bool = False
+
+        def validate_settings(self, settings, planned_providers):
+            return None
+
+        def build(self, settings, hour, provider_records):
+            (record,) = [r for r in provider_records if r["provider"] == "bitstamp"]
+            if self.rewrite:
+                for item in provider_records:  # tries to move the evidence it is checked against
+                    item["available_at"] = item["available_at"] - 10 * timedelta(minutes=1)
+            sources = [[record["record_sha256"]]] if self.bad_sources else [record["record_sha256"]]
+            return {**{f: record[f] * self.factor[0] for f in ("open", "high", "low", "close")}, "source_native_sha256s": sources}
+
+        def contract(self):
+            return {"builder": self.name, "factor": list(self.factor)}
+
+    kwargs = chain_world["kwargs"]
+    builder = Scaled()
+    registry = R.builder_registry([builder])
+    identity = R.ReferenceIdentity(CONTROL, Scaled.name, "{}", registry.contract_sha256(Scaled.name))
+    first = R.reference_hours((identity,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=registry, **kwargs)
+    assert first.by_role[CONTROL][DAY_START] is not None
+    builder.factor[0] = 2  # a frozen dataclass's list mutated in place
+    with pytest.raises(R.ReferenceRefused, match="no longer matches its registered contract"):
+        R.reference_hours((identity,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=registry, **kwargs)
+    rewriting = R.builder_registry([Scaled(rewrite=True)])
+    rewritten = R.ReferenceIdentity(CONTROL, Scaled.name, "{}", rewriting.contract_sha256(Scaled.name))
+    hour = R.reference_hours((rewritten,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=rewriting, **kwargs)
+    record = hour.by_role[CONTROL][DAY_START]
+    (source,) = [r for r in hour.census.scope.outputs if r["record_sha256"] == record["source_native_sha256s"][0]]
+    assert record["observed_available_at"] == C._iso(source["available_at"])  # the census's own record, untouched
+    malformed = R.builder_registry([Scaled(bad_sources=True)])
+    bad = R.ReferenceIdentity(CONTROL, Scaled.name, "{}", malformed.contract_sha256(Scaled.name))
+    with pytest.raises(R.ReferenceRefused, match="cites only selected"):
+        R.reference_hours((bad,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=malformed, **kwargs)
 
 
 def test_q41_never_admits_a_short_history() -> None:
@@ -908,11 +1023,25 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
               HardVetoInput, hold.HoldScoreInput, AddScoreInput)
     missing = [f"{cls.__name__}.{f.name}" for cls in inputs for f in dataclasses.fields(cls) if f"{cls.__name__}.{f.name}" not in M.PRODUCERS]
     assert missing == []
+    import inspect
+
+    owners = [getattr(M, name) for name in (
+        "detect_weekly_swing_levels", "detect_monthly_swing_levels", "detect_breakout_reclaim_levels", "cluster_price_levels",
+        "atr_from_daily_bars", "select_structural_invalidation", "volatility_buffer_for_invalidation", "initial_stop_for_setup",
+        "reward_risk_for_stop", "calculate_structure_score_from_clusters", "calculate_level_strength_from_cluster",
+        "evaluate_reclaim_trigger", "evaluate_higher_low_trigger", "calculate_risk_budget", "initial_position_size_for_trade",
+        "calculate_tranche_size", "calculate_risk_at_stop", "apply_no_chase_filter", "apply_data_quality_gate",
+        "exit_rules_for_position", "trim_rules_from_results", "trail_stop_for_position", "add_requirements_from_results",
+        "next_tranche_for_position", "risk_improvement_component_score")]
+    missing = [f"{f.__name__}.{p}" for f in owners for p in inspect.signature(f).parameters if f"{f.__name__}.{p}" not in M.PRODUCERS]
+    assert missing == []
+    assert all(f"permission.{name}" in M.PRODUCERS for name in M.TRADE_ELIGIBILITY_INPUTS)
     contract = M.composition_contract()
     assert contract["producers"] == dict(sorted(M.PRODUCERS.items()))
     order = contract["order"]
     position = {step.split(":")[0]: index for index, step in enumerate(order)}
     assert position["geometry"] < position["structure"] < position["entry conviction and its bucket"] < position["detectors"]
+    assert "no-chase, the hard veto, the data-quality gate" in order[position["gates"]]
 
 
 @pytest.mark.parametrize("case", ["only_at_t_minus_14", "run_from_t_minus_15", "unknown_before_run", "stale_only"])
@@ -938,6 +1067,99 @@ def test_the_capitulation_cases_reach_the_setup_comparison_and_eligibility(marke
         assert permission["state"] == M.PERMITTED  # the Bull Trend Continuation entry stands
     else:
         assert permission["state"] == M.NOT_COMPARABLE and "setup_eligibility" in permission["unresolved"]
+
+
+def _fresh_higher_low(monkeypatch, *, price_of, timestamp_of=None):
+    """Stub one upstream owner output to reach a branch: the real higher-low trigger runs,
+    and only its trigger state, time and point are set (wrapping, never replacing it)."""
+
+    real = M.evaluate_higher_low_trigger
+
+    def fresh(source, bars, *, as_of, **kwargs):
+        result = real(source, bars, as_of=as_of, **kwargs)
+        point = price_of(as_of)
+        if point is None:
+            return result
+        stamp = timestamp_of(as_of) if timestamp_of else as_of - DELAY - DAY
+        return dataclasses.replace(result, triggered=True, complete=True, detected_at=as_of, higher_low_price=point,
+                                   higher_low_timestamp=stamp, higher_low_detected_at=as_of,
+                                   reason_codes=("HIGHER_LOW_TRIGGERED",))
+
+    monkeypatch.setattr(M, "evaluate_higher_low_trigger", fresh)
+
+
+@pytest.mark.parametrize("case", ["boundary", "stale_run"])
+def test_a_capitulation_detects_at_fourteen_days_and_a_fifteen_day_run_is_stale(market, monkeypatch, case) -> None:
+    """S3R1-8, R8-3: the only flag at t - 14 days with a fresh confirmation at t detects,
+    and Q8 makes it conflict with the detected Bull Trend Continuation; a run from t - 15
+    through t - 14 starts at t - 15, is too stale, and the bull-trend entry stands."""
+
+    _fresh_higher_low(monkeypatch, price_of=lambda as_of: Decimal("50000"))
+    real_reward = M.reward_risk_for_stop
+
+    def with_target(stop, **kwargs):
+        result = real_reward(stop, **kwargs)
+        if kwargs["setup"] == CAPITULATION_REVERSAL_SETUP and result.complete:
+            return dataclasses.replace(result, reward_risk=Decimal("3"), passes=True)  # reach the detector's R/R gate
+        return result
+
+    monkeypatch.setattr(M, "reward_risk_for_stop", with_target)
+    known = {T0 - k * DAY: False for k in range(1, 30)}
+    flags = {**known, T0 - 14 * DAY: True} if case == "boundary" else {**known, T0 - 15 * DAY: True, T0 - 14 * DAY: True}
+    decision = M.compose_daily_decision(market.track(CONTROL, T0), market.shared(T0), _warm_state(capitulation_flags=flags), config=F.CONFIG)
+    record = decision.record
+    item = record["setups"][CAPITULATION_REVERSAL_SETUP]
+    assert item["record"]["inputs"]["confirmation_triggered"] is True and item["record"]["inputs"]["confirmation_at"] == T0.isoformat()
+    assert item["evaluable"] is True and record["setups"][BULL_TREND_CONTINUATION_SETUP]["state"] == M.DETECTED
+    if case == "boundary":
+        assert item["state"] == M.DETECTED and item["record"]["confirmation_lag_days"] == "14"
+        assert record["selection"]["conflict"] is True and record["selection"]["selected"] is None
+        assert record["permission"]["state"] == M.NOT_PERMITTED
+        assert record["envelope"]["elements"][0]["reason_codes"] == [M.REASON_SETUP_GEOMETRY_CONFLICT] and decision.intent is None
+    else:
+        assert item["state"] == M.NOT_DETECTED and "CAPITULATION_REVERSAL_CONFIRMATION_TOO_STALE" in item["record"]["reason_codes"]
+        assert record["selection"]["selected"] == BULL_TREND_CONTINUATION_SETUP
+        assert record["permission"]["state"] == M.PERMITTED and decision.intent.action == "ARM_ENTRY"
+
+
+def test_the_composed_trail_and_its_add_run_through_the_engine(market, monkeypatch) -> None:
+    """S3R1-8: the real management composition emits STOP_MOVE with its ADD pending, and the
+    engine applies both on Q42's clock. Stubbed to reach the branch: a fresh higher low between
+    the stop and the price, the trim owner's signal cleared, and the add score's inputs raised;
+    every other owner, the add requirements and the engine are real."""
+
+    day = T0 + DAY
+    real_read = M._DailyRun.latest_higher_low
+
+    def fresh(self):
+        result = real_read(self)
+        lifecycle = self.state.lifecycle
+        if self.t != day or result is None or lifecycle.quantity <= 0:
+            return result
+        return dataclasses.replace(result, triggered=True, complete=True, detected_at=self.t,
+                                   higher_low_price=(lifecycle.stop_price + self.price) / 2,
+                                   higher_low_timestamp=day - DELAY - 12 * HOUR, higher_low_detected_at=self.t,
+                                   reason_codes=("HIGHER_LOW_TRIGGERED",))
+
+    monkeypatch.setattr(M._DailyRun, "latest_higher_low", fresh)
+    real_trim = M.trim_rules_from_results
+    monkeypatch.setattr(M, "trim_rules_from_results", lambda **kwargs: dataclasses.replace(real_trim(**kwargs), signal=False))
+    real_add = M.calculate_add_score
+    high = Decimal("95")
+    monkeypatch.setattr(M, "calculate_add_score", lambda inputs, **kwargs: real_add(
+        M.AddScoreInput(new_structure_score=high, flow_score=high, positioning_score=high, momentum_score=high,
+                        risk_improvement_score=high), **kwargs))
+    chronology = _run(market, last=day + 5 * HOUR)
+    decided = _entry(chronology, day)
+    elements = [(item["action"], item["state"]) for item in decided["decision"]["envelope"]["elements"]]
+    assert elements == [("STOP_MOVE", M.ELEMENT_EMITTED), ("ADD", M.ELEMENT_PENDING_TRAIL)]
+    assert decided["decided_intent"]["action"] == "TRAIL" and decided["decision"]["management"]["add"]["outcome"] == M.ELEMENT_PENDING_TRAIL
+    assert _entry(chronology, day + HOUR)["handoff"]["outcome"] == X.HANDOFF_HANDED
+    trail_slot = _entry(chronology, day + 2 * HOUR)
+    assert any(e["event_type"] == "TRAILING_STOP" and e["status"] == "APPLIED" for e in trail_slot["events"])
+    assert trail_slot["followup"]["outcome"] == M.FOLLOWUP_ADD_EMITTED
+    (fill,) = [e for e in _entry(chronology, day + 4 * HOUR)["events"] if e["event_type"] == "ADD_EXECUTION"]
+    assert fill["status"] == "EXECUTED"
 
 
 def test_a_trail_then_its_add_run_through_the_engine_on_q42s_clock(market, monkeypatch) -> None:
@@ -1011,6 +1233,34 @@ def test_a_trail_then_its_add_run_through_the_engine_on_q42s_clock(market, monke
     (fill,) = [e for e in executed["events"] if e["event_type"] == "ADD_EXECUTION"]
     assert fill["status"] == "EXECUTED"
     assert X.stop_in_force(chronology, day - DELAY + 2 * HOUR)["installer"]["event"] == "STOP_MOVE"  # effective at the next open
+
+
+def test_retiming_a_trail_accepts_only_the_decided_result(market, entry_decision) -> None:
+    """S3R1-5: at the hand-off only the evaluation time may change."""
+
+    from btc_predictor.backtest.engine import BacktestIntent
+    from btc_predictor.risk.buffer import volatility_buffer_for_invalidation
+    from btc_predictor.risk.trailing import HIGHER_LOW, ConfirmedTrailingStructure, trail_stop_for_position
+
+    md = dict(F.CONFIG.run_metadata())
+    decided_at = datetime(2025, 5, 5, 0, 5, tzinfo=UTC)
+    lifecycle = _open_lifecycle(decided_at - 2 * DAY, stop="49000")
+    price = Decimal("52000")
+
+    def structure(detected):
+        return ConfirmedTrailingStructure(structure_id="test:hl", source_feature_id="HIGHER_LOW_TRIGGER", direction="long",
+                                          structure_type=HIGHER_LOW, price=Decimal("50500"), level_timestamp=decided_at - DAY,
+                                          detected_at=detected, config_metadata=md)
+
+    buffer = volatility_buffer_for_invalidation({}, atr=Decimal("50"), atr_multiplier=F.CONFIG.stop_buffers.atr_multiplier,
+                                                atr_window=F.CONFIG.stop_buffers.atr_period, config_metadata=md)
+    trail = trail_stop_for_position(lifecycle, structure=structure(decided_at), buffer=buffer, current_price=price, as_of=decided_at)
+    intent = BacktestIntent(action="TRAIL", direction="long", trailing_stop=trail, source_id="trail-x")
+    handoff = decided_at - DELAY + HOUR
+    retimed = M.retime_trail(intent, (structure(decided_at), buffer, price), lifecycle, as_of=handoff)
+    assert retimed.trailing_stop.evaluated_at == handoff and retimed.trailing_stop.stop_price == trail.stop_price
+    assert M.retime_trail(intent, (structure(handoff), buffer, price), lifecycle, as_of=handoff) is None  # another structure
+    assert M.retime_trail(intent, (structure(decided_at), buffer, price + 1), lifecycle, as_of=handoff) is None  # another price
 
 
 def test_the_contracts_are_sealed() -> None:
