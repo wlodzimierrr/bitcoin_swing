@@ -402,6 +402,17 @@ class EtfPublicationDay:
     twenty_day: EtfFlowFeatureResult | None
 
 
+_SHARED_ROW_TYPES = {
+    "funding_rates": FundingRate,
+    "futures_basis": FuturesBasis,
+    "open_interest": OpenInterest,
+    "perp_volumes": PerpVolume,
+    "market_caps": MarketCapObservation,
+    "cvd_observations": CvdObservation,
+    "spot_bars": OhlcvBar,
+}
+
+
 @dataclass(frozen=True)
 class SharedInputs:
     """The exogenous inputs, byte-identical in both tracks (V1's shared-input rule).
@@ -424,7 +435,7 @@ class SharedInputs:
     market_caps: tuple[MarketCapObservation, ...] = ()
     cvd_observations: tuple[CvdObservation, ...] = ()
     etf_days: tuple[EtfPublicationDay, ...] = ()
-    liquidation_percentile: Mapping[str, Any] | None = None
+    liquidation_percentile: Mapping[str, Any] | str | None = None  # held as canonical JSON text
     bitstamp_hourly_volume: tuple[tuple[datetime, Decimal], ...] = ()
     spot_bars: tuple[OhlcvBar, ...] = ()
     reference_available: tuple[tuple[str, bool], ...] = ()
@@ -433,15 +444,57 @@ class SharedInputs:
         decision = _utc(self.decision_time, "decision_time")
         if not is_daily_decision_instant(decision):
             raise CompositionRefused("shared inputs belong to a daily decision instant")
-        dates = [day.observation_date for day in self.etf_days]
+        # S3-4: nothing a caller holds can change these inputs after their digest: every
+        # family is a tuple of frozen owner records, and stage 2's mapping is held as text
+        for name, kind in _SHARED_ROW_TYPES.items():
+            rows = tuple(getattr(self, name))
+            if any(type(row) is not kind for row in rows):
+                raise CompositionRefused(f"{name} holds {kind.__name__} records only")
+            object.__setattr__(self, name, rows)
+        days = tuple(self.etf_days)
+        for day in days:
+            if type(day) is not EtfPublicationDay or not isinstance(day.observation_date, date) or isinstance(day.observation_date, datetime):
+                raise CompositionRefused("ETF days are EtfPublicationDay records")
+            for window in (day.five_day, day.twenty_day):
+                if window is not None and type(window) is not EtfFlowFeatureResult:
+                    raise CompositionRefused("an ETF window is the flow owner's result")
+        object.__setattr__(self, "etf_days", days)
+        dates = [day.observation_date for day in days]
         if any(newer <= older for newer, older in zip(dates, dates[1:])):
             raise CompositionRefused("ETF publication days run newest first, one each")
-        roles = [role for role, _ in self.reference_available]
-        if sorted(roles) != sorted(_v1.REFERENCE_ROLES):
+        liquidation = self.liquidation_percentile
+        if liquidation is not None:
+            if isinstance(liquidation, str):
+                text = liquidation
+            elif isinstance(liquidation, Mapping):
+                text = canonical_json(dict(liquidation))
+            else:
+                raise CompositionRefused("the liquidation percentile is stage 2's record")
+            if not isinstance(json.loads(text), dict):
+                raise CompositionRefused("the liquidation percentile is stage 2's record")
+            object.__setattr__(self, "liquidation_percentile", text)
+        available = tuple((role, value) for role, value in self.reference_available)
+        if sorted(role for role, _ in available) != sorted(_v1.REFERENCE_ROLES) or any(type(value) is not bool for _, value in available):
             raise CompositionRefused("reference availability names both roles")
-        hours = [hour for hour, _ in self.bitstamp_hourly_volume]
-        if len(set(hours)) != len(hours) or hours != sorted(hours):
-            raise CompositionRefused("Bitstamp hourly volume runs oldest first, one value per hour")
+        object.__setattr__(self, "reference_available", available)
+        volumes = tuple((hour, value) for hour, value in self.bitstamp_hourly_volume)
+        hours = [hour for hour, _ in volumes]
+        if len(set(hours)) != len(hours) or hours != sorted(hours) or any(type(value) is not Decimal for _, value in volumes):
+            raise CompositionRefused("Bitstamp hourly volume runs oldest first, one Decimal per hour")
+        object.__setattr__(self, "bitstamp_hourly_volume", volumes)
+        # Q44: one perp-volume timeframe per plan, and Q38's spot side at that timeframe
+        perp = {row.timeframe for row in self.perp_volumes}
+        if len(perp) > 1:
+            raise CompositionRefused("the perp-volume rows mix timeframes; the plan names exactly one (Q44)")
+        spot = {bar.timeframe for bar in self.spot_bars}
+        if perp and spot and spot != perp:
+            raise CompositionRefused("SPOT_DOMINANCE's spot bars are at the perp-volume rows' timeframe (Q38)")
+
+    @property
+    def liquidation_record(self) -> dict[str, Any] | None:
+        """A fresh copy of stage 2's percentile record."""
+
+        return None if self.liquidation_percentile is None else json.loads(self.liquidation_percentile)
 
     def as_record(self) -> dict[str, Any]:
         return sealed(
@@ -459,7 +512,7 @@ class SharedInputs:
                 ],
                 "funding_rates": [row.as_record() for row in self.funding_rates],
                 "futures_basis": [row.as_record() for row in self.futures_basis],
-                "liquidation_percentile": self.liquidation_percentile,
+                "liquidation_percentile": self.liquidation_record,
                 "market_caps": [row.as_record() for row in self.market_caps],
                 "open_interest": [row.as_record() for row in self.open_interest],
                 "perp_volumes": [row.as_record() for row in self.perp_volumes],
@@ -495,6 +548,13 @@ class TrackInputs:
     monthly: tuple[OhlcvBar, ...]
 
     def __post_init__(self) -> None:
+        for name in ("quality_hours", "daily", "weekly", "monthly"):
+            bars = tuple(getattr(self, name))
+            if any(type(bar) is not OhlcvBar for bar in bars):
+                raise CompositionRefused(f"the {name} are owner bars")
+            object.__setattr__(self, name, bars)
+        if type(self.decision_bar) is not OhlcvBar:
+            raise CompositionRefused("the decision bar is an owner bar")
         decision = _utc(self.decision_time, "decision_time")
         if not is_daily_decision_instant(decision):
             raise CompositionRefused("track inputs belong to a daily decision instant")
@@ -612,6 +672,8 @@ class DailyDecision:
     flow: Any
     smoothed_regime: Decimal | None
     armed: ArmedEntry | None
+    # a TRAIL's owner inputs, so the hand-off can stamp it at the engine's queue time (Q42)
+    trail_inputs: tuple[Any, Any, Decimal] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -678,16 +740,28 @@ def ratio_resolved_without_value(geometry_item: Mapping[str, Any]) -> bool:
     return False
 
 
+def _incompleteness_codes(result: Any) -> set[str]:
+    """The owner's own completeness markers: a detector is incomplete exactly when it
+    reports an ``_INPUT_MISSING`` or a ``_HISTORY_INSUFFICIENT`` code."""
+
+    return {code for code in result.reason_codes if code.endswith("_INPUT_MISSING") or code.endswith("_HISTORY_INSUFFICIENT")}
+
+
 def detector_evaluable(result: Any, *, ratio_resolved: bool = False) -> bool:
     """``SETUP_DETECTOR_EVALUABLE_V1``. A detector is evaluable when its owner result is
-    complete, or when its only missing inputs are the bearish detector's two inert
-    flags (Q20), a capitulation time made inapplicable by a resolved ``False`` flag,
-    a confirmation time made inapplicable by a resolved ``False`` confirmation
-    (Q25), or a ``risk_reward`` its geometry resolved without a value (Q41). Its
-    state is then the owner's, ``NOT_DETECTED``."""
+    complete, or when its only incompleteness is its own ``_INPUT_MISSING`` and the
+    only missing inputs are the bearish detector's two inert flags (Q20), a
+    capitulation time made inapplicable by a resolved ``False`` flag, a confirmation
+    time made inapplicable by a resolved ``False`` confirmation (Q25), or a
+    ``risk_reward`` its geometry resolved without a value (Q41). A short or partly
+    unknown history is never admitted (S3-5). Its state is then the owner's,
+    ``NOT_DETECTED``."""
 
     if result.complete:
         return True
+    codes = _incompleteness_codes(result)
+    if len(codes) != 1 or not next(iter(codes)).endswith("_INPUT_MISSING"):
+        return False
     missing = set(detector_missing_inputs(result))
     allowed: set[str] = set()
     if result.setup == BEARISH_DISTRIBUTION_SETUP:
@@ -891,6 +965,7 @@ class _DailyRun:
             flow=self.flow_result,
             smoothed_regime=regime["smoothed_score"],
             armed=armed,
+            trail_inputs=management.get("trail_inputs") if management is not None else None,
         )
 
     # -- data quality (RBT-004 ruling 3, adapted to R2-5: the last completed UTC day) --
@@ -1220,7 +1295,7 @@ class _DailyRun:
     def _liquidation_percentile(self) -> Decimal | None:
         """Stage 2's percentile, of the day whose origin is this decision (Q28)."""
 
-        record = self.shared.liquidation_percentile
+        record = self.shared.liquidation_record
         if record is None:
             self._cause("volatility", "LIQUIDATION_PERCENTILE_INPUT_MISSING")
             return None
@@ -2141,7 +2216,10 @@ class _ManagementRun:
             "trail": self._trail_record(trail, exit_signal.signal, trim.signal),
             "trim": trim.as_record(),
         }
-        return {"envelope": envelope, "record": record}, intent, pending
+        trail_inputs = None
+        if intent is not None and intent.action == TRAIL_ACTION:
+            trail_inputs = (self.structure, self.results["trailing_buffer"], self.price)
+        return {"envelope": envelope, "record": record, "trail_inputs": trail_inputs}, intent, pending
 
     def _intent(self, action: str, **fields: Any) -> BacktestIntent:
         return BacktestIntent(action=action, direction=self.lifecycle.direction, source_id=f"r1:{self.run_.role}:{action.lower()}:{self.t.isoformat()}", **fields)
@@ -2532,6 +2610,25 @@ def resolve_pending_add(
     return _followup(pending, as_of, FOLLOWUP_ADD_EMITTED, (), pending.intent, recheck), pending.intent, False
 
 
+def retime_trail(intent: BacktestIntent, trail_inputs: tuple[Any, Any, Decimal], lifecycle: PositionLifecycle, *, as_of: datetime) -> BacktestIntent | None:
+    """The decided TRAIL, re-evaluated by the trailing owner at the engine's queue time.
+
+    The frozen engine applies a trailing result only when it was evaluated at the
+    instant the intent is queued, which under Q42 is the hand-off one bar after the
+    decision. The owner runs again on the decision's own structure, buffer and price
+    and the unchanged lifecycle; the result must be the decided one in everything
+    but its evaluation time, or there is no TRAIL to hand over (``None``).
+    """
+
+    structure, buffer, price = trail_inputs
+    result = trail_stop_for_position(lifecycle, structure=structure, buffer=buffer, current_price=price, as_of=_utc(as_of, "as_of"))
+    decided = intent.trailing_stop
+    keys = ("advanced", "stop_price", "candidate_stop", "previous_stop", "stage", "structure_id", "buffer")
+    if any(getattr(result, key) != getattr(decided, key) for key in keys):
+        return None
+    return dataclasses.replace(intent, trailing_stop=result)
+
+
 def _followup(pending: PendingAdd, as_of: datetime, outcome: str, reasons: Sequence[str], intent: BacktestIntent | None, recheck: Mapping[str, Any] | None) -> dict[str, Any]:
     return sealed(
         {
@@ -2544,6 +2641,161 @@ def _followup(pending: PendingAdd, as_of: datetime, outcome: str, reasons: Seque
             "schema_version": ADD_FOLLOWUP_VERSION,
         }
     )
+
+
+# Q43: the executed order, R2-3 clarified by the owners' own inputs (conviction needs
+# the structure score, and the structure owner needs a stop)
+COMPOSITION_ORDER = (
+    "inputs: the track's reference bars fixed at their origins and the shared exogenous inputs",
+    "data quality: the last completed UTC day's reference hours and derivatives rows",
+    "features: trend, flow (core, Q37), positioning with the three zero-variance guards, volatility",
+    "regime: score, smoothing over the previous decision's fixed smoothed score, classification",
+    "flags: STRESS and CAPITULATION (V4 mapping), CROWDING (severe, Q24), EUPHORIA",
+    "geometry: levels (Q19), clusters, ATR, then per setup (all four) invalidation, buffer, stop, reward/risk",
+    "structure: at the first complete long stop, with level reaction and level volume",
+    "entry conviction and its bucket",
+    "detectors: all four, with SETUP_DETECTOR_EVALUABLE_V1 (Q20, Q25, Q41)",
+    "selection: Q8 over the long setups; the bearish setup compared only (Q11)",
+    "sizing and exposure for the selected setup, from the pre-slot NAV",
+    "gates: no-chase, the hard veto, the data-quality gate",
+    "permission: TRADE_ELIGIBILITY_COMPOSITE_OWNER_V1 with Q39 and Q40",
+    "open position: hold, exit, trim, trail, add; EXIT > TRIM > TRAIL/ADD (Q14)",
+    "the ordered envelope (Q17), then the engine's lifecycle owner at execution (Q42 hand-off)",
+)
+
+_T = "the track's fixed sessions visible at the decision"
+_S = "the shared inputs"
+# RR3/R2-3: every owner input and its named producer, field by field
+PRODUCERS: dict[str, str] = {
+    "TrendScoreInput.z_m4": "UNIFORM_ZSCORE_V1 over four_week_momentum_from_daily_bars on " + _T,
+    "TrendScoreInput.z_m12": "UNIFORM_ZSCORE_V1 over twelve_week_momentum_from_daily_bars on " + _T,
+    "TrendScoreInput.z_20w": "UNIFORM_ZSCORE_V1 over twenty_week_ma_distance_from_weekly_bars on " + _T,
+    "TrendScoreInput.z_52h": "UNIFORM_ZSCORE_V1 over fifty_two_week_high_distance_from_weekly_bars on " + _T,
+    "TrendScoreInput.structure_score": "classify_weekly_structure_from_weekly_bars' last raw score on " + _T,
+    "FlowScoreInput.etf_norm_5_zscore": "UNIFORM_ZSCORE_V1 over the five-day windows' normalized flow per publication day (" + _S + ")",
+    "FlowScoreInput.etf_norm_20_zscore": "UNIFORM_ZSCORE_V1 over the twenty-day windows' normalized flow per publication day (" + _S + ")",
+    "FlowScoreInput.flow_accel_zscore": "UNIFORM_ZSCORE_V1 over etf_flow_acceleration per publication day (" + _S + ")",
+    "FlowScoreInput.cvd_spread_zscore": "None (Q37: core ETF flow)",
+    "FlowScoreInput.spot_dominance_zscore": "None (Q37: core ETF flow)",
+    "PositioningScoreInput.funding_health": "funding_health on the funding rows, withheld by its zero-variance guard",
+    "PositioningScoreInput.oi_health": "open_interest_growth_health on the OI rows (USD), withheld by its guard",
+    "PositioningScoreInput.basis_health": "futures_basis_health on the basis rows, withheld by its guard",
+    "PositioningScoreInput.leverage_health": "open_interest_intensity's health score on the OI rows and V1's market caps",
+    "OrderlinessScoreInput.range_percentile": "RANGE_PERCENTILE: UNIFORM_PERCENTILE_V1 of TR(d) / close(d - 1) on " + _T,
+    "OrderlinessScoreInput.downside_return": "R_7: price_momentum_from_daily_bars(lookback 7) on " + _T,
+    "OrderlinessScoreInput.liquidation_percentile": "stage 2's liquidation_percentile at this decision",
+    "OrderlinessScoreInput.volatility_percentile": "volatility_percentile over RV_20 at each earlier session's origin and now",
+    "VolatilityScoreInput.compression_ratio": "volatility_compression_ratio_from_results on RV_7 and RV_60",
+    "VolatilityScoreInput.orderliness_score": "calculate_orderliness_score",
+    "VolatilityScoreInput.volatility_percentile": "volatility_percentile, as above",
+    "RegimeScoreInput.trend_score": "calculate_trend_score",
+    "RegimeScoreInput.flow_score": "calculate_flow_score, when complete",
+    "RegimeScoreInput.volatility_score": "calculate_volatility_score, when complete",
+    "RegimeScoreInput.positioning_score": "calculate_positioning_score, when complete",
+    "RegimeScoreInput.macro_score": "None: no Phase-1 producer (core regime model)",
+    "RegimeScoreInput.onchain_score": "None: no Phase-1 producer (core regime model)",
+    "RegimeScoreInput.liquidity_score": "None: no Phase-1 producer (core regime model)",
+    "RegimeSmoothingInput.previous_smoothed_score": "the previous daily decision's smoothed score, fixed at it (RR6); None when absent",
+    "RegimeSmoothingInput.new_regime_score": "calculate_regime_score",
+    "StressFlagInput.volatility_percentile": "volatility_percentile",
+    "StressFlagInput.liquidation_percentile": "stage 2's liquidation_percentile",
+    "StressFlagInput.downside_return": "R_7",
+    "StressFlagInput.funding_zscore": "funding_health's z-score, unless guarded",
+    "StressFlagInput.basis_zscore": "futures_basis_health's z-score, unless guarded",
+    "StressFlagInput.systemic_shock": "None (discretionary; the V4 mapping)",
+    "CrowdingFlagInput.funding_zscore": "funding_health's z-score, unless guarded",
+    "CrowdingFlagInput.basis_zscore": "futures_basis_health's z-score, unless guarded",
+    "CrowdingFlagInput.oi_intensity_percentile": "open_interest_intensity's percentile",
+    "CapitulationFlagInput.range_percentile": "RANGE_PERCENTILE",
+    "CapitulationFlagInput.downside_return": "R_7",
+    "CapitulationFlagInput.liquidation_percentile": "stage 2's liquidation_percentile",
+    "CapitulationFlagInput.volatility_percentile": "volatility_percentile",
+    "CapitulationFlagInput.funding_zscore": "funding_health's z-score, unless guarded",
+    "CapitulationFlagInput.systemic_shock": "None (discretionary; the V4 mapping)",
+    "EuphoriaFlagInput.range_percentile": "RANGE_PERCENTILE",
+    "EuphoriaFlagInput.upside_return": "R_7",
+    "EuphoriaFlagInput.funding_zscore": "funding_health's z-score, unless guarded",
+    "EuphoriaFlagInput.basis_zscore": "futures_basis_health's z-score, unless guarded",
+    "EuphoriaFlagInput.oi_intensity_percentile": "open_interest_intensity's percentile",
+    "EuphoriaFlagInput.volatility_percentile": "volatility_percentile",
+    "EuphoriaFlagInput.systemic_euphoria": "None (discretionary)",
+    "EntryConvictionInput.trend_score": "calculate_trend_score",
+    "EntryConvictionInput.flow_score": "calculate_flow_score, when complete",
+    "EntryConvictionInput.positioning_score": "calculate_positioning_score, when complete",
+    "EntryConvictionInput.volatility_score": "calculate_volatility_score, when complete",
+    "EntryConvictionInput.structure_score": "calculate_structure_score_from_clusters at the first complete long stop",
+    "levels": "detect_weekly_swing_levels and detect_monthly_swing_levels on " + _T + ", detect_breakout_reclaim_levels on them and the daily sessions (Q19)",
+    "clusters": "cluster_price_levels on the three level sets at P_t",
+    "atr": "atr_from_daily_bars on " + _T,
+    "select_structural_invalidation": "clusters, the setup, P_t, the decision, ATR",
+    "volatility_buffer_for_invalidation": "the invalidation, ATR, the configured multiplier and period",
+    "initial_stop_for_setup": "the invalidation and the buffer",
+    "reward_risk_for_stop": "the stop, the clusters, weekly and monthly swing highs in MAJOR_REWARD_TIMEFRAMES, range_highs=() (Q21), measured_move=None (Q16), the setup",
+    "level_strength": "calculate_level_strength_from_cluster with LEVEL_REACTION_MAGNITUDE and LEVEL_VOLUME_PERCENTILE (Bitstamp, Q36)",
+    "BullTrendContinuationInput.regime_score": "the smoothed regime score",
+    "BullTrendContinuationInput.trend_score": "calculate_trend_score",
+    "BullTrendContinuationInput.flow_score": "calculate_flow_score, when complete",
+    "BullTrendContinuationInput.positioning_score": "calculate_positioning_score, when complete",
+    "BullTrendContinuationInput.structure_score": "the structure score",
+    "BullTrendContinuationInput.stress_flagged": "STRESS, V4 mapping",
+    "BullTrendContinuationInput.severe_crowding_flagged": "SEVERE_CROWDING_STATE (Q24)",
+    "BullTrendContinuationInput.risk_reward": "reward_risk_for_stop for the setup",
+    "BullishResetInput.regime_score": "the smoothed regime score",
+    "BullishResetInput.trend_score": "calculate_trend_score",
+    "BullishResetInput.correction_from_local_high_fraction": "-HIGH_DISTANCE_52W (Q23)",
+    "BullishResetInput.funding_health_history": "funding health at the prior daily decisions, fixed at them, and now",
+    "BullishResetInput.oi_health_history": "OI growth health at the prior daily decisions, fixed at them, and now",
+    "BullishResetInput.flow_accel_history": "flow acceleration at the prior publication days and D",
+    "BullishResetInput.structure_score": "the structure score",
+    "BullishResetInput.entry_trigger_confirmed": "evaluate_reclaim_trigger on the latest reclaim, fresh at the decision",
+    "BullishResetInput.entry_conviction_score": "calculate_entry_conviction",
+    "BullishResetInput.risk_reward": "reward_risk_for_stop for the setup",
+    "CapitulationReversalInput.capitulation_flagged": "the episode over 15 cutoffs (Q27, R7-3, R8-3)",
+    "CapitulationReversalInput.capitulation_detected_at": "the episode's first flagged day",
+    "CapitulationReversalInput.confirmation_triggered": "evaluate_higher_low_trigger on the latest weekly swing low, fresh at the decision",
+    "CapitulationReversalInput.confirmation_at": "that trigger's detection time",
+    "CapitulationReversalInput.structure_score": "the structure score",
+    "CapitulationReversalInput.entry_conviction_score": "calculate_entry_conviction",
+    "CapitulationReversalInput.risk_reward": "reward_risk_for_stop for the setup",
+    "BearishDistributionInput.regime_score": "the smoothed regime score",
+    "BearishDistributionInput.trend_score": "calculate_trend_score",
+    "BearishDistributionInput.flow_score": "calculate_flow_score, when complete",
+    "BearishDistributionInput.positioning_score": "calculate_positioning_score, when complete",
+    "BearishDistributionInput.structure_score": "the structure score",
+    "BearishDistributionInput.entry_conviction_score": "calculate_entry_conviction",
+    "BearishDistributionInput.risk_reward": "reward_risk_for_stop for the setup",
+    "BearishDistributionInput.distribution_flagged": "None (Q20: inert)",
+    "BearishDistributionInput.short_trigger_confirmed": "None (Q20: inert)",
+    "BearishDistributionInput.stress_flagged": "STRESS, V4 mapping",
+    "calculate_risk_budget": "entry conviction and the pre-slot NAV marked at the decision bar",
+    "initial_position_size_for_trade": "the risk budget and the selected setup's stop",
+    "calculate_tranche_size": "tranche 1 of the position notional at P_t",
+    "calculate_risk_at_stop": "the projected first tranche at P_t, the stop and the NAV",
+    "apply_no_chase_filter": "the invalidation-selected support cluster, P_t at the decision, the configured mode and ATR",
+    "HardVetoInput.data_quality_fail": "the data-quality evaluation",
+    "HardVetoInput.valid_structural_stop": "the selected setup's stop, True when complete",
+    "HardVetoInput.reward_risk_passes": "the selected setup's reward/risk, when complete",
+    "HardVetoInput.stress_flagged": "STRESS, V4 mapping",
+    "HardVetoInput.severe_crowding_flagged": "SEVERE_CROWDING_STATE (Q24)",
+    "HardVetoInput.no_chase_blocked": "apply_no_chase_filter, when complete",
+    "HardVetoInput.setup": "the selected setup",
+    "HardVetoInput.source_reason_codes": "each input's owner reason codes",
+    "apply_data_quality_gate": "the requested ENTER (or ADD) and the quality failures",
+    "HoldScoreInput.trend_score": "calculate_trend_score",
+    "HoldScoreInput.flow_score": "calculate_flow_score, when complete",
+    "HoldScoreInput.positioning_score": "calculate_positioning_score, when complete",
+    "HoldScoreInput.structure_score": "the structure owner at P_t under the standing stop",
+    "HoldScoreInput.momentum_persistence_score": "100 * Phi(TREND_Z_M12)",
+    "exit_rules_for_position": "the lifecycle, the decision bar's low, the hold score, REGIME_INVALIDATION, DATA_RISK_EXIT=False, no override",
+    "trim_rules_from_results": "the lifecycle, the hold score, EUPHORIA, CROWDING, this and the previous decision's flow (fixed at it)",
+    "trail_stop_for_position": "the lifecycle, the higher-low structure on the latest weekly swing low, the ATR-only buffer, P_t",
+    "AddScoreInput.new_structure_score": "the structure owner at P_t under the raised stop",
+    "AddScoreInput.flow_score": "calculate_flow_score, when complete",
+    "AddScoreInput.positioning_score": "calculate_positioning_score, when complete",
+    "AddScoreInput.momentum_score": "100 * Phi(TREND_Z_M4)",
+    "AddScoreInput.risk_improvement_score": "risk_improvement_component_score on the risk at the standing and the raised stop",
+    "add_requirements_from_results": "the add score, the risk improvement, the projected risk at the raised stop, NEW_STRUCTURAL_CONFIRMATION, the regime, flow and positioning predicates",
+}
 
 
 def composition_contract() -> dict[str, Any]:
@@ -2567,6 +2819,8 @@ def composition_contract() -> dict[str, Any]:
             "envelope_owner": _v1.TRADE_ACTION_COMPARISON_OWNER_VERSION,
             "feature_names": list(FEATURE_NAMES),
             "long_setup_order": list(LONG_SETUPS),
+            "order": list(COMPOSITION_ORDER),
+            "producers": dict(sorted(PRODUCERS.items())),
             "setups": list(SETUPS),
             "setup_evaluability_rule": SETUP_EVALUABILITY_RULE,
             "trade_band": list(TRADE_BAND_ACTIONS),

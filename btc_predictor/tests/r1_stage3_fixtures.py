@@ -327,6 +327,11 @@ class MarketSource:
         self.calls: list[tuple[datetime, str]] = []
         self._shared: dict[datetime, M.SharedInputs] = {}
 
+    def engine_bars(self, role: str, *, genesis_cutoff: datetime, last_decision: datetime) -> tuple[OhlcvBar, ...]:
+        first = genesis_cutoff - DELAY - HOUR
+        last = last_decision - DELAY - HOUR
+        return tuple(bar for bar in self.market.engine_bars[role] if first <= bar.timestamp <= last)
+
     def daily_inputs(self, decision_time: datetime, role: str):
         self.calls.append((decision_time, role))
         if decision_time not in self._shared:  # one shared object for both tracks, as V1 requires

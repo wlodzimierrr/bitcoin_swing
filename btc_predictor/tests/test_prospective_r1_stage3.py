@@ -52,24 +52,29 @@ IDENTITIES = (CONTROL_ID, CANDIDATE_ID)
 # --------------------------------------------------------------------------- #
 
 
-def test_a_reference_identity_is_frozen_synthetic_and_hashed() -> None:
-    assert CONTROL_ID.as_record()["synthetic"] is True
+def test_a_reference_identity_is_frozen_bound_to_its_builder_and_hashed() -> None:
+    record = CONTROL_ID.as_record()
+    assert record["builder_contract_sha256"] == R.SYNTHETIC_REGISTRY.contract_sha256(R.BUILDER_SINGLE_PROVIDER)
     assert CONTROL_ID.identity_sha256 == R.synthetic_single_provider(CONTROL, "bitstamp").identity_sha256
     assert CONTROL_ID.identity_sha256 != R.synthetic_single_provider(CONTROL, "coinbase").identity_sha256
+    digest = CONTROL_ID.builder_contract_sha256
     with pytest.raises(R.ReferenceRefused, match="role"):
         R.synthetic_single_provider("ROLE_X", "bitstamp")
-    with pytest.raises(R.ReferenceRefused, match="synthetic"):
-        R.ReferenceIdentity(CONTROL, "AUTHORIZED_MEDIAN_V1", json.dumps({"provider": "bitstamp"}))
+    with pytest.raises(R.ReferenceRefused, match="no builder"):
+        R._check_identities((R.ReferenceIdentity(CONTROL, "AUTHORIZED_MEDIAN_V1", json.dumps({"provider": "bitstamp"}), digest),), PLAN)
     with pytest.raises(R.ReferenceRefused, match="exactly one provider"):
-        R.ReferenceIdentity(CONTROL, R.BUILDER_SINGLE_PROVIDER, json.dumps({"provider": "bitstamp", "x": 1}, sort_keys=True))
+        R._check_identities((R.ReferenceIdentity(CONTROL, R.BUILDER_SINGLE_PROVIDER,
+                                                 json.dumps({"provider": "bitstamp", "x": 1}, sort_keys=True), digest),), PLAN)
     with pytest.raises(R.ReferenceRefused, match="canonical JSON"):
-        R.ReferenceIdentity(CONTROL, R.BUILDER_SINGLE_PROVIDER, '{"provider":  "bitstamp"}')
+        R.ReferenceIdentity(CONTROL, R.BUILDER_SINGLE_PROVIDER, '{"provider":  "bitstamp"}', digest)
+    with pytest.raises(R.ReferenceRefused, match="contract digest"):
+        R.ReferenceIdentity(CONTROL, R.BUILDER_SINGLE_PROVIDER, json.dumps({"provider": "bitstamp"}), "x")
     with pytest.raises(R.ReferenceRefused, match="one identity"):
         R._check_identities((CONTROL_ID, R.synthetic_single_provider(CONTROL, "coinbase")), PLAN)
     with pytest.raises(R.ReferenceRefused, match="outside the capture plan"):
         R._check_identities((R.synthetic_single_provider(CONTROL, "kraken"),), PLAN)
     contract = R.reference_contract()
-    assert contract["synthetic_only"] is True and contract["reference_volume"] == "0"
+    assert contract["builder_registry"] == R.SYNTHETIC_REGISTRY.as_record() and contract["reference_volume"] == "0"
     assert contract["reference_identity_requirements"] == list(v1.REFERENCE_IDENTITY_REQUIREMENTS)
 
 
@@ -166,7 +171,7 @@ def test_fixed_reference_sessions_are_minted_complete_and_read_at_admitted_decis
         R.fix_reference_sessions([derivation, derivation], IDENTITIES, timeframe="1d", **kwargs)
     assert R.read_fixed_reference_sessions(fixed, decision_time=ORIGIN - HOUR, chain=chain) == ()
     (visible,) = R.read_fixed_reference_sessions(fixed, decision_time=ORIGIN, chain=chain)
-    (bar,) = R.session_bars([visible], CANDIDATE)
+    (bar,) = R.session_bars([visible], CANDIDATE_ID)
     assert bar.timeframe == "1d" and bar.ingested_at == ORIGIN
     empty = R.fix_reference_sessions([], IDENTITIES, timeframe="1d", **kwargs)
     with pytest.raises(R.ReferenceRefused, match="omit"):
@@ -540,13 +545,9 @@ GENESIS = datetime(2025, 4, 19, 0, 5, tzinfo=UTC)
 LAST = datetime(2025, 5, 20, 0, 5, tzinfo=UTC)
 
 
-def _engine_bars(market, role, genesis=GENESIS, last=LAST):
-    return tuple(b for b in market.engine_bars[role] if genesis - DELAY - HOUR <= b.timestamp <= last - DELAY - HOUR)
-
-
 def _run(market, role=CONTROL, genesis=GENESIS, last=LAST, source=None):
-    return X.run_track_chronology(role=role, engine_bars=_engine_bars(market, role, genesis, last), genesis_cutoff=genesis,
-                                  last_decision=last, inputs=source or F.MarketSource(market), config=F.CONFIG)
+    return X.run_track_chronology(role=role, genesis_cutoff=genesis, last_decision=last, inputs=source or F.MarketSource(market),
+                                  config=F.CONFIG)
 
 
 @pytest.fixture(scope="module")
@@ -616,8 +617,7 @@ def test_management_runs_one_intent_per_decision_in_lifecycle_order(chronology) 
 
 def test_replay_recomputes_and_refuses_any_altered_presentation(market) -> None:
     last = T0 + 2 * DAY
-    kwargs = dict(role=CONTROL, engine_bars=_engine_bars(market, CONTROL, GENESIS, last), genesis_cutoff=GENESIS, last_decision=last,
-                  config=F.CONFIG)
+    kwargs = dict(role=CONTROL, genesis_cutoff=GENESIS, last_decision=last, config=F.CONFIG)
     entries = list(_run(market, last=last).entries)
     assert X.verify_track_chronology(entries, inputs=F.MarketSource(market), **kwargs).entries == tuple(entries)
     index = next(i for i, e in enumerate(entries) if e["decision_time"] == M._jsonable(T0))
@@ -636,26 +636,49 @@ def test_replay_recomputes_and_refuses_any_altered_presentation(market) -> None:
         X.verify_track_chronology(entries[:-1], inputs=F.MarketSource(market), **kwargs)
 
 
+class _BarsSource(F.MarketSource):
+    """A source whose engine bars are altered, to show the checks the chronology makes."""
+
+    def __init__(self, market, change):
+        super().__init__(market)
+        self.change = change
+
+    def engine_bars(self, role, *, genesis_cutoff, last_decision):
+        return self.change(super().engine_bars(role, genesis_cutoff=genesis_cutoff, last_decision=last_decision))
+
+
 def test_the_engine_bars_are_the_tracks_on_the_close_clock(market) -> None:
-    bars = _engine_bars(market, CONTROL, GENESIS, GENESIS + DAY)
-    receipt = tuple(dataclasses.replace(b, ingested_at=b.ingested_at + DELAY) for b in bars)
+    receipt = _BarsSource(market, lambda bars: tuple(dataclasses.replace(b, ingested_at=b.ingested_at + DELAY) for b in bars))
     with pytest.raises(X.ChronologyRefused, match="close clock"):
-        X.run_track_chronology(role=CONTROL, engine_bars=receipt, genesis_cutoff=GENESIS, last_decision=GENESIS + DAY,
-                               inputs=F.MarketSource(market), config=F.CONFIG)
+        X.run_track_chronology(role=CONTROL, genesis_cutoff=GENESIS, last_decision=GENESIS + DAY, inputs=receipt, config=F.CONFIG)
+    other = _BarsSource(market, lambda bars: tuple(dataclasses.replace(b, provider=CANDIDATE) for b in bars))
     with pytest.raises(X.ChronologyRefused, match="reference's"):
-        X.run_track_chronology(role=CANDIDATE, engine_bars=bars, genesis_cutoff=GENESIS, last_decision=GENESIS + DAY,
-                               inputs=F.MarketSource(market), config=F.CONFIG)
+        X.run_track_chronology(role=CONTROL, genesis_cutoff=GENESIS, last_decision=GENESIS + DAY, inputs=other, config=F.CONFIG)
     with pytest.raises(X.ChronologyRefused, match="scheduled hourly decision"):
         X.slot_census(GENESIS + timedelta(minutes=1), LAST)
 
 
-def test_a_missing_next_hour_expires_the_intent_and_a_missing_decision_bar_is_recorded() -> None:
+def test_extending_a_chronology_appends_and_never_rewrites(market) -> None:
+    """S3-1: an intent still pending where a run stops leaves no end-of-run trace in a slot."""
+
+    short = _run(market, last=T0 + HOUR).entries  # the entry is handed to the engine at 01:00
+    longer = _run(market, last=T0 + 3 * HOUR).entries
+    assert longer[: len(short)] == short
+    handed = short[-1]
+    assert handed["handoff"]["outcome"] == X.HANDOFF_HANDED
+    assert [(e["event_type"], e["status"]) for e in handed["events"]] == [("INTENT", "QUEUED")]
+
+
+def test_a_missing_next_hour_expires_the_intent_at_that_slot_and_a_missing_decision_bar_is_recorded() -> None:
     gapped = F.Market(flow_phase=4.0, missing={CONTROL: frozenset({T0 - DELAY, T0 - DELAY + 23 * HOUR})})
-    last = T0 + 2 * DAY
-    chronology = _run(gapped, genesis=GENESIS, last=last)
-    after = next(e for e in chronology.entries if e["handoff"] is not None)
-    assert after["handoff"]["outcome"] == X.HANDOFF_EXPIRED and after["handoff"]["reasons"] == [X.HANDOFF_NEXT_HOUR_MISSING]
-    assert not any(ev["event_type"] == "ENTRY_EXECUTION" for e in chronology.entries for ev in e["events"])
+    for last in (T0 + HOUR, T0 + 2 * DAY):  # the missed slot at the head, and inside the chronology (S3-7)
+        chronology = _run(gapped, genesis=GENESIS, last=last)
+        missed = _entry(chronology, T0 + HOUR)
+        assert missed["bar"] == X.SLOT_BAR_ABSENT
+        assert missed["handoff"]["outcome"] == X.HANDOFF_EXPIRED and missed["handoff"]["reasons"] == [X.HANDOFF_NEXT_HOUR_MISSING]
+        assert missed["handoff"]["decided_at"] == M._jsonable(T0)
+        assert [e for e in chronology.entries if e["handoff"] is not None] == [missed]
+        assert not any(ev["event_type"] == "ENTRY_EXECUTION" for e in chronology.entries for ev in e["events"])
     absent = _entry(chronology, T0 + DAY)
     assert absent["bar"] == X.SLOT_BAR_ABSENT and absent["daily"]["outcome"] == X.DAILY_REFERENCE_BAR_MISSING
     assert absent["decision"] is None
@@ -674,55 +697,320 @@ def test_the_two_tracks_share_exogenous_inputs_and_differ_by_reference(market) -
 # --------------------------------------------------------------------------- #
 
 
-def test_the_chain_source_binds_each_family_to_the_receipts() -> None:
-    genesis = DAY_START + DELAY  # the first hour is the day before's last
-    hours = 2 * 24
-    records, groups = _capture(DAY_START - HOUR, hours + 1)
-    late_hour = DAY_START + 30 * HOUR  # admitted after its own decision, before the next daily cutoff
+CHAIN_GENESIS = DAY_START + DELAY  # the first hour is the day before's last
+CHAIN_HEAD = DAY_START + 2 * DAY + DELAY
+LATE_HOUR = DAY_START + 30 * HOUR  # admitted after its own decision, before the next daily cutoff
+
+
+@pytest.fixture(scope="module")
+def chain_world():
+    records, groups = _capture(DAY_START - HOUR, 2 * 24 + 1)
     for group in list(groups.values()):
         for attempt in list(group):
             native = next(r for r in records if r["record_sha256"] == attempt["native_record_sha256"])
-            if native["provider"] == "bitstamp" and native["observation_time"] == late_hour:
+            if native["provider"] == "bitstamp" and native["observation_time"] == LATE_HOUR:
                 group.remove(attempt)
                 groups.setdefault(DAY_START + 47 * HOUR + DELAY, []).append(attempt)
     groups = {k: v for k, v in groups.items() if v}
-    head = DAY_START + 2 * DAY + DELAY
-    chain = _chain(groups, genesis=genesis, head=head)
+    chain = _chain(groups, genesis=CHAIN_GENESIS, head=CHAIN_HEAD)
     kwargs = dict(plan=PLAN, chain=chain, attempts=_by_sha(groups), resolver=_resolver(records))
-    sessions = {}
-    for timeframe in ("1d", "1w", "1mo"):
-        derivations = []
-        start = DAY_START - DAY if timeframe == "1d" else None
-        if timeframe == "1d":
-            derivations = [R.derive_reference_sessions(IDENTITIES, timeframe="1d", session_start=start + k * DAY, **kwargs) for k in range(3)
-                           if B.session_origin("1d", start + k * DAY) <= head]
-        sessions[timeframe] = R.fix_reference_sessions(derivations, IDENTITIES, timeframe=timeframe, **kwargs)
-    days = [Q.derive_liquidation_day(day=(DAY_START - DAY + k * DAY).date(), **kwargs) for k in range(3)
-            if Q.day_origin((DAY_START - DAY + k * DAY).date()) <= head]
+    starts = [DAY_START - DAY + k * DAY for k in range(3)]
+
+    def fixed(identities):
+        daily = [R.derive_reference_sessions(identities, timeframe="1d", session_start=start, **kwargs) for start in starts]
+        return {tf: R.fix_reference_sessions(daily if tf == "1d" else [], identities, timeframe=tf, **kwargs) for tf in ("1d", "1w", "1mo")}
+
+    days = [Q.derive_liquidation_day(day=start.date(), **kwargs) for start in starts]
     liquidation = Q.fix_liquidation_days(days, **kwargs)
-    source = X.ChainInputSource(IDENTITIES, sessions=sessions, liquidation_days=liquidation, stage4=lambda _: {}, **kwargs)
-    decision = DAY_START + 2 * DAY + DELAY
+    bitstamp_daily = B.fix_session_bars(
+        [B.derive_session_bars(timeframe="1d", session_start=start, **kwargs) for start in starts], timeframe="1d", **kwargs
+    )
+    return {"kwargs": kwargs, "fixed": fixed, "sessions": fixed(IDENTITIES), "liquidation": liquidation, "bitstamp_daily": bitstamp_daily}
+
+
+def _chain_source(world, stage4=lambda _: {}, **changes):
+    values = dict(sessions=world["sessions"], liquidation_days=world["liquidation"], stage4=stage4, **world["kwargs"])
+    values.update(changes)
+    return X.ChainInputSource(IDENTITIES, **values)
+
+
+def test_the_chain_source_binds_each_family_to_the_receipts(chain_world) -> None:
+    source = _chain_source(chain_world)
+    decision = CHAIN_HEAD
     track, shared = source.daily_inputs(decision, CONTROL)
     assert track.decision_bar.timestamp == decision - DELAY - HOUR and track.decision_bar.ingested_at == decision - DELAY
     assert len(track.quality_hours) == 24  # the late hour counts at the daily cutoff (Q13)
     assert [bar.timestamp for bar in track.daily] == [DAY_START, DAY_START + DAY]
     assert dict(shared.reference_available) == {CONTROL: True, CANDIDATE: True}
     volumes = dict(shared.bitstamp_hourly_volume)
-    assert late_hour in volumes and all(bar.provider == "bitstamp" for bar in shared.spot_bars)
+    assert LATE_HOUR in volumes and all(bar.provider == "bitstamp" for bar in shared.spot_bars)
     assert shared.market_caps == () and shared.cvd_observations == ()
-    assert shared.liquidation_percentile["decision_time"] == C._iso(decision)  # stage 2's own record
+    assert shared.liquidation_record["decision_time"] == C._iso(decision)  # stage 2's own record
     _, again = source.daily_inputs(decision, CANDIDATE)
     assert again is shared
-    bars = X.chain_engine_bars(IDENTITIES, CONTROL, genesis_cutoff=genesis, last_decision=decision, **kwargs)
-    assert late_hour not in {bar.timestamp for bar in bars}  # absent at its own origin
-    chronology = X.run_track_chronology(role=CONTROL, engine_bars=bars, genesis_cutoff=genesis, last_decision=decision,
-                                        inputs=source, config=F.CONFIG)
+    bars = source.engine_bars(CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=decision)
+    assert bars == X.chain_engine_bars(IDENTITIES, CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=decision, **chain_world["kwargs"])
+    assert LATE_HOUR not in {bar.timestamp for bar in bars}  # absent at its own origin
+    chronology = X.run_track_chronology(role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=decision, inputs=source, config=F.CONFIG)
     final = chronology.entries[-1]
     assert final["daily"]["outcome"] == X.DAILY_DECIDED
     assert final["decision"]["shared_inputs_sha256"] == shared.sha256
     assert final["decision"]["envelope"]["complete"] is False  # warmup: nothing is invented
+    late = next(e for e in chronology.entries if e["observation_time"] == M._jsonable(LATE_HOUR))
+    assert late["bar"] == X.SLOT_BAR_ABSENT
     with pytest.raises(X.ChronologyRefused, match="stage 4 supplies no family"):
-        X.ChainInputSource(IDENTITIES, sessions=sessions, liquidation_days=liquidation, stage4=lambda _: {"generic": ()}, **kwargs).daily_inputs(decision, CONTROL)
+        _chain_source(chain_world, stage4=lambda _: {"generic": ()}).daily_inputs(decision, CONTROL)
+    with pytest.raises(X.ChronologyRefused, match="chain's genesis"):
+        source.engine_bars(CONTROL, genesis_cutoff=CHAIN_GENESIS + HOUR, last_decision=decision)
+
+
+def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
+    """S3-2: the engine bars come from the receipt-bound source, so an omitted bar is a different chronology."""
+
+    genuine = _chain_source(chain_world)
+
+    class Dropping(X.ChainInputSource):
+        def engine_bars(self, role, *, genesis_cutoff, last_decision):
+            bars = super().engine_bars(role, genesis_cutoff=genesis_cutoff, last_decision=last_decision)
+            return tuple(bar for bar in bars if bar.timestamp != DAY_START + 5 * HOUR)
+
+    dropping = Dropping(IDENTITIES, sessions=chain_world["sessions"], liquidation_days=chain_world["liquidation"],
+                        stage4=lambda _: {}, **chain_world["kwargs"])
+    last = DAY_START + DAY + DELAY
+    alternate = X.run_track_chronology(role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=last, inputs=dropping, config=F.CONFIG)
+    with pytest.raises(X.ChronologyRefused, match="differs from the recomputation"):
+        X.verify_track_chronology(alternate.entries, role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=last, inputs=genuine,
+                                  config=F.CONFIG)
+    verified = X.verify_track_chronology(
+        X.run_track_chronology(role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=last, inputs=genuine, config=F.CONFIG).entries,
+        role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=last, inputs=genuine, config=F.CONFIG,
+    )
+    assert verified.head_sha256 != alternate.head_sha256
+
+
+def test_fixed_reference_stores_must_belong_to_the_sources_identities(chain_world) -> None:
+    """S3-3: a store derived with the roles' providers swapped is refused."""
+
+    swapped = (R.synthetic_single_provider(CONTROL, "coinbase"), R.synthetic_single_provider(CANDIDATE, "bitstamp"))
+    with pytest.raises(X.ChronologyRefused, match="other reference identities"):
+        _chain_source(chain_world, sessions=chain_world["fixed"](swapped))
+    record = R.read_fixed_reference_sessions(chain_world["sessions"]["1d"], decision_time=CHAIN_HEAD, chain=chain_world["kwargs"]["chain"])
+    with pytest.raises(R.ReferenceRefused, match="another"):
+        R.session_bars(record, swapped[0])
+
+
+def test_shared_inputs_cannot_change_under_their_digest(market) -> None:
+    """S3-4: every family is held immutably, and stage 2's mapping as canonical text."""
+
+    liquidation = dict(market.liquidation(T0))
+    shared = market.shared(T0, liquidation_percentile=liquidation, funding_rates=list(market.funding[:3]))
+    digest = shared.sha256
+    liquidation["liquidation_percentile"] = "99"
+    copy_ = shared.liquidation_record
+    copy_["liquidation_percentile"] = "1"
+    assert shared.liquidation_record == market.liquidation(T0) and isinstance(shared.liquidation_percentile, str)
+    assert isinstance(shared.funding_rates, tuple) and shared.as_record()["record_sha256"] == digest
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        shared.liquidation_percentile = "{}"
+    with pytest.raises(M.CompositionRefused, match="FundingRate records only"):
+        market.shared(T0, funding_rates=(object(),))
+
+
+def test_q44_perp_volume_has_one_timeframe_and_daily_takes_bitstamps_daily_sessions(chain_world) -> None:
+    from btc_predictor.data import PerpVolume
+
+    def perp(timeframe, stamp):
+        return PerpVolume(observation_time=stamp, exchange="binance", symbol="BTCUSDT", timeframe=timeframe, volume=Decimal("10"),
+                          volume_unit="BTC", notional_usd=Decimal("650000"), provider="binance", source="fixture",
+                          available_at=stamp + HOUR, ingested_at=stamp + HOUR)
+
+    daily = lambda _: {"perp_volumes": (perp("1d", DAY_START),)}  # noqa: E731
+    with pytest.raises(X.ChronologyRefused, match="fixed daily sessions"):
+        _chain_source(chain_world, stage4=daily).daily_inputs(CHAIN_HEAD, CONTROL)
+    _, shared = _chain_source(chain_world, stage4=daily, bitstamp_daily=chain_world["bitstamp_daily"]).daily_inputs(CHAIN_HEAD, CONTROL)
+    assert [(bar.timeframe, bar.timestamp, bar.provider) for bar in shared.spot_bars] == [("1d", DAY_START, "bitstamp"), ("1d", DAY_START + DAY, "bitstamp")]
+    mixed = lambda _: {"perp_volumes": (perp("1d", DAY_START), perp("1h", DAY_START))}  # noqa: E731
+    with pytest.raises(X.ChronologyRefused, match="mix timeframes"):
+        _chain_source(chain_world, stage4=mixed).daily_inputs(CHAIN_HEAD, CONTROL)
+    with pytest.raises(M.CompositionRefused, match="mix timeframes"):
+        M.SharedInputs(decision_time=CHAIN_HEAD, perp_volumes=(perp("1d", DAY_START), perp("1h", DAY_START)),
+                       reference_available=((CONTROL, True), (CANDIDATE, True)))
+
+
+def test_a_registered_authorized_builder_binds_at_use_and_its_output_is_checked(chain_world) -> None:
+    """S3-6: R1 freezes the interface; another builder binds through its own registry."""
+
+    @dataclasses.dataclass(frozen=True)
+    class Midpoint:
+        name: str = "TEST_TWO_PROVIDER_MIDPOINT_V1"
+        synthetic: bool = False
+        forge: bool = False
+
+        def validate_settings(self, settings, planned_providers):
+            assert set(settings["providers"]) <= planned_providers
+
+        def build(self, settings, hour, provider_records):
+            chosen = sorted((r for r in provider_records if r["provider"] in settings["providers"]), key=lambda r: r["provider"])
+            if len(chosen) != 2:
+                return None
+            mid = {f: (chosen[0][f] + chosen[1][f]) / 2 for f in ("open", "high", "low", "close")}
+            sources = [r["record_sha256"] for r in chosen]
+            return {**mid, "source_native_sha256s": ["0" * 64] if self.forge else sources}
+
+        def contract(self):
+            return {"builder": self.name, "rule": "the mean of two providers' prices", "forge": self.forge}
+
+    registry = R.builder_registry([Midpoint()])
+    identity = R.ReferenceIdentity(CONTROL, Midpoint.name, json.dumps({"providers": ["bitstamp", "coinbase"]}, sort_keys=True),
+                                   registry.contract_sha256(Midpoint.name))
+    kwargs = chain_world["kwargs"]
+    built = R.reference_hours((identity,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=2, registry=registry, **kwargs)
+    hour = built.by_role[CONTROL][DAY_START]
+    assert hour["identity_sha256"] == identity.identity_sha256 and len(hour["source_native_sha256s"]) == 2
+    with pytest.raises(R.ReferenceRefused, match="no builder"):
+        R.reference_hours((identity,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, **kwargs)
+    forging = R.builder_registry([Midpoint(forge=True)])
+    with pytest.raises(R.ReferenceRefused, match="another contract"):
+        R.reference_hours((identity,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=forging, **kwargs)
+    forged = R.ReferenceIdentity(CONTROL, Midpoint.name, identity.settings_json, forging.contract_sha256(Midpoint.name))
+    with pytest.raises(R.ReferenceRefused, match="cites only selected"):
+        R.reference_hours((forged,), cutoff=CHAIN_HEAD, first_hour=DAY_START, hour_count=1, registry=forging, **kwargs)
+    with pytest.raises(R.ReferenceRefused, match="only from builder_registry"):
+        R.BuilderRegistry(())
+
+
+def test_q41_never_admits_a_short_history() -> None:
+    """S3-5: the owner's own history insufficiency is not a missing ratio."""
+
+    from btc_predictor.features.setup import BullishResetInput, detect_bullish_reset
+
+    reset = detect_bullish_reset(
+        BullishResetInput(regime_score=Decimal(60), trend_score=Decimal(60), correction_from_local_high_fraction=Decimal("0.1"),
+                          funding_health_history=(Decimal(50),), oi_health_history=(Decimal(50),) * 6,
+                          flow_accel_history=(Decimal("0.01"),) * 6, structure_score=Decimal(70), entry_trigger_confirmed=True,
+                          entry_conviction_score=Decimal(85), risk_reward=None),
+        requirements=F.CONFIG.setup_requirements.bullish_reset,
+    )
+    assert "BULLISH_RESET_FUNDING_HEALTH_HISTORY_INSUFFICIENT" in reset.reason_codes
+    assert M.detector_missing_inputs(reset) == ("risk_reward",)
+    assert not M.detector_evaluable(reset, ratio_resolved=True)
+
+
+def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> None:
+    from btc_predictor.features import entry, flow, hold, positioning, regime, setup, trend, volatility
+    from btc_predictor.features.add import AddScoreInput
+    from btc_predictor.signals.hard_veto import HardVetoInput
+
+    inputs = (trend.TrendScoreInput, flow.FlowScoreInput, positioning.PositioningScoreInput, volatility.OrderlinessScoreInput,
+              volatility.VolatilityScoreInput, regime.RegimeScoreInput, regime.RegimeSmoothingInput, volatility.StressFlagInput,
+              positioning.CrowdingFlagInput, volatility.CapitulationFlagInput, volatility.EuphoriaFlagInput, entry.EntryConvictionInput,
+              setup.BullTrendContinuationInput, setup.BullishResetInput, setup.CapitulationReversalInput, setup.BearishDistributionInput,
+              HardVetoInput, hold.HoldScoreInput, AddScoreInput)
+    missing = [f"{cls.__name__}.{f.name}" for cls in inputs for f in dataclasses.fields(cls) if f"{cls.__name__}.{f.name}" not in M.PRODUCERS]
+    assert missing == []
+    contract = M.composition_contract()
+    assert contract["producers"] == dict(sorted(M.PRODUCERS.items()))
+    order = contract["order"]
+    position = {step.split(":")[0]: index for index, step in enumerate(order)}
+    assert position["geometry"] < position["structure"] < position["entry conviction and its bucket"] < position["detectors"]
+
+
+@pytest.mark.parametrize("case", ["only_at_t_minus_14", "run_from_t_minus_15", "unknown_before_run", "stale_only"])
+def test_the_capitulation_cases_reach_the_setup_comparison_and_eligibility(market, case) -> None:
+    """S3-10, R8-3: each episode case through the detector vector and permission."""
+
+    known = {T0 - k * DAY: False for k in range(1, 30)}
+    flags, expected = {
+        "only_at_t_minus_14": ({**known, T0 - 14 * DAY: True}, (True, T0 - 14 * DAY, True)),
+        "run_from_t_minus_15": ({**known, T0 - 15 * DAY: True, T0 - 14 * DAY: True}, (True, T0 - 15 * DAY, True)),
+        "unknown_before_run": ({**known, T0 - 13 * DAY: True, T0 - 14 * DAY: None}, (True, None, False)),
+        "stale_only": ({**known, T0 - 15 * DAY: True}, (False, None, True)),
+    }[case]
+    decision = M.compose_daily_decision(market.track(CONTROL, T0), market.shared(T0), _warm_state(capitulation_flags=flags), config=F.CONFIG)
+    item = decision.record["setups"][CAPITULATION_REVERSAL_SETUP]
+    inputs = item["record"]["inputs"]
+    flagged, start, evaluable = expected
+    assert inputs["capitulation_flagged"] is flagged
+    assert inputs["capitulation_detected_at"] == (start.isoformat() if start is not None else None)
+    assert item["evaluable"] is evaluable and item["state"] == M.NOT_DETECTED
+    permission = decision.record["permission"]
+    if evaluable:
+        assert permission["state"] == M.PERMITTED  # the Bull Trend Continuation entry stands
+    else:
+        assert permission["state"] == M.NOT_COMPARABLE and "setup_eligibility" in permission["unresolved"]
+
+
+def test_a_trail_then_its_add_run_through_the_engine_on_q42s_clock(market, monkeypatch) -> None:
+    """S3-10, R4-3, Q42: TRAIL decided at 00:05, handed at 01:00, executed on the 01:00 bar;
+    the ADD's risk rechecked at that bar's callback, handed at 03:00, executed on the 03:00 bar."""
+
+    from btc_predictor.backtest.engine import BacktestIntent
+    from btc_predictor.features.add import AddScoreInput, calculate_add_score, risk_improvement_component_score
+    from btc_predictor.risk.buffer import volatility_buffer_for_invalidation
+    from btc_predictor.risk.exposure import calculate_risk_at_stop
+    from btc_predictor.risk.trailing import HIGHER_LOW, ConfirmedTrailingStructure, trail_stop_for_position
+    from btc_predictor.risk.tranches import next_tranche_for_position
+    from btc_predictor.signals.add_requirements import add_requirements_from_results
+
+    real = M.compose_daily_decision
+    day = T0 + DAY
+    md = dict(F.CONFIG.run_metadata())
+
+    def with_trail(track, shared, state, **kwargs):
+        decision = real(track, shared, state, **kwargs)
+        if track.decision_time != day:
+            return decision
+        lifecycle, price, nav = state.lifecycle, track.decision_bar.close, state.nav
+        assert lifecycle.quantity > 0
+        armed = next(iter(state.armed.values()))
+        structure = ConfirmedTrailingStructure(
+            structure_id="test:higher-low", source_feature_id="HIGHER_LOW_TRIGGER", direction="long", structure_type=HIGHER_LOW,
+            price=(lifecycle.stop_price + price) / 2, level_timestamp=day - DAY, detected_at=day, config_metadata=md)
+        buffer = volatility_buffer_for_invalidation({}, atr=Decimal("1"), atr_multiplier=F.CONFIG.stop_buffers.atr_multiplier,
+                                                    atr_window=F.CONFIG.stop_buffers.atr_period, config_metadata=md)
+        trail = trail_stop_for_position(lifecycle, structure=structure, buffer=buffer, current_price=price, as_of=day)
+        assert trail.advanced
+
+        def risk(tranches, stop):
+            return calculate_risk_at_stop(tranches, stop_price=stop, nav=nav, direction="long", config=F.CONFIG, config_metadata=md)
+
+        tranche = next_tranche_for_position(lifecycle, armed.position_size, entry_price=price, config=F.CONFIG, config_metadata=md)
+        improvement = risk_improvement_component_score(current_risk=risk(lifecycle.tranches, lifecycle.stop_price).risk_at_stop,
+                                                       proposed_risk=risk(lifecycle.tranches, trail.stop_price).risk_at_stop)
+        score = calculate_add_score(AddScoreInput(new_structure_score=Decimal(95), flow_score=Decimal(95), positioning_score=Decimal(95),
+                                                  momentum_score=Decimal(95), risk_improvement_score=improvement.score), strategy_config=F.CONFIG)
+        projected = risk((*lifecycle.tranches, {"tranche_id": "projected_add", "quantity": tranche.allocation.quantity, "entry_price": price}),
+                         trail.stop_price)
+        requirements = add_requirements_from_results(
+            lifecycle=lifecycle, current_price=price, add_score=score, risk_improvement=improvement, projected_risk_at_stop=projected,
+            new_structural_confirmation=True, regime_supportive=True, flow_supportive=True, positioning_healthy=True, strategy_config=F.CONFIG)
+        assert not requirements.blocked
+        add = BacktestIntent(action="ADD", direction="long", requirements=requirements, source_id=f"r1:test:add:{day.isoformat()}")
+        pending = M.PendingAdd(decision_time=day, intent=add, trail_eligible_bar=day - DELAY + HOUR, stop_price=trail.stop_price,
+                               opened_at=lifecycle.opened_at, quantity=lifecycle.quantity, armed=armed)
+        intent = BacktestIntent(action="TRAIL", direction="long", trailing_stop=trail, source_id=f"r1:test:trail:{day.isoformat()}")
+        return dataclasses.replace(decision, intent=intent, pending_add=pending, trail_inputs=(structure, buffer, price))
+
+    monkeypatch.setattr(M, "compose_daily_decision", with_trail)
+    chronology = _run(market, last=day + 5 * HOUR)
+    assert _entry(chronology, day)["decided_intent"]["action"] == "TRAIL"
+    handed = _entry(chronology, day + HOUR)  # the 00:00 bar's callback
+    assert handed["handoff"]["outcome"] == X.HANDOFF_HANDED and handed["handoff"]["intent"]["action"] == "TRAIL"
+    # stamped at the engine's queue time, the bar's close, with the decided stop (Q42)
+    restamped = handed["handoff"]["intent"]["trailing_stop"]
+    assert restamped["evaluated_at"] == M._jsonable(day - DELAY + HOUR)
+    assert restamped["stop_price"] == _entry(chronology, day)["decided_intent"]["trailing_stop"]["stop_price"]
+    trail_slot = _entry(chronology, day + 2 * HOUR)  # the 01:00 bar: the trail executes, then the ADD is rechecked
+    assert [e["action"] for e in trail_slot["events"] if e["event_type"] != "STOP_EXECUTION"] == ["TRAIL"]
+    assert trail_slot["followup"]["outcome"] == M.FOLLOWUP_ADD_EMITTED and trail_slot["followup"]["recheck"]["within_maximum"]
+    assert trail_slot["decided_intent"]["action"] == "ADD"
+    add_handed = _entry(chronology, day + 3 * HOUR)  # the 02:00 bar's callback hands the ADD
+    assert add_handed["handoff"]["outcome"] == X.HANDOFF_HANDED and add_handed["handoff"]["intent"]["action"] == "ADD"
+    executed = _entry(chronology, day + 4 * HOUR)  # the 03:00 bar, not the 04:00 one
+    assert executed["observation_time"] == M._jsonable(day - DELAY + 3 * HOUR)
+    (fill,) = [e for e in executed["events"] if e["event_type"] == "ADD_EXECUTION"]
+    assert fill["status"] == "EXECUTED"
+    assert X.stop_in_force(chronology, day - DELAY + 2 * HOUR)["installer"]["event"] == "STOP_MOVE"  # effective at the next open
 
 
 def test_the_contracts_are_sealed() -> None:
