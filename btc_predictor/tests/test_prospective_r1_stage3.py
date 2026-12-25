@@ -826,6 +826,29 @@ def test_the_chain_source_binds_each_family_to_the_receipts(chain_world) -> None
         source.engine_bars(CONTROL, genesis_cutoff=CHAIN_GENESIS + HOUR, last_decision=decision)
 
 
+def test_the_chain_source_is_one_snapshot_fixed_at_construction(chain_world) -> None:
+    """S3R3-2 and S3R3-3: later changes to the caller's evidence never reach it, and nothing
+    on it can be reassigned; Q44's cadence is read from the bound plan."""
+
+    from btc_predictor.research import prospective_source_integrity as si
+
+    kwargs = dict(chain_world["kwargs"])
+    records = dict(kwargs["resolver"].records)
+    caller = si.PersistedEvidenceResolver(records=records)
+    source = _chain_source(chain_world, resolver=caller)
+    fresh_before = _chain_source(chain_world).daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    late = next(sha for sha, record in records.items() if record.get("provider") == "bitstamp" and record.get("observation_time") == LATE_HOUR)
+    del records[late]  # the caller's evidence changes after construction
+    assert source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == fresh_before
+    with pytest.raises(X.ChronologyRefused, match="fixed at construction"):
+        source.perp_timeframe = "1h"
+    with pytest.raises(X.ChronologyRefused, match="fixed at construction"):
+        source.resolver = caller
+    assert source.perp_timeframe is None  # the bound plan names no perp volume
+    with pytest.raises(X.ChronologyRefused, match="certified PersistedEvidenceResolver"):
+        _chain_source(chain_world, resolver=type("Other", (), {"resolve": caller.resolve})())
+
+
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
     """S3-2: the engine bars come from the receipt-bound source, so an omitted bar is a different chronology."""
 
@@ -1023,6 +1046,13 @@ def test_the_builder_digest_keeps_each_values_type() -> None:
     with pytest.raises(R.ReferenceRefused, match="no longer matches"):
         registry.resolve(Typed.name, digest)
     assert R._typed([1, 1.0, True, None]) == ["list", [["int", 1], ["float", "1.0"], ["bool", True], ["None", None]]]
+    # S3R3-1: a mapping's order is kept, and a timestamp must already be UTC
+    assert R._typed({"bitstamp": 1, "coinbase": 2}) != R._typed({"coinbase": 2, "bitstamp": 1})
+    from datetime import timezone as tz
+
+    assert R._typed(datetime(2025, 1, 1, tzinfo=UTC))[0] == "datetime"
+    with pytest.raises(R.ReferenceRefused, match="held on UTC"):
+        R._typed(datetime(2025, 1, 1, 2, tzinfo=tz(timedelta(hours=2))))
 
 
 def test_a_builder_cannot_change_after_registration_or_alter_its_evidence(chain_world) -> None:
@@ -1122,6 +1152,28 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
             keys = [f"{name}.{p}" for p in inspect.signature(owner).parameters]
         missing.extend(key for key in keys if key not in M.PRODUCERS)
     assert missing == []
+    # S3R3-4: no owner call forwards **fields unseen, and each entry agrees with the calls:
+    # an argument some call passes is never described as the owner's default alone, and
+    # one no call passes says it is left at the default (or absent, None)
+    passed: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in called:
+            assert all(keyword.arg is not None for keyword in node.keywords), f"{node.func.id} is called with **"
+            owner = getattr(M, node.func.id)
+            name = owner.__name__ if isinstance(owner, type) else node.func.id
+            params = [f.name for f in dataclasses.fields(owner)] if isinstance(owner, type) else list(inspect.signature(owner).parameters)
+            passed.setdefault(name, set()).update(params[: len(node.args)])
+            passed[name].update(keyword.arg for keyword in node.keywords)
+    wrong = []
+    for key, text in M.PRODUCERS.items():
+        owner, _, param = key.partition(".")
+        if owner not in passed:
+            continue
+        if param in passed[owner] and text == "the owner's default":
+            wrong.append(key)
+        if param not in passed[owner] and "default" not in text and not text.startswith("None"):
+            wrong.append(key)
+    assert wrong == []
     assert all(f"permission.{name}" in M.PRODUCERS for name in M.TRADE_ELIGIBILITY_INPUTS)
     contract = M.composition_contract()
     assert contract["producers"] == dict(sorted(M.PRODUCERS.items()))

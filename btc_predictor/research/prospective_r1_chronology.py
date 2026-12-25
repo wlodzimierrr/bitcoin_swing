@@ -46,6 +46,7 @@ from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_liquidation as Q
 from btc_predictor.research import prospective_r1_reference as R
+from btc_predictor.research import prospective_source_integrity as _source_integrity
 
 CHRONOLOGY_VERSION = "PROSPECTIVE_TRACK_CHRONOLOGY_V1"
 SLOT_ENTRY_VERSION = "PROSPECTIVE_TRACK_SLOT_V1"
@@ -620,19 +621,35 @@ class ChainInputSource:
             raise ChronologyRefused("the capture plan names several perp-volume timeframes; Q44 allows one")
         if perp - {"1h", "1d"}:
             raise ChronologyRefused("SPOT_DOMINANCE's Bitstamp side is wired for 1h and 1d perp volume (Q38, Q44)")
-        self.perp_timeframe = next(iter(perp)) if perp else None
-        if self.perp_timeframe == "1d" and bitstamp_daily is None:
+        if perp == {"1d"} and bitstamp_daily is None:
             raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
         self._plan_json = json.dumps(plan, sort_keys=True)
         self.chain = chain
-        self.attempts = attempts
-        self.resolver = resolver
+        # S3R3-2: one coherent snapshot of the evidence, taken now; nothing the caller
+        # changes later reaches a decision, so a replay never depends on this source's history
+        if not isinstance(resolver, _source_integrity.PersistedEvidenceResolver):
+            raise ChronologyRefused("the chain source reads the certified PersistedEvidenceResolver")
+        self.attempts = copy.deepcopy(dict(attempts))
+        self.resolver = _source_integrity.PersistedEvidenceResolver(records=copy.deepcopy(dict(resolver.records)))
         self.sessions = dict(sessions)
         self.liquidation_days = liquidation_days
         self.stage4 = stage4
         self.bitstamp_daily = bitstamp_daily
         self._shared: dict[datetime, M.SharedInputs] = {}
         self._decision_hours: dict[datetime, R.ReferenceHours] = {}
+        self._frozen = True
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if getattr(self, "_frozen", False):
+            raise ChronologyRefused("a chain source is fixed at construction")
+        object.__setattr__(self, name, value)
+
+    @property
+    def perp_timeframe(self) -> str | None:
+        """Q44's one cadence, read from the chain-bound plan itself at every use (S3R3-3)."""
+
+        perp = {identity["timeframe"] for identity in C.plan_identities(self.plan, C.FAMILY_PERP_VOLUME)}
+        return next(iter(perp)) if perp else None
 
     @property
     def plan(self) -> dict[str, Any]:

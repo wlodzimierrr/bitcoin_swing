@@ -1582,17 +1582,23 @@ class _DailyRun:
 
     # -- structure, after the stop ------------------------------------------------------
 
-    def _structure_kwargs(self) -> dict[str, Any]:
-        return {
-            "version": STRUCTURE_SCORE_CONTRACT_VERSION,
-            "weights": dict(self.config.scoring_weights.structure_score),
-            "entry_location_full_score_distance_fraction": self.config.price_levels.entry_location_full_score_distance_fraction,
-            "entry_location_zero_score_distance_fraction": self.config.price_levels.entry_location_zero_score_distance_fraction,
-            "rr_minimum": self.config.price_levels.rr_minimum,
-            "rr_preferred_min": self.config.price_levels.rr_preferred_min,
-            "rr_preferred_max": self.config.price_levels.rr_preferred_max,
-            "config_metadata": self.metadata,
-        }
+    def _structure_score(self, stop_price: Decimal, strength: Any = None) -> Any:
+        """The structure owner at P_t under ``stop_price``, every argument explicit (S3R3-4)."""
+
+        return calculate_structure_score_from_clusters(
+            self.clusters,
+            entry_price=self.price,
+            stop_price=stop_price,
+            version=STRUCTURE_SCORE_CONTRACT_VERSION,
+            level_strength_result=strength,
+            weights=dict(self.config.scoring_weights.structure_score),
+            entry_location_full_score_distance_fraction=self.config.price_levels.entry_location_full_score_distance_fraction,
+            entry_location_zero_score_distance_fraction=self.config.price_levels.entry_location_zero_score_distance_fraction,
+            rr_minimum=self.config.price_levels.rr_minimum,
+            rr_preferred_min=self.config.price_levels.rr_preferred_min,
+            rr_preferred_max=self.config.price_levels.rr_preferred_max,
+            config_metadata=self.metadata,
+        )
 
     def _structure(self, geometry: dict[str, Any]) -> Decimal | None:
         complete = geometry["complete_stop_setups"]
@@ -1616,13 +1622,7 @@ class _DailyRun:
         for setup in complete:
             result = self._keep(
                 f"structure:{setup}",
-                calculate_structure_score_from_clusters(
-                    self.clusters,
-                    entry_price=self.price,
-                    stop_price=geometry["per_setup"][setup]["stop"].stop_price,
-                    level_strength_result=strength,
-                    **self._structure_kwargs(),
-                ),
+                self._structure_score(geometry["per_setup"][setup]["stop"].stop_price, strength),
             )
             scores.add(result.score if result.complete else None)
         if len(scores) != 1:
@@ -1633,7 +1633,7 @@ class _DailyRun:
         """The structure owner's own support selection at ``stop_price``, then the level
         inputs and level strength for that support (Q35: level reaction and volume)."""
 
-        probe = calculate_structure_score_from_clusters(self.clusters, entry_price=self.price, stop_price=stop_price, **self._structure_kwargs())
+        probe = self._structure_score(stop_price)
         support_id = probe.selection.support_cluster_id
         support = next((cluster for cluster in self.clusters.clusters if cluster.cluster_id == support_id), None)
         if support is None:
@@ -1656,9 +1656,7 @@ class _DailyRun:
 
     def structure_score_at(self, stop_price: Decimal) -> tuple[Any, Any | None, Any, tuple[str, ...]]:
         probe, strength, causes = self.support_structure(stop_price)
-        result = calculate_structure_score_from_clusters(
-            self.clusters, entry_price=self.price, stop_price=stop_price, level_strength_result=strength, **self._structure_kwargs()
-        )
+        result = self._structure_score(stop_price, strength)
         return probe, strength, result, causes
 
     def _swing_members(self, cluster: Any) -> list[Any]:
@@ -2263,8 +2261,19 @@ class _ManagementRun:
             trail_inputs = (self.structure, self.results["trailing_buffer"], self.price)
         return {"envelope": envelope, "record": record, "trail_inputs": trail_inputs}, intent, pending
 
-    def _intent(self, action: str, **fields: Any) -> BacktestIntent:
-        return BacktestIntent(action=action, direction=self.lifecycle.direction, source_id=f"r1:{self.run_.role}:{action.lower()}:{self.t.isoformat()}", **fields)
+    def _intent(
+        self, action: str, *, exit_reason: str | None = None, trim_signal: Any = None, trailing_stop: Any = None, requirements: Any = None
+    ) -> BacktestIntent:
+        # every field explicit, so the producer inventory reads each one (S3R3-4)
+        return BacktestIntent(
+            action=action,
+            direction=self.lifecycle.direction,
+            exit_reason=exit_reason,
+            trim_signal=trim_signal,
+            trailing_stop=trailing_stop,
+            requirements=requirements,
+            source_id=f"r1:{self.run_.role}:{action.lower()}:{self.t.isoformat()}",
+        )
 
     def _structure_at(self, label: str, stop_price: Decimal, component: str) -> Decimal | None:
         probe, strength, result, causes = self.run_.structure_score_at(stop_price)
@@ -3010,13 +3019,13 @@ PRODUCERS: dict[str, str] = {
     "BacktestIntent.entry_conviction": "conviction.score; the owner's default",
     "BacktestIntent.entry_zone_lower": "P_t; the owner's default",
     "BacktestIntent.entry_zone_upper": "P_t; the owner's default",
-    "BacktestIntent.exit_reason": "the owner's default",
+    "BacktestIntent.exit_reason": "the owner's default (entry); exit_rules_for_position's first exit reason (EXIT)",
     "BacktestIntent.initial_stop": "stop; the owner's default",
-    "BacktestIntent.requirements": "the owner's default",
+    "BacktestIntent.requirements": "the owner's default (entry); add_requirements_from_results (ADD)",
     "BacktestIntent.source_id": "f'r1:{role}:entry:{the decision.isoformat()}'; f'r1:{the decision's role}:{action.lower()}:{the decision.isoformat()}'",
-    "BacktestIntent.trailing_stop": "the owner's default",
+    "BacktestIntent.trailing_stop": "the owner's default (entry); trail_stop_for_position (TRAIL), stamped at the hand-off by retime_trail (Q42)",
     "BacktestIntent.trim_fraction": "the owner's default",
-    "BacktestIntent.trim_signal": "the owner's default",
+    "BacktestIntent.trim_signal": "the owner's default (entry); trim_rules_from_results (TRIM)",
     "ConfirmedTrailingStructure.config_metadata": "the frozen configuration's run metadata",
     "ConfirmedTrailingStructure.detected_at": 'higher_low.detected_at',
     "ConfirmedTrailingStructure.direction": 'lifecycle.direction',

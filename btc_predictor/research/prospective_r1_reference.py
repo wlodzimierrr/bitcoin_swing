@@ -171,8 +171,9 @@ class BuilderRegistry:
 
 
 def _typed(value: Any) -> Any:
-    """A type-preserving canonical form: every value carries its own type, so
-    ``Decimal("1")``, ``"1"``, ``1`` and ``1.0`` never share a digest (S3R2-1)."""
+    """A type- and order-preserving form: every value carries its own type, a mapping
+    keeps its order and a timestamp must be UTC, so no two configurations a builder can
+    tell apart share a digest (S3R2-1, S3R3-1). Anything else refuses."""
 
     kind = type(value)
     if value is None or kind is bool or kind is int or kind is str:
@@ -182,16 +183,18 @@ def _typed(value: Any) -> Any:
     if kind is float:
         return ["float", repr(value)]
     if kind is datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ReferenceRefused("a builder holds a naive datetime")
-        return ["datetime", value.astimezone(timezone.utc).isoformat()]
+        # only the immutable UTC singleton: any other zone could read differently from the
+        # UTC instant the digest would record (S3R3-1)
+        if value.tzinfo is not timezone.utc:
+            raise ReferenceRefused("a builder's datetime is held on UTC")
+        return ["datetime", value.isoformat()]
     if kind is date:
         return ["date", value.isoformat()]
     if kind is list or kind is tuple:
         return [kind.__name__, [_typed(item) for item in value]]
     if kind is dict:
-        items = [[_typed(key), _typed(item)] for key, item in value.items()]
-        return ["dict", sorted(items, key=lambda pair: json.dumps(pair, sort_keys=True))]
+        # insertion order kept: a builder may read a mapping in order (S3R3-1)
+        return ["dict", [[_typed(key), _typed(item)] for key, item in value.items()]]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return [
             f"dataclass:{type(value).__module__}.{type(value).__qualname__}",
