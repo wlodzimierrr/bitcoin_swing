@@ -1,0 +1,645 @@
+"""POSTP1-001V2R1 stage 3: each track's recomputed chronology and its stop in force.
+
+Design references: RR5, R2-4, R3-3 with Q14, R4-3, RR3, and V1's two-track rules
+(``INITIAL_PORTFOLIO_STATE``, ``ALLOW_NATURAL_STATE_DIVERGENCE``).
+
+- **The execution owner** is the Phase-1 engine, ``run_backtest``, over the
+  track's engine bars from the epoch's genesis, with R1's daily composition as
+  its strategy (R3-3). Per bar it charges funding, resolves the resting stop,
+  then the pending intent, marks NAV at the close, and calls the strategy at the
+  bar's decision instant on the receipt clock (R4-3).
+- **The callback.** At a daily decision instant the composition decides on the
+  track's inputs and the pre-slot state the engine exposes (NAV marked at the
+  decision bar, the lifecycle). At every callback a deferred ``ADD`` is resolved
+  first (R4-3). A decision and its later execution are separate records (RR3).
+- **The chronology is recomputed, never presented (R2-4).** Every scheduled
+  hourly slot of the frozen schedule has one entry, a slot without a bar or a
+  transition included. Each entry binds its predecessor's digest, the slot, the
+  engine events resolved at the slot's instant in the engine's own order (a
+  resting stop before a pending execution before the strategy's new intent), the
+  daily decision or its absence, the follow-up, and the state after the bar.
+  Replay recomputes the whole track from genesis and compares every entry; a
+  presented chronology is never trusted, so an alternate, consistently rehashed
+  presentation refuses.
+- **The stop in force** at an hourly bar's open is the recomputed state after
+  every execution resolved before that bar: the entry of the hour before. Its
+  installer is the latest accepted ``ENTER`` or ``STOP_MOVE`` of the open
+  episode; after an ``EXIT`` there is none (RR5).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import InitVar, dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any, Callable, Mapping, Protocol, Sequence
+
+from btc_predictor.backtest.engine import BacktestContext, BacktestIntent, run_backtest
+from btc_predictor.config.strategy import StrategyConfig
+from btc_predictor.data.ohlcv import OhlcvBar
+from btc_predictor.portfolio.state_machine import ENTER, EXIT, STOP_MOVE
+from btc_predictor.research import prospective_integration_corpus as _v1
+from btc_predictor.research import prospective_r1_bars as B
+from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_liquidation as Q
+from btc_predictor.research import prospective_r1_reference as R
+
+CHRONOLOGY_VERSION = "PROSPECTIVE_TRACK_CHRONOLOGY_V1"
+SLOT_ENTRY_VERSION = "PROSPECTIVE_TRACK_SLOT_V1"
+STATE_VERSION = "PROSPECTIVE_TRACK_STATE_V1"
+
+TRACK_BY_ROLE = {
+    _v1.CONTROL_REFERENCE_ROLE: _v1.CONTROL_TRACK,
+    _v1.CANDIDATE_REFERENCE_ROLE: _v1.CANDIDATE_TRACK,
+}
+STARTING_NAV = Decimal(_v1.INITIAL_PORTFOLIO_STATE["nav"])
+
+SLOT_BAR_PRESENT = "BAR_PRESENT"
+SLOT_BAR_ABSENT = "BAR_ABSENT_AT_ORIGIN"
+DAILY_DECIDED = "DECIDED"
+HANDOFF_VERSION = "PROSPECTIVE_INTENT_HANDOFF_V1"
+HANDOFF_HANDED = "HANDED"
+HANDOFF_EXPIRED = "EXPIRED"
+HANDOFF_STALE = "STALE"
+HANDOFF_NEXT_HOUR_MISSING = "FIRST_ELIGIBLE_BAR_MISSING"
+HANDOFF_STATE_CHANGED = "POSITION_STATE_CHANGED_BEFORE_EXECUTION"
+DAILY_REFERENCE_BAR_MISSING = "DECISION_REFERENCE_BAR_MISSING"
+
+_HOUR = timedelta(hours=1)
+
+
+class ChronologyRefused(ValueError):
+    """A chronology R1 refuses to run, present or read."""
+
+
+class DailyInputSource(Protocol):
+    """Supplies one track's inputs at a daily decision instant."""
+
+    def daily_inputs(self, decision_time: datetime, role: str) -> tuple[M.TrackInputs, M.SharedInputs]: ...
+
+
+# ---------------------------------------------------------------------------
+# The slot census
+# ---------------------------------------------------------------------------
+
+
+def first_slot_hour(genesis_cutoff: datetime) -> datetime:
+    """The first hour whose own hourly decision is at or after the genesis (Q32)."""
+
+    genesis = M._utc(genesis_cutoff, "genesis cutoff")
+    hour = genesis - _v1.DECISION_DELAY - _HOUR
+    if hour != hour.replace(minute=0, second=0, microsecond=0) or _v1.decision_time_for(hour, _v1.STOP_HOURLY_CADENCE) != genesis:
+        raise ChronologyRefused("a genesis is a scheduled hourly decision instant")
+    return hour
+
+
+def slot_census(genesis_cutoff: datetime, last_decision: datetime) -> tuple[dict[str, str], ...]:
+    """Every scheduled hourly slot from the genesis through ``last_decision``, from the
+    epoch bounds and the cadence alone (V1's ``scheduled_decision_slots``)."""
+
+    first = first_slot_hour(genesis_cutoff)
+    last = M._utc(last_decision, "last decision") - _v1.DECISION_DELAY - _HOUR
+    if last < first:
+        raise ChronologyRefused("a chronology covers at least the genesis slot")
+    return _v1.scheduled_decision_slots(first, last, cadence=_v1.STOP_HOURLY_CADENCE)
+
+
+def _check_engine_bars(bars: Sequence[OhlcvBar], role: str, first: datetime, last: datetime) -> tuple[OhlcvBar, ...]:
+    ordered = tuple(bars)
+    stamps = [bar.timestamp for bar in ordered]
+    if stamps != sorted(set(stamps)):
+        raise ChronologyRefused("engine bars run oldest first, one per hour")
+    for bar in ordered:
+        if (bar.exchange, bar.provider, bar.symbol, bar.timeframe) != (R.REFERENCE_EXCHANGE, role, R.REFERENCE_SYMBOL, "1h"):
+            raise ChronologyRefused(f"an engine bar is not the {role} reference's")
+        if bar.ingested_at != bar.timestamp + _HOUR:
+            raise ChronologyRefused("an engine bar is presented on the close clock (Q42)")
+        if not first <= bar.timestamp <= last:
+            raise ChronologyRefused("an engine bar lies outside the chronology's slots")
+    return ordered
+
+
+# ---------------------------------------------------------------------------
+# The track memory: earlier decisions' fixed outputs (RR6)
+# ---------------------------------------------------------------------------
+
+
+class _Memory:
+    def __init__(self) -> None:
+        self.decisions: dict[datetime, M.DailyDecision] = {}
+        self.armed: dict[str, M.ArmedEntry] = {}
+        self.pending: M.PendingAdd | None = None
+
+    def pre_slot_state(self, decision_time: datetime, context: BacktestContext) -> M.PreSlotState:
+        previous = self.decisions.get(decision_time - timedelta(days=1))
+        return M.PreSlotState(
+            nav=context.nav,
+            lifecycle=context.lifecycle,
+            previous_smoothed_regime=previous.smoothed_regime if previous is not None else None,
+            capitulation_flags={instant: item.capitulation_flag for instant, item in self.decisions.items()},
+            funding_health={instant: item.funding_health for instant, item in self.decisions.items()},
+            oi_health={instant: item.oi_health for instant, item in self.decisions.items()},
+            prior_flow=previous.flow if previous is not None else None,
+            armed=dict(self.armed),
+        )
+
+
+def _lifecycle_key(lifecycle: Any) -> tuple[Any, ...]:
+    """The engine's own staleness key: state, last event time and quantity."""
+
+    return (lifecycle.state, lifecycle.last_event_at, lifecycle.quantity)
+
+
+def _state_record(context: BacktestContext) -> dict[str, Any]:
+    lifecycle = context.lifecycle
+    installer = None
+    if lifecycle.quantity > 0:
+        episode = []
+        for transition in lifecycle.transitions:
+            if not transition.accepted:
+                continue
+            if transition.event == ENTER:
+                episode = [transition]
+            elif episode:
+                episode.append(transition)
+        changes = [item for item in episode if item.event in (ENTER, STOP_MOVE)]
+        if changes:
+            latest = changes[-1]
+            installer = {
+                "event": latest.event,
+                "event_time": latest.event_time,
+                "source_record_id": latest.source_record_id,
+                "stop_price": latest.stop_price,
+            }
+    return M.sealed(
+        {
+            "average_entry_price": context.average_entry_price,
+            "cash": context.account.cash,
+            "lifecycle": lifecycle.as_record(),
+            "nav": context.nav,
+            "open_quantity": context.open_quantity,
+            "schema_version": STATE_VERSION,
+            "stop_installer": installer,
+            "stop_price": context.standing_stop if context.open_quantity > 0 else None,
+        }
+    )
+
+
+_FLAT_STATE = M.sealed(
+    {
+        "average_entry_price": None,
+        "cash": STARTING_NAV,
+        "lifecycle": None,
+        "nav": STARTING_NAV,
+        "open_quantity": Decimal("0"),
+        "schema_version": STATE_VERSION,
+        "stop_installer": None,
+        "stop_price": None,
+    }
+)
+
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+
+_MINT = object()  # held by run_track_chronology alone
+
+
+@dataclass(frozen=True)
+class TrackChronology:
+    """One track's recomputed chronology. Built only by ``run_track_chronology``."""
+
+    track: str
+    role: str
+    genesis_cutoff: datetime
+    last_decision: datetime
+    _entries_json: tuple[str, ...]
+    _mint: InitVar[object] = None
+
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _MINT:
+            raise ChronologyRefused("a track chronology comes only from run_track_chronology")
+
+    @property
+    def entries(self) -> tuple[dict[str, Any], ...]:
+        return tuple(json.loads(text) for text in self._entries_json)
+
+    @property
+    def head_sha256(self) -> str:
+        return json.loads(self._entries_json[-1])[M.DIGEST_FIELD]
+
+    def as_record(self) -> dict[str, Any]:
+        return M.sealed(
+            {
+                "entry_count": len(self._entries_json),
+                "genesis_cutoff": self.genesis_cutoff,
+                "head_sha256": self.head_sha256,
+                "last_decision": self.last_decision,
+                "role": self.role,
+                "schema_version": CHRONOLOGY_VERSION,
+                "track": self.track,
+            }
+        )
+
+
+def run_track_chronology(
+    *,
+    role: str,
+    engine_bars: Sequence[OhlcvBar],
+    genesis_cutoff: datetime,
+    last_decision: datetime,
+    inputs: DailyInputSource,
+    config: StrategyConfig,
+) -> TrackChronology:
+    """Recompute one track from the frozen flat genesis (R2-4)."""
+
+    if role not in TRACK_BY_ROLE:
+        raise ChronologyRefused(f"a track's role is one of {tuple(TRACK_BY_ROLE)}")
+    slots = slot_census(genesis_cutoff, last_decision)
+    first = _parse(slots[0]["observation_time"])
+    last = _parse(slots[-1]["observation_time"])
+    bars = _check_engine_bars(engine_bars, role, first, last)
+    memory = _Memory()
+    rv20_cache: dict[tuple[Any, ...], Any] = {}  # this track's own memo; never changes a result
+    callbacks: dict[datetime, dict[str, Any]] = {}
+
+    held: dict[str, Any] = {}
+
+    def strategy(context: BacktestContext) -> BacktestIntent | None:
+        # the engine calls at the bar's close; the slot decides at its receipt instant (Q42)
+        bar = context.bar
+        receipt = _v1.decision_time_for(bar.timestamp, _v1.STOP_HOURLY_CADENCE)
+        handed: BacktestIntent | None = None
+        handoff = None
+        if held:
+            # an intent decided at the previous slot's receipt instant goes to the engine
+            # now, so it executes on the first full bar after its decision
+            item = dict(held)
+            held.clear()
+            reason = None
+            if bar.timestamp != item["bar"] + _HOUR:
+                reason = HANDOFF_NEXT_HOUR_MISSING
+            elif _lifecycle_key(context.lifecycle) != item["lifecycle"]:
+                reason = HANDOFF_STATE_CHANGED
+            handoff = M.sealed(
+                {
+                    "decided_at": item["decided_at"],
+                    "intent": item["intent"].as_record(),
+                    "outcome": HANDOFF_HANDED if reason is None else (HANDOFF_EXPIRED if reason == HANDOFF_NEXT_HOUR_MISSING else HANDOFF_STALE),
+                    "reasons": [] if reason is None else [reason],
+                    "schema_version": HANDOFF_VERSION,
+                }
+            )
+            handed = item["intent"] if reason is None else None
+        intent: BacktestIntent | None = None
+        followup = None
+        if memory.pending is not None:
+            followup, add_intent, still = M.resolve_pending_add(
+                memory.pending, bar=bar, as_of=receipt, lifecycle=context.lifecycle, nav=context.nav, config=config
+            )
+            if not still:
+                memory.pending = None
+            intent = add_intent
+        decision_record = None
+        if M.is_daily_decision_instant(receipt):
+            if intent is not None:
+                raise ChronologyRefused("a deferred ADD cannot meet a daily decision")  # pragma: no cover - dropped above
+            track_inputs, shared = inputs.daily_inputs(receipt, role)
+            if track_inputs.role != role or track_inputs.decision_time != receipt:
+                raise ChronologyRefused("the input source answered for another track or instant")
+            if track_inputs.decision_bar != bar:
+                raise ChronologyRefused("the decision bar is not the engine's bar at the decision")
+            state = memory.pre_slot_state(receipt, context)
+            decision = M.compose_daily_decision(track_inputs, shared, state, config=config, rv20_cache=rv20_cache)
+            memory.decisions[receipt] = decision
+            if decision.armed is not None:
+                memory.armed[decision.armed.source_id] = decision.armed
+            if decision.pending_add is not None:
+                memory.pending = decision.pending_add
+            intent = decision.intent
+            decision_record = decision.record
+        if intent is not None:
+            held.update(bar=bar.timestamp, decided_at=receipt, intent=intent, lifecycle=_lifecycle_key(context.lifecycle))
+        callbacks[receipt] = {
+            "decided_intent": intent.as_record() if intent is not None else None,
+            "decision": decision_record,
+            "followup": followup,
+            "handoff": handoff,
+            "state": _state_record(context),
+        }
+        return handed
+
+    result = run_backtest(
+        bars,
+        strategy=strategy,
+        symbol=R.REFERENCE_SYMBOL,
+        starting_nav=STARTING_NAV,
+        strategy_config=config,
+        strategy_id=f"{M.COMPOSITION_VERSION}:{role}",
+    ) if bars else None
+    # on the close clock a bar's executions and the strategy's hand-off occur at its close
+    events_by_instant: dict[datetime, list[dict[str, Any]]] = {}
+    if result is not None:
+        for event in result.events:
+            events_by_instant.setdefault(event.occurred_at + _v1.DECISION_DELAY, []).append(
+                json.loads(M.canonical_json(event.as_record()))
+            )
+    entries: list[str] = []
+    previous_sha = None
+    state = _FLAT_STATE
+    known = set()
+    for slot in slots:
+        hour = _parse(slot["observation_time"])
+        instant = _parse(slot["decision_time"])
+        known.add(instant)
+        callback = callbacks.get(instant)
+        if callback is not None:
+            state = callback["state"]
+        daily = None
+        if M.is_daily_decision_instant(instant):
+            daily = {
+                "daily_slot_id": _daily_slot_id(instant),
+                "outcome": DAILY_DECIDED if callback is not None else DAILY_REFERENCE_BAR_MISSING,
+            }
+        entry = M.sealed(
+            {
+                "bar": SLOT_BAR_PRESENT if callback is not None else SLOT_BAR_ABSENT,
+                "daily": daily,
+                "decision": callback["decision"] if callback is not None else None,
+                "decision_time": instant,
+                "events": events_by_instant.get(instant, []),
+                "decided_intent": callback["decided_intent"] if callback is not None else None,
+                "followup": callback["followup"] if callback is not None else None,
+                "handoff": callback["handoff"] if callback is not None else None,
+                "observation_time": hour,
+                "previous_entry_sha256": previous_sha,
+                "role": role,
+                "schema_version": SLOT_ENTRY_VERSION,
+                "slot_id": slot["slot_id"],
+                "state": state,
+                "track": TRACK_BY_ROLE[role],
+            }
+        )
+        previous_sha = entry[M.DIGEST_FIELD]
+        entries.append(json.dumps(entry, sort_keys=True))
+    stray = sorted(set(events_by_instant) - known)
+    if stray:
+        raise ChronologyRefused("an engine event fell outside every scheduled slot")  # pragma: no cover - by construction
+    return TrackChronology(
+        TRACK_BY_ROLE[role], role, M._utc(genesis_cutoff, "genesis"), M._utc(last_decision, "last decision"), tuple(entries), _mint=_MINT
+    )
+
+
+def _parse(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def _daily_slot_id(decision_time: datetime) -> str:
+    day_start = decision_time - _v1.DECISION_DELAY - timedelta(days=1)
+    (slot,) = _v1.scheduled_decision_slots(day_start, day_start, cadence=_v1.STRATEGY_DAILY_CADENCE)
+    return slot["slot_id"]
+
+
+def verify_track_chronology(
+    presented: Sequence[Mapping[str, Any]],
+    *,
+    role: str,
+    engine_bars: Sequence[OhlcvBar],
+    genesis_cutoff: datetime,
+    last_decision: datetime,
+    inputs: DailyInputSource,
+    config: StrategyConfig,
+) -> TrackChronology:
+    """Replay: recompute from genesis and compare every presented entry (R2-4)."""
+
+    if len(presented) != len(slot_census(genesis_cutoff, last_decision)):
+        raise ChronologyRefused("the presented chronology does not cover every scheduled slot")
+    recomputed = run_track_chronology(
+        role=role,
+        engine_bars=engine_bars,
+        genesis_cutoff=genesis_cutoff,
+        last_decision=last_decision,
+        inputs=inputs,
+        config=config,
+    )
+    entries = recomputed.entries
+    offered = [json.loads(M.canonical_json(item)) for item in presented]
+    if len(offered) != len(entries):
+        raise ChronologyRefused("the presented chronology does not cover every scheduled slot")
+    for index, (mine, theirs) in enumerate(zip(entries, offered)):
+        if mine != theirs:
+            raise ChronologyRefused(f"the presented chronology differs from the recomputation at slot {index} ({mine['decision_time']})")
+    return recomputed
+
+
+# ---------------------------------------------------------------------------
+# The stop in force (R2-4, R3-3, RR5)
+# ---------------------------------------------------------------------------
+
+
+def stop_in_force(chronology: TrackChronology, bar_start: datetime) -> dict[str, Any]:
+    """The recomputed state's stop at an hourly bar's open: the state after every
+    execution resolved before that bar, which is the entry of the hour before."""
+
+    if not isinstance(chronology, TrackChronology):
+        raise ChronologyRefused("a stop in force is read from a recomputed track chronology")
+    start = M._utc(bar_start, "bar start")
+    if start != start.replace(minute=0, second=0, microsecond=0):
+        raise ChronologyRefused("a bar starts on an exact UTC hour")
+    previous_hour = start - _HOUR
+    state = None
+    for entry in chronology.entries:
+        if _parse(entry["observation_time"]) == previous_hour:
+            state = entry["state"]
+            break
+    if state is None:
+        first = _parse(chronology.entries[0]["observation_time"])
+        if previous_hour < first:
+            state = _FLAT_STATE  # before the genesis the track is the frozen flat state
+        else:
+            raise ChronologyRefused("the bar lies beyond the recomputed chronology")
+    return {
+        "bar_start": start,
+        "installer": state["stop_installer"],
+        "open_quantity": state["open_quantity"],
+        "state_sha256": state[M.DIGEST_FIELD],
+        "stop_price": state["stop_price"],
+        "track": chronology.track,
+    }
+
+
+# ---------------------------------------------------------------------------
+# The chain-bound inputs: every family with an R1 selector, through the receipts
+# ---------------------------------------------------------------------------
+
+BITSTAMP_PROVIDER = "bitstamp"  # Q36 level volume and Q38 SPOT_DOMINANCE's spot side
+
+
+def chain_engine_bars(
+    identities: Sequence[R.ReferenceIdentity],
+    role: str,
+    *,
+    genesis_cutoff: datetime,
+    last_decision: datetime,
+    plan: Mapping[str, Any],
+    chain: C.VerifiedReceiptChain,
+    attempts: Mapping[str, Mapping[str, Any]],
+    resolver: Any,
+) -> tuple[OhlcvBar, ...]:
+    """The track's engine bars: each hour's reference hour at its own origin (R2-5),
+    on the close clock (Q42); an hour absent at its origin has no bar."""
+
+    bars = []
+    for slot in slot_census(genesis_cutoff, last_decision):
+        built = R.engine_hour(identities, hour=_parse(slot["observation_time"]), plan=plan, chain=chain, attempts=attempts, resolver=resolver)
+        record = next(iter(built.by_role[role].values()))
+        if record is not None:
+            bars.append(R.engine_bar(record))
+    return tuple(bars)
+
+
+class ChainInputSource:
+    """``DailyInputSource`` bound to the authorized receipt chain.
+
+    - The decision bar and both roles' availability: each role's reference hour
+      of the day's last hour at its own origin, this decision (R2-5).
+    - The quality hours: the last completed day's reference hours as this
+      decision's receipt admits them (Q13).
+    - The sessions: the fixed reference derivations visible at the decision (RR6).
+    - Market caps and CVD: V1's selectors through the capture census at the
+      decision; a refused scope hands the owner nothing, so it reports missing.
+    - The liquidation percentile: stage 2's, from days fixed at their origins.
+    - Bitstamp's hourly volume and spot bars (Q36, Q38): the provider hours the
+      decision's receipt admits since the genesis.
+    - The families stage 4 selects (derivatives, perp volume, the ETF windows)
+      come from ``stage4``, one mapping per decision, typed as the owners take them.
+    The shared inputs are built once per decision and given to both tracks.
+    """
+
+    def __init__(
+        self,
+        identities: Sequence[R.ReferenceIdentity],
+        *,
+        plan: Mapping[str, Any],
+        chain: C.VerifiedReceiptChain,
+        attempts: Mapping[str, Mapping[str, Any]],
+        resolver: Any,
+        sessions: Mapping[str, R.FixedReferenceSessions],
+        liquidation_days: Q.FixedLiquidationDays,
+        stage4: Callable[[datetime], Mapping[str, Any]],
+    ) -> None:
+        self.identities = R._check_identities(identities, plan)
+        if sorted(sessions) != sorted(B.SESSION_TIMEFRAMES) or any(
+            fixed.timeframe != timeframe for timeframe, fixed in sessions.items()
+        ):
+            raise ChronologyRefused("the fixed reference sessions cover 1d, 1w and 1mo")
+        self.plan = plan
+        self.chain = chain
+        self.attempts = attempts
+        self.resolver = resolver
+        self.sessions = dict(sessions)
+        self.liquidation_days = liquidation_days
+        self.stage4 = stage4
+        self._shared: dict[datetime, M.SharedInputs] = {}
+        self._decision_hours: dict[datetime, R.ReferenceHours] = {}
+
+    def _decision_hour(self, decision: datetime) -> R.ReferenceHours:
+        if decision not in self._decision_hours:
+            self._decision_hours[decision] = R.engine_hour(
+                self.identities, hour=decision - _v1.DECISION_DELAY - _HOUR, plan=self.plan, chain=self.chain,
+                attempts=self.attempts, resolver=self.resolver,
+            )
+        return self._decision_hours[decision]
+
+    def daily_inputs(self, decision_time: datetime, role: str) -> tuple[M.TrackInputs, M.SharedInputs]:
+        decision = C._require_decision_instant(decision_time)
+        if not M.is_daily_decision_instant(decision):
+            raise ChronologyRefused("inputs are supplied at daily decision instants")
+        day_end = decision - _v1.DECISION_DELAY
+        record = next(iter(self._decision_hour(decision).by_role[role].values()))
+        if record is None:
+            raise ChronologyRefused("the decision's reference hour is absent at its origin")
+        quality = R.reference_hours(
+            self.identities, cutoff=decision, first_hour=day_end - timedelta(days=1), hour_count=24,
+            plan=self.plan, chain=self.chain, attempts=self.attempts, resolver=self.resolver,
+        )
+        bars = {
+            timeframe: R.session_bars(
+                R.read_fixed_reference_sessions(self.sessions[timeframe], decision_time=decision, chain=self.chain), role
+            )
+            for timeframe in ("1d", "1w", "1mo")
+        }
+        track = M.TrackInputs(
+            role=role,
+            decision_time=decision,
+            decision_bar=R.engine_bar(record),
+            quality_hours=tuple(R.reference_source_bar(item) for item in quality.by_role[role].values() if item is not None),
+            daily=bars["1d"],
+            weekly=bars["1w"],
+            monthly=bars["1mo"],
+        )
+        return track, self._shared_inputs(decision)
+
+    def _selected(self, family: str, decision: datetime, arguments: Mapping[str, Any]) -> tuple[Any, ...]:
+        census = C.run_census(
+            family=family, plan=self.plan, chain=self.chain, cutoff=decision, attempts=self.attempts,
+            resolver=self.resolver, scope_arguments=arguments,
+        )
+        return () if census.scope.refused else tuple(census.scope.outputs)
+
+    def _shared_inputs(self, decision: datetime) -> M.SharedInputs:
+        if decision in self._shared:
+            return self._shared[decision]
+        families = dict(self.stage4(decision))
+        unknown = set(families) - {"etf_days", "funding_rates", "futures_basis", "open_interest", "perp_volumes"}
+        if unknown:
+            raise ChronologyRefused(f"stage 4 supplies no family {sorted(unknown)}")
+        first_hour = first_slot_hour(self.chain.genesis_cutoff)
+        last_hour = decision - _v1.DECISION_DELAY - _HOUR
+        census = B.ohlcv_census(
+            plan=self.plan, chain=self.chain, cutoff=decision, attempts=self.attempts, resolver=self.resolver,
+            first_hour=first_hour, hour_count=int((last_hour - first_hour) / _HOUR) + 1,
+        )
+        bitstamp = () if census.scope.refused else tuple(
+            B.ohlcv_bar_from_record(record) for record in census.scope.outputs if record["provider"] == BITSTAMP_PROVIDER
+        )
+        perp_timeframes = {row.timeframe for row in families.get("perp_volumes", ())}
+        if perp_timeframes - {"1h"}:
+            raise ChronologyRefused("SPOT_DOMINANCE's Bitstamp side is wired for hourly perp volume (Q38)")
+        available = {
+            role: next(iter(self._decision_hour(decision).by_role[role].values())) is not None for role in _v1.REFERENCE_ROLES
+        }
+        shared = M.SharedInputs(
+            decision_time=decision,
+            funding_rates=tuple(families.get("funding_rates", ())),
+            futures_basis=tuple(families.get("futures_basis", ())),
+            open_interest=tuple(families.get("open_interest", ())),
+            perp_volumes=tuple(families.get("perp_volumes", ())),
+            market_caps=self._selected(C.FAMILY_MARKET_CAP, decision, {}),
+            cvd_observations=self._selected(C.FAMILY_CVD, decision, {"current_observation_time": last_hour}),
+            etf_days=tuple(families.get("etf_days", ())),
+            liquidation_percentile=Q.liquidation_percentile(decision_time=decision, fixed=self.liquidation_days, chain=self.chain),
+            bitstamp_hourly_volume=tuple((bar.timestamp, bar.volume) for bar in bitstamp),
+            spot_bars=bitstamp,
+            reference_available=tuple(sorted(available.items())),
+        )
+        self._shared[decision] = shared
+        return shared
+
+
+def chronology_contract() -> dict[str, Any]:
+    return M.sealed(
+        {
+            "execution_owner": "btc_predictor.backtest.engine.run_backtest",
+            "initial_portfolio_state": dict(_v1.INITIAL_PORTFOLIO_STATE),
+            "same_instant_order": "the engine's per-bar order: funding, the resting stop, the pending "
+            "intent; then the strategy's callback, which resolves a deferred ADD before a daily decision",
+            "schema_version": CHRONOLOGY_VERSION,
+            "slot_entry_schema_version": SLOT_ENTRY_VERSION,
+            "stop_in_force_rule": "the recomputed state after every execution resolved before the bar's open",
+            "tracks": {role: track for role, track in sorted(TRACK_BY_ROLE.items())},
+        }
+    )
