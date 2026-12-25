@@ -1982,8 +1982,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     - Q42: the engine runs on the close clock, and each intent is handed to it
       one bar later.
 
-    The stage-1/2/3 and guard regression passed 345 tests. **Next:** stage 3's
-    focused Codex review.
+    The stage-1/2/3 and guard regression passed 345 tests. Stage 3's focused
+    Codex review FAILED (S3-1..S3-6 P1, S3-7..S3-10 P2), with two owner
+    questions, on the composition order and on mixed perp-volume cadences.
+    **Next:** the owner's answers, then the fixes and a re-review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

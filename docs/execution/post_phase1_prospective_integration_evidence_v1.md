@@ -8051,7 +8051,7 @@ S2R1-5 P3; no owner questions); fixed (fbabd3a); stage 2 re-review 2 FAIL
 re-review 3 FAIL (S2R3-1 P2, S2R3-2 P3; no owner questions); fixed (31057dd); stage 2
 re-review 4 PASS 2026-12-22: STAGE 2 CLOSED; owner rulings Q34-Q36 for stage 3;
 owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9); stage 3
-review next`
+review FAIL (S3-1..S3-6 P1, S3-7..S3-10 P2; two owner questions)`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -10390,6 +10390,36 @@ Both EPIC Y guard lists name the three new modules.
 **Next:** the focused Codex review of stage 3.
 
 
+### POSTP1-001V2R1 stage 3 review (2026-12-25): FAIL
+
+In the same Codex session, at `da7d289` (stage 3's code is `10461c9`).
+- **What passed:** all 35 stage-3 tests, eight focused Phase-1 engine and V1
+  contract tests, every adopted Q35 rule, and the nine implementation
+  clarifications.
+- **What it confirmed with probes:** defects in the chronology, the reference
+  binding, shared-input integrity, intent expiry and detector evaluability.
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S3-1 | P1 | **Extending a chronology rewrites a committed slot.** The engine's end-of-run `UNEXECUTED` event lands in the last slot. Ending one hour later removes it and changes that entry's digest, against RR5's append-only chain. |
+| S3-2 | P1 | **Verification trusts the presented engine bars.** Bars passing the identity and timestamp checks are not derived from the receipt chain. With one admitted bar removed, the same receipt-bound source verified two different heads. |
+| S3-3 | P1 | **The fixed reference stores are not bound to the source's identities.** A valid store minted with the roles' providers swapped was accepted, so a track's decision bar and its daily history came from different references. |
+| S3-4 | P1 | **Shared inputs are mutable under a cached digest.** Changing the returned liquidation mapping after the control track's digest changed the candidate's inputs, while the digest stayed the same. |
+| S3-5 | P1 | **Q41 admits a detector with missing history.** The missing-input list sees only `None` fields. A Bullish Reset with a short funding-health history and no ratio counted as evaluable. |
+| S3-6 | P1 | **RR4 has no binding point for a later authorized builder.** Only the synthetic pass-through builder can exist; adding another changes R1's code. |
+| S3-7 | P2 | **A missed hand-off at the chronology's head is never recorded.** Expiry is noted only at a later engine callback, so a missing last hour leaves the intent's disposition open. |
+| S3-8 | P2 | **Q38 is wired for hourly perp volume only,** a cadence restriction Q38 does not make. |
+| S3-9 | P2 | **The composition contract lacks R2-3's producer table and full order.** The executed order (geometry before structure and conviction) also differs from R2-3's listed order. |
+| S3-10 | P2 | **Missing full-path cases.** R8-3's capitulation cases must run through the setup comparison and eligibility. The deferred `ADD` must be shown through the engine: `TRAIL`, the recheck, then the hand-off and the `ADD`. |
+
+**Owner questions:**
+- the frozen composition order (S3-9);
+- perp volume with several timeframes in one plan, and which cadence then
+  governs SPOT_DOMINANCE (S3-8).
+
+**Disposition:** after the owner's answers, fixed as distinct commits, then
+re-reviewed.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -10465,5 +10495,5 @@ Both EPIC Y guard lists name the three new modules.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10) (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
