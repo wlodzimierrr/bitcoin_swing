@@ -13,7 +13,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 from collections import OrderedDict
 from decimal import Decimal
-from typing import Mapping
+from typing import Any, Mapping
 
 import pytest
 
@@ -330,7 +330,9 @@ def test_the_composition_produces_every_feature_and_component(market, entry_deci
     assert record["features"]["SPOT_DOMINANCE"] == M._jsonable(participation.spot_dominance)
     assert record["owner_results"]["flow_score"]["complete"]
     assert "FLOW_SCORE_P1_INPUT_MISSING" in record["owner_results"]["flow_score"]["reason_codes"]  # Q37: core ETF flow
-    assert record["regime"]["model"] == "CORE_REGIME_MODEL" or record["regime"]["model"]
+    from btc_predictor.features import regime as regime_owner
+
+    assert record["regime"]["model"] == regime_owner.REGIME_MODEL_CORE_MARKET_ONLY  # S3N1-4: the core model, exactly
     assert record["price"] == M._jsonable(market.decision_bar(CONTROL, T0).close)
     assert record["track_inputs_sha256"] == market.track(CONTROL, T0).sha256
 
@@ -613,8 +615,24 @@ def test_management_runs_one_intent_per_decision_in_lifecycle_order(chronology) 
         assert len(emitted) <= 1
         order = ["EXIT", "TRIM", "STOP_MOVE", "ADD", "HOLD"]
         assert actions == sorted(actions, key=order.index)
+        # S3N1-2: every element keeps its originating owner's complete reason-code sequence
+        management = record["management"]
+        owner_codes = {
+            "EXIT": management["exit"]["reason_codes"],
+            "TRIM": management["trim"]["reason_codes"],
+            "HOLD": management["hold"]["reason_codes"],
+            "ADD": management["owner_results"].get("add_requirements", {}).get("reason_codes", []),
+        }
+        for item in record["envelope"]["elements"]:
+            if item["action"] in owner_codes:
+                codes = owner_codes[item["action"]]
+                assert item["reason_codes"][: len(codes)] == codes, item
+                if item["action"] in ("EXIT", "TRIM") and item["state"] == M.ELEMENT_EMITTED:
+                    assert item["reason_codes"] == codes
     trims = [e for e in chronology.entries if any(ev["event_type"] == "TRIM_EXECUTION" for ev in e["events"])]
     assert trims
+    holds = [item for record in managed for item in record["envelope"]["elements"] if item["action"] == "HOLD"]
+    assert all(item["reason_codes"][-1] == M.REASON_NO_MANAGEMENT_ACTION for item in holds)
 
 
 def test_replay_recomputes_and_refuses_any_altered_presentation(market) -> None:
@@ -1310,6 +1328,72 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
         assert kept._evidence.resolve(sha)["available_at"].tzinfo is zone
 
 
+def test_the_chain_source_reads_only_fixed_stores_its_own_evidence_rederives(chain_world, daily_perp_world, monkeypatch) -> None:
+    """S3N1-1: each fixed store (reference sessions, Bitstamp's daily sessions, liquidation
+    days) is read only once its derivations re-derive, at their own origins, from the source's
+    own evidence; a store fixed against other evidence never reaches a decision. S3N1-3: the
+    source binds both reference roles."""
+
+    from btc_predictor.research import prospective_source_integrity as si
+
+    def short_of(world):
+        kwargs = dict(world["kwargs"])
+        records = dict(kwargs["resolver"].records)
+        dropped = next(
+            sha for sha, record in records.items()
+            if record.get("provider") == "bitstamp" and DAY_START <= record.get("observation_time") < DAY_START + DAY
+        )
+        del records[dropped]
+        return {**kwargs, "resolver": si.PersistedEvidenceResolver(records=records)}
+
+    starts = [DAY_START - DAY + k * DAY for k in range(3)]
+    short = short_of(chain_world)
+    daily = [R.derive_reference_sessions(IDENTITIES, timeframe="1d", session_start=start, **short) for start in starts]
+    other_sessions = {tf: R.fix_reference_sessions(daily if tf == "1d" else [], IDENTITIES, timeframe=tf, **short) for tf in ("1d", "1w", "1mo")}
+    genuine = _chain_source(chain_world)
+    assert genuine.daily_inputs(CHAIN_HEAD, CONTROL)[0].daily  # the genuine store re-derives
+    with pytest.raises(X.ChronologyRefused, match="fixed reference derivation does not re-derive"):
+        _chain_source(chain_world, sessions=other_sessions).daily_inputs(CHAIN_HEAD, CONTROL)
+    with pytest.raises(X.ChronologyRefused, match="fixed reference derivation does not re-derive"):
+        X.run_track_chronology(role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=CHAIN_HEAD,
+                               inputs=_chain_source(chain_world, sessions=other_sessions), config=F.CONFIG)
+    short_perp = short_of(daily_perp_world)
+    other_bitstamp = B.fix_session_bars(
+        [B.derive_session_bars(timeframe="1d", session_start=start, **short_perp) for start in starts], timeframe="1d", **short_perp
+    )
+    assert _chain_source(daily_perp_world, bitstamp_daily=daily_perp_world["bitstamp_daily"])._bitstamp_daily(CHAIN_HEAD)
+    with pytest.raises(X.ChronologyRefused, match="fixed bitstamp derivation does not re-derive"):
+        _chain_source(daily_perp_world, bitstamp_daily=other_bitstamp)._bitstamp_daily(CHAIN_HEAD)
+    # the liquidation days (this world holds no liquidation evidence, so stage 2's own verifier
+    # is observed): every day the percentile reads re-derives from the source's evidence, once
+    seen: list[tuple[str, Any]] = []
+    real_verify = Q.verify_liquidation_day
+
+    def spy(record, **evidence):
+        seen.append((record["date"], evidence["resolver"]))
+        return real_verify(record, **evidence)
+
+    monkeypatch.setattr(Q, "verify_liquidation_day", spy)
+    bound = _chain_source(chain_world)
+    assert bound._liquidation_percentile(CHAIN_HEAD)["decision_time"] == C._iso(CHAIN_HEAD)
+    visible = [record["date"] for record in chain_world["liquidation"].records if Q._check_day(record)[2] <= CHAIN_HEAD]
+    assert sorted(date for date, _ in seen) == sorted(visible) and all(resolver is bound._evidence for _, resolver in seen)
+    bound._liquidation_percentile(CHAIN_HEAD)
+    assert len(seen) == len(visible)  # each day re-derives once
+
+    def refuse(record, **evidence):
+        raise C.CaptureRefused("a liquidation day does not reproduce at its origin")
+
+    monkeypatch.setattr(Q, "verify_liquidation_day", refuse)
+    with pytest.raises(X.ChronologyRefused, match="fixed liquidation derivation does not re-derive"):
+        _chain_source(chain_world)._liquidation_percentile(CHAIN_HEAD)
+    # S3N1-3: one reference role alone is refused at construction, typed
+    control_only = tuple(identity for identity in IDENTITIES if identity.role == CONTROL)
+    with pytest.raises(X.ChronologyRefused, match="exactly the reference roles"):
+        X.ChainInputSource(control_only, sessions=chain_world["fixed"](control_only), liquidation_days=chain_world["liquidation"],
+                           stage4=lambda _: {}, **chain_world["kwargs"])
+
+
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
     """S3-2: the engine bars come from the receipt-bound source, so an omitted bar is a different chronology."""
 
@@ -1856,6 +1940,10 @@ def test_the_composed_trail_and_its_add_run_through_the_engine(market, monkeypat
     decided = _entry(chronology, day)
     elements = [(item["action"], item["state"]) for item in decided["decision"]["envelope"]["elements"]]
     assert elements == [("STOP_MOVE", M.ELEMENT_EMITTED), ("ADD", M.ELEMENT_PENDING_TRAIL)]
+    # S3N1-2: the pending ADD keeps the add-requirements owner's codes, then R1's own
+    add_element = decided["decision"]["envelope"]["elements"][1]
+    requirement_codes = decided["decision"]["management"]["owner_results"]["add_requirements"]["reason_codes"]
+    assert requirement_codes and add_element["reason_codes"] == [*requirement_codes, M.REASON_ADD_PENDING_TRAIL]
     assert decided["decided_intent"]["action"] == "TRAIL" and decided["decision"]["management"]["add"]["outcome"] == M.ELEMENT_PENDING_TRAIL
     assert _entry(chronology, day + HOUR)["handoff"]["outcome"] == X.HANDOFF_HANDED
     trail_slot = _entry(chronology, day + 2 * HOUR)

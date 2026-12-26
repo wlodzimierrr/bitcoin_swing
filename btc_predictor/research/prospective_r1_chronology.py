@@ -874,6 +874,9 @@ class ChainInputSource:
         bound = R._check_identities(identities, plan, registry)
         self._identities = tuple(item.identity for item in bound)
         self._registry = registry
+        # S3N1-3: the two tracks need both reference roles, each exactly once
+        if sorted(identity.role for identity in self._identities) != sorted(_v1.REFERENCE_ROLES):
+            raise ChronologyRefused(f"a chain source binds exactly the reference roles {sorted(_v1.REFERENCE_ROLES)}")
         if sorted(sessions) != sorted(B.SESSION_TIMEFRAMES) or any(
             fixed.timeframe != timeframe for timeframe, fixed in sessions.items()
         ):
@@ -882,6 +885,8 @@ class ChainInputSource:
         for timeframe, fixed in sessions.items():
             if not isinstance(fixed, R.FixedReferenceSessions) or sorted(fixed.identity_sha256s) != digests:
                 raise ChronologyRefused(f"the fixed {timeframe} reference sessions belong to other reference identities")
+        if not isinstance(liquidation_days, Q.FixedLiquidationDays):
+            raise ChronologyRefused("the liquidation days are stage 2's fixed days")
         if bitstamp_daily is not None and (not isinstance(bitstamp_daily, B.FixedSessionBars) or bitstamp_daily.timeframe != "1d"):
             raise ChronologyRefused("Bitstamp's daily spot sessions are stage 2's fixed 1d derivations")
         # Q44: the plan names one perp-volume timeframe, which fixes SPOT_DOMINANCE's
@@ -907,6 +912,7 @@ class ChainInputSource:
         self._bitstamp_store = bitstamp_daily
         self._shared: dict[datetime, M.SharedInputs] = {}
         self._decision_hours: dict[datetime, R.ReferenceHours] = {}
+        self._bound: set[tuple[str, str]] = set()
         self._frozen = True
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -935,6 +941,29 @@ class ChainInputSource:
             raise ChronologyRefused("a chain-bound chronology starts at the chain's genesis")
         return chain_engine_bars(self._identities, role, genesis_cutoff=genesis_cutoff, last_decision=last_decision, **self._kwargs())
 
+    def _bind(self, kind: str, record: Mapping[str, Any]) -> Mapping[str, Any]:
+        """S3N1-1: a fixed derivation (a reference session, a Bitstamp daily session, a
+        liquidation day) is read only once it re-derives, at its own origin, from this
+        source's own evidence snapshot. A store verified against other evidence never
+        reaches a decision. Each derivation is re-derived once; the result depends on the
+        snapshot alone, so it never depends on this source's history."""
+
+        key = (kind, str(record.get(C.DIGEST_FIELD)))
+        if key in self._bound:
+            return record
+        evidence = {"plan": self.plan, "chain": self._chain, "attempts": self._attempts, "resolver": self._evidence}
+        try:
+            if kind == "reference":
+                R.verify_reference_session_derivation(record, self._identities, registry=self._registry, **evidence)
+            elif kind == "bitstamp":
+                B.verify_session_derivation(record, **evidence)
+            else:
+                Q.verify_liquidation_day(record, **evidence)
+        except (R.ReferenceRefused, C.CaptureRefused, _source_integrity.ProspectiveSourceIntegrityError) as exc:
+            raise ChronologyRefused(f"a fixed {kind} derivation does not re-derive from this source's evidence") from exc
+        self._bound.add(key)
+        return record
+
     def _decision_hour(self, decision: datetime) -> R.ReferenceHours:
         if decision not in self._decision_hours:
             self._decision_hours[decision] = R.engine_hour(
@@ -956,7 +985,11 @@ class ChainInputSource:
         quality = R.reference_hours(self._identities, cutoff=decision, first_hour=day_end - timedelta(days=1), hour_count=24, **self._kwargs())
         bars = {
             timeframe: R.session_bars(
-                R.read_fixed_reference_sessions(self._sessions[timeframe], decision_time=decision, chain=self._chain), identity
+                tuple(
+                    self._bind("reference", record)
+                    for record in R.read_fixed_reference_sessions(self._sessions[timeframe], decision_time=decision, chain=self._chain)
+                ),
+                identity,
             )
             for timeframe in ("1d", "1w", "1mo")
         }
@@ -983,12 +1016,21 @@ class ChainInputSource:
             raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
         bars = []
         for record in B.read_fixed_session_bars(self._bitstamp_store, decision_time=decision, chain=self._chain):
+            self._bind("bitstamp", record)
             bar = record["providers"].get(BITSTAMP_PROVIDER, {}).get("bar")
             if bar is not None:
                 bars.append(B.ohlcv_bar_from_record({**bar, "observation_time": C._parse(bar["timestamp"]),
                                                      "ingested_at": C._parse(bar["ingested_at"]),
                                                      **{f: Decimal(bar[f]) for f in ("open", "high", "low", "close", "volume")}}))
         return tuple(bars)
+
+    def _liquidation_percentile(self, decision: datetime) -> dict[str, Any]:
+        # S3N1-1: every fixed day the percentile reads (each whose origin is at or before
+        # the decision) re-derives from this source's evidence first
+        for record in self._liquidation_days.records:
+            if Q._check_day(record)[2] <= decision:
+                self._bind("liquidation", record)
+        return Q.liquidation_percentile(decision_time=decision, fixed=self._liquidation_days, chain=self._chain)
 
     def _shared_inputs(self, decision: datetime) -> M.SharedInputs:
         if decision in self._shared:
@@ -1022,7 +1064,7 @@ class ChainInputSource:
             market_caps=self._selected(C.FAMILY_MARKET_CAP, decision, {}),
             cvd_observations=self._selected(C.FAMILY_CVD, decision, {"current_observation_time": last_hour}),
             etf_days=tuple(families.get("etf_days", ())),
-            liquidation_percentile=Q.liquidation_percentile(decision_time=decision, fixed=self._liquidation_days, chain=self._chain),
+            liquidation_percentile=self._liquidation_percentile(decision),
             bitstamp_hourly_volume=tuple((bar.timestamp, bar.volume) for bar in bitstamp),
             spot_bars=spot,
             reference_available=tuple(sorted(available.items())),

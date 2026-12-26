@@ -2201,14 +2201,15 @@ class _ManagementRun:
         complete = True
         if exit_signal.signal:
             intent = self._intent(EXIT_ACTION, exit_reason=exit_signal.exit_reasons[0])
-            elements.append(_element("EXIT", "btc_predictor.signals.exit_rules", ELEMENT_EMITTED, tuple(exit_signal.exit_reasons)))
+            # S3N1-2: every element keeps its owner's complete reason-code sequence (V1's reason semantics)
+            elements.append(_element("EXIT", "btc_predictor.signals.exit_rules", ELEMENT_EMITTED, tuple(exit_signal.reason_codes)))
             if trim.signal:
                 elements.append(_element("TRIM", "btc_predictor.signals.trim", ELEMENT_SUPPRESSED, (*trim.reason_codes, REASON_TRIM_SUPPRESSED_BY_EXIT)))
             if trail.advanced:
                 elements.append(_element("STOP_MOVE", "btc_predictor.risk.trailing", ELEMENT_SUPPRESSED, (*trail.reason_codes, REASON_TRAIL_DEFERRED_BY_EXIT)))
             if add["go"]:
                 add_record = {**add_record, "outcome": ELEMENT_SUPPRESSED, "reasons": [*add_record["reasons"], REASON_ADD_SUPPRESSED_BY_EXIT]}
-                elements.append(_element("ADD", "btc_predictor.signals.add_requirements", ELEMENT_SUPPRESSED, (REASON_ADD_SUPPRESSED_BY_EXIT,)))
+                elements.append(_element("ADD", "btc_predictor.signals.add_requirements", ELEMENT_SUPPRESSED, (*add["owner_codes"], REASON_ADD_SUPPRESSED_BY_EXIT)))
         elif trim.signal:
             intent = self._intent(TRIM_ACTION, trim_signal=trim)
             elements.append(_element("TRIM", "btc_predictor.signals.trim", ELEMENT_EMITTED, tuple(trim.reason_codes)))
@@ -2216,7 +2217,7 @@ class _ManagementRun:
                 elements.append(_element("STOP_MOVE", "btc_predictor.risk.trailing", ELEMENT_SUPPRESSED, (*trail.reason_codes, REASON_TRAIL_DEFERRED_BY_TRIM)))
             if add["go"]:
                 add_record = {**add_record, "outcome": ELEMENT_SUPPRESSED, "reasons": [*add_record["reasons"], REASON_ADD_SUPPRESSED_BY_TRIM]}
-                elements.append(_element("ADD", "btc_predictor.signals.add_requirements", ELEMENT_SUPPRESSED, (REASON_ADD_SUPPRESSED_BY_TRIM,)))
+                elements.append(_element("ADD", "btc_predictor.signals.add_requirements", ELEMENT_SUPPRESSED, (*add["owner_codes"], REASON_ADD_SUPPRESSED_BY_TRIM)))
         elif trail.advanced:
             intent = self._intent(TRAIL_ACTION, trailing_stop=trail)
             elements.append(_element("STOP_MOVE", "btc_predictor.risk.trailing", ELEMENT_EMITTED, tuple(trail.reason_codes)))
@@ -2232,9 +2233,9 @@ class _ManagementRun:
                     armed=self.armed,
                 )
                 add_record = {**add_record, "outcome": ELEMENT_PENDING_TRAIL, "intent": add_intent.as_record()}
-                elements.append(_element("ADD", "btc_predictor.signals.add_requirements", ELEMENT_PENDING_TRAIL, (REASON_ADD_PENDING_TRAIL,)))
+                elements.append(_element("ADD", "btc_predictor.signals.add_requirements", ELEMENT_PENDING_TRAIL, (*add["owner_codes"], REASON_ADD_PENDING_TRAIL)))
         elif hold.complete:
-            elements.append(_element("HOLD", "btc_predictor.features.hold", ELEMENT_EMITTED, (REASON_NO_MANAGEMENT_ACTION,)))
+            elements.append(_element("HOLD", "btc_predictor.features.hold", ELEMENT_EMITTED, (*hold.reason_codes, REASON_NO_MANAGEMENT_ACTION)))
         else:
             complete = False
         envelope = _envelope(elements, complete=complete, reason_codes=() if complete else (REASON_HOLD_INCOMPLETE,))
@@ -2450,7 +2451,7 @@ class _ManagementRun:
             for result in (current, proposed):
                 if not result.complete:
                     reasons.extend(code for code in result.reason_codes if code not in reasons)
-            return {"go": False, "record": {**record, "outcome": "NOT_EVALUATED", "reasons": reasons}}
+            return {"go": False, "owner_codes": (), "record": {**record, "outcome": "NOT_EVALUATED", "reasons": reasons}}
         improvement = risk_improvement_component_score(current_risk=current.risk_at_stop, proposed_risk=proposed.risk_at_stop)
         flow = run.flow_result.score if run.flow_result.complete else None
         add_score = self._keep(
@@ -2498,6 +2499,7 @@ class _ManagementRun:
         if any(state is None for state in flags.values()):
             reasons.append(REASON_RULEBOOK_24_FLAG_UNKNOWN)
         go = not reasons
+        owner_codes = tuple(requirements.reason_codes)
         record = {
             **record,
             "add_score": add_score.score,
@@ -2516,7 +2518,7 @@ class _ManagementRun:
             },
             "tranche_number": tranche.tranche_number,
         }
-        return {"go": go, "record": record}
+        return {"go": go, "owner_codes": owner_codes, "record": record}
 
     def _new_structural_confirmation(self, trail: Any) -> bool | None:
         if not trail.complete or self.structure_data_cause:
@@ -3901,23 +3903,23 @@ CALL_SITES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ('_ManagementRun._trail', ()),
     ('_ManagementRun._add', (('trail', 'trail'),)),
     ('_ManagementRun._intent', (('action', 'EXIT_ACTION'), ('exit_reason', 'exit_signal.exit_reasons[0]'), ('trim_signal', '<default>'), ('trailing_stop', '<default>'), ('requirements', '<default>'))),
-    ('elements.append', (('#0', "_element('EXIT', 'btc_predictor.signals.exit_rules', ELEMENT_EMITTED, tuple(exit_signal.exit_reasons))"),)),
-    ('_element', (('action', "'EXIT'"), ('owner', "'btc_predictor.signals.exit_rules'"), ('state', 'ELEMENT_EMITTED'), ('reason_codes', 'tuple(exit_signal.exit_reasons)'))),
-    ('tuple', (('#0', 'exit_signal.exit_reasons'),)),
+    ('elements.append', (('#0', "_element('EXIT', 'btc_predictor.signals.exit_rules', ELEMENT_EMITTED, tuple(exit_signal.reason_codes))"),)),
+    ('_element', (('action', "'EXIT'"), ('owner', "'btc_predictor.signals.exit_rules'"), ('state', 'ELEMENT_EMITTED'), ('reason_codes', 'tuple(exit_signal.reason_codes)'))),
+    ('tuple', (('#0', 'exit_signal.reason_codes'),)),
     ('elements.append', (('#0', "_element('TRIM', 'btc_predictor.signals.trim', ELEMENT_SUPPRESSED, (*trim.reason_codes, REASON_TRIM_SUPPRESSED_BY_EXIT))"),)),
     ('_element', (('action', "'TRIM'"), ('owner', "'btc_predictor.signals.trim'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', '(*trim.reason_codes, REASON_TRIM_SUPPRESSED_BY_EXIT)'))),
     ('elements.append', (('#0', "_element('STOP_MOVE', 'btc_predictor.risk.trailing', ELEMENT_SUPPRESSED, (*trail.reason_codes, REASON_TRAIL_DEFERRED_BY_EXIT))"),)),
     ('_element', (('action', "'STOP_MOVE'"), ('owner', "'btc_predictor.risk.trailing'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', '(*trail.reason_codes, REASON_TRAIL_DEFERRED_BY_EXIT)'))),
-    ('elements.append', (('#0', "_element('ADD', 'btc_predictor.signals.add_requirements', ELEMENT_SUPPRESSED, (REASON_ADD_SUPPRESSED_BY_EXIT,))"),)),
-    ('_element', (('action', "'ADD'"), ('owner', "'btc_predictor.signals.add_requirements'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', '(REASON_ADD_SUPPRESSED_BY_EXIT,)'))),
+    ('elements.append', (('#0', "_element('ADD', 'btc_predictor.signals.add_requirements', ELEMENT_SUPPRESSED, (*add['owner_codes'], REASON_ADD_SUPPRESSED_BY_EXIT))"),)),
+    ('_element', (('action', "'ADD'"), ('owner', "'btc_predictor.signals.add_requirements'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', "(*add['owner_codes'], REASON_ADD_SUPPRESSED_BY_EXIT)"))),
     ('_ManagementRun._intent', (('action', 'TRIM_ACTION'), ('exit_reason', '<default>'), ('trim_signal', 'trim'), ('trailing_stop', '<default>'), ('requirements', '<default>'))),
     ('elements.append', (('#0', "_element('TRIM', 'btc_predictor.signals.trim', ELEMENT_EMITTED, tuple(trim.reason_codes))"),)),
     ('_element', (('action', "'TRIM'"), ('owner', "'btc_predictor.signals.trim'"), ('state', 'ELEMENT_EMITTED'), ('reason_codes', 'tuple(trim.reason_codes)'))),
     ('tuple', (('#0', 'trim.reason_codes'),)),
     ('elements.append', (('#0', "_element('STOP_MOVE', 'btc_predictor.risk.trailing', ELEMENT_SUPPRESSED, (*trail.reason_codes, REASON_TRAIL_DEFERRED_BY_TRIM))"),)),
     ('_element', (('action', "'STOP_MOVE'"), ('owner', "'btc_predictor.risk.trailing'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', '(*trail.reason_codes, REASON_TRAIL_DEFERRED_BY_TRIM)'))),
-    ('elements.append', (('#0', "_element('ADD', 'btc_predictor.signals.add_requirements', ELEMENT_SUPPRESSED, (REASON_ADD_SUPPRESSED_BY_TRIM,))"),)),
-    ('_element', (('action', "'ADD'"), ('owner', "'btc_predictor.signals.add_requirements'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', '(REASON_ADD_SUPPRESSED_BY_TRIM,)'))),
+    ('elements.append', (('#0', "_element('ADD', 'btc_predictor.signals.add_requirements', ELEMENT_SUPPRESSED, (*add['owner_codes'], REASON_ADD_SUPPRESSED_BY_TRIM))"),)),
+    ('_element', (('action', "'ADD'"), ('owner', "'btc_predictor.signals.add_requirements'"), ('state', 'ELEMENT_SUPPRESSED'), ('reason_codes', "(*add['owner_codes'], REASON_ADD_SUPPRESSED_BY_TRIM)"))),
     ('_ManagementRun._intent', (('action', 'TRAIL_ACTION'), ('exit_reason', '<default>'), ('trim_signal', '<default>'), ('trailing_stop', 'trail'), ('requirements', '<default>'))),
     ('elements.append', (('#0', "_element('STOP_MOVE', 'btc_predictor.risk.trailing', ELEMENT_EMITTED, tuple(trail.reason_codes))"),)),
     ('_element', (('action', "'STOP_MOVE'"), ('owner', "'btc_predictor.risk.trailing'"), ('state', 'ELEMENT_EMITTED'), ('reason_codes', 'tuple(trail.reason_codes)'))),
@@ -3926,10 +3928,10 @@ CALL_SITES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ('PendingAdd', (('decision_time', 'self.t'), ('intent', 'add_intent'), ('trail_eligible_bar', '_next_hour_boundary(self.t)'), ('stop_price', 'trail.stop_price'), ('opened_at', 'self.lifecycle.opened_at'), ('quantity', 'self.lifecycle.quantity'), ('armed', 'self.armed'))),
     ('_next_hour_boundary', (('instant', 'self.t'),)),
     ('add_intent.as_record', ()),
-    ('elements.append', (('#0', "_element('ADD', 'btc_predictor.signals.add_requirements', ELEMENT_PENDING_TRAIL, (REASON_ADD_PENDING_TRAIL,))"),)),
-    ('_element', (('action', "'ADD'"), ('owner', "'btc_predictor.signals.add_requirements'"), ('state', 'ELEMENT_PENDING_TRAIL'), ('reason_codes', '(REASON_ADD_PENDING_TRAIL,)'))),
-    ('elements.append', (('#0', "_element('HOLD', 'btc_predictor.features.hold', ELEMENT_EMITTED, (REASON_NO_MANAGEMENT_ACTION,))"),)),
-    ('_element', (('action', "'HOLD'"), ('owner', "'btc_predictor.features.hold'"), ('state', 'ELEMENT_EMITTED'), ('reason_codes', '(REASON_NO_MANAGEMENT_ACTION,)'))),
+    ('elements.append', (('#0', "_element('ADD', 'btc_predictor.signals.add_requirements', ELEMENT_PENDING_TRAIL, (*add['owner_codes'], REASON_ADD_PENDING_TRAIL))"),)),
+    ('_element', (('action', "'ADD'"), ('owner', "'btc_predictor.signals.add_requirements'"), ('state', 'ELEMENT_PENDING_TRAIL'), ('reason_codes', "(*add['owner_codes'], REASON_ADD_PENDING_TRAIL)"))),
+    ('elements.append', (('#0', "_element('HOLD', 'btc_predictor.features.hold', ELEMENT_EMITTED, (*hold.reason_codes, REASON_NO_MANAGEMENT_ACTION))"),)),
+    ('_element', (('action', "'HOLD'"), ('owner', "'btc_predictor.features.hold'"), ('state', 'ELEMENT_EMITTED'), ('reason_codes', '(*hold.reason_codes, REASON_NO_MANAGEMENT_ACTION)'))),
     ('_envelope', (('elements', 'elements'), ('complete', 'complete'), ('reason_codes', '() if complete else (REASON_HOLD_INCOMPLETE,)'))),
     ('list', (('#0', 'value'),)),
     ('sorted', (('#0', 'self.causes.items()'),)),
@@ -4013,6 +4015,7 @@ CALL_SITES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ('any', (('#0', '(state is None for state in flags.values())'),)),
     ('flags.values', ()),
     ('reasons.append', (('#0', 'REASON_RULEBOOK_24_FLAG_UNKNOWN'),)),
+    ('tuple', (('#0', 'requirements.reason_codes'),)),
     ('_ManagementRun._cause', (('component', "'add'"), ('code', "'NEW_STRUCTURAL_CONFIRMATION_INPUT_MISSING'"))),
     ('max', (('#0', 'entered'),)),
     ('bool', (('#0', 'trail.advanced and trail.structure_type == HIGHER_LOW and (trail.structure_level_timestamp > latest)'),)),
