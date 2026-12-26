@@ -2044,7 +2044,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     ETF roster now), Q48 (stage 4 split into 4a families and 4b drift,
     runtime and Decimal) and Q49 (ETF windows fixed at origin). Full suite
     25 at `6eba853`: 10,213 passed, 3 skipped, 1 xfailed, 0 failed.
-    **Next:** stage 4a.
+    **Stage 4a is implemented** (`cbb5237`, 2026-12-26): the closure calendar
+    through the ledger, the SQL key projection for the derivatives, perp
+    volume and generic series, the synthetic ETF roster with the per-window
+    cohort adapter, and each daily decision's ETF windows fixed at origin. The
+    chain source reads every stage-4 family from its own evidence. The census
+    gained per-identity scopes and exact selection binding, and a record's
+    declared identity now follows its own schema, a defect the new
+    integration test found. 41 stage-4 tests; 479 passed across stages 1-4,
+    the guards and the coverage module. **Next:** stage 4a's focused review,
+    then stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

@@ -8072,7 +8072,7 @@ showing S3R16-1..S3R16-2 (P1); fixed (7a93060); new-session independent review F
 (S3N1-1 P1, S3N1-2..3 P2, S3N1-4 P3; Q46 invariant PASS; no owner questions); fixed
 (3eea944); focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard),
 ruling Q50, fixed (0556f28); rulings Q47-Q49 (synthetic roster; stage 4 split 4a/4b; ETF windows
-fixed at origin); full suite 25 PASS (6eba853); stage 4a next`
+fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); its focused review next`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -11387,6 +11387,169 @@ recommended option each time:
 expected observation is recorded and never imputed, and each consuming owner
 applies its own certified sparse-window rule.
 
+### POSTP1-001V2R1 stage 4a implemented (2026-12-26)
+
+Stage 4a implements Q48's families under rulings Q47 and Q49, at `cbb5237`.
+Stage 4b (the drift inventory, the runtime binding and Decimal pinning) follows
+4a's focused review.
+
+**The modules:**
+- `prospective_r1_calendar.py`: **the US publication calendar** (Q2, R3-5, Q15,
+  R4-4, Q18, RR8).
+  - It holds a ledger it verified itself.
+  - Each consultation binds the version that the decision's own receipt head
+    selects for exactly the dates consulted.
+  - Past the admissible coverage, or across a venue disagreement inside the
+    consulted range, it refuses typed.
+  - The genesis rows always come from T2's own hash-verifying loader.
+  - The walk takes the endpoint, the most recent session before the decision's
+    UTC date, then the 5- and 20-session windows from it, using the flow owner's
+    own `_trailing_publication_dates` on the table's closures.
+- `prospective_r1_sql.py`: **the SQL key projection** (R2-6, R3-6, R4-6) for
+  funding, open interest, futures basis, perp volume and the generic series.
+  - The certified `Select` builders run unchanged on in-memory SQLite, with the
+    `raw` schema attached.
+  - Each table is created from its certified `Table` and filled with every
+    admitted row.
+  - Only primary-key columns are read. Naive datetimes are rebuilt as UTC.
+  - Values come from the admitted originals.
+- `prospective_r1_etf.py`: **the ETF path.**
+  - Q7's roster: schema, validation and hash binding, tested on a synthetic roster
+    (Q47).
+  - The native `etf_flows` row.
+  - R2-2's window adapter over the owner's helpers, with Q10's per-window cohort.
+  - The census adapter.
+  - Each daily decision's windows, fixed at that decision (Q49).
+- `prospective_r1_capture.py`: three opt-in census extensions and the six
+  families' registry entries.
+- `prospective_r1_chronology.py`: **the chain source** reads every stage-4 family
+  from its own evidence snapshot.
+  - Stage 3's `stage4` callable is gone.
+  - Each fixed ETF record re-derives once from the snapshot before it is read
+    (as S3N1-1 requires for every fixed store).
+  - `stage4_record` holds each family's census and selection, the generic
+    series' included, and the ETF records.
+
+**Design decisions, for the review.** Each is a scoped R1 clarification that
+applies a ruling or a certified owner rule. None moves science.
+1. **Per-identity scopes (census extension).**
+   - Before: a family's expected keys were every plan identity crossed with one
+     list of times.
+   - A stage-4 adapter instead returns each identity's own times, read from the
+     census's own validated, chain-bound plan. A supplied plan argument refuses.
+   - Needed because an ETF fund is expected only between its first and end
+     sessions (Q7), and generic series carry different schedules.
+   - A record of a planned identity belongs to the scope up to that identity's
+     last expected time. That makes the selector see what a raw read would,
+     including AUM evidence that precedes the window (RR8).
+   - Stage 1-3 families are unchanged.
+2. **Exact selection binding (census extension).** A selector may name the exact
+   record behind each selected output.
+   - Two generic or ETF revisions can share an identity, time and availability.
+   - The census still checks each named record against its eligibility rule.
+3. **A record's declared identity follows its own schema (census fix).**
+   - Funding and open interest name one venue's instrument with the same fields.
+     A perp venue can share an OHLCV provider's name and timeframe.
+   - The census read a declared identity from the fields alone. So the stage-4
+     integration test found funding and open-interest rows refusing each other's
+     scopes as malformed. With real data, a perp venue named like an OHLCV
+     provider would have refused the OHLCV scope the same way.
+   - Now a record of another family's registered schema declares nothing for this
+     family. A record of no registered schema is still read by its fields.
+4. **A native row is the row the certified table holds, exactly.** A string fits
+   its length, a Decimal fits its `numeric(p, s)` without rounding, and every
+   datetime is UTC. As in RBT-106, rounding is the collector's job, done as the
+   column does it. The table's own CHECK constraints apply in SQLite, so a
+   violation refuses the scope.
+5. **Epoch membership (Q32 applied).**
+   - An instant observation belongs to the epoch when its first scheduled cutoff,
+     the first decision whose `observation_time <= decision` filter admits it,
+     is at or after the genesis.
+   - A publication date belongs when its origin does. Its origin is the daily
+     decision five minutes after it closes, the first whose endpoint it can be.
+6. **Schedules.**
+   - A publication day is expected at its session's UTC midnight.
+   - Derivatives and perp volume observe on an INTERVAL, and perp volume at its
+     own timeframe at phase 0.
+   - A futures expiry, part of the basis identity, is UTC text, and the contract
+     is expected through its expiry.
+   - A generic series takes an INTERVAL or US publication days.
+7. **Refusals.**
+   - A record of a planned identity off its schedule refuses the scope.
+   - Two records under one raw primary key refuse it, as the raw table would.
+     Derivatives rows are immutable under their key.
+   - An ETF flow before its fund's first session refuses: a launch needs a new
+     roster version (Q7).
+8. **Row order.** The certified queries leave rows unordered. R1 freezes ascending
+   primary key in the raw table's own key order, since an owner's Decimal sum
+   can round differently by order only past the context precision.
+9. **The ETF windows.**
+   - The cohort is per window.
+   - Each fund's AUM is taken at the earlier of the endpoint and its end session.
+   - The AUM is summed in the owner's own first-encounter order, so every window
+     whose cohort is active throughout equals `etf_flow_window` field for field.
+10. **Fixed at origin (Q49).**
+    - Every daily decision's windows are derived once under its own receipt.
+    - The store must hold every daily decision since the genesis (as Q33 requires
+      for liquidation days), each verified by re-derivation.
+    - At a decision the current windows are fresh, and each earlier publication
+      day reads the record of its origin.
+    - Sessions are linked back through the walks the records themselves made, so
+      the history needs no further consultation.
+    - A day whose origin walk refused contributes no windows. A gap that no walk
+      spans, a refusal longer than the 20-session window, ends the history.
+11. **What reads what.**
+    - A plan without ETF entries reads no ETF inputs.
+    - A family the plan does not name expects nothing.
+    - The generic series has no consumer, so its selection is evidence only.
+
+**Tests:** `test_prospective_r1_stage4.py`, 41 tests.
+- **The census extensions,** and the schema-aware declaration.
+- **The raw-row rules,** including numeric fit at the 18th and 19th places.
+- **R3-6's parity list:**
+  - a type filter;
+  - a native-key collision;
+  - the cutoff to the microsecond;
+  - code-point against locale revision order;
+  - values differing in the 18th place;
+  - keys equal to the originals, the basis expiry included.
+- **Off-schedule records and the epoch boundary;** a missing key recorded and
+  never imputed.
+- **The calendar:**
+  - parity with the owner's walk on T2;
+  - beyond coverage, and a reviewed successor;
+  - a venue disagreement;
+  - the ledger heads.
+- **The roster's validation.**
+- **R2-2's list:**
+  - parity with `etf_flow_window`;
+  - a launch and an exit inside the window;
+  - a missing active session;
+  - 5- and 20-session cohorts that differ.
+- **Q49:** a restatement after a day's origin leaves the day unchanged while the
+  current window is fresh; completeness; a refused origin.
+- **The chain source's wiring,** re-derivation and refusals.
+
+Stage 3's tests now take the families from captured evidence. Where they handed
+perp rows to the callable, they now capture them, and a row at a timeframe the
+plan does not name is shown never to reach the inputs. The source's defensive
+Q44 refusal is still tested. The two EPIC Y guard lists name the three new
+modules.
+
+**Regressions:** stages 1-4, the runner and diagnosis guards and the coverage module
+(`test_research_backtest_coverage.py`) give 479 passed before the commit; stages 1, 2 and
+4 alone give 196 passed after the declaration fix.
+
+**Residual risks:**
+- Each decision's derivative and ETF census runs over the epoch's whole history,
+  O(n²) over a run, as the chain replay is.
+- A flow dated after its fund's end session is outside every later scope and
+  invisible, not refused.
+- The real roster and the plan instance are separately reviewed children (Q47,
+  Q31).
+
+**Next:** the focused stage-4a review (session `01a2b2ec`), then stage 4b.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -11462,5 +11625,5 @@ applies its own certified sparse-window rule.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), its focused review next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
