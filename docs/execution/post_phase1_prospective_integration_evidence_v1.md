@@ -8061,7 +8061,7 @@ stage 3 re-review 5 FAIL (S3R5-1..S3R5-2 P2; no owner questions); fixed (8d26cd3
 re-review 6 FAIL (S3R6-1..S3R6-3 P2; no owner questions); fixed (9f0618a); stage 3
 re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2; no owner questions); fixed (8612744); stage 3
 re-review 8 FAIL (S3R8-1 P2; no owner questions); fixed (5f3db13); stage 3 re-review 9
-FAIL (S3R9-1 P1; one owner question)`
+FAIL (S3R9-1 P1; one owner question); owner ruling Q45 (refuse when first read)`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -10832,6 +10832,21 @@ isolated form, or refuse it with a typed refusal when it is first needed?
 
 **Disposition:** the owner's ruling, then the fix as a distinct commit, then a
 re-review.
+
+### POSTP1-001V2R1 owner ruling on the stage-3 re-review 9 question (2026-12-26)
+
+The owner chose the recommended option:
+- **Q45: refuse when first read.** The chain source keeps only its own isolated
+  exact copies. It never reads a caller's object after construction, so replay
+  cannot depend on cache history or on later changes the caller makes.
+  - **A record or attempt the source cannot hold as an isolated exact copy** is
+    decided at construction to be unholdable.
+  - **The decision that first reads it gets a typed refusal,** and that data
+    counts as unavailable.
+  - **Read-only mapping proxies and other standard library mappings are made
+    copyable** (such as `ChainMap`, `UserDict`, and those inside them), so that
+    this case stays rare. Records loaded from the store are plain data and
+    always copy.
 
 ## Next EPIC X tasks
 

@@ -2009,8 +2009,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     The fix is `5f3db13`: 371 passed across stages 1-3 and the guards.
     Re-review 9 FAILED (S3R9-1 P1, from holding an uncopyable record as the
     caller's own object) and raised one owner question: an isolated form,
-    or a typed refusal at first read? **Next:** the owner's ruling, the fix,
-    then re-review 10.
+    or a typed refusal at first read? The owner ruled Q45, refuse when first
+    read (2026-12-26). **Next:** the fix, then re-review 10.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
