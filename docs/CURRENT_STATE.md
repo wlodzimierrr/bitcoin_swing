@@ -2016,8 +2016,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     The fix is `31c1d67`: 371 passed across stages 1-3 and the guards.
     Re-review 11 FAILED (S3R11-1..S3R11-2 P1: a bound method passed the
     class check; a copy hook ran before it; Q45 governs). The fixes are
-    `1769049`: 371 passed across stages 1-3 and the guards. **Next:** stage 3
-    re-review 12.
+    `1769049`: 371 passed across stages 1-3 and the guards. Re-review 12
+    FAILED (S3R12-1 P1, S3R12-2 P2; Q45 governs). **Next:** the fixes, then
+    re-review 13.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
