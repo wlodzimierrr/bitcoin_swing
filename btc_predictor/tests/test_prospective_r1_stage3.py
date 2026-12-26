@@ -12,6 +12,7 @@ import dataclasses
 import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Mapping
 
 import pytest
 
@@ -902,16 +903,11 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     held = _chain_source(chain_world, attempts={**kwargs["attempts"], "e" * 64: stray},
                          resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, "f" * 64: stray}))
     assert held.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
-    # ... and a read of it behaves exactly as the certified reader does on the original (S3R8-1)
-    direct = si.PersistedEvidenceResolver(records={"f" * 64: stray})
-    with pytest.raises(Exception) as from_direct:
-        direct.resolve("f" * 64)
-    with pytest.raises(type(from_direct.value)):
+    # ... and is refused, typed, when it is first read (Q45)
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
         held._evidence.resolve("f" * 64)
-    import copy as _copy
-
-    with pytest.raises(ValueError):
-        _copy.deepcopy(held._attempts["e" * 64])  # as the census's own copy of the original fails
+    with pytest.raises(C.CaptureRefused, match="isolated copy"):
+        held._attempts.get("e" * 64)
     # S3R7-1: the held copy is exact, so a record the certified resolver refuses stays refused:
     # the same instant at a nonzero offset, under the record's own digest
     from datetime import timezone as _tz
@@ -943,6 +939,49 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     assert proxy_source._evidence.resolve(nested_sha) == certified.resolve(nested_sha)
     assert type(proxy_source._evidence.resolve(nested_sha)["extra_proxy"]) is MappingProxyType
     assert proxy_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    # S3R9-1, Q45: a record over standard mappings (a ChainMap over a read-only proxy) is an
+    # isolated copy; a later change by the caller, even one keeping the digest (a Decimal
+    # as its own text), never reaches it, so warm and fresh sources agree
+    from collections import ChainMap
+
+    backing = dict(record)
+    chained = {**kwargs["resolver"].records, sha: ChainMap(MappingProxyType(backing))}
+    warm = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=chained))
+    fresh = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=chained))
+    before = warm.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    assert before == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    decimal_field = next(key for key, value in backing.items() if isinstance(value, Decimal))
+    backing[decimal_field] = str(backing[decimal_field])  # the certified digest is unchanged
+    assert si.digest({k: v for k, v in backing.items() if k != "record_sha256"}) == sha
+    assert warm.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == fresh.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    assert isinstance(fresh._evidence.resolve(sha)[decimal_field], Decimal)
+    returned = fresh._evidence.resolve(sha)
+    returned[decimal_field] = None  # a change through a returned record reaches nothing
+    assert isinstance(fresh._evidence.resolve(sha)[decimal_field], Decimal)
+
+    # Q45: a valid record no copy can take is refused, typed, when first read; the caller's
+    # object is never read again
+    class Opaque(Mapping):
+        def __init__(self, data):
+            self._data = data
+
+        def __getitem__(self, key):
+            return self._data[key]
+
+        def __iter__(self):
+            return iter(self._data)
+
+        def __len__(self):
+            return len(self._data)
+
+        def __deepcopy__(self, memo):
+            raise TypeError("opaque")
+
+    opaque = {**kwargs["resolver"].records, sha: Opaque(dict(record))}
+    assert si.PersistedEvidenceResolver(records=opaque).resolve(sha) == record  # certified accepts it
+    opaque_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=opaque))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        opaque_source._evidence.resolve(sha)
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:

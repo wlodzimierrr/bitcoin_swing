@@ -564,63 +564,61 @@ def chain_engine_bars(
 
 def _exact_copy(value: Any) -> Any:
     """A deep copy keeping every value's exact type, class, offset and fold, as the
-    certified census copies an attempt (S3R7-1); a read-only mapping proxy, which the
-    standard copy cannot take, is copied as a read-only proxy of a copy (S3R8-1)."""
+    certified census copies an attempt (S3R7-1). A read-only mapping proxy, which the
+    standard copy cannot take, is copied as a read-only proxy of a copy, wherever it
+    sits: in a mapping, a sequence, or an object's own attributes, such as a
+    ``ChainMap``'s maps or a ``UserDict``'s data (S3R8-1, Q45)."""
 
     memo: dict[int, Any] = {}
+    seen: set[int] = set()
 
     def seed(node: Any) -> None:
+        if id(node) in seen:
+            return
+        seen.add(id(node))
         if isinstance(node, MappingProxyType):
-            if id(node) not in memo:
-                inner = dict(node)
-                for item in inner.values():
-                    seed(item)
-                memo[id(node)] = MappingProxyType(copy.deepcopy(inner, memo))
-        elif isinstance(node, Mapping):
+            inner = dict(node)
+            for item in inner.values():
+                seed(item)
+            memo[id(node)] = MappingProxyType(copy.deepcopy(inner, memo))
+            return
+        if isinstance(node, Mapping):
             for item in node.values():
                 seed(item)
         elif isinstance(node, (list, tuple)):
             for item in node:
+                seed(item)
+        state = getattr(node, "__dict__", None)
+        if isinstance(state, dict) and not isinstance(node, type):
+            for item in state.values():
                 seed(item)
 
     seed(value)
     return copy.deepcopy(value, memo)
 
 
-@dataclass(frozen=True)
-class _Original:
-    """A value no copy can take, held as the caller's own object, so the certified
-    reader treats it exactly as it would directly (S3R6-2, S3R8-1). Evidence and
-    attempts are content-addressed and every read re-checks the digest, so a later
-    change to it is refused, never silently read."""
-
-    value: Any
+_UNHOLDABLE = object()
 
 
 def _hold(value: Any) -> Any:
-    """The source's private exact copy of a value; ``_Original`` when none can be made.
-    No failure reaches construction (S3R6-2)."""
+    """The source's private exact copy of a value, or ``_UNHOLDABLE`` when none can be
+    made. Either way it is decided here, once, and the caller's object is never read
+    again (Q45). No failure reaches construction (S3R6-2)."""
 
     try:
         return _exact_copy(value)
-    except Exception:  # noqa: BLE001 - a value no copy can take is held as given
-        return _Original(value)
-
-
-def _read(held: Any) -> Any:
-    """A fresh exact copy of a held value, so nothing a read returns aliases the held
-    copy (S3R4-2); an ``_Original`` is handed over as given."""
-
-    return held.value if isinstance(held, _Original) else _exact_copy(held)
+    except Exception:  # noqa: BLE001 - a value no copy can take is unholdable (Q45)
+        return _UNHOLDABLE
 
 
 class _FrozenEvidence:
     """The source's own evidence. Each record is its private exact copy behind a
     read-only mapping, read only as a fresh copy through the certified resolver's
-    checks (S3R4-2, S3R7-1, S3R8-1), so the certified resolver accepts and refuses
-    exactly what it would directly. Nothing the source exposes, and nothing it hands a
-    census, can change what a later read returns. (Python cannot stop code that reaches
-    into private attributes; ``object.__setattr__`` itself passes any guard.)"""
+    checks (S3R4-2, S3R7-1, S3R8-1). A record that cannot be held as an isolated exact
+    copy is refused when it is first read (Q45). Nothing the source exposes, and
+    nothing it hands a census, can change what a later read returns; nothing a caller
+    does after construction reaches it. (Python cannot stop code that reaches into
+    private attributes; ``object.__setattr__`` itself passes any guard.)"""
 
     __slots__ = ("_records",)
 
@@ -632,13 +630,18 @@ class _FrozenEvidence:
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
         present = isinstance(record_sha256, str) and record_sha256 in self._records
-        records = {record_sha256: _read(self._records[record_sha256])} if present else {}
+        if present and self._records[record_sha256] is _UNHOLDABLE:
+            raise _source_integrity.ProspectiveSourceIntegrityError(
+                f"referenced evidence {record_sha256} cannot be held as an isolated copy (Q45)"
+            )
+        records = {record_sha256: _exact_copy(self._records[record_sha256])} if present else {}
         return _source_integrity.PersistedEvidenceResolver(records=records).resolve(record_sha256, schema_version=schema_version)
 
 
 class _FrozenMapping(Mapping):
     """A read-only mapping of private exact copies, each read a fresh copy (S3R4-2,
-    S3R7-1, S3R8-1)."""
+    S3R7-1, S3R8-1); an attempt that cannot be held as an isolated exact copy is
+    refused when it is first read (Q45)."""
 
     __slots__ = ("_items",)
 
@@ -649,7 +652,10 @@ class _FrozenMapping(Mapping):
         raise ChronologyRefused("the source's attempts are fixed")
 
     def __getitem__(self, key: str) -> Any:
-        return _read(self._items[key])
+        held = self._items[key]
+        if held is _UNHOLDABLE:
+            raise C.CaptureRefused(f"the committed attempt {key} cannot be held as an isolated copy (Q45)")
+        return _exact_copy(held)
 
     def __iter__(self):
         return iter(self._items)
