@@ -2037,9 +2037,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     stores not bound to the source's own evidence), S3N1-2..3 (P2) and S3N1-4
     (P3); no owner questions. The fixes are `3eea944`: 60 stage-3 tests, and
     372 passed across stages 1-3 and the guards. The focused re-review
-    PASSED (2026-12-27): **stage 3 is CLOSED.** **Next:** full suite 24 at
-    stage 3's close, then stage 4 (derivatives, perp volume and the ETF
-    windows).
+    PASSED (2026-12-27): **stage 3 is CLOSED.** Full suite 24 at the close
+    (`750cfd0`) gave 10,212 passed and 1 failed: EPIC Y's owner-less-input
+    guard, which R1's composition trips under Q35. The owner ruled Q50,
+    naming R1 in that guard (`0556f28`). The owner also ruled Q47 (synthetic
+    ETF roster now), Q48 (stage 4 split into 4a families and 4b drift,
+    runtime and Decimal) and Q49 (ETF windows fixed at origin). **Next:**
+    full suite 25, then stage 4a.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
