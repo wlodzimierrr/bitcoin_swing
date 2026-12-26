@@ -32,7 +32,7 @@ from __future__ import annotations
 import copy
 import gc
 import json
-from collections import ChainMap, Counter, OrderedDict, UserDict, UserList, defaultdict
+from collections import ChainMap, Counter, UserDict, UserList, defaultdict
 from types import MappingProxyType
 from dataclasses import InitVar, dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -579,8 +579,11 @@ _FACTORIES = (int, float, str, bytes, bool, Decimal, list, dict, tuple)
 # of its methods
 _CONTAINER_STATE: tuple[tuple[type, tuple[str, ...] | None], ...] = (
     (dict, None), (list, None), (tuple, None), (defaultdict, None),
-    (OrderedDict, ()), (Counter, ()), (ChainMap, ("maps",)), (UserDict, ("data",)), (UserList, ("data",)),
+    (Counter, ()), (ChainMap, ("maps",)), (UserDict, ("data",)), (UserList, ("data",)),
 )
+# An ``OrderedDict`` is not held (S3R16-1): its own order can name a key its dict storage no
+# longer has, and reading that order hashes the key, so it cannot be read without running
+# the caller's code.
 
 
 def _check_zone(zone: Any) -> None:
@@ -620,9 +623,9 @@ def _convert(value: Any, depth: int = 0) -> Any:
       bytes, Decimal, date, timedelta, and datetime on no zone or on an exact
       ``timezone`` of an exact offset and name, its offset and fold untouched (S3R7-1,
       S3R15-1). Each references nothing of the caller's.
-    - An exact standard container (dict, list, tuple, ``OrderedDict``, ``Counter``,
-      ``defaultdict`` on a built-in factory, ``ChainMap``, ``UserDict``, ``UserList``,
-      a read-only proxy over one) with exactly its own instance state is rebuilt fresh,
+    - An exact standard container (dict, list, tuple, ``Counter``, ``defaultdict`` on a
+      built-in factory, ``ChainMap``, ``UserDict``, ``UserList``, a read-only proxy over
+      one) with exactly its own instance state is rebuilt fresh,
       from its contents read by its exact type's own operations (S3R8-1, S3R13-2).
     - Anything else raises ``_Unholdable``: a class of the caller's own, a subclass of
       a standard type or an enum's member included (S3R6-1, S3R11-1, S3R12-1, S3R13-1),
@@ -669,12 +672,9 @@ def _rebuild_mapping(kind: type, value: Any, depth: int) -> Any:
     key of the caller's own is refused before it is ever hashed), then set by the exact
     type's own operation."""
 
-    # every key is converted (refused unless of an exact type) before anything hashes it:
-    # read from the dict's own storage, then, for an OrderedDict, in its own order (S3R14-1)
-    for key in dict.__iter__(value):
-        _convert(key, depth + 1)
-    source = OrderedDict.items(value) if kind is OrderedDict else dict.items(value)
-    pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in source]
+    # every key is read from the dict's own storage and converted (refused unless of an
+    # exact type) before anything hashes it (S3R14-1)
+    pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in dict.items(value)]
     if kind is defaultdict:
         factory = defaultdict.default_factory.__get__(value)
         if factory is not None and not _one_of(factory, _FACTORIES):
@@ -682,9 +682,8 @@ def _rebuild_mapping(kind: type, value: Any, depth: int) -> Any:
         rebuilt = defaultdict(factory)
     else:
         rebuilt = kind()
-    setter = OrderedDict.__setitem__ if kind is OrderedDict else dict.__setitem__
     for key, item in pairs:
-        setter(rebuilt, key, item)
+        dict.__setitem__(rebuilt, key, item)
     return rebuilt
 
 
@@ -721,8 +720,8 @@ def _items_only(value: defaultdict) -> dict[Any, Any]:
 
 def _index_entries(items: Any, depth: int = 0) -> list[tuple[str, Any]]:
     """An index's entries read from its own storage, running none of the caller's code
-    (S3R14-1 to S3R14-3). The index must be an exact ``dict``, ``OrderedDict`` or
-    ``UserDict`` (with exactly its own instance state), or a read-only proxy over one, on
+    (S3R14-1 to S3R14-3, S3R16-1). The index must be an exact ``dict`` or ``UserDict``
+    (with exactly its own instance state), or a read-only proxy over one, on
     which ``[]`` and ``.get`` give exactly what the storage holds. Every key must be an
     exact string: any other key could answer a digest lookup through its own equality,
     so it leaves no lookup established. Anything else raises ``_Unholdable``."""
@@ -737,9 +736,7 @@ def _index_entries(items: Any, depth: int = 0) -> list[tuple[str, Any]]:
         return _index_entries(referents[0], depth + 1)
     if kind is UserDict:
         return _index_entries(_own_state(items, ("data",))["data"], depth + 1)
-    if kind is OrderedDict:
-        _own_state(items, ())
-    elif kind is not dict:
+    if kind is not dict:
         raise _Unholdable("an index not of an exact standard mapping type")
     entries = list(dict.items(items))
     if any(type(key) is not str for key, _ in entries):
@@ -766,6 +763,17 @@ def _fresh(held: Any) -> Any:
     return _convert(held)
 
 
+def _resolver_records(resolver: Any) -> Any:
+    """The certified resolver's ``records``, read through its exact instance state, so a
+    state key of the caller's string class is refused before any lookup compares it
+    (S3R16-2); such a resolver's index is unholdable as a whole (Q45)."""
+
+    try:
+        return _own_state(resolver, ("records",))["records"]
+    except Exception:  # noqa: BLE001 - a resolver state no isolated read can take (Q45)
+        return _UNHOLDABLE
+
+
 class _FrozenEvidence:
     """The source's own evidence. Each record is its private exact copy behind a
     read-only mapping, read only as a fresh copy through the certified resolver's
@@ -778,7 +786,7 @@ class _FrozenEvidence:
     __slots__ = ("_records",)
 
     def __init__(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        object.__setattr__(self, "_records", _index(records))
+        object.__setattr__(self, "_records", _UNHOLDABLE if records is _UNHOLDABLE else _index(records))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's evidence is fixed")
@@ -892,7 +900,7 @@ class ChainInputSource:
         if type(resolver) is not _source_integrity.PersistedEvidenceResolver:
             raise ChronologyRefused("the chain source reads the certified PersistedEvidenceResolver")
         self._attempts = _FrozenMapping(attempts)
-        self._evidence = _FrozenEvidence(object.__getattribute__(resolver, "records"))
+        self._evidence = _FrozenEvidence(_resolver_records(resolver))
         self._sessions = MappingProxyType(dict(sessions))  # minted, immutable stores
         self._liquidation_days = liquidation_days
         self._stage4 = stage4

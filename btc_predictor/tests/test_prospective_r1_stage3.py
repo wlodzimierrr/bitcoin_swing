@@ -1226,9 +1226,46 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     failing = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=Failing(kwargs["resolver"].records)))
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="evidence index"):
         failing._evidence.resolve(sha)
-    # a plain dict, an OrderedDict, a UserDict or a read-only proxy over one is read as it is
-    for index in (OrderedDict(kwargs["resolver"].records), UserDict(kwargs["resolver"].records), MappingProxyType(dict(kwargs["resolver"].records))):
+    # a plain dict, a UserDict or a read-only proxy over one is read as it is
+    for index in (UserDict(kwargs["resolver"].records), MappingProxyType(dict(kwargs["resolver"].records))):
         assert _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=index)).daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    # S3R16-1: an OrderedDict's own order can name a key its storage no longer has, and reading
+    # that order hashes the key, so it is held neither as an index nor as a value
+    class RemovedKey(str):
+        def __hash__(self):
+            hooked.append("__hash__")
+            return str.__hash__(self)
+
+    removed = RemovedKey("removed")
+    ordered = OrderedDict([(removed, 1), ("kept", 2)])
+    dict.__delitem__(ordered, removed)
+    ordered_record = {"nested": ordered, "schema_version": "TEST_ORDERED_V1"}
+    ordered_sha = "c" * 64
+    hooked.clear()
+    ordered_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, ordered_sha: ordered_record}))
+    ordered_index = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=OrderedDict(kwargs["resolver"].records)))
+    assert hooked == []
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        ordered_source._evidence.resolve(ordered_sha)
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="evidence index"):
+        ordered_index._evidence.resolve(sha)
+    # S3R16-2: the resolver's records are read through its exact instance state, so a state key
+    # of the caller's string class is never compared: every evidence read is refused instead
+    class StateKey(str):
+        def __eq__(self, other):
+            hooked.append("__eq__")
+            return str.__eq__(self, other)
+
+        __hash__ = str.__hash__
+
+    keyed_resolver = si.PersistedEvidenceResolver(records=kwargs["resolver"].records)
+    state = object.__getattribute__(keyed_resolver, "__dict__")
+    state[StateKey("records")] = state.pop("records")
+    hooked.clear()
+    keyed_state = _chain_source(chain_world, resolver=keyed_resolver)
+    assert hooked == []
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="evidence index"):
+        keyed_state._evidence.resolve(sha)
     # the source takes the certified resolver itself, not a subclass that could answer ``records``
     class Resolver(si.PersistedEvidenceResolver):
         pass
