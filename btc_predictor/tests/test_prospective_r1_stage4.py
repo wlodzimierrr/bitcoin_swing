@@ -1,0 +1,960 @@
+"""POSTP1-001V2R1 stage 4a: the families — the SQL key projection, the closure calendar,
+the ETF roster and window adapter fixed at origin, and the chain source's stage-4 inputs.
+
+Deterministic and offline. Rows are the owners' own row types; the closure table is
+T2 through the ledger (synthetic successors from stage 1's helpers); the ETF roster is
+synthetic (owner ruling Q47). Each selection is compared with the certified owner, or
+a direct reference of the certified query, run on the same inputs.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from btc_predictor.data import EtfFlow
+from btc_predictor.data.derivatives import FundingRate, FuturesBasis, OpenInterest, PerpVolume
+from btc_predictor.data.generic_series import GenericSeriesObservation
+from btc_predictor.features import flow as flow_owner
+from btc_predictor.research import prospective_integration_corpus as v1
+from btc_predictor.research import prospective_r1_calendar as K
+from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_etf as E
+from btc_predictor.research import prospective_r1_ledger as L
+from btc_predictor.research import prospective_r1_sql as S
+from btc_predictor.research import prospective_source_integrity as si
+from btc_predictor.research import us_equity_market_closures_v2 as t2
+from btc_predictor.tests.test_prospective_r1_stage1 import ROWS_2028, T3, TABLES, _ledger, _release, _row, _rows_lookup
+
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+DELAY = v1.DECISION_DELAY
+GENESIS_HEAD = L.ledger_head([L.genesis_release()[2]])
+EPOCH = "synthetic-epoch-stage4"
+
+FUNDING_ID = {"exchange": "binance", "instrument": "BTC-PERP", "provider": "binance", "symbol": "BTCUSDT"}
+OI_ID = {"exchange": "binance", "instrument": "BTC-PERP", "provider": "binance", "symbol": "BTCUSDT"}
+EXPIRY = "2026-06-26T08:00:00Z"
+BASIS_ID = {"exchange": "deribit", "expiry": EXPIRY, "instrument": "BTC-26JUN26", "provider": "deribit", "symbol": "BTC"}
+PERP_ID = {"exchange": "binance", "provider": "binance", "symbol": "BTCUSDT", "timeframe": "1h"}
+VIX_ID = {"provider": "macro", "series_id": "VIX", "series_type": "macro"}
+SOPR_ID = {"provider": "chain", "series_id": "SOPR", "series_type": "onchain"}
+EIGHT_HOURS = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 8 * 3600, "phase_seconds": 0}
+HOURLY = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 3600, "phase_seconds": 0}
+DAILY = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 86400, "phase_seconds": 0}
+PUBLICATION = {"kind": C.SCHEDULE_PUBLICATION_DAY}
+
+
+def _plan(name: str, *entries) -> dict:
+    return C.build_capture_plan(name, [*C.frozen_plan_facts(), *(C._plan_entry(family, identity, schedule) for family, identity, schedule in entries)])
+
+
+def _chain(plan, groups, *, genesis, head, heads=None):
+    """Hourly receipts; ``heads`` maps a cutoff to the ledger head bound from it on."""
+
+    receipts, previous, cutoff, bound = [], None, genesis, GENESIS_HEAD
+    while cutoff <= head:
+        bound = (heads or {}).get(cutoff, bound)
+        receipt = C.build_receipt(epoch_id=EPOCH, capture_plan_sha256=plan["record_sha256"], sequence=len(receipts), cutoff=cutoff,
+                                  previous_receipt_sha256=previous, attempt_sha256s=[a["record_sha256"] for a in groups.get(cutoff, [])],
+                                  ledger_head_sha256=bound)
+        receipts.append(receipt)
+        previous = receipt["record_sha256"]
+        cutoff += HOUR
+    assert set(groups) <= {genesis + k * HOUR for k in range(len(receipts))}
+    return C.verify_receipt_chain(receipts, authorized_head_sha256=previous, epoch_id=EPOCH,
+                                  capture_plan_sha256=plan["record_sha256"], genesis_cutoff=genesis)
+
+
+def _commit(available: datetime) -> datetime:
+    """The first scheduled cutoff at or after an availability."""
+
+    cutoff = available.replace(minute=5, second=0, microsecond=0)
+    return cutoff if cutoff >= available else cutoff + HOUR
+
+
+def _attempt(family: str, record: dict, *, key: str | None = None) -> dict:
+    if key is None:
+        identity = {name: record[name] for name in C.IDENTITY_FIELDS[family]}
+        key = C.key_id(family, identity, record["observation_time"])
+    return C.build_attempt(attempt_id=f"{family}-{record['record_sha256'][:16]}", family=family, kind=C.ATTEMPT_OBSERVATION,
+                           covered_key_ids=[key], native_record_sha256=record["record_sha256"])
+
+
+def _world(plan, captured, *, genesis, head, heads=None):
+    """``captured``: (family, native record) pairs, each committed once available."""
+
+    groups: dict[datetime, list] = {}
+    records = {}
+    for family, record, *cutoff in captured:
+        records[record["record_sha256"]] = record
+        groups.setdefault(cutoff[0] if cutoff else max(_commit(record["available_at"]), genesis), []).append(_attempt(family, record))
+    chain = _chain(plan, groups, genesis=genesis, head=head, heads=heads)
+    attempts = {a["record_sha256"]: a for group in groups.values() for a in group}
+    return dict(plan=plan, chain=chain, attempts=attempts, resolver=si.PersistedEvidenceResolver(records=records))
+
+
+def _funding(stamp: datetime, rate: str, **changes) -> FundingRate:
+    values = dict(observation_time=stamp, **FUNDING_ID, funding_rate=Decimal(rate), funding_interval_hours=Decimal("8"), source="fixture",
+                  available_at=stamp + timedelta(minutes=1), ingested_at=stamp + timedelta(minutes=1))
+    values.update(changes)
+    return FundingRate(**values)
+
+
+def _generic(identity, stamp: datetime, value: str, *, revision="initial", available=None) -> GenericSeriesObservation:
+    available = available or stamp + HOUR
+    return GenericSeriesObservation(series_id=identity["series_id"], series_type=identity["series_type"], observation_time=stamp,
+                                    value=Decimal(value), unit="x", provider=identity["provider"], source="fixture", revision=revision,
+                                    available_at=available, ingested_at=available)
+
+
+# --------------------------------------------------------------------------- #
+# A. The census extension: per-identity scopes and exact selection binding
+# --------------------------------------------------------------------------- #
+
+
+G0 = datetime(2026, 4, 7, 0, 5, tzinfo=UTC)
+
+
+def test_a_per_identity_scope_maps_each_identity_to_its_own_times_and_reads_the_census_plan() -> None:
+    plan = _plan("per-identity", (C.FAMILY_GENERIC, VIX_ID, DAILY), (C.FAMILY_GENERIC, SOPR_ID, EIGHT_HOURS))
+    world = _world(plan, [], genesis=G0, head=G0 + DAY)
+    census = S.select_family(C.FAMILY_GENERIC, decision_time=G0 + DAY, **world).census
+    keys = {C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime(2026, 4, 7, tzinfo=UTC)), C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime(2026, 4, 8, tzinfo=UTC))}
+    keys |= {C.key_id(C.FAMILY_GENERIC, SOPR_ID, datetime(2026, 4, 7, tzinfo=UTC) + k * 8 * HOUR) for k in range(4)}
+    assert set(census.scope_keys) == keys  # never one identity at the other's times
+    adapter = S.ADAPTERS[C.FAMILY_GENERIC]
+    common = dict(family=C.FAMILY_GENERIC, cutoff=G0 + DAY, adapter=adapter, **world)
+    with pytest.raises(C.CaptureRefused, match="census's own plan"):
+        C.run_census(scope_arguments={"plan": plan}, **common)
+    for bad in ({"0" * 64: ()}, {C.identity_sha256(C.FAMILY_GENERIC, VIX_ID): (G0 + HOUR, G0)}, [G0]):
+        broken = dataclasses.replace(adapter, scope_times=lambda *args, bad=bad, **kwargs: bad)
+        with pytest.raises(C.CaptureRefused, match="per-identity"):
+            C.run_census(scope_arguments={}, **{**common, "adapter": broken})
+
+
+def test_a_selector_naming_its_winners_is_bound_to_exactly_those_records() -> None:
+    plan = _plan("named", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS))
+    rows = [_funding(datetime(2026, 4, 7, tzinfo=UTC), "0.0001"), _funding(datetime(2026, 4, 7, 8, tzinfo=UTC), "0.0002")]
+    records = [S.build_row_record(C.FAMILY_FUNDING, row) for row in rows]
+    world = _world(plan, [(C.FAMILY_FUNDING, record) for record in records], genesis=G0, head=G0 + 9 * HOUR)
+    census = S.select_family(C.FAMILY_FUNDING, decision_time=G0 + 9 * HOUR, **world).census
+    assert list(census.selected_native_sha256s) == sorted(record["record_sha256"] for record in records)
+    adapter = S.ADAPTERS[C.FAMILY_FUNDING]
+    real = adapter.run_scope
+    common = dict(family=C.FAMILY_FUNDING, cutoff=G0 + 9 * HOUR, scope_arguments={}, **world)
+
+    def swapped(*args, **kwargs):
+        result = real(*args, **kwargs)
+        return dataclasses.replace(result, selected_native_sha256s=tuple(reversed(result.selected_native_sha256s)))
+
+    def short(*args, **kwargs):
+        result = real(*args, **kwargs)
+        return dataclasses.replace(result, selected_native_sha256s=result.selected_native_sha256s[:1])
+
+    for run in (swapped, short):
+        with pytest.raises(C.CaptureRefused, match="one native record|one record per"):
+            C.run_census(adapter=dataclasses.replace(adapter, run_scope=run), **common)
+
+
+# --------------------------------------------------------------------------- #
+# B. The raw row as the certified table holds it
+# --------------------------------------------------------------------------- #
+
+
+def test_each_sql_family_row_type_carries_exactly_its_tables_columns() -> None:
+    for family, spec in S.FAMILIES.items():
+        assert {item.name for item in dataclasses.fields(spec.row_type)} == {column.name for column in spec.table.columns}, family
+        assert set(C.IDENTITY_FIELDS[family]) <= set(spec.primary_key) | {"series_type"}, family
+        assert spec.schema_version in C.NATIVE_SCHEMA_FAMILIES and C.NATIVE_SCHEMA_FAMILIES[spec.schema_version] == family
+    assert {column.name for column in E._raw.etf_flows.columns} == set(EtfFlow.__dataclass_fields__)
+
+
+@pytest.mark.parametrize(
+    "value, fits",
+    [("0.000000000000000001", True), ("0.0000000000000000001", False), ("1.500000000000000000000", True),
+     ("99999999999999999999.999999999999999999", True), ("100000000000000000000", False), ("0E-30", True), ("NaN", False)],
+)
+def test_a_numeric_value_must_fit_its_column_exactly(value: str, fits: bool) -> None:
+    assert S.fits_numeric(Decimal(value), 38, 18) is fits
+
+
+def test_a_row_the_certified_table_cannot_hold_exactly_is_refused_at_capture() -> None:
+    stamp = datetime(2026, 4, 7, tzinfo=UTC)
+    record = S.build_row_record(C.FAMILY_FUNDING, _funding(stamp, "0.000123456789012345678"[:20]))
+    assert record["schema_version"] == C.FUNDING_RATE_SCHEMA_VERSION and record["observation_time"].tzinfo is UTC
+    for changes, match in (
+        ({"funding_rate": Decimal("0.0000000000000000001")}, "numeric"),
+        ({"funding_interval_hours": Decimal("8.00001")}, "numeric"),
+        ({"symbol": "X" * 33}, "at most 32"),
+        ({"funding_rate": 0.0001}, "numeric"),
+        ({"exchange": ""}, "empty"),
+        ({"available_at": stamp - HOUR}, "owner refuses"),
+        ({"observation_time": datetime(2026, 4, 7, 2, tzinfo=timezone_plus_two())}, "owner refuses"),
+    ):
+        with pytest.raises(C.CaptureRefused, match=match):
+            S.build_row_record(C.FAMILY_FUNDING, _funding(stamp, "0.0001", **changes))
+    with pytest.raises(C.CaptureRefused, match="owner's FundingRate"):
+        S.build_row_record(C.FAMILY_FUNDING, dict(_funding(stamp, "0.0001").as_record()))
+    basis = FuturesBasis(observation_time=stamp, exchange="deribit", symbol="BTC", instrument="BTC-26JUN26",
+                         expiry=datetime(2026, 6, 26, 8, tzinfo=UTC), basis_rate=Decimal("0.01"), annualized_basis_rate=Decimal("0.05"),
+                         provider="deribit", source="fixture", available_at=stamp, ingested_at=stamp)
+    held = S.build_row_record(C.FAMILY_BASIS, basis)
+    assert held["expiry"] == EXPIRY  # the identity names its expiry as UTC text
+    resolver = si.PersistedEvidenceResolver(records={held["record_sha256"]: held})
+    assert S.replay_row(C.FAMILY_BASIS, held["record_sha256"], resolver) == (basis, held)
+    tampered = C._sealed({**{k: v for k, v in held.items() if k != "record_sha256"}, "expiry": "2026-06-26T08:00:00+00:00"})
+    with pytest.raises(C.CaptureRefused):
+        S.replay_row(C.FAMILY_BASIS, tampered["record_sha256"], si.PersistedEvidenceResolver(records={tampered["record_sha256"]: tampered}))
+
+
+def timezone_plus_two():
+    from datetime import timezone
+
+    return timezone(timedelta(hours=2))
+
+
+# --------------------------------------------------------------------------- #
+# C. The SQL key projection (R2-6, R3-6, R4-6)
+# --------------------------------------------------------------------------- #
+
+
+def _reference_derivatives(rows, decision):
+    """A direct reference of ``latest_derivatives_available_at``: both point-in-time filters."""
+
+    return sorted((row for row in rows if row.available_at <= decision and row.observation_time <= decision), key=lambda row: (row.observation_time,))
+
+
+def _reference_generic(rows, decision, series_types=None):
+    """A direct reference of ``latest_generic_series_available_at``: rank 1 per (series,
+    time, provider) by available_at, then revision by code point, both descending."""
+
+    eligible = [row for row in rows if row.available_at <= decision and row.observation_time <= decision]
+    if series_types is not None:
+        eligible = [row for row in eligible if row.series_type in series_types]
+    best = {}
+    for row in eligible:
+        key = (row.series_id, row.observation_time, row.provider)
+        if key not in best or (row.available_at, row.revision) > (best[key].available_at, best[key].revision):
+            best[key] = row
+    return best
+
+
+def test_the_derivatives_query_selects_every_point_in_time_row_with_values_from_the_originals() -> None:
+    """Parity with a direct reference at the cutoff, to the microsecond, and values that
+    differ in the 18th decimal place come back exactly."""
+
+    plan = _plan("funding", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS))
+    decision = G0 + DAY  # 2026-04-08 00:05
+    base = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        _funding(base, "0.000000000000000001"),
+        _funding(base + 8 * HOUR, "0.000000000000000002"),
+        _funding(base + 16 * HOUR, "0.0003", available_at=decision, ingested_at=decision),  # available at the cutoff exactly
+        _funding(base + DAY, "0.0004", available_at=decision + timedelta(microseconds=1), ingested_at=decision),  # one microsecond late
+    ]
+    records = [S.build_row_record(C.FAMILY_FUNDING, row) for row in rows]
+    world = _world(plan, [(C.FAMILY_FUNDING, r, decision) for r in records], genesis=G0, head=decision)
+    selection = S.select_family(C.FAMILY_FUNDING, decision_time=decision, **world)
+    assert selection.rows == tuple(_reference_derivatives(rows, decision)) == tuple(rows[:3])
+    assert [row.funding_rate for row in selection.rows][:2] == [Decimal("0.000000000000000001"), Decimal("0.000000000000000002")]
+    late = C.key_id(C.FAMILY_FUNDING, FUNDING_ID, base + DAY)
+    assert selection.census.key_outcomes[late] == C.OUTCOME_NOT_YET_AVAILABLE
+    assert selection.census.key_roles[late] == C.ROLE_NOT_ELIGIBLE
+    # the keys come back naive from SQLite and are rebuilt as UTC; each equals the admitted original
+    keys = S.project_keys(C.FAMILY_FUNDING, rows, decision)
+    assert keys == tuple(sorted(S.primary_key(C.FAMILY_FUNDING, record) for record in records[:3]))
+    assert all(part.tzinfo is UTC for key in keys for part in key if isinstance(part, datetime))
+
+
+def test_a_futures_expiry_key_is_rebuilt_as_utc_and_the_contract_is_expected_through_its_expiry() -> None:
+    expiry = datetime(2026, 4, 7, 16, tzinfo=UTC)
+    identity = {**BASIS_ID, "expiry": C._iso(expiry)}
+    plan = _plan("basis", (C.FAMILY_BASIS, identity, EIGHT_HOURS))
+    stamp = datetime(2026, 4, 7, 8, tzinfo=UTC)
+    row = FuturesBasis(observation_time=stamp, exchange="deribit", symbol="BTC", instrument="BTC-26JUN26", expiry=expiry,
+                       basis_rate=Decimal("0.01"), annualized_basis_rate=Decimal("0.05"), provider="deribit", source="fixture",
+                       available_at=stamp, ingested_at=stamp)
+    record = S.build_row_record(C.FAMILY_BASIS, row)
+    world = _world(plan, [(C.FAMILY_BASIS, record)], genesis=G0, head=G0 + 2 * DAY)
+    selection = S.select_family(C.FAMILY_BASIS, decision_time=G0 + 2 * DAY, **world)
+    assert selection.rows == (row,) and selection.rows[0].expiry == expiry
+    expected = {C.key_id(C.FAMILY_BASIS, identity, datetime(2026, 4, 7, h, tzinfo=UTC)) for h in (0, 8, 16)}
+    assert set(selection.census.scope_keys) == expected  # nothing is expected after the contract expires
+    with pytest.raises(C.CaptureRefused, match="UTC text"):
+        S.check_plan(_plan("basis-bad", (C.FAMILY_BASIS, {**BASIS_ID, "expiry": "2026-06-26"}, EIGHT_HOURS)))
+
+
+def test_generic_revisions_rank_by_availability_then_code_point_and_a_type_filter_applies() -> None:
+    """Revision texts whose code-point and locale orders differ; a type filter; a native-key collision."""
+
+    decision = G0 + DAY
+    stamp = datetime(2026, 4, 7, tzinfo=UTC)
+    tie = stamp + 2 * HOUR
+    rows = [
+        _generic(VIX_ID, stamp, "20.1", revision="B", available=tie),
+        _generic(VIX_ID, stamp, "20.2", revision="a", available=tie),  # 'a' (97) beats 'B' (66) by code point
+        _generic(VIX_ID, stamp, "20.3", revision="z", available=tie - HOUR),  # earlier availability loses
+        _generic(SOPR_ID, stamp, "1.01"),
+    ]
+    assert sorted(["B", "a"], key=str.lower) == ["a", "B"]  # a locale-like order would pick 'B'
+    keys = S.project_keys(C.FAMILY_GENERIC, rows, decision)
+    reference = _reference_generic(rows, decision)
+    assert keys == tuple(sorted(S.primary_key(C.FAMILY_GENERIC, row.as_record()) for row in reference.values()))
+    winner = reference[("VIX", stamp, "macro")]
+    assert winner.revision == "a" and winner.value == Decimal("20.2")
+    # the certified query's own type filter, run unchanged
+    from btc_predictor.data.generic_series import latest_generic_series_available_at
+
+    spec = S.FAMILIES[C.FAMILY_GENERIC]
+    filtered = dataclasses.replace(spec, select=lambda t: latest_generic_series_available_at(t, series_types=("onchain",)))
+    S.FAMILIES[C.FAMILY_GENERIC] = filtered
+    try:
+        assert S.project_keys(C.FAMILY_GENERIC, rows, decision) == (S.primary_key(C.FAMILY_GENERIC, rows[3].as_record()),)
+    finally:
+        S.FAMILIES[C.FAMILY_GENERIC] = spec
+    assert _reference_generic(rows, decision, ("onchain",)).keys() == {("SOPR", stamp, "chain")}
+    # through the census: the plan's two series, the VIX winner by code point
+    plan = _plan("generic", (C.FAMILY_GENERIC, VIX_ID, DAILY), (C.FAMILY_GENERIC, SOPR_ID, DAILY))
+    records = [S.build_row_record(C.FAMILY_GENERIC, row) for row in rows]
+    world = _world(plan, [(C.FAMILY_GENERIC, r) for r in records], genesis=G0, head=decision)
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, **world)
+    assert set(selection.rows) == {winner, rows[3]}
+    vix_key = C.key_id(C.FAMILY_GENERIC, VIX_ID, stamp)
+    assert selection.census.key_roles[vix_key] == C.ROLE_SELECTED
+    # one raw primary key twice (the series type is not part of it) refuses the scope
+    clash = S.build_row_record(C.FAMILY_GENERIC, dataclasses.replace(rows[1], series_type="market_proxy", value=Decimal("9")))
+    clash_plan = _plan("generic-clash", (C.FAMILY_GENERIC, VIX_ID, DAILY), (C.FAMILY_GENERIC, {**VIX_ID, "series_type": "market_proxy"}, DAILY))
+    world = _world(clash_plan, [(C.FAMILY_GENERIC, records[1]), (C.FAMILY_GENERIC, clash)], genesis=G0, head=decision)
+    refused = S.select_family(C.FAMILY_GENERIC, decision_time=decision, **world)
+    assert refused.census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and S.CAUSE_KEY_COLLISION in refused.census.scope.reason
+    assert refused.rows == ()
+
+
+def test_two_derivative_rows_under_one_raw_key_refuse_and_one_row_named_twice_is_one_row() -> None:
+    plan = _plan("collision", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS))
+    stamp = datetime(2026, 4, 7, 8, tzinfo=UTC)
+    first = S.build_row_record(C.FAMILY_FUNDING, _funding(stamp, "0.0001"))
+    second = S.build_row_record(C.FAMILY_FUNDING, _funding(stamp, "0.0002"))
+    decision = G0 + DAY
+    world = _world(plan, [(C.FAMILY_FUNDING, first), (C.FAMILY_FUNDING, second)], genesis=G0, head=decision)
+    refused = S.select_family(C.FAMILY_FUNDING, decision_time=decision, **world)
+    assert refused.census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and S.CAUSE_KEY_COLLISION in refused.census.scope.reason
+    twice = _world(plan, [(C.FAMILY_FUNDING, first)], genesis=G0, head=decision)
+    again = C.build_attempt(attempt_id="funding-again", family=C.FAMILY_FUNDING, kind=C.ATTEMPT_OBSERVATION,
+                            covered_key_ids=[C.key_id(C.FAMILY_FUNDING, FUNDING_ID, stamp)], native_record_sha256=first["record_sha256"])
+    groups = {_commit(first["available_at"]): list(twice["attempts"].values()), G0 + 12 * HOUR: [again]}
+    chain = _chain(plan, groups, genesis=G0, head=decision)
+    named = S.select_family(C.FAMILY_FUNDING, decision_time=decision, plan=plan, chain=chain,
+                            attempts={a["record_sha256"]: a for g in groups.values() for a in g}, resolver=twice["resolver"])
+    assert named.rows == (_funding(stamp, "0.0001"),)
+
+
+def test_a_row_the_raw_tables_constraint_refuses_refuses_the_scope() -> None:
+    plan = _plan("oi", (C.FAMILY_OPEN_INTEREST, OI_ID, EIGHT_HOURS))
+    stamp = datetime(2026, 4, 7, 8, tzinfo=UTC)
+    negative = OpenInterest(observation_time=stamp, **OI_ID, open_interest=Decimal("-1"), open_interest_unit="BTC", source="fixture",
+                            available_at=stamp, ingested_at=stamp)
+    record = S.build_row_record(C.FAMILY_OPEN_INTEREST, negative)  # the row type alone does not check the sign
+    world = _world(plan, [(C.FAMILY_OPEN_INTEREST, record)], genesis=G0, head=G0 + DAY)
+    refused = S.select_family(C.FAMILY_OPEN_INTEREST, decision_time=G0 + DAY, **world)
+    assert refused.census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED and S.CAUSE_TABLE_CONSTRAINT in refused.census.scope.reason
+
+
+def test_an_observation_off_its_entrys_schedule_refuses_the_scope_and_one_before_the_epoch_is_outside_it() -> None:
+    plan = _plan("schedule", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS))
+    decision = G0 + DAY
+    on = S.build_row_record(C.FAMILY_FUNDING, _funding(datetime(2026, 4, 7, 8, tzinfo=UTC), "0.0001"))
+    off = S.build_row_record(C.FAMILY_FUNDING, _funding(datetime(2026, 4, 7, 9, tzinfo=UTC), "0.0002"))
+    world = _world(plan, [(C.FAMILY_FUNDING, on), (C.FAMILY_FUNDING, off)], genesis=G0, head=decision)
+    refused = S.select_family(C.FAMILY_FUNDING, decision_time=decision, **world)
+    assert refused.census.scope.outcome == C.SCOPE_INTEGRITY_REFUSED
+    assert refused.census.scope.reason == f"CaptureRefused: {S.CAUSE_OFF_SCHEDULE}: {off['record_sha256']}"
+    # Q32's instant rule: an observation whose first cutoff precedes the genesis is outside the epoch
+    early = S.build_row_record(C.FAMILY_FUNDING, _funding(datetime(2026, 4, 6, 16, tzinfo=UTC), "0.0003"))
+    world = _world(plan, [(C.FAMILY_FUNDING, on), (C.FAMILY_FUNDING, early, G0)], genesis=G0, head=decision)
+    kept = S.select_family(C.FAMILY_FUNDING, decision_time=decision, **world)
+    assert kept.rows == (_funding(datetime(2026, 4, 7, 8, tzinfo=UTC), "0.0001"),)
+    assert kept.census.pre_epoch_attempts == tuple(sha for sha, a in world["attempts"].items() if a["native_record_sha256"] == early["record_sha256"])
+    assert C.instant_in_epoch(G0 - HOUR + timedelta(microseconds=1), G0) and not C.instant_in_epoch(G0 - HOUR, G0)
+
+
+def test_a_missing_expected_observation_is_recorded_and_never_imputed() -> None:
+    plan = _plan("sparse", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS))
+    decision = G0 + DAY
+    present = S.build_row_record(C.FAMILY_FUNDING, _funding(datetime(2026, 4, 7, tzinfo=UTC), "0.0001"))
+    world = _world(plan, [(C.FAMILY_FUNDING, present)], genesis=G0, head=decision)
+    selection = S.select_family(C.FAMILY_FUNDING, decision_time=decision, **world)
+    assert selection.rows == (_funding(datetime(2026, 4, 7, tzinfo=UTC), "0.0001"),)
+    outcomes = sorted(selection.census.key_outcomes.values())
+    assert outcomes == [C.OUTCOME_ELIGIBLE_USABLE] + [C.OUTCOME_UNATTEMPTED] * 3
+    assert S.select_family(C.FAMILY_OPEN_INTEREST, decision_time=decision, **world) == S.FamilySelection(C.FAMILY_OPEN_INTEREST, None, (), None)
+
+
+def test_perp_volume_observes_at_its_own_timeframe() -> None:
+    S.check_plan(_plan("perp-1h", (C.FAMILY_PERP_VOLUME, PERP_ID, HOURLY)))
+    with pytest.raises(C.CaptureRefused, match="own timeframe"):
+        S.check_plan(_plan("perp-mismatch", (C.FAMILY_PERP_VOLUME, PERP_ID, DAILY)))
+    with pytest.raises(C.CaptureRefused, match="observes on"):
+        S.check_plan(_plan("funding-days", (C.FAMILY_FUNDING, FUNDING_ID, PUBLICATION)))
+
+
+def test_a_publication_day_series_follows_the_closure_table() -> None:
+    """A generic series on US publication days expects each session, skips Good Friday,
+    and refuses a weekend observation."""
+
+    genesis = datetime(2026, 4, 1, 0, 5, tzinfo=UTC)
+    decision = datetime(2026, 4, 7, 0, 5, tzinfo=UTC)
+    plan = _plan("vix-days", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
+    days = [date(2026, 4, 1), date(2026, 4, 2), date(2026, 4, 6)]
+    records = [S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime.combine(day, datetime.min.time(), UTC), "20")) for day in days]
+    world = _world(plan, [(C.FAMILY_GENERIC, r) for r in records], genesis=genesis, head=decision)
+    calendar = K.genesis_calendar()
+    with pytest.raises(C.CaptureRefused, match="closure calendar"):
+        S.select_family(C.FAMILY_GENERIC, decision_time=decision, **world)
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    expected = {C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime.combine(day, datetime.min.time(), UTC)) for day in (*days, date(2026, 4, 7))}
+    assert set(selection.census.scope_keys) == expected  # Good Friday 2026-04-03 and the weekend are not expected
+    assert len(selection.rows) == 3
+    weekend = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2026, 4, 4, tzinfo=UTC), "21"))
+    world = _world(plan, [*((C.FAMILY_GENERIC, r) for r in records), (C.FAMILY_GENERIC, weekend)], genesis=genesis, head=decision)
+    refused = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert refused.census.scope.reason == f"CaptureRefused: {S.CAUSE_OFF_SCHEDULE}: {weekend['record_sha256']}"
+
+
+def test_the_selected_rows_follow_the_raw_tables_primary_key_order() -> None:
+    plan = _plan("order", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS), (C.FAMILY_FUNDING, {**FUNDING_ID, "exchange": "aardvark"}, EIGHT_HOURS))
+    stamp = datetime(2026, 4, 7, 8, tzinfo=UTC)
+    rows = [_funding(stamp, "0.0001"), _funding(stamp, "0.0002", exchange="aardvark"), _funding(stamp - 8 * HOUR, "0.0003")]
+    records = [S.build_row_record(C.FAMILY_FUNDING, row) for row in rows]
+    world = _world(plan, [(C.FAMILY_FUNDING, r) for r in records], genesis=G0, head=G0 + DAY)
+    selection = S.select_family(C.FAMILY_FUNDING, decision_time=G0 + DAY, **world)
+    assert selection.rows == (rows[2], rows[1], rows[0])  # observation time, then exchange
+
+
+# --------------------------------------------------------------------------- #
+# D. The closure calendar (Q2, R3-5, R4-4, RR8)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_walk_ends_at_the_last_session_before_the_decision_date_and_matches_the_owners_walk() -> None:
+    calendar = K.genesis_calendar()
+    walk = calendar.walk(GENESIS_HEAD, datetime(2026, 4, 6, 0, 5, tzinfo=UTC))  # Monday, after Good Friday
+    assert walk["endpoint"] == "2026-04-02"
+    five = K.walk_sessions(walk, 5)
+    assert five == (date(2026, 3, 27), date(2026, 3, 30), date(2026, 3, 31), date(2026, 4, 1), date(2026, 4, 2))
+    twenty = K.walk_sessions(walk, 20)
+    closures = t2.load_closures(date(2026, 2, 1), date(2026, 4, 5))
+    assert twenty == flow_owner._trailing_publication_dates(date(2026, 4, 2), window_days=20, market_holidays=closures)
+    assert walk["consulted_start"] == twenty[0].isoformat() and walk["consulted_end"] == "2026-04-05"
+    assert (walk["ledger_version_id"], walk["definition_sha256"]) == (t2.TABLE_VERSION, L.GENESIS_DEFINITION_SHA256)
+    assert K.check_walk(walk, datetime(2026, 4, 6, 0, 5, tzinfo=UTC)) == walk
+    with pytest.raises(C.CaptureRefused, match="another decision"):
+        K.check_walk(walk, datetime(2026, 4, 7, 0, 5, tzinfo=UTC))
+    with pytest.raises(C.CaptureRefused, match="closure_calendar"):
+        K.ClosureCalendar(L.GENESIS_EPOCH, calendar._ledger, calendar._rows)
+
+
+def _successor_calendar(*extra, tables=TABLES):
+    entries, reviews = _ledger(*extra)
+    return K.closure_calendar(entries, review_records=reviews, authorized_review_sha256s=frozenset(reviews), rows=_rows_lookup(tables))
+
+
+def test_past_the_admissible_coverage_a_walk_refuses_typed_and_a_reviewed_successor_extends_it() -> None:
+    decision = datetime(2028, 1, 19, 0, 5, tzinfo=UTC)
+    with pytest.raises(K.CalendarRefused) as refused:
+        K.genesis_calendar().walk(GENESIS_HEAD, decision)
+    assert refused.value.reason == K.REASON_BEYOND_COVERAGE
+    calendar = _successor_calendar(T3)
+    t3_head = calendar._ledger.heads[1]
+    walk = calendar.walk(t3_head, decision)
+    assert walk["ledger_version_id"] == "T3" and walk["endpoint"] == "2028-01-18"
+    assert date(2028, 1, 17) not in K.walk_sessions(walk, 20)  # T3's 2028 closure
+    with pytest.raises(K.CalendarRefused):  # the receipt bound only the genesis: the later release changes nothing
+        calendar.walk(GENESIS_HEAD, decision)
+    in_2027 = calendar.walk(t3_head, datetime(2027, 6, 1, 0, 5, tzinfo=UTC))
+    assert in_2027["ledger_version_id"] == t2.TABLE_VERSION  # the earliest covering version
+
+
+def test_a_venue_disagreement_inside_the_consulted_range_refuses_and_outside_it_does_not() -> None:
+    disagreement = _row(date(2028, 1, 10), agreement="VENUE_DISAGREEMENT")
+    t5_sha = "5" * 64
+    t5 = _release(1, version_id="T5", predecessor=L.GENESIS_VERSION_ID, definition=t5_sha, start=date(2023, 1, 1),
+                  end=date(2028, 12, 31), kind=L.KIND_EXTENSION, epoch=L.GENESIS_EPOCH)
+    calendar = _successor_calendar(t5, tables={t5_sha: L.genesis_rows(L.GENESIS_DEFINITION_SHA256, date(2023, 1, 1), date(2027, 12, 31)) + ROWS_2028 + (disagreement,)})
+    head = calendar._ledger.heads[1]
+    with pytest.raises(K.CalendarRefused) as refused:
+        calendar.walk(head, datetime(2028, 1, 19, 0, 5, tzinfo=UTC))
+    assert refused.value.reason == K.REASON_VENUE_DISAGREEMENT
+    later = calendar.walk(head, datetime(2028, 3, 1, 0, 5, tzinfo=UTC))  # the 20 sessions no longer reach it
+    assert date.fromisoformat(later["consulted_start"]) > date(2028, 1, 10)
+
+
+def test_the_chains_ledger_heads_must_follow_the_calendars_ledger() -> None:
+    plan = _plan("heads")
+    genesis = datetime(2028, 1, 4, 0, 5, tzinfo=UTC)
+    calendar = _successor_calendar(T3)
+    chain = _chain(plan, {}, genesis=genesis, head=genesis + 2 * HOUR, heads={genesis + HOUR: calendar._ledger.heads[1]})
+    calendar.check_chain(chain)
+    with pytest.raises(C.CaptureRefused, match="ledger heads"):
+        K.genesis_calendar().check_chain(chain)
+    regress = _chain(plan, {}, genesis=genesis, head=genesis + 2 * HOUR,
+                     heads={genesis: calendar._ledger.heads[1], genesis + HOUR: GENESIS_HEAD})
+    with pytest.raises(C.CaptureRefused, match="ledger heads"):
+        calendar.check_chain(regress)
+
+
+# --------------------------------------------------------------------------- #
+# E. The ETF roster (Q7, Q47)
+# --------------------------------------------------------------------------- #
+
+
+CITATION = {"document_title": "Synthetic prospectus", "publisher": "Synthetic issuer", "retrieved_at": "2026-12-26T00:00:00Z",
+            "retrieved_sha256": "0" * 64, "url": "https://example.invalid/synthetic"}
+
+
+def _fund(fund, first, end=None):
+    return {"citations": [dict(CITATION)], "end_session": end, "first_session": first, "fund": fund}
+
+
+ROSTER = E.build_roster("synthetic-roster-stage4", [_fund("AAA", "2024-01-11"), _fund("BBB", "2024-01-11", "2026-03-20"),
+                                                    _fund("CCC", "2026-03-25")])
+
+
+def test_the_roster_is_validated_and_bound_by_its_digest() -> None:
+    assert E.validate_roster(ROSTER) == ROSTER
+    assert ROSTER["record_sha256"] != E.build_roster("synthetic-roster-stage4", [_fund("AAA", "2024-01-11")])["record_sha256"]
+    for funds, match in (
+        ([], "at least one fund"),
+        ([_fund("AAA", "2024-01-11"), _fund("AAA", "2024-02-01")], "each once"),
+        ([_fund("AAA", "2024-01-11", "2023-12-29")], "precedes its first"),
+        ([{**_fund("AAA", "2024-01-11"), "citations": []}], "at least one issuer"),
+        ([{**_fund("AAA", "2024-01-11"), "citations": [{**CITATION, "retrieved_sha256": "x"}]}], "SHA-256"),
+        ([{**_fund("AAA", "2024-01-11"), "citations": [{**CITATION, "retrieved_at": "2026-12-26"}]}], "UTC text"),
+        ([{**_fund("AAA", "2024-01-11"), "extra": 1}], "exactly"),
+        ([_fund("AAA", "2024-1-11")], "ISO date"),
+        ([_fund("A" * 65, "2024-01-11")], "at most 64"),
+    ):
+        with pytest.raises(C.CaptureRefused, match=match):
+            E.build_roster("bad", funds)
+    tampered = {**ROSTER, "roster_id": "other"}
+    with pytest.raises(C.CaptureRefused, match="digest"):
+        E.validate_roster(tampered)
+    with pytest.raises(C.CaptureRefused, match="not the roster's"):
+        E.check_plan_roster(_etf_plan("AAA", "BBB"), ROSTER)
+    with pytest.raises(C.CaptureRefused, match="publication days"):
+        E.check_plan_roster(_plan("etf-interval", *((C.FAMILY_ETF, {"fund": f, "provider": "prov"}, DAILY) for f in ("AAA", "BBB", "CCC"))), ROSTER)
+
+
+# --------------------------------------------------------------------------- #
+# F. The window adapter (R2-2, Q10)
+# --------------------------------------------------------------------------- #
+
+
+def _etf_plan(*funds, providers=("prov",)):
+    return _plan("etf-" + "-".join(funds), *((C.FAMILY_ETF, {"fund": f, "provider": p}, PUBLICATION) for f in funds for p in providers))
+
+
+def _flow(fund: str, day: date, flow: str, aum: str | None, *, revision="initial", provider="prov", available=None) -> EtfFlow:
+    available = available or datetime.combine(day, datetime.min.time(), UTC) + 22 * HOUR
+    return EtfFlow(fund=fund, observation_date=day, flow_usd=Decimal(flow), aum_usd=None if aum is None else Decimal(aum),
+                   provider=provider, source="fixture", revision=revision, available_at=available, ingested_at=available)
+
+
+def _sessions(start: date, end: date) -> list[date]:
+    closures = t2.load_closures(start, end)
+    return [start + k * DAY for k in range((end - start).days + 1) if (start + k * DAY).weekday() < 5 and start + k * DAY not in closures]
+
+
+SESSIONS = _sessions(date(2026, 3, 2), date(2026, 4, 7))
+LIVES = {"AAA": (date(2024, 1, 11), None), "BBB": (date(2024, 1, 11), date(2026, 3, 20)), "CCC": (date(2026, 3, 25), None)}
+
+
+def _flows(*, skip=()) -> list[EtfFlow]:
+    flows = []
+    for index, day in enumerate(SESSIONS):
+        for fund, (first, end) in LIVES.items():
+            if first <= day and (end is None or day <= end) and (fund, day) not in skip:
+                flows.append(_flow(fund, day, f"{(index % 7) - 3}.5", f"{1000 + index}.25"))
+    return flows
+
+
+ENDPOINT = date(2026, 4, 7)
+AS_OF = datetime(2026, 4, 8, 0, 5, tzinfo=UTC)
+WALK = K.genesis_calendar().walk(GENESIS_HEAD, AS_OF)
+
+
+def test_a_window_whose_cohort_is_active_throughout_equals_the_owners_window() -> None:
+    sessions = K.walk_sessions(WALK, 5)
+    result, read = E.roster_window(_flows(), as_of=AS_OF, endpoint=ENDPOINT, sessions=sessions, roster=ROSTER)
+    assert result.funds == ("AAA", "CCC")  # BBB ended on 2026-03-20, before the window
+    owner = flow_owner.etf_flow_window(
+        _flows(), as_of=AS_OF, window_days=5, funds=result.funds, market_holidays=t2.load_closures(date(2026, 3, 1), ENDPOINT),
+        end_date=ENDPOINT, feature_id=flow_owner.FIVE_DAY_ETF_FLOW_FEATURE_ID, normalized_feature_id=flow_owner.FIVE_DAY_ETF_NORM_FEATURE_ID,
+    )
+    assert result == owner and result.complete
+    assert len(read) == 5 * 2 + 2  # the window's rows and each fund's AUM row
+
+
+def test_a_launch_and_an_exit_inside_the_window_and_a_cohort_per_window() -> None:
+    five, _ = E.roster_window(_flows(), as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 5), roster=ROSTER)
+    twenty, read = E.roster_window(_flows(), as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 20), roster=ROSTER)
+    assert five.funds == ("AAA", "CCC") and twenty.funds == ("AAA", "BBB", "CCC")  # Q10: each window its own cohort
+    sessions = K.walk_sessions(WALK, 20)
+    active = [(f, d) for f in twenty.funds for d in sessions if LIVES[f][0] <= d and (LIVES[f][1] is None or d <= LIVES[f][1])]
+    assert twenty.source_record_count == len(active) and twenty.complete
+    flows = {(row.fund, row.observation_date): row for row in _flows()}
+    assert twenty.flow_sum_usd == sum((flows[pair].flow_usd for pair in active), Decimal("0"))
+    # BBB's AUM is its latest at its end session; AAA's and CCC's at the endpoint
+    aum = flows[("BBB", date(2026, 3, 20))].aum_usd + flows[("AAA", ENDPOINT)].aum_usd + flows[("CCC", ENDPOINT)].aum_usd
+    assert twenty.total_aum_usd == aum and twenty.normalized_flow == twenty.flow_sum_usd / aum
+    assert flows[("BBB", date(2026, 3, 20))] in read
+
+
+def test_a_missing_active_session_makes_the_window_missing() -> None:
+    gap = _flows(skip={("CCC", date(2026, 3, 26))})
+    five, _ = E.roster_window(gap, as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 5), roster=ROSTER)
+    twenty, _ = E.roster_window(gap, as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 20), roster=ROSTER)
+    assert five.complete  # the gap is outside the five-session window
+    assert not twenty.complete and twenty.flow_sum_usd is None and twenty.reason_codes == (E.REASON_INPUT_MISSING,)
+    owner = flow_owner.etf_flow_window(gap, as_of=AS_OF, window_days=20, funds=("AAA", "CCC"), market_holidays=t2.load_closures(date(2026, 3, 1), ENDPOINT),
+                                       end_date=ENDPOINT, feature_id=flow_owner.TWENTY_DAY_ETF_FLOW_FEATURE_ID,
+                                       normalized_feature_id=flow_owner.TWENTY_DAY_ETF_NORM_FEATURE_ID)
+    assert not owner.complete and "ETF_FLOW_INPUT_MISSING" in owner.reason_codes  # the owner, for a fixed list, refuses too
+
+
+def test_aum_evidence_preceding_the_window_and_the_owners_revision_order_apply() -> None:
+    # AAA reports no AUM inside the five-session window: its latest is the session before it (RR8)
+    flows = [row if row.observation_date < date(2026, 3, 31) or row.fund != "AAA" else dataclasses.replace(row, aum_usd=None) for row in _flows()]
+    five, _ = E.roster_window(flows, as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 5), roster=ROSTER)
+    earlier = next(row for row in flows if row.fund == "AAA" and row.observation_date == date(2026, 3, 30))
+    assert earlier.observation_date < K.walk_sessions(WALK, 5)[0] and five.complete
+    later_ccc = next(row for row in flows if row.fund == "CCC" and row.observation_date == ENDPOINT)
+    assert five.total_aum_usd == earlier.aum_usd + later_ccc.aum_usd
+    restated = _flow("AAA", ENDPOINT, "99", "5000", revision="r2", available=AS_OF - HOUR)
+    future = _flow("AAA", ENDPOINT, "77", "6000", revision="r3", available=AS_OF + HOUR)
+    seen, read = E.roster_window([*_flows(), restated, future], as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 5), roster=ROSTER)
+    assert restated in read and future not in read  # the greatest (available_at, revision, provider) available at the cutoff
+
+
+def test_a_window_record_rebuilds_the_owners_result_exactly() -> None:
+    result, _ = E.roster_window(_flows(), as_of=AS_OF, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 20), roster=ROSTER)
+    assert E.result_from_record(result.as_record()) == result
+    with pytest.raises(C.CaptureRefused):
+        E.result_from_record({**result.as_record(), "flow_sum_usd": "1.0", "normalized_flow": "x"})
+
+
+# --------------------------------------------------------------------------- #
+# G. ETF windows through the census, fixed at origin (Q49)
+# --------------------------------------------------------------------------- #
+
+
+ETF_GENESIS = datetime(2026, 3, 2, 0, 5, tzinfo=UTC)
+ETF_HEAD = datetime(2026, 4, 8, 0, 5, tzinfo=UTC)
+ETF_PLAN = _etf_plan("AAA", "BBB", "CCC")
+RESTATED = _flow("AAA", date(2026, 3, 31), "42", "9999.5", revision="r2", available=datetime(2026, 4, 2, 6, tzinfo=UTC))
+
+
+def _etf_world(flows, *, plan=ETF_PLAN, genesis=ETF_GENESIS, head=ETF_HEAD, heads=None, extra=()):
+    captured = [(C.FAMILY_ETF, E.build_flow_record(row)) for row in flows] + list(extra)
+    return _world(plan, captured, genesis=genesis, head=head, heads=heads)
+
+
+@pytest.fixture(scope="module")
+def etf_world():
+    world = _etf_world([*_flows(), RESTATED])
+    calendar = K.genesis_calendar()
+    decisions = [ETF_GENESIS + k * DAY for k in range((ETF_HEAD - ETF_GENESIS).days)]
+    records = [E.derive_etf_decision(decision_time=t, roster=ROSTER, calendar=calendar, **world) for t in decisions]
+    fixed = E.fix_etf_decisions(records, roster=ROSTER, calendar=calendar, **world)
+    return {"world": world, "calendar": calendar, "records": records, "fixed": fixed}
+
+
+def test_a_decisions_etf_windows_come_from_the_census_over_each_funds_life(etf_world) -> None:
+    world, calendar = etf_world["world"], etf_world["calendar"]
+    current = E.derive_etf_decision(decision_time=ETF_HEAD, roster=ROSTER, calendar=calendar, **world)
+    assert current["outcome"] == E.OUTCOME_DERIVED and current["scope_outcome"] == C.SCOPE_SELECTED
+    assert current["walk"] == WALK
+    five, twenty = E.result_from_record(current["five_day"]), E.result_from_record(current["twenty_day"])
+    flows = [row for row in [*_flows(), RESTATED]]
+    assert five == E.roster_window(sorted(flows, key=lambda r: E.build_flow_record(r)["record_sha256"]), as_of=ETF_HEAD, endpoint=ENDPOINT,
+                                   sessions=K.walk_sessions(WALK, 5), roster=ROSTER)[0]
+    assert twenty.complete and five.complete
+    census = C.run_census(family=C.FAMILY_ETF, cutoff=ETF_HEAD, scope_arguments={"walk": WALK, "roster": ROSTER}, adapter=E.ETF_ADAPTER, **world)
+    assert census.as_record()["record_sha256"] == current["census_sha256"]
+    sessions = K.walk_sessions(WALK, 20)
+    expected = {C.key_id(C.FAMILY_ETF, {"fund": f, "provider": "prov"}, datetime.combine(d, datetime.min.time(), UTC))
+                for f, (first, end) in LIVES.items() for d in sessions if first <= d and (end is None or d <= end)}
+    assert set(census.scope_keys) == expected  # each fund's own life, never a session outside it
+    assert C.ROLE_SELECTED in census.key_roles.values()
+
+
+def test_a_flow_off_the_sessions_before_its_funds_launch_or_under_one_raw_key_twice_refuses(etf_world) -> None:
+    calendar = etf_world["calendar"]
+    for bad, cause in (
+        (_flow("AAA", date(2026, 4, 3), "1", "1"), S.CAUSE_OFF_SCHEDULE),  # Good Friday
+        (_flow("CCC", date(2026, 3, 24), "1", "1"), E.CAUSE_OUTSIDE_LIFE),  # the day before its first session
+    ):
+        world = _etf_world([*_flows(), bad])
+        record = E.derive_etf_decision(decision_time=ETF_HEAD, roster=ROSTER, calendar=calendar, **world)
+        assert record["scope_outcome"] == C.SCOPE_INTEGRITY_REFUSED and record["scope_reason"].startswith(f"CaptureRefused: {cause}: ")
+        assert record["five_day"] is None and record["twenty_day"] is None
+    same_key = dataclasses.replace(_flows()[-1], flow_usd=Decimal("123"))
+    world = _etf_world([*_flows(), same_key])
+    record = E.derive_etf_decision(decision_time=ETF_HEAD, roster=ROSTER, calendar=calendar, **world)
+    assert record["scope_reason"].startswith(f"CaptureRefused: {S.CAUSE_KEY_COLLISION}: ")
+    with pytest.raises(C.CaptureRefused, match="not the roster's"):
+        E.derive_etf_decision(decision_time=ETF_HEAD, roster=ROSTER, calendar=calendar, **{**etf_world["world"], "plan": _etf_plan("AAA", "BBB")})
+
+
+def test_each_earlier_day_reads_its_windows_as_fixed_at_its_origin_and_only_the_current_is_fresh(etf_world) -> None:
+    world, calendar, fixed = etf_world["world"], etf_world["calendar"], etf_world["fixed"]
+    current = E.derive_etf_decision(decision_time=ETF_HEAD, roster=ROSTER, calendar=calendar, **world)
+    days = E.publication_days(decision_time=ETF_HEAD, current=current, fixed=fixed, chain=world["chain"])
+    sessions = [day for day, _, _ in days]
+    assert sessions == sorted((s for s in SESSIONS if E.origin(s) >= ETF_GENESIS), reverse=True)  # newest first, to the epoch
+    by_day = {day: (five, twenty) for day, five, twenty in days}
+    # the restatement of 2026-03-31, available after that day's origin, never rewrites it
+    origin_record = next(r for r in etf_world["records"] if r["decision_time"] == C._iso(E.origin(date(2026, 3, 31))))
+    assert by_day[date(2026, 3, 31)][0] == E.result_from_record(origin_record["five_day"])
+    original = next(row for row in _flows() if (row.fund, row.observation_date) == ("AAA", date(2026, 3, 31)))
+    assert original.flow_usd != RESTATED.flow_usd
+    at_origin = E.roster_window(_flows(), as_of=E.origin(date(2026, 3, 31)), endpoint=date(2026, 3, 31),
+                                sessions=K.walk_sessions(origin_record["walk"], 5), roster=ROSTER)[0]
+    restated_view = E.roster_window([*_flows(), RESTATED], as_of=ETF_HEAD, endpoint=date(2026, 3, 31),
+                                    sessions=K.walk_sessions(origin_record["walk"], 5), roster=ROSTER)[0]
+    assert by_day[date(2026, 3, 31)][0] == at_origin != restated_view  # a later restatement never rewrites the day
+    fresh = E.result_from_record(current["five_day"])
+    assert fresh.flow_sum_usd == by_day[ENDPOINT][0].flow_sum_usd
+    without = E.roster_window(_flows(), as_of=ETF_HEAD, endpoint=ENDPOINT, sessions=K.walk_sessions(WALK, 5), roster=ROSTER)[0]
+    assert fresh.flow_sum_usd - without.flow_sum_usd == RESTATED.flow_usd - original.flow_usd  # the current window is fresh
+    # warmup: the epoch's first windows reach sessions before it, so they are missing
+    first = by_day[min(by_day)]
+    assert first[0] is not None and not first[0].complete and E.REASON_INPUT_MISSING in first[0].reason_codes
+
+
+def test_the_fixed_store_is_complete_from_the_genesis_verified_and_minted(etf_world) -> None:
+    world, calendar, records = etf_world["world"], etf_world["calendar"], etf_world["records"]
+    current = E.derive_etf_decision(decision_time=ETF_HEAD, roster=ROSTER, calendar=calendar, **world)
+    gap = E.fix_etf_decisions([r for r in records if r["decision_time"] != "2026-03-17T00:05:00Z"], roster=ROSTER, calendar=calendar, **world)
+    with pytest.raises(C.CaptureRefused, match="omits the decision 2026-03-17"):
+        E.publication_days(decision_time=ETF_HEAD, current=current, fixed=gap, chain=world["chain"])
+    with pytest.raises(C.CaptureRefused, match="offered twice"):
+        E.fix_etf_decisions([records[0], records[0]], roster=ROSTER, calendar=calendar, **world)
+    tampered = C._sealed({**{k: v for k, v in records[2].items() if k != "record_sha256"}, "five_day": records[3]["five_day"]})
+    assert records[2]["five_day"] != records[3]["five_day"]  # Wednesday and Thursday name different endpoints
+    with pytest.raises(C.CaptureRefused, match="does not reproduce"):
+        E.fix_etf_decisions([tampered], roster=ROSTER, calendar=calendar, **world)
+    with pytest.raises(C.CaptureRefused, match="fix_etf_decisions"):
+        E.FixedEtfDecisions(ROSTER["record_sha256"], ())
+    other = E.build_roster("other", [_fund("AAA", "2024-01-11"), _fund("BBB", "2024-01-11", "2026-03-20"), _fund("CCC", "2026-03-25")])
+    with pytest.raises(C.CaptureRefused, match="follow this roster"):
+        E.etf_inputs(roster=other, fixed=etf_world["fixed"])
+    # a record does not re-derive from other evidence under the same chain
+    dropped = next(sha for sha, record in world["resolver"].records.items()
+                   if record.get("fund") == "AAA" and record.get("observation_date") == date(2026, 3, 10))
+    short = {**world, "resolver": si.PersistedEvidenceResolver(records={k: v for k, v in world["resolver"].records.items() if k != dropped})}
+    with pytest.raises(C.CaptureRefused, match="does not reproduce"):
+        E.verify_etf_decision(next(r for r in records if r["decision_time"] == "2026-03-11T00:05:00Z"), roster=ROSTER, calendar=calendar, **short)
+
+
+def test_a_day_whose_origin_walk_refused_contributes_no_windows() -> None:
+    """R4-4: past the admissible coverage an ETF-dependent slot refuses and never infers;
+    once a reviewed successor is bound, the next decision walks it, and the refused day
+    stays without windows."""
+
+    calendar = _successor_calendar(T3)
+    t3_head = calendar._ledger.heads[1]
+    genesis = datetime(2028, 1, 4, 0, 5, tzinfo=UTC)
+    head = genesis + DAY
+    flows = [_flow(f, d, "1", "100") for f in ("AAA", "CCC") for d in (date(2028, 1, 3), date(2028, 1, 4))]
+    world = _etf_world(flows, genesis=genesis, head=head, heads={genesis + HOUR: t3_head})
+    refused = E.derive_etf_decision(decision_time=genesis, roster=ROSTER, calendar=calendar, **world)
+    assert refused["outcome"] == E.OUTCOME_REFUSED and refused["reason"] == K.REASON_BEYOND_COVERAGE and refused["walk"] is None
+    fixed = E.fix_etf_decisions([refused], roster=ROSTER, calendar=calendar, **world)
+    current = E.derive_etf_decision(decision_time=head, roster=ROSTER, calendar=calendar, **world)
+    assert current["walk"]["ledger_version_id"] == "T3"
+    days = E.publication_days(decision_time=head, current=current, fixed=fixed, chain=world["chain"])
+    assert [(day, five is None, twenty is None) for day, five, twenty in days] == [(date(2028, 1, 4), False, False), (date(2028, 1, 3), True, True)]
+    assert E.publication_days(decision_time=genesis, current=refused, fixed=E.fix_etf_decisions([], roster=ROSTER, calendar=calendar, **world),
+                              chain=world["chain"]) == ()
+
+
+# --------------------------------------------------------------------------- #
+# H. The chain source's stage-4 inputs
+# --------------------------------------------------------------------------- #
+
+
+from btc_predictor.research import prospective_r1_chronology as X  # noqa: E402
+from btc_predictor.research import prospective_r1_composition as M  # noqa: E402
+from btc_predictor.tests import test_prospective_r1_stage3 as T3S  # noqa: E402
+
+
+def _stage4_world():
+    """Stage 3's chain world, its plan widened to every stage-4 family, with captured rows."""
+
+    start = T3S.DAY_START  # 2026-04-07, a Tuesday
+    plan = C.build_capture_plan(
+        "synthetic-stage4-chain",
+        [
+            *C.frozen_plan_facts(),
+            C._plan_entry(C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS),
+            C._plan_entry(C.FAMILY_OPEN_INTEREST, OI_ID, EIGHT_HOURS),
+            C._plan_entry(C.FAMILY_BASIS, BASIS_ID, EIGHT_HOURS),
+            C._plan_entry(C.FAMILY_PERP_VOLUME, PERP_ID, HOURLY),
+            C._plan_entry(C.FAMILY_GENERIC, VIX_ID, PUBLICATION),
+            C._plan_entry(C.FAMILY_GENERIC, SOPR_ID, DAILY),
+            *(C._plan_entry(C.FAMILY_ETF, {"fund": f, "provider": "prov"}, PUBLICATION) for f in ("AAA", "BBB", "CCC")),
+        ],
+    )
+    rows = []
+    for k in range(6):
+        stamp = start + k * 8 * HOUR
+        rows.append((C.FAMILY_FUNDING, S.build_row_record(C.FAMILY_FUNDING, _funding(stamp, f"0.000{k + 1}"))))
+        rows.append((C.FAMILY_OPEN_INTEREST, S.build_row_record(C.FAMILY_OPEN_INTEREST, OpenInterest(
+            observation_time=stamp, **OI_ID, open_interest=Decimal(1000 + k), open_interest_unit="USD", source="fixture",
+            available_at=stamp + timedelta(minutes=1), ingested_at=stamp + timedelta(minutes=1)))))
+        rows.append((C.FAMILY_BASIS, S.build_row_record(C.FAMILY_BASIS, FuturesBasis(
+            observation_time=stamp, exchange="deribit", symbol="BTC", instrument="BTC-26JUN26", expiry=C._parse(EXPIRY),
+            basis_rate=Decimal("0.01"), annualized_basis_rate=Decimal("0.05"), provider="deribit", source="fixture",
+            available_at=stamp + timedelta(minutes=1), ingested_at=stamp + timedelta(minutes=1)))))
+    for h in range(46):
+        stamp = start + h * HOUR
+        rows.append((C.FAMILY_PERP_VOLUME, S.build_row_record(C.FAMILY_PERP_VOLUME, PerpVolume(
+            observation_time=stamp, **PERP_ID, volume=Decimal("10"), volume_unit="BTC", notional_usd=Decimal("650000"),
+            source="fixture", available_at=stamp + HOUR, ingested_at=stamp + HOUR))))
+    rows.append((C.FAMILY_GENERIC, S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, start, "20"))))
+    flows = [_flow(f, d, "2", "500") for f in ("AAA", "CCC") for d in (date(2026, 4, 6), date(2026, 4, 7), date(2026, 4, 8))]
+    rows += [(C.FAMILY_ETF, E.build_flow_record(row)) for row in flows]
+    extra = [(record, T3S._attempt(record, "s4", family=family), max(_commit(record["available_at"]), T3S.CHAIN_GENESIS)) for family, record in rows]
+    world = T3S._build_world(plan, extra=extra)
+    calendar = K.genesis_calendar()
+    decisions = [T3S.CHAIN_GENESIS + k * DAY for k in range((T3S.CHAIN_HEAD - T3S.CHAIN_GENESIS).days)]
+    records = [E.derive_etf_decision(decision_time=t, roster=ROSTER, calendar=calendar, **world["kwargs"]) for t in decisions]
+    fixed = E.fix_etf_decisions(records, roster=ROSTER, calendar=calendar, **world["kwargs"])
+    return world, calendar, E.etf_inputs(roster=ROSTER, fixed=fixed), rows
+
+
+@pytest.fixture(scope="module")
+def stage4_world():
+    return _stage4_world()
+
+
+def _source(world, calendar, etf, **changes):
+    values = dict(sessions=world["sessions"], liquidation_days=world["liquidation"], etf=etf, calendar=calendar, **world["kwargs"])
+    values.update(changes)
+    return X.ChainInputSource(T3S.IDENTITIES, **values)
+
+
+def test_the_chain_source_reads_each_stage4_family_from_its_own_evidence(stage4_world) -> None:
+    world, calendar, etf, rows = stage4_world
+    source = _source(world, calendar, etf)
+    decision = T3S.CHAIN_HEAD
+    _, shared = source.daily_inputs(decision, T3S.CONTROL)
+    natives = {family: [r for f, r in rows if f == family] for family in S.FAMILIES}
+    for family, name in X._STAGE4_SHARED.items():
+        expected = tuple(sorted((S.row_from_record(family, r) for r in natives[family]
+                                 if r["available_at"] <= decision and r["observation_time"] <= decision),
+                                key=lambda row: S.primary_key(family, S.build_row_record(family, row))))
+        assert getattr(shared, name) == expected, family
+    assert [day.observation_date for day in shared.etf_days] == [date(2026, 4, 8), date(2026, 4, 7), date(2026, 4, 6)]
+    assert shared.etf_days[0].five_day.funds == ("AAA", "CCC") and not shared.etf_days[0].five_day.complete  # warmup
+    record = source.stage4_record(decision)
+    assert sorted(record["selections"]) == sorted([*X._STAGE4_SHARED, C.FAMILY_GENERIC])
+    generic = record["selections"][C.FAMILY_GENERIC]
+    assert generic["scope_outcome"] == C.SCOPE_SELECTED and generic["row_count"] == 1
+    assert record["etf_days"] == ["2026-04-08", "2026-04-07", "2026-04-06"] and len(record["fixed_etf_sha256s"]) == 2
+    chronology = X.run_track_chronology(role=T3S.CONTROL, genesis_cutoff=T3S.CHAIN_GENESIS, last_decision=decision, inputs=source, config=T3S.F.CONFIG)
+    assert chronology.entries[-1]["decision"]["shared_inputs_sha256"] == shared.sha256
+
+
+def test_the_chain_source_reads_fixed_etf_decisions_only_once_they_rederive_from_its_evidence(stage4_world, monkeypatch) -> None:
+    world, calendar, etf, rows = stage4_world
+    seen = []
+    real = E.verify_etf_decision
+
+    def spy(record, **kwargs):
+        seen.append(record["decision_time"])
+        return real(record, **kwargs)
+
+    monkeypatch.setattr(E, "verify_etf_decision", spy)
+    source = _source(world, calendar, etf)
+    source.daily_inputs(T3S.CHAIN_HEAD, T3S.CONTROL)
+    source._etf_days(T3S.CHAIN_HEAD, source._stage4_families(T3S.CHAIN_HEAD)["current_etf"])
+    assert sorted(seen) == ["2026-04-07T00:05:00Z", "2026-04-08T00:05:00Z"]  # each once
+    monkeypatch.setattr(E, "verify_etf_decision", lambda record, **kwargs: (_ for _ in ()).throw(C.CaptureRefused("no")))
+    with pytest.raises(X.ChronologyRefused, match="fixed etf derivation does not re-derive"):
+        _source(world, calendar, etf).daily_inputs(T3S.CHAIN_HEAD, T3S.CONTROL)
+
+
+def test_the_chain_source_refuses_stage4_inputs_that_do_not_follow_its_plan(stage4_world, monkeypatch) -> None:
+    world, calendar, etf, rows = stage4_world
+    with pytest.raises(X.ChronologyRefused, match="needs the ETF inputs"):
+        _source(world, calendar, None)
+    with pytest.raises(X.ChronologyRefused, match="needs the ETF inputs"):
+        _source(world, None, etf)
+    with pytest.raises(X.ChronologyRefused, match="closure_calendar"):
+        _source(world, object(), etf)
+    two = E.etf_inputs(roster=E.build_roster("two", [_fund("AAA", "2024-01-11"), _fund("CCC", "2026-03-25")]),
+                       fixed=E.fix_etf_decisions([], roster=E.build_roster("two", [_fund("AAA", "2024-01-11"), _fund("CCC", "2026-03-25")]),
+                                                 calendar=calendar, **world["kwargs"]))
+    with pytest.raises(X.ChronologyRefused, match="not the roster's"):
+        _source(world, calendar, two)
+    successor = _successor_calendar(T3)
+    successor.check_chain(world["kwargs"]["chain"])  # the genesis head is a prefix of the longer ledger
+    # Q44's guard stays: rows at a timeframe the plan does not name never reach the composition
+    source = _source(world, calendar, etf)
+    real = S.select_family
+
+    def daily_rows(family, **kwargs):
+        selection = real(family, **kwargs)
+        if family != C.FAMILY_PERP_VOLUME:
+            return selection
+        return dataclasses.replace(selection, rows=tuple(dataclasses.replace(row, timeframe="1d") for row in selection.rows))
+
+    monkeypatch.setattr(S, "select_family", daily_rows)
+    with pytest.raises(X.ChronologyRefused, match="does not name"):
+        source.daily_inputs(T3S.CHAIN_HEAD, T3S.CONTROL)
+    # an incomplete fixed history refuses at the decision
+    monkeypatch.setattr(S, "select_family", real)
+    short = E.etf_inputs(roster=ROSTER, fixed=E.fix_etf_decisions(etf.fixed.records[:1], roster=ROSTER, calendar=calendar, **world["kwargs"]))
+    with pytest.raises(X.ChronologyRefused, match="omits the decision"):
+        _source(world, calendar, short).daily_inputs(T3S.CHAIN_HEAD, T3S.CONTROL)
+
+
+def test_the_stage4_contracts_are_sealed() -> None:
+    for contract in (K.calendar_contract(), S.sql_projection_contract(), E.etf_contract()):
+        assert C._check_sealed(contract, contract["schema_version"], "contract") == contract
+    assert C.USABILITY_PREDICATES[C.FAMILY_ETF] == "V1_RAW_PIT_TABLE_ROW_IS_USABLE"
+
+
+def test_a_record_of_another_familys_schema_declares_nothing_here_though_its_fields_coincide() -> None:
+    """Funding and open interest name one venue's instrument alike, and a perp venue can
+    share an OHLCV provider's name and timeframe: each record is its own schema's family,
+    so neither refuses the other's scope (the census reads a declared identity only from
+    a record of the family's own schema, or of none registered)."""
+
+    stamp = datetime(2026, 4, 7, 8, tzinfo=UTC)
+    shared_venue = {**FUNDING_ID}
+    assert shared_venue == OI_ID
+    plan = _plan("shared-venue", (C.FAMILY_FUNDING, shared_venue, EIGHT_HOURS), (C.FAMILY_OPEN_INTEREST, OI_ID, EIGHT_HOURS))
+    funding = S.build_row_record(C.FAMILY_FUNDING, _funding(stamp, "0.0001"))
+    oi = S.build_row_record(C.FAMILY_OPEN_INTEREST, OpenInterest(observation_time=stamp, **OI_ID, open_interest=Decimal("5"),
+                                                                 open_interest_unit="USD", source="fixture", available_at=stamp, ingested_at=stamp))
+    world = _world(plan, [(C.FAMILY_FUNDING, funding), (C.FAMILY_OPEN_INTEREST, oi)], genesis=G0, head=G0 + DAY)
+    for family, record in ((C.FAMILY_FUNDING, funding), (C.FAMILY_OPEN_INTEREST, oi)):
+        selection = S.select_family(family, decision_time=G0 + DAY, **world)
+        assert selection.census.scope.outcome == C.SCOPE_SELECTED and selection.census.selected_native_sha256s == (record["record_sha256"],)
+    bitfinex = next(identity["provider"] for identity in C.plan_identities(plan, C.FAMILY_OHLCV) if identity["provider"] == "bitfinex")
+    perp = S.build_row_record(C.FAMILY_PERP_VOLUME, PerpVolume(
+        observation_time=stamp, exchange=bitfinex, symbol="BTCF0:USTF0", timeframe="1h", volume=Decimal("1"), volume_unit="BTC",
+        notional_usd=None, provider=bitfinex, source="fixture", available_at=stamp + HOUR, ingested_at=stamp + HOUR))
+    assert C._declared(_attempt(C.FAMILY_PERP_VOLUME, perp), si.PersistedEvidenceResolver(records={perp["record_sha256"]: perp}),
+                       C.FAMILY_OHLCV) == (None, None)
+    unregistered = C._sealed({**{k: v for k, v in perp.items() if k not in ("record_sha256", "schema_version")}, "schema_version": "OTHER"})
+    resolver = si.PersistedEvidenceResolver(records={unregistered["record_sha256"]: unregistered})
+    assert C._declared(_attempt(C.FAMILY_PERP_VOLUME, unregistered), resolver, C.FAMILY_OHLCV)[0] == {"provider": bitfinex, "timeframe": "1h"}

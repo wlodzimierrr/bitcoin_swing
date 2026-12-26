@@ -45,10 +45,13 @@ from btc_predictor.data.ohlcv import OhlcvBar
 from btc_predictor.portfolio.state_machine import ENTER, EXIT, STOP_MOVE
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_bars as B
+from btc_predictor.research import prospective_r1_calendar as K
 from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_etf as E
 from btc_predictor.research import prospective_r1_liquidation as Q
 from btc_predictor.research import prospective_r1_reference as R
+from btc_predictor.research import prospective_r1_sql as S
 from btc_predictor.research import prospective_source_integrity as _source_integrity
 
 CHRONOLOGY_VERSION = "PROSPECTIVE_TRACK_CHRONOLOGY_V1"
@@ -847,8 +850,15 @@ class ChainInputSource:
     - Bitstamp's hourly volume (Q36): the provider hours the decision's receipt
       admits since the genesis. SPOT_DOMINANCE's spot side (Q38, Q44): those hours
       for hourly perp rows, Bitstamp's fixed daily sessions for daily ones.
-    - The families stage 4 selects (derivatives, perp volume, the ETF windows)
-      come from ``stage4``, one mapping per decision, typed as the owners take them.
+    - Funding, open interest, basis and perp volume (stage 4a): the certified
+      derivatives query through the capture census and the SQL key projection, on
+      this source's own evidence; a refused scope hands the owner nothing.
+    - The ETF days (stage 4a, Q49): the decision's own windows, fresh, then each
+      earlier publication day's windows as fixed at its origin, every fixed record
+      re-derived once from this source's own evidence. A plan without ETF entries
+      expects none and reads none.
+    - The generic series has no consumer (the regime owner's core model); its
+      selection is evidence only, in ``stage4_record``.
     The shared inputs are built once per decision and given to both tracks.
     """
 
@@ -862,7 +872,8 @@ class ChainInputSource:
         resolver: Any,
         sessions: Mapping[str, R.FixedReferenceSessions],
         liquidation_days: Q.FixedLiquidationDays,
-        stage4: Callable[[datetime], Mapping[str, Any]],
+        etf: E.EtfInputs | None = None,
+        calendar: K.ClosureCalendar | None = None,
         bitstamp_daily: B.FixedSessionBars | None = None,
         registry: R.BuilderRegistry | None = None,
     ) -> None:
@@ -898,6 +909,28 @@ class ChainInputSource:
             raise ChronologyRefused("SPOT_DOMINANCE's Bitstamp side is wired for 1h and 1d perp volume (Q38, Q44)")
         if perp == {"1d"} and bitstamp_daily is None:
             raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
+        # stage 4a: each SQL family's plan entries carry a schedule the projection keeps; the
+        # ETF windows and any publication-day series walk the closure calendar the chain's
+        # ledger heads follow; the ETF inputs are this plan's roster and its fixed decisions
+        try:
+            S.check_plan(plan)
+            if calendar is not None:
+                if not isinstance(calendar, K.ClosureCalendar):
+                    raise ChronologyRefused("the closure calendar comes from closure_calendar")
+                calendar.check_chain(chain)
+            if C.plan_identities(plan, C.FAMILY_ETF):
+                if not isinstance(etf, E.EtfInputs) or calendar is None:
+                    raise ChronologyRefused("a plan with ETF entries needs the ETF inputs and the closure calendar")
+                E.check_plan_roster(plan, etf.roster)
+            elif etf is not None:
+                raise ChronologyRefused("a plan without ETF entries reads no ETF inputs")
+            if calendar is None and any(
+                entry["family"] == C.FAMILY_GENERIC and entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY
+                for entry in plan["entries"]
+            ):
+                raise ChronologyRefused("a publication-day generic series needs the closure calendar")
+        except C.CaptureRefused as exc:
+            raise ChronologyRefused(f"the stage-4 inputs do not follow the plan: {exc}") from exc
         self._plan_json = json.dumps(plan, sort_keys=True)
         self._chain = chain
         # S3R3-2: one coherent snapshot of the evidence, taken now; nothing the caller
@@ -908,9 +941,11 @@ class ChainInputSource:
         self._evidence = _FrozenEvidence(_resolver_records(resolver))
         self._sessions = MappingProxyType(dict(sessions))  # minted, immutable stores
         self._liquidation_days = liquidation_days
-        self._stage4 = stage4
+        self._etf = etf
+        self._calendar = calendar
         self._bitstamp_store = bitstamp_daily
         self._shared: dict[datetime, M.SharedInputs] = {}
+        self._stage4: dict[datetime, dict[str, Any]] = {}
         self._decision_hours: dict[datetime, R.ReferenceHours] = {}
         self._bound: set[tuple[str, str]] = set()
         self._frozen = True
@@ -957,6 +992,8 @@ class ChainInputSource:
                 R.verify_reference_session_derivation(record, self._identities, registry=self._registry, **evidence)
             elif kind == "bitstamp":
                 B.verify_session_derivation(record, **evidence)
+            elif kind == "etf":
+                E.verify_etf_decision(record, roster=self._etf.roster, calendar=self._calendar, **evidence)
             else:
                 Q.verify_liquidation_day(record, **evidence)
         except (R.ReferenceRefused, C.CaptureRefused, _source_integrity.ProspectiveSourceIntegrityError) as exc:
@@ -1024,6 +1061,82 @@ class ChainInputSource:
                                                      **{f: Decimal(bar[f]) for f in ("open", "high", "low", "close", "volume")}}))
         return tuple(bars)
 
+    def _evidence_kwargs(self) -> dict[str, Any]:
+        return {"plan": self.plan, "chain": self._chain, "attempts": self._attempts, "resolver": self._evidence}
+
+    def _select(self, family: str, decision: datetime) -> S.FamilySelection:
+        try:
+            return S.select_family(family, decision_time=decision, calendar=self._calendar, **self._evidence_kwargs())
+        except C.CaptureRefused as exc:
+            raise ChronologyRefused(f"the {family} selection refuses: {exc}") from exc
+
+    def _etf_current(self, decision: datetime) -> dict[str, Any] | None:
+        if self._etf is None:
+            return None
+        try:
+            return E.derive_etf_decision(
+                decision_time=decision, roster=self._etf.roster, calendar=self._calendar, **self._evidence_kwargs()
+            )
+        except C.CaptureRefused as exc:
+            raise ChronologyRefused(f"the ETF windows refuse: {exc}") from exc
+
+    def _etf_days(self, decision: datetime, current: Mapping[str, Any] | None) -> tuple[M.EtfPublicationDay, ...]:
+        """Q49: the decision's own windows, then each earlier day's as fixed at its origin.
+        Every fixed record before the decision re-derives once from this source's evidence
+        first (S3N1-1)."""
+
+        if self._etf is None or current is None:
+            return ()
+        fixed = self._etf.fixed
+        for record in fixed.records:
+            if E.check_decision_record(record)[1] < decision:
+                self._bind("etf", record)
+        try:
+            days = E.publication_days(decision_time=decision, current=current, fixed=fixed, chain=self._chain)
+        except C.CaptureRefused as exc:
+            raise ChronologyRefused(f"the fixed ETF history refuses: {exc}") from exc
+        return tuple(M.EtfPublicationDay(day, five, twenty) for day, five, twenty in days)
+
+    def _stage4_families(self, decision: datetime) -> dict[str, Any]:
+        """Stage 4a's families at one daily decision, each from this source's own evidence."""
+
+        if decision not in self._stage4:
+            selections = {family: self._select(family, decision) for family in _STAGE4_SHARED}
+            current = self._etf_current(decision)
+            self._stage4[decision] = {
+                "current_etf": current,
+                "etf_days": self._etf_days(decision, current),
+                "selections": selections,
+                **{name: selections[family].rows for family, name in _STAGE4_SHARED.items()},
+            }
+        return self._stage4[decision]
+
+    def stage4_record(self, decision_time: datetime) -> dict[str, Any]:
+        """Stage 4a's evidence at one daily decision: each family's census and selection,
+        the generic series' included, and the ETF windows' records (census step 4)."""
+
+        decision = C._require_decision_instant(decision_time)
+        if not M.is_daily_decision_instant(decision):
+            raise ChronologyRefused("stage 4a's families are read at daily decision instants")
+        families = self._stage4_families(decision)
+        generic = self._select(C.FAMILY_GENERIC, decision)
+        selections = {**families["selections"], C.FAMILY_GENERIC: generic}
+        current = families["current_etf"]
+        return M.sealed(
+            {
+                "current_etf_sha256": None if current is None else current[C.DIGEST_FIELD],
+                "decision_time": decision,
+                "etf_days": [day.observation_date for day in families["etf_days"]],
+                "fixed_etf_sha256s": [] if self._etf is None else sorted(
+                    record[C.DIGEST_FIELD]
+                    for record in self._etf.fixed.records
+                    if E.check_decision_record(record)[1] < decision
+                ),
+                "schema_version": STAGE4_RECORD_VERSION,
+                "selections": {family: selection.as_record() for family, selection in sorted(selections.items())},
+            }
+        )
+
     def _liquidation_percentile(self, decision: datetime) -> dict[str, Any]:
         # S3N1-1: every fixed day the percentile reads (each whose origin is at or before
         # the decision) re-derives from this source's evidence first
@@ -1035,10 +1148,7 @@ class ChainInputSource:
     def _shared_inputs(self, decision: datetime) -> M.SharedInputs:
         if decision in self._shared:
             return self._shared[decision]
-        families = dict(self._stage4(decision))
-        unknown = set(families) - {"etf_days", "funding_rates", "futures_basis", "open_interest", "perp_volumes"}
-        if unknown:
-            raise ChronologyRefused(f"stage 4 supplies no family {sorted(unknown)}")
+        families = self._stage4_families(decision)
         first_hour = first_slot_hour(self._chain.genesis_cutoff)
         last_hour = decision - _v1.DECISION_DELAY - _HOUR
         census = B.ohlcv_census(
@@ -1048,7 +1158,7 @@ class ChainInputSource:
         bitstamp = () if census.scope.refused else tuple(
             B.ohlcv_bar_from_record(record) for record in census.scope.outputs if record["provider"] == BITSTAMP_PROVIDER
         )
-        perp_timeframes = {row.timeframe for row in families.get("perp_volumes", ())}
+        perp_timeframes = {row.timeframe for row in families["perp_volumes"]}
         if perp_timeframes - ({self.perp_timeframe} if self.perp_timeframe is not None else set()):
             raise ChronologyRefused("perp-volume rows at a timeframe the plan does not name (Q44)")
         spot = self._bitstamp_daily(decision) if self.perp_timeframe == "1d" else bitstamp
@@ -1057,13 +1167,13 @@ class ChainInputSource:
         }
         shared = M.SharedInputs(
             decision_time=decision,
-            funding_rates=tuple(families.get("funding_rates", ())),
-            futures_basis=tuple(families.get("futures_basis", ())),
-            open_interest=tuple(families.get("open_interest", ())),
-            perp_volumes=tuple(families.get("perp_volumes", ())),
+            funding_rates=families["funding_rates"],
+            futures_basis=families["futures_basis"],
+            open_interest=families["open_interest"],
+            perp_volumes=families["perp_volumes"],
             market_caps=self._selected(C.FAMILY_MARKET_CAP, decision, {}),
             cvd_observations=self._selected(C.FAMILY_CVD, decision, {"current_observation_time": last_hour}),
-            etf_days=tuple(families.get("etf_days", ())),
+            etf_days=families["etf_days"],
             liquidation_percentile=self._liquidation_percentile(decision),
             bitstamp_hourly_volume=tuple((bar.timestamp, bar.volume) for bar in bitstamp),
             spot_bars=spot,
@@ -1071,6 +1181,16 @@ class ChainInputSource:
         )
         self._shared[decision] = shared
         return shared
+
+
+# stage 4a's shared families, each to its SharedInputs field
+_STAGE4_SHARED = {
+    C.FAMILY_FUNDING: "funding_rates",
+    C.FAMILY_BASIS: "futures_basis",
+    C.FAMILY_OPEN_INTEREST: "open_interest",
+    C.FAMILY_PERP_VOLUME: "perp_volumes",
+}
+STAGE4_RECORD_VERSION = "PROSPECTIVE_R1_STAGE4_DECISION_EVIDENCE_V1"
 
 
 def chronology_contract() -> dict[str, Any]:

@@ -1,0 +1,565 @@
+"""POSTP1-001V2R1 stage 4a: the SQL key projection.
+
+Design references: RR2 (each family's certified selector is run, not described),
+R2-6, R3-6 and R4-6 (the key projection), RR1 and Q6 (a missing expected observation
+is recorded, never imputed), census step 3 (the certified queries).
+
+The families are funding, open interest, futures basis and perp volume, through
+``latest_derivatives_available_at``, and the generic series, through
+``latest_generic_series_available_at``.
+
+- **The native record** is one raw point-in-time row, exactly as the certified raw
+  table holds it, sealed. It is built from the owner's own row type and replays
+  only by rebuilding from it. Each value must be one the certified column holds
+  exactly: a string within its length, a Decimal within its precision and scale,
+  a UTC instant. A futures expiry, part of the basis identity, is held as UTC text
+  so the plan can name it.
+- **The scope** is per identity, from each plan entry's own schedule: every
+  scheduled observation from the epoch's first through the decision (the
+  certified query's ``observation_time <= decision``), and for a futures contract
+  through its expiry. A record of a planned identity off its schedule refuses the
+  scope; two records under one raw primary key refuse it, as the raw table would.
+- **The query.** The certified ``Select`` builders run unchanged on in-memory
+  SQLite. The certified ``raw`` schema is attached as an in-memory database named
+  ``raw``, and its table is created from the certified ``Table`` object and filled
+  with every admitted row, so the table's own constraints apply. SQLite stores
+  each UTC instant as fixed-width microsecond text, whose order is chronological,
+  and compares revision texts by code point (``BINARY``), the order R3-6 freezes.
+  No numeric column takes part in selection.
+- **Reading results:** only each result's primary-key columns are read. Their
+  datetimes come back naive and are rebuilt as UTC (R4-6). Every value is then
+  taken from the admitted original under that key, never from SQLite.
+- **The order** of the selected rows, which the query leaves unordered, is
+  ascending primary key in the raw table's own key order, a scoped R1
+  clarification: only a sum's rounding beyond the Decimal context can depend on it.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import Date, DateTime, Numeric, Select, String, Table, create_engine, event, insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.pool import StaticPool
+
+from btc_predictor.data import derivatives as _derivatives
+from btc_predictor.data import generic_series as _generic
+from btc_predictor.db import raw as _raw
+from btc_predictor.research import prospective_r1_calendar as K
+from btc_predictor.research import prospective_r1_capture as C
+
+SQL_PROJECTION_VERSION = "PROSPECTIVE_R1_SQL_KEY_PROJECTION_V1"
+
+CAUSE_OFF_SCHEDULE = "CAPTURE_OFF_SCHEDULE_OBSERVATION"
+CAUSE_KEY_COLLISION = "RAW_PRIMARY_KEY_COLLISION"
+CAUSE_TABLE_CONSTRAINT = "RAW_TABLE_CONSTRAINT"
+
+_UNIX = datetime(1970, 1, 1, tzinfo=UTC)
+_SECOND = timedelta(seconds=1)
+_PERP_PERIODS = {"1h": 3600, "1d": 86400}
+
+
+@dataclass(frozen=True)
+class SqlFamily:
+    family: str
+    schema_version: str
+    table: Table
+    primary_key: tuple[str, ...]
+    row_type: type
+    select: Callable[[datetime], Select]
+    text_times: tuple[str, ...]  # identity datetimes held as UTC text: the futures expiry
+    schedule_kinds: tuple[str, ...]
+
+
+def _derivatives_select(feed: str) -> Callable[[datetime], Select]:
+    return lambda decision: _derivatives.latest_derivatives_available_at(decision)[feed]
+
+
+FAMILIES: dict[str, SqlFamily] = {
+    C.FAMILY_FUNDING: SqlFamily(
+        C.FAMILY_FUNDING, C.FUNDING_RATE_SCHEMA_VERSION, _raw.funding_rates, _raw.FUNDING_RATES_PRIMARY_KEY,
+        _derivatives.FundingRate, _derivatives_select("funding_rates"), (), (C.SCHEDULE_INTERVAL,),
+    ),
+    C.FAMILY_OPEN_INTEREST: SqlFamily(
+        C.FAMILY_OPEN_INTEREST, C.OPEN_INTEREST_SCHEMA_VERSION, _raw.open_interest, _raw.OPEN_INTEREST_PRIMARY_KEY,
+        _derivatives.OpenInterest, _derivatives_select("open_interest"), (), (C.SCHEDULE_INTERVAL,),
+    ),
+    C.FAMILY_BASIS: SqlFamily(
+        C.FAMILY_BASIS, C.FUTURES_BASIS_SCHEMA_VERSION, _raw.futures_basis, _raw.FUTURES_BASIS_PRIMARY_KEY,
+        _derivatives.FuturesBasis, _derivatives_select("futures_basis"), ("expiry",), (C.SCHEDULE_INTERVAL,),
+    ),
+    C.FAMILY_PERP_VOLUME: SqlFamily(
+        C.FAMILY_PERP_VOLUME, C.PERP_VOLUME_SCHEMA_VERSION, _raw.perp_volume, _raw.PERP_VOLUME_PRIMARY_KEY,
+        _derivatives.PerpVolume, _derivatives_select("perp_volume"), (), (C.SCHEDULE_INTERVAL,),
+    ),
+    C.FAMILY_GENERIC: SqlFamily(
+        C.FAMILY_GENERIC, C.GENERIC_SERIES_SCHEMA_VERSION, _raw.generic_series, _raw.GENERIC_SERIES_PRIMARY_KEY,
+        _generic.GenericSeriesObservation, lambda decision: _generic.latest_generic_series_available_at(decision),
+        (), (C.SCHEDULE_INTERVAL, C.SCHEDULE_PUBLICATION_DAY),
+    ),
+}
+
+
+def _spec(family: str) -> SqlFamily:
+    spec = FAMILIES.get(family)
+    if spec is None:
+        raise C.CaptureRefused(f"{family} is not a family of the SQL key projection")
+    return spec
+
+
+# ---------------------------------------------------------------------------
+# The raw row as the certified table holds it
+# ---------------------------------------------------------------------------
+
+
+def fits_numeric(value: Any, precision: int, scale: int) -> bool:
+    """A finite Decimal the column ``numeric(precision, scale)`` holds without rounding."""
+
+    if type(value) is not Decimal or not value.is_finite():
+        return False
+    if value.is_zero():
+        return True
+    _, digits, exponent = value.as_tuple()
+    digits = list(digits)
+    while exponent < 0 and len(digits) > 1 and digits[-1] == 0:  # trailing fractional zeros hold no place
+        digits.pop()
+        exponent += 1
+    return exponent >= -scale and len(digits) + exponent <= precision - scale
+
+
+def check_columns(table: Table, record: Mapping[str, Any], *, text_times: Sequence[str] = ()) -> None:
+    """Every column of the certified table, each value one the column holds exactly."""
+
+    if set(record) != {column.name for column in table.columns}:
+        raise C.CaptureRefused(f"a {table.name} row does not carry exactly the table's columns")
+    for column in table.columns:
+        value = record[column.name]
+        if value is None:
+            if not column.nullable:
+                raise C.CaptureRefused(f"the {table.name} column {column.name} is not nullable")
+            continue
+        kind = column.type
+        if column.name in text_times:
+            if not isinstance(value, str) or C._iso(C._parse(value)) != value:
+                raise C.CaptureRefused(f"the {table.name} column {column.name} is held as UTC text")
+        elif isinstance(kind, DateTime):
+            if type(value) is not datetime or value.tzinfo is not UTC:
+                raise C.CaptureRefused(f"the {table.name} column {column.name} is a UTC datetime")
+        elif isinstance(kind, Date):
+            if type(value) is not date:
+                raise C.CaptureRefused(f"the {table.name} column {column.name} is a date")
+        elif isinstance(kind, Numeric):
+            if not fits_numeric(value, kind.precision, kind.scale):
+                raise C.CaptureRefused(
+                    f"the {table.name} column {column.name} holds numeric({kind.precision}, {kind.scale}) exactly"
+                )
+        elif isinstance(kind, String):
+            if type(value) is not str or (kind.length is not None and len(value) > kind.length):
+                raise C.CaptureRefused(f"the {table.name} column {column.name} is a string of at most {kind.length}")
+        else:  # pragma: no cover - every certified column is one of the kinds above
+            raise C.CaptureRefused(f"the {table.name} column {column.name} has an unknown type")
+
+
+def build_row_record(family: str, row: Any) -> dict[str, Any]:
+    """The sealed native record of one raw row, built from the owner's own row type."""
+
+    spec = _spec(family)
+    if type(row) is not spec.row_type:
+        raise C.CaptureRefused(f"a {family} row is the owner's {spec.row_type.__name__}")
+    try:
+        record = dict(row.as_record())  # the owner's own UTC and availability rules
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise C.CaptureRefused(f"the owner refuses the {family} row: {exc}") from exc
+    for name in spec.text_times:
+        record[name] = C._iso(record[name])
+    for name, value in list(record.items()):
+        if isinstance(value, datetime) and name not in spec.text_times:
+            record[name] = value.astimezone(UTC)
+    check_columns(spec.table, record, text_times=spec.text_times)
+    for name in C.IDENTITY_FIELDS[family]:
+        if not record[name]:
+            raise C.CaptureRefused(f"the {family} identity field {name} is empty")
+    return C._sealed({**record, "schema_version": spec.schema_version})
+
+
+def row_from_record(family: str, record: Mapping[str, Any]) -> Any:
+    spec = _spec(family)
+    values = {item.name: record[item.name] for item in fields(spec.row_type)}
+    for name in spec.text_times:
+        values[name] = C._parse(values[name])
+    return spec.row_type(**values)
+
+
+def replay_row(family: str, record_sha256: str, resolver: Any) -> tuple[Any, dict[str, Any]]:
+    """Resolve one native row and rebuild it from the owner's row type; any difference refuses."""
+
+    spec = _spec(family)
+    persisted = resolver.resolve(record_sha256, schema_version=spec.schema_version)
+    try:
+        row = row_from_record(family, persisted)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise C.CaptureRefused(f"a {family} record is not the owner's row: {exc}") from exc
+    derived = build_row_record(family, row)
+    if derived != persisted:
+        raise C.CaptureRefused(f"a {family} record differs from its owner row")
+    return row, derived
+
+
+def primary_key(family: str, record: Mapping[str, Any]) -> tuple[Any, ...]:
+    """A native record's raw primary key, its datetimes as UTC instants."""
+
+    spec = _spec(family)
+    return tuple(C._parse(record[name]) if name in spec.text_times else record[name] for name in spec.primary_key)
+
+
+# ---------------------------------------------------------------------------
+# Schedules (Q6, Q31): each plan entry's own
+# ---------------------------------------------------------------------------
+
+
+def _seconds(instant: datetime) -> tuple[int, bool]:
+    offset = C._utc(instant, "instant") - _UNIX
+    return offset // _SECOND, offset % _SECOND == timedelta(0)
+
+
+def interval_instants(schedule: Mapping[str, Any], *, after: datetime, through: datetime) -> tuple[datetime, ...]:
+    """The schedule's instants in ``(after, through]``."""
+
+    period, phase = schedule["period_seconds"], schedule["phase_seconds"]
+    low, _ = _seconds(after)
+    high, _ = _seconds(through)
+    first = (low - phase) // period + 1
+    last = (high - phase) // period
+    return tuple(_UNIX + (phase + index * period) * _SECOND for index in range(first, last + 1))
+
+
+def on_interval(schedule: Mapping[str, Any], instant: datetime) -> bool:
+    seconds, whole = _seconds(instant)
+    return whole and (seconds - schedule["phase_seconds"]) % schedule["period_seconds"] == 0
+
+
+def _midnight(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def check_plan(plan: Mapping[str, Any]) -> None:
+    """Each SQL family's plan entries carry a schedule this projection keeps.
+
+    Derivatives and perp volume observe on an INTERVAL; perp volume's interval is its
+    own timeframe at phase 0; a futures expiry is UTC text; a generic series observes on
+    an INTERVAL or on US publication days.
+    """
+
+    for family, spec in FAMILIES.items():
+        for entry in plan["entries"]:
+            if entry["family"] != family:
+                continue
+            schedule, identity = entry["schedule"], entry["identity"]
+            if schedule["kind"] not in spec.schedule_kinds:
+                raise C.CaptureRefused(f"a {family} entry observes on {schedule['kind']}, not {list(spec.schedule_kinds)}")
+            if family == C.FAMILY_PERP_VOLUME and (
+                _PERP_PERIODS.get(identity["timeframe"]) != schedule["period_seconds"] or schedule["phase_seconds"] != 0
+            ):
+                raise C.CaptureRefused("a perp-volume entry observes at its own timeframe, at phase 0")
+            for name in spec.text_times:
+                try:
+                    if C._iso(C._parse(identity[name])) != identity[name]:
+                        raise ValueError(identity[name])
+                except (TypeError, ValueError) as exc:
+                    raise C.CaptureRefused(f"a {family} entry's {name} is UTC text") from exc
+
+
+def _entries(plan: Mapping[str, Any], family: str) -> list[dict[str, Any]]:
+    return [entry for entry in plan["entries"] if entry["family"] == family]
+
+
+def _identity_times(
+    family: str, entry: Mapping[str, Any], *, decision: datetime, genesis: datetime, calendar: Any, head: str | None
+) -> tuple[datetime, ...]:
+    spec = _spec(family)
+    schedule, identity = entry["schedule"], entry["identity"]
+    floor = genesis - C.RECEIPT_INTERVAL  # the instant rule's open lower bound (Q32)
+    through = decision
+    for name in spec.text_times:
+        through = min(through, C._parse(identity[name]))  # a futures contract is observed through its expiry
+    if schedule["kind"] == C.SCHEDULE_INTERVAL:
+        times = interval_instants(schedule, after=floor, through=through) if through > floor else ()
+    else:
+        if not isinstance(calendar, K.ClosureCalendar):
+            raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
+        first = (floor + timedelta(days=1)).date() if _midnight(floor.date()) <= floor else floor.date()
+        last = through.date()
+        times = () if first > last else tuple(_midnight(day) for day in calendar.sessions(head, first, last)[1])
+    epoch_rule = C.EPOCH_GRIDS[family][1]
+    return tuple(time for time in times if epoch_rule(time, genesis))
+
+
+def _decision_head(chain: C.VerifiedReceiptChain, decision: datetime) -> str:
+    return chain.receipt_at(decision)["ledger_head_sha256"]
+
+
+# ---------------------------------------------------------------------------
+# The family adapters
+# ---------------------------------------------------------------------------
+
+
+def _scope_times(family: str) -> Callable[..., dict[str, tuple[datetime, ...]]]:
+    def scope_times(
+        decision_time: datetime,
+        *,
+        plan: Mapping[str, Any],
+        epoch_genesis: datetime,
+        declared_times_list: Sequence[datetime],
+        calendar: Any = None,
+        head: str | None = None,
+    ) -> dict[str, tuple[datetime, ...]]:
+        check_plan(plan)
+        return {
+            C.identity_sha256(family, entry["identity"]): _identity_times(
+                family, entry, decision=decision_time, genesis=epoch_genesis, calendar=calendar, head=head
+            )
+            for entry in _entries(plan, family)
+        }
+
+    return scope_times
+
+
+def _verify(family: str) -> Callable[[str, Any], C.VerifiedObservation]:
+    def verify(native_sha256: str, resolver: Any) -> C.VerifiedObservation:
+        _, record = replay_row(family, native_sha256, resolver)
+        return C.VerifiedObservation(
+            native=record,
+            identity={name: record[name] for name in C.IDENTITY_FIELDS[family]},
+            observation_time=record["observation_time"],
+            available_at=record["available_at"],
+            usable=True,
+            unusable_reason=None,
+        )
+
+    return verify
+
+
+def _eligible(native: Mapping[str, Any], decision: datetime) -> bool:
+    """The certified query's two point-in-time filters."""
+
+    return native.get("available_at") <= decision and native.get("observation_time") <= decision
+
+
+def _attach_raw(dbapi_connection: Any, _record: Any) -> None:
+    dbapi_connection.execute(f"ATTACH DATABASE ':memory:' AS {_raw.RAW_SCHEMA}")
+
+
+def project_keys(family: str, rows: Sequence[Any], decision_time: datetime) -> tuple[tuple[Any, ...], ...]:
+    """Run the certified query over the rows on in-memory SQLite; return the selected
+    rows' primary keys alone, rebuilt as UTC (R3-6, R4-6), in the frozen order."""
+
+    spec = _spec(family)
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    event.listen(engine, "connect", _attach_raw)
+    try:
+        spec.table.metadata.create_all(engine, tables=[spec.table])
+        with engine.begin() as connection:
+            if rows:
+                try:
+                    connection.execute(insert(spec.table), [row.as_record() for row in rows])
+                except IntegrityError as exc:
+                    raise C.CaptureRefused(f"{CAUSE_TABLE_CONSTRAINT}: the certified {spec.table.name} table refuses a row") from exc
+            result = connection.execute(spec.select(decision_time)).mappings().all()
+            keys = [tuple(_key_value(spec.table.c[name], item[name]) for name in spec.primary_key) for item in result]
+    finally:
+        engine.dispose()
+    if len(set(keys)) != len(keys):
+        raise C.CaptureRefused(f"the certified {family} query returned a key twice")
+    return tuple(sorted(keys))
+
+
+def _key_value(column: Any, value: Any) -> Any:
+    if isinstance(column.type, DateTime):
+        if type(value) is not datetime or value.tzinfo is not None:
+            raise C.CaptureRefused("an SQLite key datetime does not come back naive")
+        return value.replace(tzinfo=UTC)  # the frozen UTC rule (R4-6)
+    if isinstance(column.type, Date):
+        if type(value) is not date:
+            raise C.CaptureRefused("an SQLite key date does not come back a date")
+        return value
+    if type(value) is not str:
+        raise C.CaptureRefused("an SQLite key text does not come back a string")
+    return value
+
+
+def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
+    def run_scope(
+        natives: Sequence[Mapping[str, Any]],
+        *,
+        decision_time: datetime,
+        resolver: Any,
+        plan: Mapping[str, Any],
+        calendar: Any = None,
+        head: str | None = None,
+    ) -> C.ScopeResult:
+        distinct = {native[C.DIGEST_FIELD]: native for native in natives}  # one record named twice is one row
+        by_identity = {C.identity_sha256(family, entry["identity"]): entry for entry in _entries(plan, family)}
+        replayed: list[tuple[str, Any, dict[str, Any], dict[str, Any]]] = []
+        for sha in sorted(distinct):
+            row, record = replay_row(family, sha, resolver)
+            entry = by_identity.get(C.identity_sha256(family, {name: record[name] for name in C.IDENTITY_FIELDS[family]}))
+            if entry is None:
+                raise C.CaptureRefused(f"a {family} row of an identity the plan does not name reached its selector")
+            replayed.append((sha, row, record, entry))
+        sessions = _publication_sessions(family, replayed, calendar=calendar, head=head)
+        originals: dict[tuple[Any, ...], tuple[Any, dict[str, Any]]] = {}
+        off_schedule: list[str] = []
+        for sha, row, record, entry in replayed:
+            if not _scheduled(entry, record["observation_time"], sessions):
+                off_schedule.append(sha)
+            key = primary_key(family, record)
+            if key in originals:
+                raise C.CaptureRefused(f"{CAUSE_KEY_COLLISION}: two {family} rows share one raw primary key")
+            originals[key] = (row, record)
+        if off_schedule:
+            raise C.CaptureRefused(f"{CAUSE_OFF_SCHEDULE}: " + ", ".join(off_schedule))
+        ordered = [originals[key][0] for key in sorted(originals)]
+        selected_keys = project_keys(family, ordered, decision_time)
+        missing = [key for key in selected_keys if key not in originals]
+        if missing:
+            raise C.CaptureRefused(f"the certified {family} query returned a key no admitted row holds")
+        chosen = [originals[key] for key in selected_keys]
+        return C.ScopeResult(
+            C.SCOPE_SELECTED,
+            None,
+            tuple(
+                (
+                    C.identity_sha256(family, {name: record[name] for name in C.IDENTITY_FIELDS[family]}),
+                    record["observation_time"],
+                    record["available_at"],
+                )
+                for _, record in chosen
+            ),
+            tuple(row for row, _ in chosen),
+            tuple(record[C.DIGEST_FIELD] for _, record in chosen),
+        )
+
+    return run_scope
+
+
+def _publication_sessions(
+    family: str, replayed: Sequence[tuple[str, Any, Mapping[str, Any], Mapping[str, Any]]], *, calendar: Any, head: str | None
+) -> frozenset[date]:
+    """The sessions among the publication-day records' dates, in one consultation of the
+    range the scope already consulted whole."""
+
+    days = sorted(
+        {
+            record["observation_time"].date()
+            for _, _, record, entry in replayed
+            if entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY
+        }
+    )
+    if not days:
+        return frozenset()
+    if not isinstance(calendar, K.ClosureCalendar):
+        raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
+    return frozenset(calendar.sessions(head, days[0], days[-1])[1])
+
+
+def _scheduled(entry: Mapping[str, Any], observation_time: datetime, sessions: frozenset[date]) -> bool:
+    schedule = entry["schedule"]
+    if schedule["kind"] == C.SCHEDULE_INTERVAL:
+        return on_interval(schedule, observation_time)
+    return observation_time == _midnight(observation_time.date()) and observation_time.date() in sessions
+
+
+ADAPTERS: dict[str, C.FamilyAdapter] = {
+    family: C.FamilyAdapter(
+        family, _scope_times(family), _verify(family), _run_scope(family), (), _eligible, C._exact, per_identity=True
+    )
+    for family in FAMILIES
+}
+
+
+@dataclass(frozen=True)
+class FamilySelection:
+    """One family's selection at one decision: its census, its rows, or a typed refusal."""
+
+    family: str
+    census: C.CensusResult | None
+    rows: tuple[Any, ...]
+    refusal: str | None
+
+    def as_record(self) -> dict[str, Any]:
+        return C._sealed(
+            {
+                "census_sha256": None if self.census is None else self.census.as_record()[C.DIGEST_FIELD],
+                "family": self.family,
+                "refusal": self.refusal,
+                "row_count": len(self.rows),
+                "schema_version": SQL_PROJECTION_VERSION,
+                "scope_outcome": None if self.census is None else self.census.scope.outcome,
+                "scope_reason": None if self.census is None else self.census.scope.reason,
+            }
+        )
+
+
+def select_family(
+    family: str,
+    *,
+    decision_time: datetime,
+    plan: Mapping[str, Any],
+    chain: C.VerifiedReceiptChain,
+    attempts: Mapping[str, Mapping[str, Any]],
+    resolver: Any,
+    calendar: K.ClosureCalendar | None = None,
+) -> FamilySelection:
+    """The certified query's rows at one decision, through the capture census.
+
+    A family the plan names no entry for has nothing expected and nothing selected. A
+    refused scope hands its owner nothing, so the owner reports the input missing
+    (RR1, Q6). A publication-day scope past the closure table's coverage refuses, typed.
+    """
+
+    decision = C._require_decision_instant(decision_time)
+    if not C.plan_identities(plan, family):
+        return FamilySelection(family, None, (), None)
+    arguments: dict[str, Any] = {}
+    if any(entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY for entry in _entries(plan, family)):
+        arguments = {"calendar": calendar, "head": _decision_head(chain, decision)}
+    try:
+        census = C.run_census(
+            family=family, plan=copy.deepcopy(dict(plan)), chain=chain, cutoff=decision, attempts=attempts,
+            resolver=resolver, scope_arguments=arguments, adapter=ADAPTERS[family],
+        )
+    except K.CalendarRefused as exc:
+        return FamilySelection(family, None, (), exc.reason)
+    return FamilySelection(family, census, () if census.scope.refused else tuple(census.scope.outputs), None)
+
+
+def sql_projection_contract() -> dict[str, Any]:
+    return C._sealed(
+        {
+            "families": {
+                family: {
+                    "primary_key": list(spec.primary_key),
+                    "query": "btc_predictor.data.generic_series.latest_generic_series_available_at"
+                    if family == C.FAMILY_GENERIC
+                    else "btc_predictor.data.derivatives.latest_derivatives_available_at",
+                    "row_type": f"{spec.row_type.__module__}.{spec.row_type.__name__}",
+                    "schedule_kinds": list(spec.schedule_kinds),
+                    "schema_version": spec.schema_version,
+                    "table": f"{_raw.RAW_SCHEMA}.{spec.table.name}",
+                    "text_times": list(spec.text_times),
+                }
+                for family, spec in sorted(FAMILIES.items())
+            },
+            "key_rule": "only primary-key columns are read; naive datetimes are rebuilt as UTC; values come from "
+            "the admitted original under that key",
+            "refusal_causes": [CAUSE_KEY_COLLISION, CAUSE_OFF_SCHEDULE, CAUSE_TABLE_CONSTRAINT],
+            "revision_order": "Unicode code point (SQLite BINARY, PostgreSQL C)",
+            "row_order": "ascending primary key, in the raw table's own key order",
+            "schema_version": SQL_PROJECTION_VERSION,
+        }
+    )

@@ -262,6 +262,12 @@ USABILITY_PREDICATES: dict[str, str] = {
     FAMILY_LIQUIDATIONS: "V1_LIQUIDATION_FEED_STATUS_OBSERVED_AT_THE_REVISIONS_OWN_AVAILABILITY",
     FAMILY_MARKET_CAP: "V1_VALIDATED_MARKET_CAP_RESPONSE_IS_USABLE",
     FAMILY_OHLCV: "V1_IMMUTABLE_PROVIDER_OHLCV_BAR_IS_USABLE",
+    # stage 4: V1's raw point-in-time tables carry no usability flag, so every row the
+    # certified table admits is usable and its certified query or window decides
+    **{
+        family: "V1_RAW_PIT_TABLE_ROW_IS_USABLE"
+        for family in (FAMILY_BASIS, FAMILY_ETF, FAMILY_FUNDING, FAMILY_GENERIC, FAMILY_OPEN_INTEREST, FAMILY_PERP_VOLUME)
+    },
 }
 
 # The families whose capture V1 itself fixes: a plan instance carries exactly
@@ -667,6 +673,9 @@ class ScopeResult:
     reason: str | None
     selected: tuple[tuple[str, datetime, datetime], ...]  # (identity sha, observation time, available_at)
     outputs: tuple[Any, ...]
+    # stage 4: a selector that knows each winner's exact record names it, one digest per
+    # selected entry, where two revisions can share an identity, time and availability
+    selected_native_sha256s: tuple[str, ...] | None = None
 
     @property
     def refused(self) -> bool:
@@ -682,6 +691,10 @@ class FamilyAdapter:
     missing_input_markers: tuple[str, ...]
     selector_eligible: Callable[[Mapping[str, Any], datetime], bool]
     grid_floor: Callable[[datetime], datetime]
+    # stage 4: a family whose plan entries carry their own schedules. Its scope is per
+    # identity, {identity sha: expected times}, and its scope and selector read the
+    # census's own validated, chain-bound plan, never one a caller supplies.
+    per_identity: bool = False
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -857,24 +870,68 @@ def _floor_day(value: datetime) -> datetime:
     return value.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def instant_in_epoch(observation_time: datetime, epoch_genesis: datetime) -> bool:
+    """Stage 4: an observation at an instant belongs to the epoch when its origin, the
+    first scheduled cutoff at or after it (the first decision whose point-in-time filter
+    ``observation_time <= decision`` admits it), is at or after the genesis (Q32)."""
+
+    return _utc(observation_time, "observation time") > _utc(epoch_genesis, "epoch genesis") - RECEIPT_INTERVAL
+
+
+def publication_date_in_epoch(observation_date: datetime, epoch_genesis: datetime) -> bool:
+    """Stage 4: a US publication date belongs to the epoch when its origin, the daily
+    decision five minutes after the date closes (the first whose endpoint it can be),
+    is at or after the genesis (Q32, Q49)."""
+
+    start = _utc(observation_date, "publication date")
+    if start != _floor_day(start):
+        raise CaptureRefused(f"a publication date is a UTC midnight, not {_iso(start)}")
+    return _v1.decision_time_for(start, _v1.STRATEGY_DAILY_CADENCE) >= _utc(epoch_genesis, "epoch genesis")
+
+
+def _exact(value: datetime) -> datetime:
+    return value
+
+
 # Each family's own grid and epoch rule (Q32), by which a native record's own origin
-# is judged in every census, whichever family's scope it claims (S2R2-1).
+# is judged in every census, whichever family's scope it claims (S2R2-1). Stage 4's
+# families take their slots from each plan entry's own schedule, so their grid is the
+# declared time itself and their selector judges an off-schedule record.
 EPOCH_GRIDS: dict[str, tuple[Callable[[datetime], datetime], Callable[[datetime, datetime], bool]]] = {
     FAMILY_CVD: (_floor_hour, hour_in_epoch),
     FAMILY_LIQUIDATIONS: (_floor_hour, hour_in_epoch),
     FAMILY_MARKET_CAP: (_floor_day, market_cap_date_in_epoch),
     FAMILY_OHLCV: (_floor_hour, hour_in_epoch),
+    FAMILY_BASIS: (_exact, instant_in_epoch),
+    FAMILY_ETF: (_floor_day, publication_date_in_epoch),
+    FAMILY_FUNDING: (_exact, instant_in_epoch),
+    FAMILY_GENERIC: (_exact, instant_in_epoch),
+    FAMILY_OPEN_INTEREST: (_exact, instant_in_epoch),
+    FAMILY_PERP_VOLUME: (_exact, instant_in_epoch),
 }
 
 # The native schemas R1 captures, by family. A later stage adding a family's
 # native schema adds it here with the family's epoch grid.
 OHLCV_HOUR_SCHEMA_VERSION = "PROSPECTIVE_OHLCV_HOUR_V1"
 LIQUIDATION_REVISION_SCHEMA_VERSION = "PROSPECTIVE_LIQUIDATION_HOUR_REVISION_V1"
+# stage 4: one raw point-in-time row each, as the certified raw table holds it
+FUNDING_RATE_SCHEMA_VERSION = "PROSPECTIVE_FUNDING_RATE_ROW_V1"
+OPEN_INTEREST_SCHEMA_VERSION = "PROSPECTIVE_OPEN_INTEREST_ROW_V1"
+FUTURES_BASIS_SCHEMA_VERSION = "PROSPECTIVE_FUTURES_BASIS_ROW_V1"
+PERP_VOLUME_SCHEMA_VERSION = "PROSPECTIVE_PERP_VOLUME_ROW_V1"
+GENERIC_SERIES_SCHEMA_VERSION = "PROSPECTIVE_GENERIC_SERIES_ROW_V1"
+ETF_FLOW_SCHEMA_VERSION = "PROSPECTIVE_ETF_FLOW_ROW_V1"
 NATIVE_SCHEMA_FAMILIES: dict[str, str] = {
     _v1.PROSPECTIVE_CVD_AGGREGATE_OBSERVATION_VERSION: FAMILY_CVD,
     LIQUIDATION_REVISION_SCHEMA_VERSION: FAMILY_LIQUIDATIONS,
     _v1.PROSPECTIVE_MARKET_CAP_OBSERVATION_VERSION: FAMILY_MARKET_CAP,
     OHLCV_HOUR_SCHEMA_VERSION: FAMILY_OHLCV,
+    ETF_FLOW_SCHEMA_VERSION: FAMILY_ETF,
+    FUNDING_RATE_SCHEMA_VERSION: FAMILY_FUNDING,
+    FUTURES_BASIS_SCHEMA_VERSION: FAMILY_BASIS,
+    GENERIC_SERIES_SCHEMA_VERSION: FAMILY_GENERIC,
+    OPEN_INTEREST_SCHEMA_VERSION: FAMILY_OPEN_INTEREST,
+    PERP_VOLUME_SCHEMA_VERSION: FAMILY_PERP_VOLUME,
 }
 
 
@@ -1001,6 +1058,8 @@ def run_census(
         raise CaptureRefused("the census plan is not the plan the receipt chain binds")
     decision = _require_decision_instant(cutoff)
     arguments = dict(scope_arguments)
+    if adapter.per_identity and "plan" in arguments:
+        raise CaptureRefused("a per-identity scope reads the census's own plan, never a supplied one")
 
     # 1. trusted admission; every admitted attempt is considered, whatever its label
     admitted_all: list[dict[str, Any]] = []
@@ -1030,14 +1089,48 @@ def run_census(
         return adapter.grid_floor(time)  # the family's grid, never an off-grid origin (S1R4-1)
 
     # 3. the family's certified scope, derived once (S1-2), and the keys it maps to
-    scope_times = adapter.scope_times(
-        decision,
-        epoch_genesis=chain.genesis_cutoff,
-        declared_times_list=[t for t in (declared_slot(sha) for sha in declared) if t is not None],
-        **arguments,
-    )
-    keys = expected_keys(plan, family, scope_times)
-    scope_time_set = set(scope_times)
+    declared_times_list = [t for t in (declared_slot(sha) for sha in declared) if t is not None]
+    if adapter.per_identity:
+        # stage 4: each identity's own expected times, from the census's own plan
+        per_identity = _per_identity_scope(
+            adapter.scope_times(
+                decision, plan=plan, epoch_genesis=chain.genesis_cutoff,
+                declared_times_list=declared_times_list, **arguments,
+            ),
+            plan,
+            family,
+        )
+        keys = {
+            key_id(family, identity, time): (identity, time)
+            for identity in plan_identities(plan, family)
+            for time in per_identity.get(identity_sha256(family, identity), ())
+        }
+        last_slot = {sha: times[-1] for sha, times in per_identity.items() if times}
+        scope_time_set: set[datetime] = set()
+    else:
+        scope_times = adapter.scope_times(
+            decision,
+            epoch_genesis=chain.genesis_cutoff,
+            declared_times_list=declared_times_list,
+            **arguments,
+        )
+        keys = expected_keys(plan, family, scope_times)
+        scope_time_set = set(scope_times)
+        last_slot = {}
+
+    def declares_scope_slot(sha: str) -> bool:
+        """A native record declaring one of the scope's slots. Per identity (stage 4),
+        a record of a planned identity belongs to the scope up to that identity's last
+        expected time, so its selector sees every record a raw read would, and judges
+        an off-schedule one itself."""
+
+        slot = declared_slot(sha)
+        if slot is None:
+            return False
+        if not adapter.per_identity:
+            return slot in scope_time_set
+        last = last_slot.get(identity_sha256(family, declared[sha][0]))
+        return last is not None and slot <= last
 
     # each native record's own origin, by its own schema and family, whichever
     # family's scope it claims (Q32, S2R2-1)
@@ -1063,7 +1156,7 @@ def run_census(
             return False
         covered = record.get("covered_key_ids")
         claimed = isinstance(covered, list) and any(isinstance(k, str) and k in keys for k in covered)
-        return claimed or declared_slot(record[DIGEST_FIELD]) in scope_time_set
+        return claimed or declares_scope_slot(record[DIGEST_FIELD])
 
     scoped = [r for r in admitted_all if in_scope(r)]
     labelled = [r for r in admitted_all if r.get("family") == family]
@@ -1144,7 +1237,8 @@ def run_census(
     else:
         natives.sort(key=lambda native: native[DIGEST_FIELD])
         try:
-            scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **arguments)
+            own_plan = {"plan": copy.deepcopy(plan)} if adapter.per_identity else {}
+            scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **own_plan, **arguments)
         except _NATIVE_FAILURES as exc:
             owner_error = isinstance(
                 exc, (_v1.ProspectiveCorpusError, _source_integrity.ProspectiveSourceIntegrityError)
@@ -1154,7 +1248,10 @@ def run_census(
             )
 
     selected_shas: list[str] = []
-    for identity_sha, observation_time, available_at in scope.selected:
+    named = scope.selected_native_sha256s
+    if named is not None and len(named) != len(scope.selected):
+        raise CaptureRefused("a selector names one record per selected output")
+    for position, (identity_sha, observation_time, available_at) in enumerate(scope.selected):
         # bind the winner under the selector's own eligibility rules (S1R1-2)
         candidates = [
             native[DIGEST_FIELD]
@@ -1164,6 +1261,9 @@ def run_census(
             and _native_identity_sha(family, native) == identity_sha
             and adapter.selector_eligible(native, decision)
         ]
+        if named is not None:
+            # stage 4: the record the selector names must be one of those candidates
+            candidates = [sha for sha in candidates if sha == named[position]]
         if len(set(candidates)) != 1:
             raise CaptureRefused("a selected output does not identify exactly one native record")
         selected_shas.append(candidates[0])
@@ -1237,6 +1337,26 @@ def run_census(
     )
 
 
+def _per_identity_scope(
+    raw: Any, plan: Mapping[str, Any], family: str
+) -> dict[str, tuple[datetime, ...]]:
+    """A per-identity scope, checked: each key is one of the family's plan identities,
+    each value its expected times, UTC, ascending and unique (stage 4)."""
+
+    if not isinstance(raw, Mapping):
+        raise CaptureRefused(f"a per-identity {family} scope maps identities to their times")
+    planned = {identity_sha256(family, identity) for identity in plan_identities(plan, family)}
+    scope: dict[str, tuple[datetime, ...]] = {}
+    for sha, times in raw.items():
+        if sha not in planned:
+            raise CaptureRefused(f"a per-identity {family} scope names an identity the plan does not")
+        checked = tuple(_utc(time, "scope time") for time in times)
+        if list(checked) != sorted(set(checked)):
+            raise CaptureRefused(f"a per-identity {family} scope's times are not ascending and unique")
+        scope[sha] = checked
+    return scope
+
+
 def _declared(
     record: Mapping[str, Any], resolver: Any, family: str
 ) -> tuple[dict[str, Any] | None, datetime | None]:
@@ -1253,6 +1373,13 @@ def _declared(
     except _NATIVE_FAILURES:
         return None, None
     if not isinstance(native, Mapping):
+        return None, None
+    # stage 4: a record of another family's registered schema declares that family's
+    # identity, never this one's, though its fields may coincide (funding and open
+    # interest name one venue's instrument alike); its family is its own schema's, as
+    # its origin's is. A record of no registered schema is read by its fields.
+    own_family = NATIVE_SCHEMA_FAMILIES.get(native.get("schema_version"))
+    if own_family is not None and own_family != family:
         return None, None
     identity: dict[str, Any] | None = {field: native.get(field) for field in IDENTITY_FIELDS[family]}
     if not all(isinstance(value, str) for value in identity.values()):

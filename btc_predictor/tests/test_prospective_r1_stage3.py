@@ -36,6 +36,7 @@ from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_liquidation as Q
 from btc_predictor.research import prospective_r1_reference as R
+from btc_predictor.research import prospective_r1_sql as S
 from btc_predictor.tests import r1_stage3_fixtures as F
 from btc_predictor.tests.test_prospective_r1_stage2 import PLAN, PROVIDERS, _attempt, _bar, _by_sha, _capture, _chain, _resolver
 
@@ -775,8 +776,13 @@ def _chain_for(plan, groups, *, genesis, head):
                                   genesis_cutoff=genesis)
 
 
-def _build_world(plan):
+def _build_world(plan, extra=()):
+    """``extra``: (native record, attempt, cutoff) triples captured besides the provider hours."""
+
     records, groups = _capture(DAY_START - HOUR, 2 * 24 + 1)
+    for record, attempt, cutoff in extra:
+        records.append(record)
+        groups.setdefault(cutoff, []).append(attempt)
     for group in list(groups.values()):
         for attempt in list(group):
             native = next(r for r in records if r["record_sha256"] == attempt["native_record_sha256"])
@@ -805,13 +811,21 @@ def chain_world():
     return _build_world(PLAN)
 
 
+def _perp_capture(timeframe, stamp):
+    """A captured perp-volume row (stage 4a's native record) and its attempt, committed once available."""
+
+    record = S.build_row_record(C.FAMILY_PERP_VOLUME, _perp(timeframe, stamp))
+    return record, _attempt(record, "perp", family=C.FAMILY_PERP_VOLUME), stamp + HOUR + DELAY
+
+
 @pytest.fixture(scope="module")
 def daily_perp_world():
-    return _build_world(_perp_plan("1d"))
+    # a planned 1d row and a 1h row the 1d plan does not name, both captured (Q44)
+    return _build_world(_perp_plan("1d"), extra=(_perp_capture("1d", DAY_START), _perp_capture("1h", DAY_START)))
 
 
-def _chain_source(world, stage4=lambda _: {}, **changes):
-    values = dict(sessions=world["sessions"], liquidation_days=world["liquidation"], stage4=stage4, **world["kwargs"])
+def _chain_source(world, **changes):
+    values = dict(sessions=world["sessions"], liquidation_days=world["liquidation"], **world["kwargs"])
     values.update(changes)
     return X.ChainInputSource(IDENTITIES, **values)
 
@@ -840,8 +854,10 @@ def test_the_chain_source_binds_each_family_to_the_receipts(chain_world) -> None
     assert final["decision"]["envelope"]["complete"] is False  # warmup: nothing is invented
     late = next(e for e in chronology.entries if e["observation_time"] == M._jsonable(LATE_HOUR))
     assert late["bar"] == X.SLOT_BAR_ABSENT
-    with pytest.raises(X.ChronologyRefused, match="stage 4 supplies no family"):
-        _chain_source(chain_world, stage4=lambda _: {"generic": ()}).daily_inputs(decision, CONTROL)
+    # stage 4a: a plan naming no stage-4 family expects none and reads none
+    assert (shared.funding_rates, shared.futures_basis, shared.open_interest, shared.perp_volumes, shared.etf_days) == ((),) * 5
+    with pytest.raises(X.ChronologyRefused, match="reads no ETF inputs"):
+        _chain_source(chain_world, etf=object())
     with pytest.raises(X.ChronologyRefused, match="chain's genesis"):
         source.engine_bars(CONTROL, genesis_cutoff=CHAIN_GENESIS + HOUR, last_decision=decision)
 
@@ -1391,7 +1407,7 @@ def test_the_chain_source_reads_only_fixed_stores_its_own_evidence_rederives(cha
     control_only = tuple(identity for identity in IDENTITIES if identity.role == CONTROL)
     with pytest.raises(X.ChronologyRefused, match="exactly the reference roles"):
         X.ChainInputSource(control_only, sessions=chain_world["fixed"](control_only), liquidation_days=chain_world["liquidation"],
-                           stage4=lambda _: {}, **chain_world["kwargs"])
+                           **chain_world["kwargs"])
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
@@ -1405,7 +1421,7 @@ def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_wor
             return tuple(bar for bar in bars if bar.timestamp != DAY_START + 5 * HOUR)
 
     dropping = Dropping(IDENTITIES, sessions=chain_world["sessions"], liquidation_days=chain_world["liquidation"],
-                        stage4=lambda _: {}, **chain_world["kwargs"])
+                        **chain_world["kwargs"])
     last = DAY_START + DAY + DELAY
     alternate = X.run_track_chronology(role=CONTROL, genesis_cutoff=CHAIN_GENESIS, last_decision=last, inputs=dropping, config=F.CONFIG)
     with pytest.raises(X.ChronologyRefused, match="differs from the recomputation"):
@@ -1496,16 +1512,21 @@ def test_q44_the_plan_fixes_one_perp_timeframe_and_daily_takes_bitstamps_daily_s
     world = daily_perp_world
     with pytest.raises(X.ChronologyRefused, match="fixed daily sessions"):
         _chain_source(world)  # a daily plan needs Bitstamp's daily sessions at construction
-    source = _chain_source(world, bitstamp_daily=world["bitstamp_daily"], stage4=lambda _: {"perp_volumes": (_perp("1d", DAY_START),)})
+    source = _chain_source(world, bitstamp_daily=world["bitstamp_daily"])
     _, shared = source.daily_inputs(CHAIN_HEAD, CONTROL)
     assert [(bar.timeframe, bar.timestamp, bar.provider) for bar in shared.spot_bars] == [("1d", DAY_START, "bitstamp"), ("1d", DAY_START + DAY, "bitstamp")]
-    quiet = _chain_source(world, bitstamp_daily=world["bitstamp_daily"])  # no rows at this decision: still the plan's cadence
-    assert {bar.timeframe for bar in quiet.daily_inputs(CHAIN_HEAD, CONTROL)[1].spot_bars} == {"1d"}
-    hourly_rows = _chain_source(world, bitstamp_daily=world["bitstamp_daily"], stage4=lambda _: {"perp_volumes": (_perp("1h", DAY_START),)})
-    with pytest.raises(X.ChronologyRefused, match="does not name"):
-        hourly_rows.daily_inputs(CHAIN_HEAD, CONTROL)
-    with pytest.raises(X.ChronologyRefused, match="does not name"):
-        _chain_source(chain_world, stage4=lambda _: {"perp_volumes": (_perp("1h", DAY_START),)}).daily_inputs(CHAIN_HEAD, CONTROL)
+    # stage 4a: the perp rows come from the captured evidence through the census; the 1h row the
+    # 1d plan does not name never reaches the inputs, and its census audits it out of scope
+    assert shared.perp_volumes == (_perp("1d", DAY_START),)
+    census = source._stage4_families(CHAIN_HEAD)["selections"][C.FAMILY_PERP_VOLUME].census
+    hourly = _perp_capture("1h", DAY_START)[1]["record_sha256"]
+    assert hourly in census.out_of_scope_attempts and hourly not in census.selected_native_sha256s
+    uncaptured = _build_world(_perp_plan("1d"))  # no perp row captured at all: still the plan's cadence
+    quiet = _chain_source(uncaptured, bitstamp_daily=uncaptured["bitstamp_daily"])
+    _, quiet_shared = quiet.daily_inputs(CHAIN_HEAD, CONTROL)
+    assert quiet_shared.perp_volumes == () and {bar.timeframe for bar in quiet_shared.spot_bars} == {"1d"}
+    # a plan naming no perp entry reads none, whatever is captured (chain_world has no perp row)
+    assert _chain_source(chain_world).daily_inputs(CHAIN_HEAD, CONTROL)[1].perp_volumes == ()
     mixed = _perp_plan("1h", "1d")
     with pytest.raises(X.ChronologyRefused, match="several perp-volume timeframes"):
         _chain_source(chain_world, plan=mixed, chain=_chain_for(mixed, {}, genesis=CHAIN_GENESIS, head=CHAIN_HEAD))
