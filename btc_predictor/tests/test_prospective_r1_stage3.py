@@ -1235,6 +1235,42 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
 
     with pytest.raises(X.ChronologyRefused, match="certified"):
         _chain_source(chain_world, resolver=Resolver(records=kwargs["resolver"].records))
+    # S3R15-1: a datetime's zone must be an exact timezone of an exact offset and an exact name,
+    # so it references nothing of the caller's; an offset subclass whose comparison the caller
+    # switches after construction is refused from the start, warm or fresh
+    from zoneinfo import ZoneInfo
+
+    class Offset(timedelta):
+        changed = False
+
+        def __ne__(self, other):
+            return type(self).changed or timedelta.__ne__(self, other)
+
+    class Label(str):
+        pass
+
+    zones = {
+        "offset": _tz(Offset(0), "review"),
+        "name": _tz(timedelta(0), Label("review")),
+        "zoneinfo": ZoneInfo("UTC"),
+    }
+    for zone in zones.values():
+        zoned = {**record, "available_at": record["available_at"].replace(tzinfo=zone)}
+        zoned_records = {**kwargs["resolver"].records, sha: zoned}
+        zoned_warm = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=zoned_records))
+        zoned_fresh = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=zoned_records))
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+            zoned_warm._evidence.resolve(sha)
+        Offset.changed = True
+        for source in (zoned_warm, zoned_fresh):
+            with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+                source._evidence.resolve(sha)
+        Offset.changed = False
+    # exact zones of exact offsets and names are held as they are
+    for zone in (UTC, _tz(timedelta(0), "review")):
+        kept = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(
+            records={**kwargs["resolver"].records, sha: {**record, "available_at": record["available_at"].replace(tzinfo=zone)}}))
+        assert kept._evidence.resolve(sha)["available_at"].tzinfo is zone
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:

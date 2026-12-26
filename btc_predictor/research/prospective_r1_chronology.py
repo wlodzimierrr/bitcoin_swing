@@ -38,7 +38,6 @@ from dataclasses import InitVar, dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Mapping, Protocol, Sequence
-from zoneinfo import ZoneInfo
 
 from btc_predictor.backtest.engine import UNEXECUTED, BacktestContext, BacktestIntent, run_backtest
 from btc_predictor.config.strategy import StrategyConfig
@@ -575,7 +574,6 @@ class _Unholdable(Exception):
 # own is held, a subclass of a standard type included, so no attribute, descriptor, hook
 # or method of the caller's code is ever looked up or run.
 _LEAF_TYPES = (type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta)
-_ZONE_TYPES = (timezone, ZoneInfo)
 _FACTORIES = (int, float, str, bytes, bool, Decimal, list, dict, tuple)
 # the instance state each container has of its own: any other attribute could shadow one
 # of its methods
@@ -583,6 +581,18 @@ _CONTAINER_STATE: tuple[tuple[type, tuple[str, ...] | None], ...] = (
     (dict, None), (list, None), (tuple, None), (defaultdict, None),
     (OrderedDict, ()), (Counter, ()), (ChainMap, ("maps",)), (UserDict, ("data",)), (UserList, ("data",)),
 )
+
+
+def _check_zone(zone: Any) -> None:
+    """A datetime's zone must be an exact ``timezone`` whose own offset is an exact
+    ``timedelta`` and whose own name is an exact string, each read by ``timezone``'s own
+    operations, so the zone references nothing of the caller's (S3R15-1). Every other
+    zone, a ``ZoneInfo`` included, is the caller's to vary (Q45)."""
+
+    if type(zone) is not timezone:
+        raise _Unholdable("a datetime on a zone that is not an exact timezone")
+    if type(timezone.utcoffset(zone, None)) is not timedelta or type(timezone.tzname(zone, None)) is not str:
+        raise _Unholdable("a timezone holding an offset or name of the caller's own")
 
 
 def _one_of(kind: type, types: Sequence[type]) -> bool:
@@ -607,8 +617,9 @@ def _convert(value: Any, depth: int = 0) -> Any:
     """The isolated copy of a scientific value: exact standard-library types only.
 
     - Exact immutable leaves are kept as they are: ``None``, bool, int, float, str,
-      bytes, Decimal, date, timedelta, and datetime on no zone, an exact ``timezone``
-      or an exact ``ZoneInfo``, its offset and fold untouched (S3R7-1).
+      bytes, Decimal, date, timedelta, and datetime on no zone or on an exact
+      ``timezone`` of an exact offset and name, its offset and fold untouched (S3R7-1,
+      S3R15-1). Each references nothing of the caller's.
     - An exact standard container (dict, list, tuple, ``OrderedDict``, ``Counter``,
       ``defaultdict`` on a built-in factory, ``ChainMap``, ``UserDict``, ``UserList``,
       a read-only proxy over one) with exactly its own instance state is rebuilt fresh,
@@ -623,8 +634,8 @@ def _convert(value: Any, depth: int = 0) -> Any:
         raise _Unholdable("nested too deeply")
     kind = type(value)
     if _one_of(kind, _LEAF_TYPES):
-        if kind is datetime and value.tzinfo is not None and not _one_of(type(value.tzinfo), _ZONE_TYPES):
-            raise _Unholdable("a datetime on a zone of the caller's own")
+        if kind is datetime and value.tzinfo is not None:
+            _check_zone(value.tzinfo)
         return value
     if kind is MappingProxyType:
         referents = gc.get_referents(value)
