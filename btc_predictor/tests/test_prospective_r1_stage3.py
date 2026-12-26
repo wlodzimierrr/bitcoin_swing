@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from datetime import UTC, date, datetime, timedelta
+from collections import OrderedDict
 from decimal import Decimal
 from typing import Mapping
 
@@ -866,8 +867,10 @@ def test_the_chain_source_is_one_snapshot_fixed_at_construction(chain_world) -> 
 
 
 def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None:
-    """S3R5-1: a valid attempt held in a defaultdict with a local factory, and an unreferenced
-    record with such a nested mapping, never stop the source; its inputs are unchanged."""
+    """S3R5-1 to S3R12-2, Q45: the source holds only isolated copies of exact standard types.
+    A valid attempt in a defaultdict with a local factory is taken by its items, so its inputs are
+    unchanged; anything whose independence cannot be established never stops the source and is
+    refused, typed, when first read."""
 
     from collections import defaultdict
 
@@ -902,9 +905,11 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     records = {sha: ({**record, "provider": Provider.BITSTAMP} if record.get("provider") == "bitstamp" else record)
                for sha, record in kwargs["resolver"].records.items()}
     assert all(si.digest({k: v for k, v in r.items() if k != "record_sha256"}) == sha for sha, r in records.items() if "record_sha256" in r)
-    # a list subclass that behaves as list is copied as a list, giving the plain source's inputs
+    # only exact standard types are held, so a list subclass, however plain, is the caller's
+    # class: its attempt is refused, typed, when the census first reads it (Q45, S3R12-1)
     keys_source = _chain_source(chain_world, attempts=subclassed)
-    assert keys_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    with pytest.raises(C.CaptureRefused, match="isolated copy"):
+        keys_source.daily_inputs(CHAIN_HEAD, CONTROL)
     # an enum member's repr is not str's, and its class is the caller's, so no isolated copy
     # is faithful: the record is refused, typed, when first read (Q45, S3R11-1)
     enum_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=records))
@@ -1021,11 +1026,21 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     assert si.PersistedEvidenceResolver(records=weak_records).resolve(sha) == record
     warm = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=weak_records))
     fresh = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=weak_records))
-    assert warm.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    # its values are the caller's str subclass, so it is refused, decided at construction:
+    # dropping the caller's references changes nothing, warm or fresh
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        warm._evidence.resolve(sha)
     del owned, weak_records, outer
     gc.collect()
     assert len(weak) == 0  # the caller's values are gone
-    assert warm.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == fresh.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    for source in (warm, fresh):
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+            source._evidence.resolve(sha)
+    # a weak mapping over exact values is impossible (they are not weakly referable); taken by
+    # its items, an outer mapping over exact values is held
+    exact_outer = {**kwargs["resolver"].records, sha: ChainMap(dict(record))}
+    exact_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=exact_outer))
+    assert exact_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
     # ... while a weak mapping inside a record shares the caller's values, so it is refused when read
     keep = Name("x")
     inner = {"lookup": weakref.WeakValueDictionary({"k": keep}), "schema_version": "TEST_WEAK_V1"}
@@ -1076,6 +1091,36 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
         repaired_source._evidence.resolve(sha)
     assert hooks == []
+    # S3R12-1: no attribute of a caller's class is looked up, a ``__dict__`` property included,
+    # so it cannot repair a record that does not reproduce
+    looked: list[str] = []
+
+    class Restoring(dict):
+        @property
+        def __dict__(self):
+            looked.append("__dict__")
+            return {}
+
+    restoring = {**record, "extra": Restoring({"a": 1})}
+    restoring_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, sha: restoring}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        restoring_source._evidence.resolve(sha)
+    assert looked == []
+    # S3R12-2: a factory is a built-in type by identity, not by its module label
+    FakeBuiltin = type("FakeBuiltin", (), {"__module__": "builtins"})
+    labelled = {"nested": defaultdict(FakeBuiltin, {"a": 1}), "schema_version": "TEST_FACTORY_V1"}
+    labelled = {**labelled, "record_sha256": si.digest(labelled)}
+    labelled_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, labelled["record_sha256"]: labelled}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        labelled_source._evidence.resolve(labelled["record_sha256"])
+    # an exact container whose instance attribute shadows a method is refused too
+    shadowed = OrderedDict(a=1)
+    shadowed.items = lambda: [("a", 2)]
+    shadow = {"nested": shadowed, "schema_version": "TEST_SHADOW_V1"}
+    shadow = {**shadow, "record_sha256": si.digest(shadow)}
+    shadow_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, shadow["record_sha256"]: shadow}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        shadow_source._evidence.resolve(shadow["record_sha256"])
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:

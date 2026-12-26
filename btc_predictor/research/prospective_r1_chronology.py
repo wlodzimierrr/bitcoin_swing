@@ -30,9 +30,7 @@ Design references: RR5, R2-4, R3-3 with Q14, R4-3, RR3, and V1's two-track rules
 from __future__ import annotations
 
 import copy
-import enum
 import gc
-import inspect
 import json
 from collections import ChainMap, Counter, OrderedDict, UserDict, UserList, defaultdict
 from types import MappingProxyType
@@ -571,54 +569,20 @@ class _Unholdable(Exception):
     """A value whose independence from the caller the source cannot establish (Q45)."""
 
 
-# What an isolated copy holds (S3R10-1, S3R11-1, S3R11-2, Q45): only objects of exact
-# standard-library types, which no caller can change. The copy is built here, by these
-# types' own operations; no hook or method of the caller's code ever runs.
-_LEAF_TYPES = (type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta)
-# a user subclass of these converts to the base, by the base's own operation, only when
-# its behavior is the base's own
-_SCALAR_BASES: dict[type, Callable[[Any], Any]] = {
-    str: str.__str__, int: int.__int__, float: float.__float__, bytes: bytes.__bytes__, Decimal: Decimal,
+# What an isolated copy holds (S3R10-1, S3R11-1, S3R11-2, S3R12-1, S3R12-2, Q45): only
+# objects of exact standard-library types, recognized by type identity alone. No class
+# of the caller's own is held, a subclass of a standard type included, so no attribute,
+# descriptor, hook or method of the caller's code is ever looked up or run.
+_LEAF_TYPES = frozenset({type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta})
+_ZONE_TYPES = frozenset({timezone, ZoneInfo})
+_FACTORIES = frozenset({int, float, str, bytes, bool, Decimal, list, dict, tuple})
+# the instance state each container has of its own (read through its exact type's own
+# ``__dict__``): any other attribute could shadow one of its methods
+_CONTAINER_STATE: dict[type, frozenset[str] | None] = {
+    dict: None, list: None, tuple: None, defaultdict: None,
+    OrderedDict: frozenset(), Counter: frozenset(),
+    ChainMap: frozenset({"maps"}), UserDict: frozenset({"data"}), UserList: frozenset({"data"}),
 }
-_CONTAINER_BASES = (OrderedDict, defaultdict, Counter, dict, list, tuple, ChainMap, UserDict, UserList)
-# names that build a class or instance, or run an enum's machinery, and change no
-# instance's behavior
-_CONSTRUCTION_NAMES = frozenset({
-    "__module__", "__qualname__", "__doc__", "__dict__", "__weakref__", "__slots__", "__slotnames__",
-    "__annotations__", "__firstlineno__", "__static_attributes__", "__orig_bases__", "__parameters__",
-    "__new__", "__init_subclass__", "_generate_next_value_", "_new_member_", "_member_map_",
-    "_member_names_", "_member_type_", "_value2member_map_", "_unhashable_values_", "_use_args_",
-    "_value_repr_", "_missing_", "__new_member__",
-})
-_ENUM_MEMBER_STATE = frozenset({"_value_", "_name_", "__objclass__", "_sort_order_"})
-_MISSING = object()
-
-
-def _behaves_as(kind: type, base: type) -> bool:
-    """Whether every instance of ``kind`` behaves exactly as ``base``: each class before
-    ``base`` in its MRO defines only construction names, an enum's own members, and
-    attributes that are the very objects ``base`` itself has under those names. A
-    method bound to any object, or of the caller's code, is none of these (S3R11-1)."""
-
-    if base not in kind.__mro__:
-        return False
-    for klass in kind.__mro__:
-        if klass is base:
-            return True
-        for name, attribute in vars(klass).items():
-            if name in _CONSTRUCTION_NAMES:
-                continue
-            if issubclass(klass, enum.Enum) and isinstance(attribute, klass):
-                continue
-            if inspect.getattr_static(base, name, _MISSING) is attribute:
-                continue
-            return False
-    return False
-
-
-def _no_state(item: Any, allowed: frozenset[str] = frozenset()) -> bool:
-    state = getattr(item, "__dict__", None)
-    return not isinstance(state, dict) or set(state) <= allowed
 
 
 def _convert(value: Any, depth: int = 0) -> Any:
@@ -627,83 +591,84 @@ def _convert(value: Any, depth: int = 0) -> Any:
     - Exact immutable leaves are kept as they are: ``None``, bool, int, float, str,
       bytes, Decimal, date, timedelta, and datetime on no zone, a fixed offset or a
       named zone, its offset and fold untouched (S3R7-1).
-    - A subclass of str, int, float, bytes or Decimal, an enum's member included,
-      becomes the base value by the base's own operation, only when it behaves as the
-      base and carries no state of its own (S3R6-1, S3R11-1).
-    - A standard container (dict, list, tuple, ``OrderedDict``, ``Counter``,
+    - An exact standard container (dict, list, tuple, ``OrderedDict``, ``Counter``,
       ``defaultdict`` on a built-in factory, ``ChainMap``, ``UserDict``, ``UserList``,
-      a read-only proxy) is rebuilt fresh as its standard type, from its contents read
-      by the standard type's own operations, as is a subclass of one that behaves as it
-      (S3R8-1).
-    - Anything else, such as a datetime subclass or a value with a copy hook of its own,
-      raises ``_Unholdable``: no hook of the original runs (S3R11-2).
+      a read-only proxy over one) with no instance state beyond its own is rebuilt
+      fresh, from its contents read by its exact type's own operations (S3R8-1).
+    - Anything else raises ``_Unholdable``: a class of the caller's own, a subclass of
+      a standard type or an enum's member included (S3R6-1, S3R11-1, S3R12-1), a
+      factory not one of the built-in types themselves (S3R12-2), or a zone of the
+      caller's own. Nothing of the original but its exact type is consulted first.
     """
 
     if depth > 200:
         raise _Unholdable("nested too deeply")
     kind = type(value)
     if kind in _LEAF_TYPES:
-        if kind is datetime and value.tzinfo is not None and type(value.tzinfo) not in (timezone, ZoneInfo):
+        if kind is datetime and value.tzinfo is not None and type(value.tzinfo) not in _ZONE_TYPES:
             raise _Unholdable("a datetime on a zone of the caller's own")
         return value
-    for base, operation in _SCALAR_BASES.items():
-        if isinstance(value, base):
-            member_state = _ENUM_MEMBER_STATE if isinstance(value, enum.Enum) else frozenset()
-            if not (_behaves_as(kind, base) and _no_state(value, member_state)):
-                raise _Unholdable(f"a {kind.__name__} that does not behave as {base.__name__}")
-            return operation(value)
-    if isinstance(value, MappingProxyType):
+    if kind is MappingProxyType:
         referents = gc.get_referents(value)
-        if kind is not MappingProxyType or len(referents) != 1:
+        if len(referents) != 1:
             raise _Unholdable("a read-only proxy of no single mapping")
         return MappingProxyType(_convert(referents[0], depth + 1))
-    base = next((candidate for candidate in _CONTAINER_BASES if isinstance(value, candidate)), None)
-    if base is None or not _behaves_as(kind, base):
-        raise _Unholdable(f"a {kind.__name__} is not a standard container")
-    if base is ChainMap:
-        if not _no_state(value, frozenset({"maps"})) or type(value.maps) is not list or not value.maps:
-            raise _Unholdable("a ChainMap with state of its own")
-        return ChainMap(*(_convert(part, depth + 1) for part in value.maps))
-    if base in (UserDict, UserList):
-        if not _no_state(value, frozenset({"data"})):
-            raise _Unholdable(f"a {base.__name__} with state of its own")
-        rebuilt = base()
-        rebuilt.data = _convert(value.data, depth + 1)
-        if type(rebuilt.data) is not (dict if base is UserDict else list):
-            raise _Unholdable(f"a {base.__name__} over no plain {'dict' if base is UserDict else 'list'}")
-        return rebuilt
-    if not _no_state(value):
+    if kind not in _CONTAINER_STATE:
+        raise _Unholdable(f"a {kind.__name__} is not an exact standard type")
+    allowed = _CONTAINER_STATE[kind]
+    state: dict[str, Any] = {} if allowed is None else vars(value)  # the exact type's own ``__dict__``
+    if allowed is not None and set(state) != set(allowed):
         raise _Unholdable(f"a {kind.__name__} with state of its own")
-    if base in (list, tuple):
-        items = [_convert(item, depth + 1) for item in base.__iter__(value)]
-        return items if base is list else tuple(items)
-    pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in base.items(value)]
-    if base is defaultdict:
-        factory = value.default_factory
-        if factory is not None and not (type(factory) is type and factory.__module__ == "builtins"):
-            raise _Unholdable("a defaultdict on a factory of the caller's code")
+    if kind is ChainMap:
+        maps = state["maps"]
+        if type(maps) is not list or not maps:
+            raise _Unholdable("a ChainMap over no list of maps")
+        return ChainMap(*(_convert(part, depth + 1) for part in list.__iter__(maps)))
+    if kind in (UserDict, UserList):
+        data = _convert(state["data"], depth + 1)
+        if type(data) is not (dict if kind is UserDict else list):
+            raise _Unholdable(f"a {kind.__name__} over no plain {'dict' if kind is UserDict else 'list'}")
+        rebuilt = kind()
+        rebuilt.data = data
+        return rebuilt
+    if kind in (list, tuple):
+        items = [_convert(item, depth + 1) for item in kind.__iter__(value)]
+        return items if kind is list else tuple(items)
+    pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in kind.items(value)]
+    if kind is defaultdict:
+        factory = defaultdict.default_factory.__get__(value)
+        if factory is not None and not any(factory is allowed_factory for allowed_factory in _FACTORIES):
+            raise _Unholdable("a defaultdict on a factory not a built-in type")
         rebuilt = defaultdict(factory)
     else:
-        rebuilt = base()
+        rebuilt = kind()
+    setter = OrderedDict.__setitem__ if kind is OrderedDict else dict.__setitem__
     for key, item in pairs:
-        dict.__setitem__(rebuilt, key, item) if base is not OrderedDict else OrderedDict.__setitem__(rebuilt, key, item)
+        setter(rebuilt, key, item)
     return rebuilt
 
 
 _UNHOLDABLE = object()
 
 
-def _hold(value: Any) -> Any:
+def _hold(value: Any, *, attempt: bool = False) -> Any:
     """The source's private isolated copy of a value, or ``_UNHOLDABLE`` (Q45).
 
-    - A record or attempt is taken by its items, as the certified readers take it.
-    - Its copy is built by ``_convert``: exact standard-library types only, so nothing
-      in it is shared with, or behaves through, the caller (S3R10-1, S3R11-1, S3R11-2).
+    - An evidence record is taken by its items, as the certified resolver takes it
+      (``dict(record)``). An attempt must itself be of an exact standard type, as the
+      census copies it whole. An outer ``defaultdict`` is the one exception: the census
+      never calls its factory, so it is taken by its items.
+    - The copy is built by ``_convert``: exact standard-library types only, so nothing
+      in it is shared with, or behaves through, the caller (S3R10-1 to S3R12-2).
     - It is decided here, once, and the caller's object is never read again. No
       failure reaches construction (S3R6-2)."""
 
     try:
-        return _convert(dict(value) if isinstance(value, Mapping) else value)
+        if attempt:
+            outer = dict(defaultdict.items(value)) if type(value) is defaultdict else value
+        else:
+            outer = dict(value) if isinstance(value, Mapping) else value
+        return _convert(outer)
     except Exception:  # noqa: BLE001 - a value no isolated copy can take is unholdable (Q45)
         return _UNHOLDABLE
 
@@ -749,7 +714,7 @@ class _FrozenMapping(Mapping):
     __slots__ = ("_items",)
 
     def __init__(self, items: Mapping[str, Any]) -> None:
-        object.__setattr__(self, "_items", MappingProxyType({key: _hold(value) for key, value in items.items()}))
+        object.__setattr__(self, "_items", MappingProxyType({key: _hold(value, attempt=True) for key, value in items.items()}))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's attempts are fixed")
