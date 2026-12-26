@@ -997,11 +997,13 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
         def __deepcopy__(self, memo):
             raise TypeError("opaque")
 
-    # taken by its items, as the certified readers take a record, an opaque outer mapping is held
+    # a record must itself be of an exact standard type, so no code of the caller's runs even at
+    # construction: an opaque outer mapping is refused when first read (Q45)
     opaque = {**kwargs["resolver"].records, sha: Opaque(dict(record))}
     assert si.PersistedEvidenceResolver(records=opaque).resolve(sha) == record  # certified accepts it
     opaque_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=opaque))
-    assert opaque_source._evidence.resolve(sha) == record
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        opaque_source._evidence.resolve(sha)
     # nested in a field, the same mapping is refused when first read
     deep = {"field": Opaque({"a": 1}), "schema_version": "TEST_OPAQUE_V1"}
     deep = {**deep, "record_sha256": si.digest(deep)}
@@ -1121,6 +1123,64 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     shadow_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, shadow["record_sha256"]: shadow}))
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
         shadow_source._evidence.resolve(shadow["record_sha256"])
+    # S3R13-1: types are matched by identity, never by hashing or equality a metaclass answers
+    class EqualsDecimal(type):
+        def __hash__(cls):
+            return hash(Decimal)
+
+        def __eq__(cls, other):
+            return other is Decimal or other is cls
+
+    finite = ["finite"]
+
+    class Masked(Decimal, metaclass=EqualsDecimal):
+        is_finite = finite.copy
+
+    masked = {**record, decimal_key: Masked(record[decimal_key])}
+    masked_records = {**kwargs["resolver"].records, sha: masked}
+    masked_warm = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=masked_records))
+    masked_fresh = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=masked_records))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        masked_warm._evidence.resolve(sha)
+    finite.clear()
+    for source in (masked_warm, masked_fresh):
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+            source._evidence.resolve(sha)
+    # S3R13-2: a container's instance state is read only through dict's own operations, so a
+    # state mapping of the caller's class is refused without its lookup ever running
+    from collections import UserDict
+
+    lookups: list[str] = []
+
+    class StateOfItsOwn(dict):
+        def __getitem__(self, key):
+            lookups.append(key)
+            return dict.__getitem__(self, key)
+
+    stateful = UserDict({"a": 1})
+    stateful.__dict__ = StateOfItsOwn(data=stateful.data)
+    state_record = {"nested": stateful, "schema_version": "TEST_STATE_V1"}
+    state_record = {**state_record, "record_sha256": si.digest(state_record)}
+    state_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, state_record["record_sha256"]: state_record}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        state_source._evidence.resolve(state_record["record_sha256"])
+    assert lookups == []
+    # S3R13-3: the index's digest keys are the source's own exact strings; a key of the
+    # caller's string class makes its entry unholdable, evidence and attempt alike
+    class Digest(str):
+        pass
+
+    keyed = {Digest(key) if key == sha else key: value for key, value in kwargs["resolver"].records.items()}
+    keyed_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=keyed))
+    assert all(type(key) is str for key in keyed_source._evidence._records)
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        keyed_source._evidence.resolve(sha)
+    attempt_sha = next(iter(kwargs["attempts"]))
+    keyed_attempts = {Digest(key) if key == attempt_sha else key: value for key, value in kwargs["attempts"].items()}
+    attempt_source = _chain_source(chain_world, attempts=keyed_attempts)
+    assert all(type(key) is str for key in attempt_source._attempts)
+    with pytest.raises(C.CaptureRefused, match="isolated copy"):
+        attempt_source._attempts.get(attempt_sha)
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:

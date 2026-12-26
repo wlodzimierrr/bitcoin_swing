@@ -569,43 +569,61 @@ class _Unholdable(Exception):
     """A value whose independence from the caller the source cannot establish (Q45)."""
 
 
-# What an isolated copy holds (S3R10-1, S3R11-1, S3R11-2, S3R12-1, S3R12-2, Q45): only
-# objects of exact standard-library types, recognized by type identity alone. No class
-# of the caller's own is held, a subclass of a standard type included, so no attribute,
-# descriptor, hook or method of the caller's code is ever looked up or run.
-_LEAF_TYPES = frozenset({type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta})
-_ZONE_TYPES = frozenset({timezone, ZoneInfo})
-_FACTORIES = frozenset({int, float, str, bytes, bool, Decimal, list, dict, tuple})
-# the instance state each container has of its own (read through its exact type's own
-# ``__dict__``): any other attribute could shadow one of its methods
-_CONTAINER_STATE: dict[type, frozenset[str] | None] = {
-    dict: None, list: None, tuple: None, defaultdict: None,
-    OrderedDict: frozenset(), Counter: frozenset(),
-    ChainMap: frozenset({"maps"}), UserDict: frozenset({"data"}), UserList: frozenset({"data"}),
-}
+# What an isolated copy holds (S3R10-1 to S3R13-3, Q45): only objects of exact
+# standard-library types, recognized by type identity (``is``) alone, never by hashing or
+# equality, which a caller's metaclass could answer (S3R13-1). No class of the caller's
+# own is held, a subclass of a standard type included, so no attribute, descriptor, hook
+# or method of the caller's code is ever looked up or run.
+_LEAF_TYPES = (type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta)
+_ZONE_TYPES = (timezone, ZoneInfo)
+_FACTORIES = (int, float, str, bytes, bool, Decimal, list, dict, tuple)
+# the instance state each container has of its own: any other attribute could shadow one
+# of its methods
+_CONTAINER_STATE: tuple[tuple[type, tuple[str, ...] | None], ...] = (
+    (dict, None), (list, None), (tuple, None), (defaultdict, None),
+    (OrderedDict, ()), (Counter, ()), (ChainMap, ("maps",)), (UserDict, ("data",)), (UserList, ("data",)),
+)
+
+
+def _one_of(kind: type, types: Sequence[type]) -> bool:
+    return any(kind is candidate for candidate in types)
+
+
+def _own_state(value: Any, names: tuple[str, ...]) -> dict[str, Any]:
+    """An exact container's instance state, read only through ``dict``'s own operations:
+    it must be an exact ``dict`` whose keys are exactly ``names``, as exact strings, so no
+    lookup runs the caller's code (S3R13-2)."""
+
+    state = object.__getattribute__(value, "__dict__")
+    if type(state) is not dict:
+        raise _Unholdable("instance state that is not a plain dict")
+    keys = list(dict.__iter__(state))
+    if any(type(key) is not str for key in keys) or sorted(str.__str__(key) for key in keys) != sorted(names):
+        raise _Unholdable("instance state of its own")
+    return {name: dict.__getitem__(state, name) for name in names}
 
 
 def _convert(value: Any, depth: int = 0) -> Any:
     """The isolated copy of a scientific value: exact standard-library types only.
 
     - Exact immutable leaves are kept as they are: ``None``, bool, int, float, str,
-      bytes, Decimal, date, timedelta, and datetime on no zone, a fixed offset or a
-      named zone, its offset and fold untouched (S3R7-1).
+      bytes, Decimal, date, timedelta, and datetime on no zone, an exact ``timezone``
+      or an exact ``ZoneInfo``, its offset and fold untouched (S3R7-1).
     - An exact standard container (dict, list, tuple, ``OrderedDict``, ``Counter``,
       ``defaultdict`` on a built-in factory, ``ChainMap``, ``UserDict``, ``UserList``,
-      a read-only proxy over one) with no instance state beyond its own is rebuilt
-      fresh, from its contents read by its exact type's own operations (S3R8-1).
+      a read-only proxy over one) with exactly its own instance state is rebuilt fresh,
+      from its contents read by its exact type's own operations (S3R8-1, S3R13-2).
     - Anything else raises ``_Unholdable``: a class of the caller's own, a subclass of
-      a standard type or an enum's member included (S3R6-1, S3R11-1, S3R12-1), a
-      factory not one of the built-in types themselves (S3R12-2), or a zone of the
+      a standard type or an enum's member included (S3R6-1, S3R11-1, S3R12-1, S3R13-1),
+      a factory not one of the built-in types themselves (S3R12-2), or a zone of the
       caller's own. Nothing of the original but its exact type is consulted first.
     """
 
     if depth > 200:
         raise _Unholdable("nested too deeply")
     kind = type(value)
-    if kind in _LEAF_TYPES:
-        if kind is datetime and value.tzinfo is not None and type(value.tzinfo) not in _ZONE_TYPES:
+    if _one_of(kind, _LEAF_TYPES):
+        if kind is datetime and value.tzinfo is not None and not _one_of(type(value.tzinfo), _ZONE_TYPES):
             raise _Unholdable("a datetime on a zone of the caller's own")
         return value
     if kind is MappingProxyType:
@@ -613,31 +631,37 @@ def _convert(value: Any, depth: int = 0) -> Any:
         if len(referents) != 1:
             raise _Unholdable("a read-only proxy of no single mapping")
         return MappingProxyType(_convert(referents[0], depth + 1))
-    if kind not in _CONTAINER_STATE:
+    names = next((own for candidate, own in _CONTAINER_STATE if kind is candidate), _MISSING)
+    if names is _MISSING:
         raise _Unholdable(f"a {kind.__name__} is not an exact standard type")
-    allowed = _CONTAINER_STATE[kind]
-    state: dict[str, Any] = {} if allowed is None else vars(value)  # the exact type's own ``__dict__``
-    if allowed is not None and set(state) != set(allowed):
-        raise _Unholdable(f"a {kind.__name__} with state of its own")
+    state = {} if names is None else _own_state(value, names)
     if kind is ChainMap:
         maps = state["maps"]
-        if type(maps) is not list or not maps:
+        if type(maps) is not list or not list.__len__(maps):
             raise _Unholdable("a ChainMap over no list of maps")
         return ChainMap(*(_convert(part, depth + 1) for part in list.__iter__(maps)))
-    if kind in (UserDict, UserList):
+    if kind is UserDict or kind is UserList:
         data = _convert(state["data"], depth + 1)
         if type(data) is not (dict if kind is UserDict else list):
             raise _Unholdable(f"a {kind.__name__} over no plain {'dict' if kind is UserDict else 'list'}")
         rebuilt = kind()
         rebuilt.data = data
         return rebuilt
-    if kind in (list, tuple):
+    if kind is list or kind is tuple:
         items = [_convert(item, depth + 1) for item in kind.__iter__(value)]
         return items if kind is list else tuple(items)
+    return _rebuild_mapping(kind, value, depth)
+
+
+def _rebuild_mapping(kind: type, value: Any, depth: int) -> Any:
+    """An exact dict-family container rebuilt fresh: each key and value converted (so a
+    key of the caller's own is refused before it is ever hashed), then set by the exact
+    type's own operation."""
+
     pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in kind.items(value)]
     if kind is defaultdict:
         factory = defaultdict.default_factory.__get__(value)
-        if factory is not None and not any(factory is allowed_factory for allowed_factory in _FACTORIES):
+        if factory is not None and not _one_of(factory, _FACTORIES):
             raise _Unholdable("a defaultdict on a factory not a built-in type")
         rebuilt = defaultdict(factory)
     else:
@@ -648,29 +672,63 @@ def _convert(value: Any, depth: int = 0) -> Any:
     return rebuilt
 
 
+_MISSING = object()
 _UNHOLDABLE = object()
 
 
 def _hold(value: Any, *, attempt: bool = False) -> Any:
     """The source's private isolated copy of a value, or ``_UNHOLDABLE`` (Q45).
 
-    - An evidence record is taken by its items, as the certified resolver takes it
-      (``dict(record)``). An attempt must itself be of an exact standard type, as the
-      census copies it whole. An outer ``defaultdict`` is the one exception: the census
-      never calls its factory, so it is taken by its items.
+    - A record or attempt must itself be of an exact standard type, so no code of the
+      caller's runs even here. An outer ``defaultdict`` attempt is the one exception,
+      taken by its items, since the census never calls its factory.
     - The copy is built by ``_convert``: exact standard-library types only, so nothing
-      in it is shared with, or behaves through, the caller (S3R10-1 to S3R12-2).
+      in it is shared with, or behaves through, the caller (S3R10-1 to S3R13-2).
     - It is decided here, once, and the caller's object is never read again. No
       failure reaches construction (S3R6-2)."""
 
     try:
-        if attempt:
-            outer = dict(defaultdict.items(value)) if type(value) is defaultdict else value
-        else:
-            outer = dict(value) if isinstance(value, Mapping) else value
-        return _convert(outer)
+        return _convert(_items_only(value) if attempt and type(value) is defaultdict else value)
     except Exception:  # noqa: BLE001 - a value no isolated copy can take is unholdable (Q45)
         return _UNHOLDABLE
+
+
+def _items_only(value: defaultdict) -> dict[Any, Any]:
+    """An outer ``defaultdict`` attempt by its items alone, each key converted before it
+    is hashed."""
+
+    rebuilt: dict[Any, Any] = {}
+    for key, item in defaultdict.items(value):
+        dict.__setitem__(rebuilt, _convert(key, 1), item)
+    return rebuilt
+
+
+def _index(items: Mapping[Any, Any], *, attempt: bool = False) -> MappingProxyType:
+    """The source's own index: each digest key rebuilt as an exact string, each value its
+    isolated copy (S3R13-3). A plain dict (or a read-only proxy over one) is read by
+    ``dict``'s own operations; any other mapping is read once, here, as the certified
+    resolver and census read it, each value by ``[]``. A key of the caller's own string class makes its entry
+    unholdable, and wins over any exact key it collides with; a key that is no string at
+    all no digest lookup reaches, so it is left out."""
+
+    index: dict[str, Any] = {}
+    if type(items) is MappingProxyType and len(gc.get_referents(items)) == 1 and type(gc.get_referents(items)[0]) is dict:
+        items = gc.get_referents(items)[0]
+    if type(items) is dict:
+        pairs = list(dict.items(items))
+    else:
+        # read as the certified resolver and census read it: each key's value by ``[]``
+        pairs = [(key, items[key]) for key in list(items)]
+    for key, value in pairs:
+        try:
+            name = str.__str__(key)
+        except TypeError:
+            continue
+        entry = _hold(value, attempt=attempt) if type(key) is str else _UNHOLDABLE
+        if name in index and index[name] is _UNHOLDABLE:
+            continue
+        index[name] = entry
+    return MappingProxyType(index)
 
 
 def _fresh(held: Any) -> Any:
@@ -691,7 +749,7 @@ class _FrozenEvidence:
     __slots__ = ("_records",)
 
     def __init__(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        object.__setattr__(self, "_records", MappingProxyType({sha: _hold(record) for sha, record in records.items()}))
+        object.__setattr__(self, "_records", _index(records))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's evidence is fixed")
@@ -714,7 +772,7 @@ class _FrozenMapping(Mapping):
     __slots__ = ("_items",)
 
     def __init__(self, items: Mapping[str, Any]) -> None:
-        object.__setattr__(self, "_items", MappingProxyType({key: _hold(value, attempt=True) for key, value in items.items()}))
+        object.__setattr__(self, "_items", _index(items, attempt=True))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's attempts are fixed")
