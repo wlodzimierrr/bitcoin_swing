@@ -2042,8 +2042,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     guard, which R1's composition trips under Q35. The owner ruled Q50,
     naming R1 in that guard (`0556f28`). The owner also ruled Q47 (synthetic
     ETF roster now), Q48 (stage 4 split into 4a families and 4b drift,
-    runtime and Decimal) and Q49 (ETF windows fixed at origin). **Next:**
-    full suite 25, then stage 4a.
+    runtime and Decimal) and Q49 (ETF windows fixed at origin). Full suite
+    25 at `6eba853`: 10,213 passed, 3 skipped, 1 xfailed, 0 failed.
+    **Next:** stage 4a.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
