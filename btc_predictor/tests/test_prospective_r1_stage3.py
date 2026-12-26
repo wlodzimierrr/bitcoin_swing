@@ -902,9 +902,16 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     held = _chain_source(chain_world, attempts={**kwargs["attempts"], "e" * 64: stray},
                          resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, "f" * 64: stray}))
     assert held.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
-    with pytest.raises(si.ProspectiveSourceIntegrityError, match="cannot be held"):
+    # ... and a read of it behaves exactly as the certified reader does on the original (S3R8-1)
+    direct = si.PersistedEvidenceResolver(records={"f" * 64: stray})
+    with pytest.raises(Exception) as from_direct:
+        direct.resolve("f" * 64)
+    with pytest.raises(type(from_direct.value)):
         held._evidence.resolve("f" * 64)
-    assert held._attempts.get("e" * 64) is None  # an attempt that cannot be held reads as absent
+    import copy as _copy
+
+    with pytest.raises(ValueError):
+        _copy.deepcopy(held._attempts["e" * 64])  # as the census's own copy of the original fails
     # S3R7-1: the held copy is exact, so a record the certified resolver refuses stays refused:
     # the same instant at a nonzero offset, under the record's own digest
     from datetime import timezone as _tz
@@ -922,6 +929,20 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
         offset_source._evidence.resolve(sha)
     held_record = enum_source._evidence.resolve(sha)
     assert held_record == record and held_record["available_at"].tzinfo is record["available_at"].tzinfo
+    # S3R8-1: a read-only mapping, outer or nested, is accepted as the certified resolver accepts it
+    from types import MappingProxyType
+
+    nested = {**record, "extra_proxy": MappingProxyType({"a": [1, MappingProxyType({"b": 2})]})}
+    nested = {**{k: v for k, v in nested.items() if k != "record_sha256"}}
+    nested_sha = si.digest(nested)
+    nested = MappingProxyType({**nested, "record_sha256": nested_sha})
+    proxied = {s: MappingProxyType(dict(r)) for s, r in kwargs["resolver"].records.items()}
+    proxied[nested_sha] = nested
+    certified = si.PersistedEvidenceResolver(records=proxied)
+    proxy_source = _chain_source(chain_world, resolver=certified)
+    assert proxy_source._evidence.resolve(nested_sha) == certified.resolve(nested_sha)
+    assert type(proxy_source._evidence.resolve(nested_sha)["extra_proxy"]) is MappingProxyType
+    assert proxy_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
