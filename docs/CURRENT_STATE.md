@@ -2052,8 +2052,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     gained per-identity scopes and exact selection binding, and a record's
     declared identity now follows its own schema, a defect the new
     integration test found. 41 stage-4 tests; 479 passed across stages 1-4,
-    the guards and the coverage module. **Next:** stage 4a's focused review,
-    then stage 4b.
+    the guards and the coverage module. Its focused review FAILED
+    (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2) with two owner questions: the
+    capture-to-ledger epoch binding, and out-of-plan records. **Next:** the
+    owner's rulings, the fixes, a focused re-review, then stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
