@@ -2031,7 +2031,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Re-review 16 was stopped by a service content flag; its log showed
     S3R15-1 fixed and two invariant breaks (S3R16-1..S3R16-2 P1).
     The fixes are `7a93060`: 371 passed across stages 1-3 and the guards.
-    **Next:** stage 3 re-review 17.
+    The old Codex session could no longer be resumed (its history carries the
+    flagged turn), so a new session reviewed stage 3 independently: FAIL,
+    but the Q46 isolation invariant PASSED. Its findings are S3N1-1 (P1, fixed
+    stores not bound to the source's own evidence), S3N1-2..3 (P2) and S3N1-4
+    (P3); no owner questions. **Next:** the fixes, then a focused re-review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
