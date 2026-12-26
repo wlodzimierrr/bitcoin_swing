@@ -332,13 +332,17 @@ def test_no_production_code_produces_the_owner_less_entry_inputs() -> None:
     # production constructs those inputs or computes the level/orderliness ones,
     # except the RBT-004 entry composer, which implements CHAMPION_COMPLETION_SPEC_V1.
     composer = ROOT / "btc_predictor" / "research_backtest" / "entry_composer.py"
+    # EPIC X POSTP1-001V2R1's daily composition is the one other authorized
+    # implementation: EPIC X ruling Q35 adopts the same completion rules for R1, and
+    # owner ruling Q50 (2026-12-27) names it here. It must implement every pattern too.
+    r1_composition = ROOT / "btc_predictor" / "research" / "prospective_r1_composition.py"
     # The RBT-005 management composer is exempt only from the flow-input pattern,
     # and only for constructions that carry no value (checked below).
     management = ROOT / "btc_predictor" / "research_backtest" / "management_composer.py"
     production = [
         path
         for path in (ROOT / "btc_predictor").rglob("*.py")
-        if "tests" not in path.parts and path.name != "coverage.py" and path != composer
+        if "tests" not in path.parts and path.name != "coverage.py" and path not in (composer, r1_composition)
     ]
     # The level-strength owner forwards its own caller's value; no caller supplies one.
     patterns = {
@@ -348,11 +352,13 @@ def test_no_production_code_produces_the_owner_less_entry_inputs() -> None:
         "reaction_magnitude_fraction=": {"strength.py"},
     }
     composer_source = composer.read_text(encoding="utf-8")
+    r1_source = r1_composition.read_text(encoding="utf-8")
     for pattern, owners in patterns.items():
         scanned = [path for path in production if not (path == management and pattern == "FlowScoreInput(")]
         offenders = [str(path) for path in scanned if path.name not in owners and pattern in path.read_text(encoding="utf-8")]
         assert offenders == [], pattern
         assert pattern in composer_source, pattern
+        assert pattern in r1_source, pattern
 
 
 def test_the_management_composer_constructs_only_the_every_input_missing_flow_input() -> None:
