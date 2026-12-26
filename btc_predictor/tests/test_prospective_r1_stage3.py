@@ -864,6 +864,25 @@ def test_the_chain_source_is_one_snapshot_fixed_at_construction(chain_world) -> 
         _chain_source(chain_world, resolver=type("Other", (), {"resolve": caller.resolve})())
 
 
+def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None:
+    """S3R5-1: a valid attempt held in a defaultdict with a local factory, and an unreferenced
+    record with such a nested mapping, never stop the source; its inputs are unchanged."""
+
+    from collections import defaultdict
+
+    from btc_predictor.research import prospective_source_integrity as si
+
+    kwargs = dict(chain_world["kwargs"])
+    attempts = {sha: defaultdict(lambda: None, attempt) for sha, attempt in kwargs["attempts"].items()}
+    extra = {"nested": defaultdict(lambda: 0, {"a": 1}), "schema_version": "TEST_UNREFERENCED_V1"}
+    extra = {**extra, "record_sha256": si.digest(extra)}
+    resolver = si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, extra["record_sha256"]: extra})
+    unusual = _chain_source(chain_world, attempts=attempts, resolver=resolver)
+    plain = _chain_source(chain_world)
+    assert unusual.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    assert unusual._evidence.resolve(extra["record_sha256"])["nested"] == {"a": 1}
+
+
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
     """S3-2: the engine bars come from the receipt-bound source, so an omitted bar is a different chronology."""
 
@@ -1182,9 +1201,9 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
             params = [f.name for f in dataclasses.fields(owner)] if isinstance(owner, type) else list(inspect.signature(owner).parameters)
             passed.setdefault(name, set()).update(params[: len(node.args)])
             passed[name].update(keyword.arg for keyword in node.keywords)
-    # S3R4-3: the exact argument expressions are re-derived from the source and must match
+    # S3R4-3, S3R5-2: every call site's complete binding is re-derived from the source and must match
     helpers = {"_intent": M._ManagementRun, "_structure_score": M._DailyRun}
-    derived: dict[str, set[str]] = {}
+    sites = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -1198,10 +1217,11 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
             continue
         given = {params[index]: ast.unparse(arg) for index, arg in enumerate(node.args) if index < len(params)}
         given.update({keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords if keyword.arg})
-        for param in params:
-            derived.setdefault(f"{key}.{param}", set()).add(given.get(param, "<default>"))
-    assert M.CALL_ARGUMENTS == {key: sorted(value) for key, value in derived.items()}
-    assert M.composition_contract()["call_arguments"] == dict(sorted(M.CALL_ARGUMENTS.items()))
+        sites.append(((node.lineno, node.col_offset), (key, tuple((param, given.get(param, "<default>")) for param in params))))
+    assert M.CALL_SITES == tuple(site for _, site in sorted(sites))
+    assert M.composition_contract()["call_sites"] == [[callee, [list(pair) for pair in arguments]] for callee, arguments in M.CALL_SITES]
+    # the hold's structure call passes the level strength: dropping it at that one site changes the contract
+    assert ("_structure_score", (("stop_price", "stop_price"), ("strength", "strength"))) in M.CALL_SITES
     wrong = []
     for key, text in M.PRODUCERS.items():
         owner, _, param = key.partition(".")

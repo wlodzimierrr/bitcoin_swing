@@ -563,38 +563,67 @@ def chain_engine_bars(
     return tuple(bars)
 
 
+def _plain(value: Any) -> Any:
+    """Scientific values as plain data: every mapping a ``dict`` (whatever its class),
+    lists and tuples kept as such, scalars as they are (S3R5-1)."""
+
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if type(value) is list:
+        return [_plain(item) for item in value]
+    if type(value) is tuple:
+        return tuple(_plain(item) for item in value)
+    return value
+
+
+def _held(value: Any) -> bytes | None:
+    """Immutable bytes of the plain value, or ``None`` when it cannot be held, which
+    makes the record unresolvable when, and only when, a census reads it."""
+
+    try:
+        return pickle.dumps(_plain(value))
+    except (pickle.PicklingError, TypeError, AttributeError, RecursionError):
+        return None
+
+
 class _FrozenEvidence:
-    """The source's own evidence: each record held as immutable bytes, read only as a
-    fresh copy through the certified resolver's checks (S3R4-2). Nothing it exposes can
-    change what a later read returns."""
+    """The source's own evidence: each record held as immutable bytes of plain data,
+    read only as a fresh copy through the certified resolver's checks (S3R4-2, S3R5-1).
+    Nothing it exposes can change what a later read returns."""
 
     __slots__ = ("_records",)
 
     def __init__(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        object.__setattr__(self, "_records", MappingProxyType({sha: pickle.dumps(dict(record)) for sha, record in records.items()}))
+        object.__setattr__(self, "_records", MappingProxyType({sha: _held(record) for sha, record in records.items()}))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's evidence is fixed")
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
         held = self._records.get(record_sha256) if isinstance(record_sha256, str) else None
+        if isinstance(record_sha256, str) and record_sha256 in self._records and held is None:
+            raise _source_integrity.ProspectiveSourceIntegrityError(f"referenced evidence {record_sha256} is not plain data")
         records = {} if held is None else {record_sha256: pickle.loads(held)}
         return _source_integrity.PersistedEvidenceResolver(records=records).resolve(record_sha256, schema_version=schema_version)
 
 
 class _FrozenMapping(Mapping):
-    """A read-only mapping whose every value is returned as a fresh copy (S3R4-2)."""
+    """A read-only mapping whose every value is returned as a fresh copy of plain data
+    (S3R4-2, S3R5-1); a value that cannot be held reads as absent."""
 
     __slots__ = ("_items",)
 
     def __init__(self, items: Mapping[str, Any]) -> None:
-        object.__setattr__(self, "_items", MappingProxyType({key: pickle.dumps(value) for key, value in items.items()}))
+        object.__setattr__(self, "_items", MappingProxyType({key: _held(value) for key, value in items.items()}))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's attempts are fixed")
 
     def __getitem__(self, key: str) -> Any:
-        return pickle.loads(self._items[key])
+        held = self._items[key]
+        if held is None:
+            raise KeyError(key)
+        return pickle.loads(held)
 
     def __iter__(self):
         return iter(self._items)
