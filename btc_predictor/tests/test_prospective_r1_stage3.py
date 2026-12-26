@@ -902,8 +902,15 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     records = {sha: ({**record, "provider": Provider.BITSTAMP} if record.get("provider") == "bitstamp" else record)
                for sha, record in kwargs["resolver"].records.items()}
     assert all(si.digest({k: v for k, v in r.items() if k != "record_sha256"}) == sha for sha, r in records.items() if "record_sha256" in r)
-    enum_source = _chain_source(chain_world, attempts=subclassed, resolver=si.PersistedEvidenceResolver(records=records))
-    assert enum_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    # a list subclass that behaves as list is copied as a list, giving the plain source's inputs
+    keys_source = _chain_source(chain_world, attempts=subclassed)
+    assert keys_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    # an enum member's repr is not str's, and its class is the caller's, so no isolated copy
+    # is faithful: the record is refused, typed, when first read (Q45, S3R11-1)
+    enum_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=records))
+    enum_sha = next(sha for sha, r in records.items() if r.get("provider") is Provider.BITSTAMP)
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        enum_source._evidence.resolve(enum_sha)
     # S3R6-2: a value that cannot be held, anywhere, never stops construction
     closed = io.BytesIO()
     closed.close()
@@ -931,7 +938,7 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     offset_source = _chain_source(chain_world, resolver=certified)
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="must be UTC"):
         offset_source._evidence.resolve(sha)
-    held_record = enum_source._evidence.resolve(sha)
+    held_record = plain._evidence.resolve(sha)
     assert held_record == record and held_record["available_at"].tzinfo is record["available_at"].tzinfo
     # S3R8-1: a read-only mapping, outer or nested, is accepted as the certified resolver accepts it
     from types import MappingProxyType
@@ -1036,6 +1043,39 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     loud_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, sha: {**loud, "record_sha256": sha}}))
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
         loud_source._evidence.resolve(sha)
+    # S3R11-1: a built-in method bound to the caller's own object is not the base's behavior
+    backing_list = ["finite"]
+
+    class Price(Decimal):
+        is_finite = backing_list.copy
+
+    decimal_key = next(key for key, value in record.items() if isinstance(value, Decimal))
+    bound = {**record, decimal_key: Price(record[decimal_key])}
+    bound_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, sha: bound}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        bound_source._evidence.resolve(sha)
+    # S3R11-2: no copy hook of the original runs, so a datetime subclass cannot repair a
+    # non-UTC instant into UTC before the certified check
+    hooks: list[str] = []
+
+    class Repairing(datetime):
+        def __deepcopy__(self, memo):
+            hooks.append("deepcopy")
+            return datetime.fromtimestamp(self.timestamp(), tz=UTC)
+
+        def __reduce_ex__(self, protocol):
+            hooks.append("reduce")
+            return super().__reduce_ex__(protocol)
+
+    moment = record["available_at"].astimezone(_tz(timedelta(hours=1)))
+    repairing = {**record, "available_at": Repairing(moment.year, moment.month, moment.day, moment.hour, moment.minute,
+                                                     moment.second, moment.microsecond, tzinfo=moment.tzinfo)}
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="must be UTC"):
+        si.PersistedEvidenceResolver(records={sha: repairing}).resolve(sha)
+    repaired_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, sha: repairing}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        repaired_source._evidence.resolve(sha)
+    assert hooks == []
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
