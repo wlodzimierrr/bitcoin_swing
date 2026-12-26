@@ -34,7 +34,7 @@ import json
 import pickle
 from types import MappingProxyType
 from dataclasses import InitVar, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -564,25 +564,50 @@ def chain_engine_bars(
 
 
 def _plain(value: Any) -> Any:
-    """Scientific values as plain data: every mapping a ``dict`` (whatever its class),
-    lists and tuples kept as such, scalars as they are (S3R5-1)."""
+    """A scientific value rebuilt as its exact built-in type, by the categories the
+    certified canonical JSON digests (S3R5-1, S3R6-1): bytes, Decimal, datetime (on
+    UTC), date, mapping, list, tuple, and str, int, float, bool or None. A subclass,
+    an enum member included, becomes the base value it digests as, so equality and the
+    record's digest are unchanged. Anything else cannot be held."""
 
+    if value is None or type(value) is bool:
+        return value
+    if isinstance(value, bytes):
+        return bytes(value)
+    if isinstance(value, Decimal):
+        return Decimal(value)
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            return datetime(value.year, value.month, value.day, value.hour, value.minute, value.second, value.microsecond)
+        moment = value.astimezone(timezone.utc)
+        return datetime(moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second, moment.microsecond, tzinfo=timezone.utc)
+    if isinstance(value, date):
+        return date(value.year, value.month, value.day)
     if isinstance(value, Mapping):
-        return {key: _plain(item) for key, item in value.items()}
-    if type(value) is list:
-        return [_plain(item) for item in value]
-    if type(value) is tuple:
+        return {_plain(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, tuple):
         return tuple(_plain(item) for item in value)
-    return value
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, int):
+        return int(int.__repr__(value))
+    if isinstance(value, float):
+        return float(float.__repr__(value))
+    if isinstance(value, str):
+        return str.__str__(value)
+    raise TypeError(f"{type(value).__name__} is not a scientific value")
 
 
 def _held(value: Any) -> bytes | None:
     """Immutable bytes of the plain value, or ``None`` when it cannot be held, which
-    makes the record unresolvable when, and only when, a census reads it."""
+    makes the record unresolvable when, and only when, a census reads it. No failure
+    of any kind reaches construction (S3R6-2)."""
 
     try:
         return pickle.dumps(_plain(value))
-    except (pickle.PicklingError, TypeError, AttributeError, RecursionError):
+    except Exception:  # noqa: BLE001 - any value that cannot be held is unresolvable, read-local
         return None
 
 

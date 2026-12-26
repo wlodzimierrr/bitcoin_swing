@@ -881,6 +881,30 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     plain = _chain_source(chain_world)
     assert unusual.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
     assert unusual._evidence.resolve(extra["record_sha256"])["nested"] == {"a": 1}
+    # S3R6-1: subclasses of the digested types (a list subclass, a StrEnum) are their base values
+    import enum
+    import io
+
+    class Keys(list):
+        pass
+
+    Provider = enum.StrEnum("Provider", {"BITSTAMP": "bitstamp"})
+    subclassed = {sha: {**attempt, "covered_key_ids": Keys(attempt["covered_key_ids"])} for sha, attempt in kwargs["attempts"].items()}
+    records = {sha: ({**record, "provider": Provider.BITSTAMP} if record.get("provider") == "bitstamp" else record)
+               for sha, record in kwargs["resolver"].records.items()}
+    assert all(si.digest({k: v for k, v in r.items() if k != "record_sha256"}) == sha for sha, r in records.items() if "record_sha256" in r)
+    enum_source = _chain_source(chain_world, attempts=subclassed, resolver=si.PersistedEvidenceResolver(records=records))
+    assert enum_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    # S3R6-2: a value that cannot be held, anywhere, never stops construction
+    closed = io.BytesIO()
+    closed.close()
+    stray = {"x": closed, "record_sha256": "f" * 64}
+    held = _chain_source(chain_world, attempts={**kwargs["attempts"], "e" * 64: stray},
+                         resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, "f" * 64: stray}))
+    assert held.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="not plain data"):
+        held._evidence.resolve("f" * 64)
+    assert held._attempts.get("e" * 64) is None  # an attempt that cannot be held reads as absent
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
@@ -1155,6 +1179,68 @@ def test_q41_never_admits_a_short_history() -> None:
     assert not M.detector_evaluable(reset, ratio_resolved=True)
 
 
+def derive_call_sites(module) -> tuple:
+    """Every call site, in source order, of an owner the module imports from btc_predictor
+    and of every function or method the module defines itself (S3R5-2, S3R6-3), with its
+    complete argument binding: the exact expression passed for each parameter, or
+    ``<default>``."""
+
+    import ast
+    import inspect
+
+    tree = ast.parse(open(module.__file__).read())
+    owners = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("btc_predictor")
+        for alias in node.names
+    }
+    functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    classes = {node.name: getattr(module, node.name) for node in tree.body if isinstance(node, ast.ClassDef)}
+    sites = []
+
+    def visit(node, enclosing):
+        for child in ast.iter_child_nodes(node):
+            inner = child.name if isinstance(child, ast.ClassDef) else enclosing
+            if isinstance(child, ast.Call):
+                target = None
+                func = child.func
+                if isinstance(func, ast.Name) and func.id in owners:
+                    owner = getattr(module, func.id)
+                    if isinstance(owner, type) and dataclasses.is_dataclass(owner):
+                        target = (owner.__name__, [f.name for f in dataclasses.fields(owner)])
+                    else:
+                        try:
+                            target = (func.id, list(inspect.signature(owner).parameters))
+                        except (TypeError, ValueError):
+                            target = None
+                elif isinstance(func, ast.Name) and func.id in functions:
+                    target = (func.id, list(inspect.signature(getattr(module, func.id)).parameters))
+                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "self" and enclosing in classes:
+                    method = getattr(classes[enclosing], func.attr, None)
+                    if inspect.isfunction(method):
+                        target = (f"{enclosing}.{func.attr}", list(inspect.signature(method).parameters)[1:])
+                elif (
+                    isinstance(func, ast.Attribute)
+                    and isinstance(func.value, ast.Attribute)
+                    and isinstance(func.value.value, ast.Name)
+                    and func.value.value.id == "self"
+                    and func.value.attr == "run_"
+                ):
+                    method = getattr(module._DailyRun, func.attr, None)
+                    if inspect.isfunction(method):
+                        target = (f"_DailyRun.{func.attr}", list(inspect.signature(method).parameters)[1:])
+                if target is not None:
+                    key, params = target
+                    given = {params[i]: ast.unparse(a) for i, a in enumerate(child.args) if i < len(params)}
+                    given.update({k.arg: ast.unparse(k.value) for k in child.keywords if k.arg})
+                    sites.append(((child.lineno, child.col_offset), (key, tuple((p, given.get(p, "<default>")) for p in params))))
+            visit(child, inner)
+
+    visit(tree, None)
+    return tuple(site for _, site in sorted(sites))
+
+
 def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> None:
     from btc_predictor.features import entry, flow, hold, positioning, regime, setup, trend, volatility
     from btc_predictor.features.add import AddScoreInput
@@ -1201,27 +1287,12 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
             params = [f.name for f in dataclasses.fields(owner)] if isinstance(owner, type) else list(inspect.signature(owner).parameters)
             passed.setdefault(name, set()).update(params[: len(node.args)])
             passed[name].update(keyword.arg for keyword in node.keywords)
-    # S3R4-3, S3R5-2: every call site's complete binding is re-derived from the source and must match
-    helpers = {"_intent": M._ManagementRun, "_structure_score": M._DailyRun}
-    sites = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Name) and node.func.id in called:
-            owner = getattr(M, node.func.id)
-            key = owner.__name__ if isinstance(owner, type) else node.func.id
-            params = [f.name for f in dataclasses.fields(owner)] if isinstance(owner, type) else list(inspect.signature(owner).parameters)
-        elif isinstance(node.func, ast.Attribute) and node.func.attr in helpers and isinstance(node.func.value, ast.Name) and node.func.value.id == "self":
-            key, params = node.func.attr, list(inspect.signature(getattr(helpers[node.func.attr], node.func.attr)).parameters)[1:]
-        else:
-            continue
-        given = {params[index]: ast.unparse(arg) for index, arg in enumerate(node.args) if index < len(params)}
-        given.update({keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords if keyword.arg})
-        sites.append(((node.lineno, node.col_offset), (key, tuple((param, given.get(param, "<default>")) for param in params))))
-    assert M.CALL_SITES == tuple(site for _, site in sorted(sites))
+    # S3R4-3, S3R5-2, S3R6-3: every call site's complete binding is re-derived from the source
+    assert M.CALL_SITES == derive_call_sites(M)
     assert M.composition_contract()["call_sites"] == [[callee, [list(pair) for pair in arguments]] for callee, arguments in M.CALL_SITES]
-    # the hold's structure call passes the level strength: dropping it at that one site changes the contract
-    assert ("_structure_score", (("stop_price", "stop_price"), ("strength", "strength"))) in M.CALL_SITES
+    # dropping the hold's level strength, or the projected tranche, at one site changes the contract
+    assert ("_DailyRun._structure_score", (("stop_price", "stop_price"), ("strength", "strength"))) in M.CALL_SITES
+    assert any(callee == "_ManagementRun._risk_at_stop" and "projected_add" in arguments[0][1] for callee, arguments in M.CALL_SITES)
     wrong = []
     for key, text in M.PRODUCERS.items():
         owner, _, param = key.partition(".")
