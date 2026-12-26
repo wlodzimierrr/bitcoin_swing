@@ -30,12 +30,15 @@ Design references: RR5, R2-4, R3-3 with Q14, R4-3, RR3, and V1's two-track rules
 from __future__ import annotations
 
 import copy
+import enum
 import json
-from types import MappingProxyType
+from collections import ChainMap, Counter, OrderedDict, UserDict, UserList, defaultdict
+from types import BuiltinFunctionType, FunctionType, MappingProxyType
 from dataclasses import InitVar, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Mapping, Protocol, Sequence
+from zoneinfo import ZoneInfo
 
 from btc_predictor.backtest.engine import UNEXECUTED, BacktestContext, BacktestIntent, run_backtest
 from btc_predictor.config.strategy import StrategyConfig
@@ -562,12 +565,13 @@ def chain_engine_bars(
     return tuple(bars)
 
 
-def _exact_copy(value: Any) -> Any:
+def _exact_copy(value: Any) -> tuple[Any, set[int]]:
     """A deep copy keeping every value's exact type, class, offset and fold, as the
-    certified census copies an attempt (S3R7-1). A read-only mapping proxy, which the
-    standard copy cannot take, is copied as a read-only proxy of a copy, wherever it
-    sits: in a mapping, a sequence, or an object's own attributes, such as a
-    ``ChainMap``'s maps or a ``UserDict``'s data (S3R8-1, Q45)."""
+    certified census copies an attempt (S3R7-1), with the ids of every original object
+    it reached. A read-only mapping proxy, which the standard copy cannot take, is
+    copied as a read-only proxy of a copy, wherever it sits: in a mapping, a sequence,
+    or an object's own attributes, such as a ``ChainMap``'s maps or a ``UserDict``'s
+    data (S3R8-1, Q45)."""
 
     memo: dict[int, Any] = {}
     seen: set[int] = set()
@@ -578,12 +582,14 @@ def _exact_copy(value: Any) -> Any:
         seen.add(id(node))
         if isinstance(node, MappingProxyType):
             inner = dict(node)
-            for item in inner.values():
+            for key, item in inner.items():
+                seed(key)
                 seed(item)
             memo[id(node)] = MappingProxyType(copy.deepcopy(inner, memo))
             return
         if isinstance(node, Mapping):
-            for item in node.values():
+            for key, item in node.items():
+                seed(key)
                 seed(item)
         elif isinstance(node, (list, tuple)):
             for item in node:
@@ -594,21 +600,135 @@ def _exact_copy(value: Any) -> Any:
                 seed(item)
 
     seed(value)
-    return copy.deepcopy(value, memo)
+    return copy.deepcopy(value, memo), seen
+
+
+# What an isolated copy may hold (S3R10-1, Q45): values whose independence from the
+# caller is established by their type, not assumed because a copy succeeded.
+_LEAF_TYPES = (type(None), bool, int, float, str, bytes, Decimal, date, datetime, timedelta)
+_CONTAINER_TYPES = (dict, list, tuple, OrderedDict, defaultdict, Counter, ChainMap, UserDict, UserList, MappingProxyType)
+_STDLIB_MODULES = frozenset({
+    "builtins", "abc", "collections", "collections.abc", "_collections", "_collections_abc",
+    "enum", "types", "decimal", "_decimal", "_pydecimal", "datetime", "_datetime", "_pydatetime",
+})
+_HARMLESS_NAMES = frozenset({
+    "__module__", "__qualname__", "__doc__", "__dict__", "__weakref__", "__slots__",
+    "__annotations__", "__firstlineno__", "__static_attributes__", "__orig_bases__", "__parameters__",
+    "__slotnames__",  # cached on the class by copyreg when an instance is copied
+})
+
+
+def _stdlib_callable(attribute: Any) -> bool:
+    function = attribute.__func__ if isinstance(attribute, (staticmethod, classmethod)) else attribute
+    if isinstance(function, FunctionType):
+        return function.__module__ in _STDLIB_MODULES
+    owner = getattr(function, "__objclass__", None)
+    if isinstance(owner, type):
+        return owner.__module__ in _STDLIB_MODULES
+    return isinstance(function, BuiltinFunctionType) and getattr(function, "__module__", None) in (None, *_STDLIB_MODULES)
+
+
+def _plain_class(cls: type) -> bool:
+    """A class whose every behavior is the standard library's: each class above the
+    first standard-library base defines nothing but harmless names, an enum's own
+    members and machinery, and standard-library callables."""
+
+    for klass in cls.__mro__:
+        if klass.__module__ in _STDLIB_MODULES:
+            continue
+        enum_class = issubclass(klass, enum.Enum)
+        for name, attribute in vars(klass).items():
+            if name in _HARMLESS_NAMES:
+                continue
+            if enum_class and (isinstance(attribute, klass) or (name.startswith("_") and name.endswith("_") and not callable(attribute))):
+                continue
+            if isinstance(attribute, type) and attribute.__module__ in _STDLIB_MODULES:
+                continue  # such as an enum's ``_member_type_``
+            if callable(attribute) or isinstance(attribute, (staticmethod, classmethod)):
+                if _stdlib_callable(attribute):
+                    continue
+            return False
+    return True
+
+
+def _independent(node: Any, originals: set[int]) -> bool:
+    """Whether a copy holds only what is independent of the caller (S3R10-1, Q45):
+    exact immutable leaves (a datetime on no zone, a fixed offset or a named zone); an
+    enum's own member, or a scalar subclass of plain class with no state of its own;
+    and fresh standard containers of plain class, a ``defaultdict``'s factory a
+    built-in type, holding only such values."""
+
+    seen: set[int] = set()
+
+    def check(item: Any) -> bool:
+        kind = type(item)
+        if kind in _LEAF_TYPES:
+            if kind is datetime and item.tzinfo is not None:
+                return type(item.tzinfo) is timezone or type(item.tzinfo) is ZoneInfo
+            return True
+        if isinstance(item, enum.Enum):
+            return (
+                type(item)._member_map_.get(item._name_) is item
+                and _plain_class(kind)
+                and type(item._value_) in _LEAF_TYPES
+            )
+        if isinstance(item, (int, float, str, bytes, Decimal)):
+            return _plain_class(kind) and not getattr(item, "__dict__", None)
+        if not isinstance(item, _CONTAINER_TYPES) or not _plain_class(kind):
+            return False
+        if id(item) in seen:
+            return True
+        seen.add(id(item))
+        if not isinstance(item, tuple) and id(item) in originals:
+            return False  # a mutable container shared with the caller
+        if isinstance(item, defaultdict) and item.default_factory is not None and not (
+            type(item.default_factory) is type and item.default_factory.__module__ == "builtins"
+        ):
+            return False
+        if isinstance(item, ChainMap):
+            parts: list[Any] = [item.maps]
+        elif isinstance(item, (UserDict, UserList)):
+            parts = [item.data]
+        elif isinstance(item, Mapping):
+            parts = [part for pair in item.items() for part in pair]
+        else:
+            parts = list(item)
+        own = getattr(item, "__dict__", None)
+        if isinstance(own, dict) and not isinstance(item, (ChainMap, UserDict, UserList)):
+            parts.extend(own.values())
+        elif isinstance(own, dict):
+            extra = {k: v for k, v in own.items() if k not in ("maps", "data")}
+            parts.extend(extra.values())
+        return all(check(part) for part in parts)
+
+    return check(node)
 
 
 _UNHOLDABLE = object()
 
 
 def _hold(value: Any) -> Any:
-    """The source's private exact copy of a value, or ``_UNHOLDABLE`` when none can be
-    made. Either way it is decided here, once, and the caller's object is never read
-    again (Q45). No failure reaches construction (S3R6-2)."""
+    """The source's private isolated exact copy of a value, or ``_UNHOLDABLE`` (Q45).
+
+    - A record or attempt is taken by its items, as the certified readers take it.
+    - Its copy is kept only when ``_independent`` establishes that nothing in it is
+      shared with, or behaves through, the caller's objects (S3R10-1).
+    - It is decided here, once, and the caller's object is never read again. No
+      failure reaches construction (S3R6-2)."""
 
     try:
-        return _exact_copy(value)
-    except Exception:  # noqa: BLE001 - a value no copy can take is unholdable (Q45)
+        outer = dict(value) if isinstance(value, Mapping) else value
+        copied, originals = _exact_copy(outer)
+        originals.discard(id(outer))
+        return copied if _independent(copied, originals) else _UNHOLDABLE
+    except Exception:  # noqa: BLE001 - a value no isolated copy can take is unholdable (Q45)
         return _UNHOLDABLE
+
+
+def _fresh(held: Any) -> Any:
+    """A fresh exact copy of a held value, so nothing a read returns aliases it (S3R4-2)."""
+
+    return _exact_copy(held)[0]
 
 
 class _FrozenEvidence:
@@ -634,7 +754,7 @@ class _FrozenEvidence:
             raise _source_integrity.ProspectiveSourceIntegrityError(
                 f"referenced evidence {record_sha256} cannot be held as an isolated copy (Q45)"
             )
-        records = {record_sha256: _exact_copy(self._records[record_sha256])} if present else {}
+        records = {record_sha256: _fresh(self._records[record_sha256])} if present else {}
         return _source_integrity.PersistedEvidenceResolver(records=records).resolve(record_sha256, schema_version=schema_version)
 
 
@@ -655,7 +775,7 @@ class _FrozenMapping(Mapping):
         held = self._items[key]
         if held is _UNHOLDABLE:
             raise C.CaptureRefused(f"the committed attempt {key} cannot be held as an isolated copy (Q45)")
-        return _exact_copy(held)
+        return _fresh(held)
 
     def __iter__(self):
         return iter(self._items)

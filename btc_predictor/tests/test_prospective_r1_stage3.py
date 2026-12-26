@@ -881,7 +881,15 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     unusual = _chain_source(chain_world, attempts=attempts, resolver=resolver)
     plain = _chain_source(chain_world)
     assert unusual.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
-    assert unusual._evidence.resolve(extra["record_sha256"])["nested"] == {"a": 1}
+    # a nested defaultdict keeps its factory only when it is a built-in type; a factory of the
+    # caller's own code behaves through the caller, so that record is refused when read (Q45)
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        unusual._evidence.resolve(extra["record_sha256"])
+    built_in = {"nested": defaultdict(int, {"a": 1}), "schema_version": "TEST_UNREFERENCED_V1"}
+    built_in = {**built_in, "record_sha256": si.digest(built_in)}
+    counted = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, built_in["record_sha256"]: built_in}))
+    nested = counted._evidence.resolve(built_in["record_sha256"])["nested"]
+    assert nested == {"a": 1} and type(nested) is defaultdict and nested.default_factory is int
     # S3R6-1: subclasses of the digested types (a list subclass, a StrEnum) are their base values
     import enum
     import io
@@ -977,11 +985,57 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
         def __deepcopy__(self, memo):
             raise TypeError("opaque")
 
+    # taken by its items, as the certified readers take a record, an opaque outer mapping is held
     opaque = {**kwargs["resolver"].records, sha: Opaque(dict(record))}
     assert si.PersistedEvidenceResolver(records=opaque).resolve(sha) == record  # certified accepts it
     opaque_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=opaque))
+    assert opaque_source._evidence.resolve(sha) == record
+    # nested in a field, the same mapping is refused when first read
+    deep = {"field": Opaque({"a": 1}), "schema_version": "TEST_OPAQUE_V1"}
+    deep = {**deep, "record_sha256": si.digest(deep)}
+    assert si.PersistedEvidenceResolver(records={deep["record_sha256"]: deep}).resolve(deep["record_sha256"])["field"]["a"] == 1
+    deep_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, deep["record_sha256"]: deep}))
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
-        opaque_source._evidence.resolve(sha)
+        deep_source._evidence.resolve(deep["record_sha256"])
+
+    # S3R10-1, Q45: a copy that succeeds is kept only when its independence is established.
+    # A record over a weak-value mapping is taken by its items, so its values are copied and
+    # a caller dropping its references changes nothing, warm or fresh ...
+    import gc
+    import weakref
+
+    class Name(str):
+        pass
+
+    owned = {key: Name(value) if isinstance(value, str) else value for key, value in record.items()}
+    weak = weakref.WeakValueDictionary({key: value for key, value in owned.items() if isinstance(value, Name)})
+    outer = ChainMap(weak, {key: value for key, value in owned.items() if not isinstance(value, Name)})
+    weak_records = {**kwargs["resolver"].records, sha: outer}
+    assert si.PersistedEvidenceResolver(records=weak_records).resolve(sha) == record
+    warm = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=weak_records))
+    fresh = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=weak_records))
+    assert warm.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    del owned, weak_records, outer
+    gc.collect()
+    assert len(weak) == 0  # the caller's values are gone
+    assert warm.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == fresh.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    # ... while a weak mapping inside a record shares the caller's values, so it is refused when read
+    keep = Name("x")
+    inner = {"lookup": weakref.WeakValueDictionary({"k": keep}), "schema_version": "TEST_WEAK_V1"}
+    inner = {**inner, "record_sha256": si.digest(inner)}
+    weak_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, inner["record_sha256"]: inner}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        weak_source._evidence.resolve(inner["record_sha256"])
+    # a class with behavior of its own is not established as independent either
+    class Loud(str):
+        def upper(self):
+            return "changed"
+
+    loud = {**{k: v for k, v in record.items() if k != "record_sha256"}}
+    loud["provider"] = Loud(loud["provider"])
+    loud_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, sha: {**loud, "record_sha256": sha}}))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+        loud_source._evidence.resolve(sha)
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
