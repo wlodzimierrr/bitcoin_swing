@@ -2027,8 +2027,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     timedelta subclass; Q45 governs). The owner ruled Q46 (2026-12-27):
     after the fix, hostile-object findings count only if they break the
     stated isolation invariant, and monkeypatching is out of scope. The
-    fix is `7de3e09`: 371 passed across stages 1-3 and the guards. **Next:**
-    stage 3 re-review 16.
+    fix is `7de3e09`: 371 passed across stages 1-3 and the guards.
+    Re-review 16 was stopped by a service content flag; its log showed
+    S3R15-1 fixed and two invariant breaks (S3R16-1..S3R16-2 P1).
+    **Next:** the fixes, then re-review 17.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
