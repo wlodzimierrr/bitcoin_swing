@@ -902,9 +902,26 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     held = _chain_source(chain_world, attempts={**kwargs["attempts"], "e" * 64: stray},
                          resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, "f" * 64: stray}))
     assert held.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == plain.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256
-    with pytest.raises(si.ProspectiveSourceIntegrityError, match="not plain data"):
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="cannot be held"):
         held._evidence.resolve("f" * 64)
     assert held._attempts.get("e" * 64) is None  # an attempt that cannot be held reads as absent
+    # S3R7-1: the held copy is exact, so a record the certified resolver refuses stays refused:
+    # the same instant at a nonzero offset, under the record's own digest
+    from datetime import timezone as _tz
+
+    sha, record = next(
+        (sha, record) for sha, record in kwargs["resolver"].records.items()
+        if record.get("provider") == "bitstamp" and isinstance(record.get("available_at"), datetime)
+    )
+    shifted = {**record, "available_at": record["available_at"].astimezone(_tz(timedelta(hours=1)))}
+    certified = si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, sha: shifted})
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="must be UTC"):
+        certified.resolve(sha)
+    offset_source = _chain_source(chain_world, resolver=certified)
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="must be UTC"):
+        offset_source._evidence.resolve(sha)
+    held_record = enum_source._evidence.resolve(sha)
+    assert held_record == record and held_record["available_at"].tzinfo is record["available_at"].tzinfo
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
@@ -1180,10 +1197,14 @@ def test_q41_never_admits_a_short_history() -> None:
 
 
 def derive_call_sites(module) -> tuple:
-    """Every call site, in source order, of an owner the module imports from btc_predictor
-    and of every function or method the module defines itself (S3R5-2, S3R6-3), with its
-    complete argument binding: the exact expression passed for each parameter, or
-    ``<default>``."""
+    """Every call expression in the module, in source order (S3R5-2, S3R6-3, S3R7-2),
+    with its complete argument binding. Where the callee resolves (an owner the module
+    imports from btc_predictor; a function or class the module defines, its constructor
+    included; a method called on ``self``, on ``self.run_`` or on a just-constructed
+    instance) each parameter is named, with the exact expression passed or
+    ``<default>``. Every other call, or one with ``*``/``**`` arguments, is named by its
+    callee expression, with its arguments by position (``#0``, ``#1``, ...), by keyword,
+    and as ``*``/``**``."""
 
     import ast
     import inspect
@@ -1197,44 +1218,66 @@ def derive_call_sites(module) -> tuple:
     }
     functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     classes = {node.name: getattr(module, node.name) for node in tree.body if isinstance(node, ast.ClassDef)}
+
+    def parameters(target):
+        if isinstance(target, type) and dataclasses.is_dataclass(target):
+            return [f.name for f in dataclasses.fields(target) if f.init]
+        try:
+            names = list(inspect.signature(target).parameters)
+        except (TypeError, ValueError):
+            return None
+        return names
+
+    def method(cls, name):
+        found = inspect.getattr_static(cls, name, None)
+        if isinstance(found, (staticmethod, classmethod)):
+            return None
+        return found if inspect.isfunction(found) else None
+
+    def resolve(func, enclosing):
+        if isinstance(func, ast.Name) and func.id in owners:
+            target = getattr(module, func.id)
+            return (target.__name__ if isinstance(target, type) else func.id), parameters(target)
+        if isinstance(func, ast.Name) and func.id in functions:
+            return func.id, parameters(getattr(module, func.id))
+        if isinstance(func, ast.Name) and func.id in classes:
+            return func.id, parameters(classes[func.id])
+        if isinstance(func, ast.Attribute):
+            owner = None
+            if isinstance(func.value, ast.Name) and func.value.id == "self" and enclosing in classes:
+                owner = enclosing
+            elif (isinstance(func.value, ast.Attribute) and isinstance(func.value.value, ast.Name)
+                  and func.value.value.id == "self" and func.value.attr == "run_"):
+                owner = "_DailyRun"
+            elif isinstance(func.value, ast.Call) and isinstance(func.value.func, ast.Name) and func.value.func.id in classes:
+                owner = func.value.func.id
+            if owner is not None:
+                found = method(classes[owner], func.attr)
+                if found is not None:
+                    return f"{owner}.{func.attr}", list(inspect.signature(found).parameters)[1:]
+        return None
+
     sites = []
 
     def visit(node, enclosing):
         for child in ast.iter_child_nodes(node):
             inner = child.name if isinstance(child, ast.ClassDef) else enclosing
             if isinstance(child, ast.Call):
-                target = None
-                func = child.func
-                if isinstance(func, ast.Name) and func.id in owners:
-                    owner = getattr(module, func.id)
-                    if isinstance(owner, type) and dataclasses.is_dataclass(owner):
-                        target = (owner.__name__, [f.name for f in dataclasses.fields(owner)])
-                    else:
-                        try:
-                            target = (func.id, list(inspect.signature(owner).parameters))
-                        except (TypeError, ValueError):
-                            target = None
-                elif isinstance(func, ast.Name) and func.id in functions:
-                    target = (func.id, list(inspect.signature(getattr(module, func.id)).parameters))
-                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "self" and enclosing in classes:
-                    method = getattr(classes[enclosing], func.attr, None)
-                    if inspect.isfunction(method):
-                        target = (f"{enclosing}.{func.attr}", list(inspect.signature(method).parameters)[1:])
-                elif (
-                    isinstance(func, ast.Attribute)
-                    and isinstance(func.value, ast.Attribute)
-                    and isinstance(func.value.value, ast.Name)
-                    and func.value.value.id == "self"
-                    and func.value.attr == "run_"
-                ):
-                    method = getattr(module._DailyRun, func.attr, None)
-                    if inspect.isfunction(method):
-                        target = (f"_DailyRun.{func.attr}", list(inspect.signature(method).parameters)[1:])
-                if target is not None:
-                    key, params = target
-                    given = {params[i]: ast.unparse(a) for i, a in enumerate(child.args) if i < len(params)}
-                    given.update({k.arg: ast.unparse(k.value) for k in child.keywords if k.arg})
-                    sites.append(((child.lineno, child.col_offset), (key, tuple((p, given.get(p, "<default>")) for p in params))))
+                resolved = resolve(child.func, enclosing)
+                unpacked = any(isinstance(a, ast.Starred) for a in child.args) or any(k.arg is None for k in child.keywords)
+                if resolved is not None and resolved[1] is not None and not unpacked and len(child.args) <= len(resolved[1]):
+                    key, params = resolved
+                    given = {params[i]: ast.unparse(a) for i, a in enumerate(child.args)}
+                    given.update({k.arg: ast.unparse(k.value) for k in child.keywords})
+                    binding = tuple((p, given.get(p, "<default>")) for p in params)
+                    binding += tuple((k, v) for k, v in given.items() if k not in params)
+                else:
+                    key = ast.unparse(child.func)
+                    binding = tuple(
+                        ("*", ast.unparse(a.value)) if isinstance(a, ast.Starred) else (f"#{i}", ast.unparse(a))
+                        for i, a in enumerate(child.args)
+                    ) + tuple(("**" if k.arg is None else k.arg, ast.unparse(k.value)) for k in child.keywords)
+                sites.append(((child.lineno, child.col_offset), (key, binding)))
             visit(child, inner)
 
     visit(tree, None)
@@ -1293,6 +1336,12 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
     # dropping the hold's level strength, or the projected tranche, at one site changes the contract
     assert ("_DailyRun._structure_score", (("stop_price", "stop_price"), ("strength", "strength"))) in M.CALL_SITES
     assert any(callee == "_ManagementRun._risk_at_stop" and "projected_add" in arguments[0][1] for callee, arguments in M.CALL_SITES)
+    # every call expression is a site: the constructors that bind each run's inputs included (S3R7-2)
+    import ast as _ast
+
+    assert len(M.CALL_SITES) == sum(isinstance(node, _ast.Call) for node in _ast.walk(tree))
+    assert ("_DailyRun", (("track", "track"), ("shared", "shared"), ("state", "state"), ("config", "config"), ("rv20_cache", "rv20_cache"))) in M.CALL_SITES
+    assert any(callee == "_ManagementRun" for callee, _ in M.CALL_SITES)
     wrong = []
     for key, text in M.PRODUCERS.items():
         owner, _, param = key.partition(".")

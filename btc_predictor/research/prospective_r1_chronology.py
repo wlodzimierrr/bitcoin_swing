@@ -31,10 +31,9 @@ from __future__ import annotations
 
 import copy
 import json
-import pickle
 from types import MappingProxyType
 from dataclasses import InitVar, dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -563,92 +562,70 @@ def chain_engine_bars(
     return tuple(bars)
 
 
-def _plain(value: Any) -> Any:
-    """A scientific value rebuilt as its exact built-in type, by the categories the
-    certified canonical JSON digests (S3R5-1, S3R6-1): bytes, Decimal, datetime (on
-    UTC), date, mapping, list, tuple, and str, int, float, bool or None. A subclass,
-    an enum member included, becomes the base value it digests as, so equality and the
-    record's digest are unchanged. Anything else cannot be held."""
-
-    if value is None or type(value) is bool:
-        return value
-    if isinstance(value, bytes):
-        return bytes(value)
-    if isinstance(value, Decimal):
-        return Decimal(value)
-    if isinstance(value, datetime):
-        if value.tzinfo is None or value.utcoffset() is None:
-            return datetime(value.year, value.month, value.day, value.hour, value.minute, value.second, value.microsecond)
-        moment = value.astimezone(timezone.utc)
-        return datetime(moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second, moment.microsecond, tzinfo=timezone.utc)
-    if isinstance(value, date):
-        return date(value.year, value.month, value.day)
-    if isinstance(value, Mapping):
-        return {_plain(key): _plain(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return tuple(_plain(item) for item in value)
-    if isinstance(value, list):
-        return [_plain(item) for item in value]
-    if isinstance(value, bool):
-        return bool(value)
-    if isinstance(value, int):
-        return int(int.__repr__(value))
-    if isinstance(value, float):
-        return float(float.__repr__(value))
-    if isinstance(value, str):
-        return str.__str__(value)
-    raise TypeError(f"{type(value).__name__} is not a scientific value")
+_UNHOLDABLE = object()
 
 
-def _held(value: Any) -> bytes | None:
-    """Immutable bytes of the plain value, or ``None`` when it cannot be held, which
-    makes the record unresolvable when, and only when, a census reads it. No failure
-    of any kind reaches construction (S3R6-2)."""
+def _hold(value: Any) -> Any:
+    """The source's private deep copy of a value, exactly as the certified census copies
+    an attempt: every value keeps its exact type, class, offset and fold, so what the
+    certified resolver and census accept or refuse is unchanged (S3R7-1). A value that
+    cannot be copied is ``_UNHOLDABLE``; no failure reaches construction (S3R6-2)."""
 
     try:
-        return pickle.dumps(_plain(value))
-    except Exception:  # noqa: BLE001 - any value that cannot be held is unresolvable, read-local
-        return None
+        return copy.deepcopy(value)
+    except Exception:  # noqa: BLE001 - any value that cannot be copied is unresolvable, read-local
+        return _UNHOLDABLE
+
+
+def _read(held: Any) -> Any:
+    """A fresh deep copy of a held value, so nothing a read returns aliases the held copy
+    (S3R4-2); ``_UNHOLDABLE`` when it cannot be copied."""
+
+    return _UNHOLDABLE if held is _UNHOLDABLE else _hold(held)
 
 
 class _FrozenEvidence:
-    """The source's own evidence: each record held as immutable bytes of plain data,
-    read only as a fresh copy through the certified resolver's checks (S3R4-2, S3R5-1).
-    Nothing it exposes can change what a later read returns."""
+    """The source's own evidence. Each record is its private deep copy, behind a read-only
+    mapping, and is read only as a fresh copy through the certified resolver's checks
+    (S3R4-2, S3R7-1). Nothing the source exposes, and nothing it hands a census, can
+    change what a later read returns. (Python cannot stop code that reaches into private
+    attributes; ``object.__setattr__`` itself passes any guard.)"""
 
     __slots__ = ("_records",)
 
     def __init__(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        object.__setattr__(self, "_records", MappingProxyType({sha: _held(record) for sha, record in records.items()}))
+        object.__setattr__(self, "_records", MappingProxyType({sha: _hold(record) for sha, record in records.items()}))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's evidence is fixed")
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
-        held = self._records.get(record_sha256) if isinstance(record_sha256, str) else None
-        if isinstance(record_sha256, str) and record_sha256 in self._records and held is None:
-            raise _source_integrity.ProspectiveSourceIntegrityError(f"referenced evidence {record_sha256} is not plain data")
-        records = {} if held is None else {record_sha256: pickle.loads(held)}
+        present = isinstance(record_sha256, str) and record_sha256 in self._records
+        record = _read(self._records[record_sha256]) if present else None
+        if present and record is _UNHOLDABLE:
+            raise _source_integrity.ProspectiveSourceIntegrityError(f"referenced evidence {record_sha256} cannot be held")
+        records = {record_sha256: record} if present else {}
         return _source_integrity.PersistedEvidenceResolver(records=records).resolve(record_sha256, schema_version=schema_version)
 
 
 class _FrozenMapping(Mapping):
-    """A read-only mapping whose every value is returned as a fresh copy of plain data
-    (S3R4-2, S3R5-1); a value that cannot be held reads as absent."""
+    """A read-only mapping of private deep copies, each read a fresh copy (S3R4-2,
+    S3R7-1); a value that cannot be copied reads as absent, which the census refuses
+    as missing evidence when, and only when, it reads it."""
 
     __slots__ = ("_items",)
 
     def __init__(self, items: Mapping[str, Any]) -> None:
-        object.__setattr__(self, "_items", MappingProxyType({key: _held(value) for key, value in items.items()}))
+        object.__setattr__(self, "_items", MappingProxyType({key: _hold(value) for key, value in items.items()}))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's attempts are fixed")
 
     def __getitem__(self, key: str) -> Any:
-        held = self._items[key]
-        if held is None:
+        value = _read(self._items[key])
+        if value is _UNHOLDABLE:
             raise KeyError(key)
-        return pickle.loads(held)
+        return value
 
     def __iter__(self):
         return iter(self._items)
