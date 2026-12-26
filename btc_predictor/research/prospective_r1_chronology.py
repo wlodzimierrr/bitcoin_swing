@@ -633,7 +633,7 @@ def _convert(value: Any, depth: int = 0) -> Any:
         return MappingProxyType(_convert(referents[0], depth + 1))
     names = next((own for candidate, own in _CONTAINER_STATE if kind is candidate), _MISSING)
     if names is _MISSING:
-        raise _Unholdable(f"a {kind.__name__} is not an exact standard type")
+        raise _Unholdable("not of an exact standard type")
     state = {} if names is None else _own_state(value, names)
     if kind is ChainMap:
         maps = state["maps"]
@@ -643,7 +643,7 @@ def _convert(value: Any, depth: int = 0) -> Any:
     if kind is UserDict or kind is UserList:
         data = _convert(state["data"], depth + 1)
         if type(data) is not (dict if kind is UserDict else list):
-            raise _Unholdable(f"a {kind.__name__} over no plain {'dict' if kind is UserDict else 'list'}")
+            raise _Unholdable("a user container over no plain dict or list")
         rebuilt = kind()
         rebuilt.data = data
         return rebuilt
@@ -658,7 +658,12 @@ def _rebuild_mapping(kind: type, value: Any, depth: int) -> Any:
     key of the caller's own is refused before it is ever hashed), then set by the exact
     type's own operation."""
 
-    pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in kind.items(value)]
+    # every key is converted (refused unless of an exact type) before anything hashes it:
+    # read from the dict's own storage, then, for an OrderedDict, in its own order (S3R14-1)
+    for key in dict.__iter__(value):
+        _convert(key, depth + 1)
+    source = OrderedDict.items(value) if kind is OrderedDict else dict.items(value)
+    pairs = [(_convert(key, depth + 1), _convert(item, depth + 1)) for key, item in source]
     if kind is defaultdict:
         factory = defaultdict.default_factory.__get__(value)
         if factory is not None and not _one_of(factory, _FACTORIES):
@@ -703,32 +708,45 @@ def _items_only(value: defaultdict) -> dict[Any, Any]:
     return rebuilt
 
 
-def _index(items: Mapping[Any, Any], *, attempt: bool = False) -> MappingProxyType:
-    """The source's own index: each digest key rebuilt as an exact string, each value its
-    isolated copy (S3R13-3). A plain dict (or a read-only proxy over one) is read by
-    ``dict``'s own operations; any other mapping is read once, here, as the certified
-    resolver and census read it, each value by ``[]``. A key of the caller's own string class makes its entry
-    unholdable, and wins over any exact key it collides with; a key that is no string at
-    all no digest lookup reaches, so it is left out."""
+def _index_entries(items: Any, depth: int = 0) -> list[tuple[str, Any]]:
+    """An index's entries read from its own storage, running none of the caller's code
+    (S3R14-1 to S3R14-3). The index must be an exact ``dict``, ``OrderedDict`` or
+    ``UserDict`` (with exactly its own instance state), or a read-only proxy over one, on
+    which ``[]`` and ``.get`` give exactly what the storage holds. Every key must be an
+    exact string: any other key could answer a digest lookup through its own equality,
+    so it leaves no lookup established. Anything else raises ``_Unholdable``."""
 
-    index: dict[str, Any] = {}
-    if type(items) is MappingProxyType and len(gc.get_referents(items)) == 1 and type(gc.get_referents(items)[0]) is dict:
-        items = gc.get_referents(items)[0]
-    if type(items) is dict:
-        pairs = list(dict.items(items))
-    else:
-        # read as the certified resolver and census read it: each key's value by ``[]``
-        pairs = [(key, items[key]) for key in list(items)]
-    for key, value in pairs:
-        try:
-            name = str.__str__(key)
-        except TypeError:
-            continue
-        entry = _hold(value, attempt=attempt) if type(key) is str else _UNHOLDABLE
-        if name in index and index[name] is _UNHOLDABLE:
-            continue
-        index[name] = entry
-    return MappingProxyType(index)
+    if depth > 8:
+        raise _Unholdable("an index nested too deeply")
+    kind = type(items)
+    if kind is MappingProxyType:
+        referents = gc.get_referents(items)
+        if len(referents) != 1:
+            raise _Unholdable("a read-only proxy of no single mapping")
+        return _index_entries(referents[0], depth + 1)
+    if kind is UserDict:
+        return _index_entries(_own_state(items, ("data",))["data"], depth + 1)
+    if kind is OrderedDict:
+        _own_state(items, ())
+    elif kind is not dict:
+        raise _Unholdable("an index not of an exact standard mapping type")
+    entries = list(dict.items(items))
+    if any(type(key) is not str for key, _ in entries):
+        raise _Unholdable("an index key that is not an exact string")
+    return entries
+
+
+def _index(items: Any, *, attempt: bool = False) -> Any:
+    """The source's own index: each exact-string digest key with its value's isolated copy
+    (S3R13-3). An index whose lookups cannot be established without the caller's code is
+    ``_UNHOLDABLE`` as a whole, so every read of it is refused (Q45); nothing it does
+    reaches construction (S3R14-3)."""
+
+    try:
+        entries = _index_entries(items)
+    except Exception:  # noqa: BLE001 - an index no isolated copy can take is unholdable (Q45)
+        return _UNHOLDABLE
+    return MappingProxyType({key: _hold(value, attempt=attempt) for key, value in entries})
 
 
 def _fresh(held: Any) -> Any:
@@ -755,7 +773,9 @@ class _FrozenEvidence:
         raise ChronologyRefused("the source's evidence is fixed")
 
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
-        present = isinstance(record_sha256, str) and record_sha256 in self._records
+        if self._records is _UNHOLDABLE:
+            raise _source_integrity.ProspectiveSourceIntegrityError("the evidence index cannot be held as an isolated copy (Q45)")
+        present = type(record_sha256) is str and record_sha256 in self._records
         if present and self._records[record_sha256] is _UNHOLDABLE:
             raise _source_integrity.ProspectiveSourceIntegrityError(
                 f"referenced evidence {record_sha256} cannot be held as an isolated copy (Q45)"
@@ -778,16 +798,18 @@ class _FrozenMapping(Mapping):
         raise ChronologyRefused("the source's attempts are fixed")
 
     def __getitem__(self, key: str) -> Any:
+        if self._items is _UNHOLDABLE:
+            raise C.CaptureRefused("the attempt index cannot be held as an isolated copy (Q45)")
         held = self._items[key]
         if held is _UNHOLDABLE:
             raise C.CaptureRefused(f"the committed attempt {key} cannot be held as an isolated copy (Q45)")
         return _fresh(held)
 
     def __iter__(self):
-        return iter(self._items)
+        return iter(()) if self._items is _UNHOLDABLE else iter(self._items)
 
     def __len__(self) -> int:
-        return len(self._items)
+        return 0 if self._items is _UNHOLDABLE else len(self._items)
 
 
 class ChainInputSource:
@@ -856,10 +878,10 @@ class ChainInputSource:
         self._chain = chain
         # S3R3-2: one coherent snapshot of the evidence, taken now; nothing the caller
         # changes later reaches a decision, so a replay never depends on this source's history
-        if not isinstance(resolver, _source_integrity.PersistedEvidenceResolver):
+        if type(resolver) is not _source_integrity.PersistedEvidenceResolver:
             raise ChronologyRefused("the chain source reads the certified PersistedEvidenceResolver")
         self._attempts = _FrozenMapping(attempts)
-        self._evidence = _FrozenEvidence(resolver.records)
+        self._evidence = _FrozenEvidence(object.__getattribute__(resolver, "records"))
         self._sessions = MappingProxyType(dict(sessions))  # minted, immutable stores
         self._liquidation_days = liquidation_days
         self._stage4 = stage4

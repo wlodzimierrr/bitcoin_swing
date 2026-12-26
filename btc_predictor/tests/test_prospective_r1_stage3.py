@@ -1165,22 +1165,76 @@ def test_the_snapshot_holds_any_mapping_class_as_plain_data(chain_world) -> None
     with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
         state_source._evidence.resolve(state_record["record_sha256"])
     assert lookups == []
-    # S3R13-3: the index's digest keys are the source's own exact strings; a key of the
-    # caller's string class makes its entry unholdable, evidence and attempt alike
+    # S3R13-3, S3R14-2: the index's digest keys must be exact strings: a key of the caller's
+    # string class could answer any digest lookup through its own equality, so no lookup of
+    # that index is established and every read of it is refused, evidence and attempt alike
     class Digest(str):
         pass
 
     keyed = {Digest(key) if key == sha else key: value for key, value in kwargs["resolver"].records.items()}
     keyed_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=keyed))
-    assert all(type(key) is str for key in keyed_source._evidence._records)
-    with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
-        keyed_source._evidence.resolve(sha)
+    for any_sha in (sha, next(key for key in kwargs["resolver"].records if key != sha)):
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="evidence index"):
+            keyed_source._evidence.resolve(any_sha)
     attempt_sha = next(iter(kwargs["attempts"]))
     keyed_attempts = {Digest(key) if key == attempt_sha else key: value for key, value in kwargs["attempts"].items()}
     attempt_source = _chain_source(chain_world, attempts=keyed_attempts)
-    assert all(type(key) is str for key in attempt_source._attempts)
-    with pytest.raises(C.CaptureRefused, match="isolated copy"):
+    with pytest.raises(C.CaptureRefused, match="attempt index"):
         attempt_source._attempts.get(attempt_sha)
+    # with exact keys, the source's index keys are its own exact strings
+    assert all(type(key) is str for key in plain._evidence._records) and all(type(key) is str for key in plain._attempts)
+    # S3R14-1: holding runs none of the caller's code, even for an unrelated stray: neither an
+    # attribute lookup its metaclass intercepts nor a key's own hash, so no hook can repair
+    # another record while the source is built
+    hooked: list[str] = []
+
+    class Intercepting(type):
+        def __getattribute__(cls, name):
+            hooked.append(name)
+            return type.__getattribute__(cls, name)
+
+    class Stray(metaclass=Intercepting):
+        pass
+
+    class HashingKey(str):
+        def __hash__(self):
+            hooked.append("__hash__")
+            return str.__hash__(self)
+
+    strays = {"a" * 64: {"x": Stray()}, "b" * 64: {"x": OrderedDict([(HashingKey("k"), 1)])}}
+    hooked.clear()
+    stray_source = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records={**kwargs["resolver"].records, **strays}))
+    assert hooked == []
+    assert stray_source.daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    for stray_sha in strays:
+        with pytest.raises(si.ProspectiveSourceIntegrityError, match="isolated copy"):
+            stray_source._evidence.resolve(stray_sha)
+    # S3R14-2, S3R14-3: an index is read from its own storage; one whose lookups could differ
+    # from its storage (``.get`` withholding, ``[]`` failing) is unholdable as a whole, so
+    # construction succeeds and every read of it is refused, typed (Q45)
+    class Withholding(dict):
+        def get(self, key, default=None):
+            return default
+
+    class Failing(dict):
+        def __getitem__(self, key):
+            raise KeyError(key)
+
+    withheld = _chain_source(chain_world, attempts=Withholding(kwargs["attempts"]))
+    with pytest.raises(C.CaptureRefused, match="attempt index"):
+        withheld._attempts.get(attempt_sha)
+    failing = _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=Failing(kwargs["resolver"].records)))
+    with pytest.raises(si.ProspectiveSourceIntegrityError, match="evidence index"):
+        failing._evidence.resolve(sha)
+    # a plain dict, an OrderedDict, a UserDict or a read-only proxy over one is read as it is
+    for index in (OrderedDict(kwargs["resolver"].records), UserDict(kwargs["resolver"].records), MappingProxyType(dict(kwargs["resolver"].records))):
+        assert _chain_source(chain_world, resolver=si.PersistedEvidenceResolver(records=index)).daily_inputs(CHAIN_HEAD, CONTROL)[1].sha256 == before
+    # the source takes the certified resolver itself, not a subclass that could answer ``records``
+    class Resolver(si.PersistedEvidenceResolver):
+        pass
+
+    with pytest.raises(X.ChronologyRefused, match="certified"):
+        _chain_source(chain_world, resolver=Resolver(records=kwargs["resolver"].records))
 
 
 def test_a_chronology_from_other_engine_bars_refuses_against_the_chain(chain_world) -> None:
