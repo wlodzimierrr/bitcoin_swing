@@ -2024,7 +2024,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Re-review 14 FAILED (S3R14-1..S3R14-2 P1, S3R14-3 P2; Q45 governs).
     The fixes are `2103d38`: 371 passed across stages 1-3 and the guards.
     Re-review 15 FAILED (S3R15-1 P1: a timezone holding the caller's
-    timedelta subclass; Q45 governs). **Next:** the fix, then re-review 16.
+    timedelta subclass; Q45 governs). The owner ruled Q46 (2026-12-27):
+    after the fix, hostile-object findings count only if they break the
+    stated isolation invariant, and monkeypatching is out of scope.
+    **Next:** the fix, then re-review 16.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified

@@ -8066,7 +8066,8 @@ re-review 11 FAIL (S3R11-1..S3R11-2 P1; no owner questions); fixed (1769049); st
 re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2; no owner questions); fixed (fbfcbe1);
 stage 3 re-review 13 FAIL (S3R13-1..S3R13-3 P1; no owner questions); fixed (3edcc9f);
 stage 3 re-review 14 FAIL (S3R14-1..S3R14-2 P1, S3R14-3 P2; no owner questions);
-fixed (2103d38); stage 3 re-review 15 FAIL (S3R15-1 P1; no owner questions)`
+fixed (2103d38); stage 3 re-review 15 FAIL (S3R15-1 P1; no owner questions); owner ruling Q46 (review
+scope bound to the isolation invariant)`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -11135,6 +11136,21 @@ The new finding, CONFIRMED with probes:
 **Owner questions:** none. Q45 covers it.
 
 **Disposition:** fixed as a distinct commit, then re-reviewed.
+
+### POSTP1-001V2R1 owner ruling on the stage-3 review scope (2026-12-27)
+
+After re-review 15, the owner chose the recommended option:
+- **Q46: fix S3R15-1, then bound the review's scope to a stated invariant.**
+  The chain source's isolation boundary is this invariant:
+  1. a held copy contains only fresh standard-library containers and exact
+     immutable values, and references nothing the caller owns;
+  2. no code of the caller's runs while the source holds its inputs;
+  3. a value it cannot hold so is refused, typed, when first read (Q45).
+
+  Codex keeps reviewing all of stage 3. A finding built on a hostile in-memory
+  object counts only if it breaks this invariant. Changing the standard library's
+  or R1's own classes or modules in-process (monkeypatching) is out of scope,
+  because no copy made in Python can defend against it.
 
 ## Next EPIC X tasks
 
