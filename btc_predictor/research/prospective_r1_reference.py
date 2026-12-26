@@ -36,6 +36,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import struct
 from dataclasses import InitVar, dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -181,13 +182,14 @@ def _typed(value: Any) -> Any:
     if kind is Decimal:
         return ["Decimal", str(value)]
     if kind is float:
-        return ["float", repr(value)]
+        # the exact IEEE-754 bits: a NaN's sign and payload included (S3R4-1)
+        return ["float", struct.pack(">d", value).hex()]
     if kind is datetime:
         # only the immutable UTC singleton: any other zone could read differently from the
         # UTC instant the digest would record (S3R3-1)
         if value.tzinfo is not timezone.utc:
             raise ReferenceRefused("a builder's datetime is held on UTC")
-        return ["datetime", value.isoformat()]
+        return ["datetime", value.isoformat(), value.fold]  # fold too (S3R4-1)
     if kind is date:
         return ["date", value.isoformat()]
     if kind is list or kind is tuple:

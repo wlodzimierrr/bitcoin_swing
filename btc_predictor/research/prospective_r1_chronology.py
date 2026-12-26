@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import copy
 import json
+import pickle
+from types import MappingProxyType
 from dataclasses import InitVar, dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -561,6 +563,46 @@ def chain_engine_bars(
     return tuple(bars)
 
 
+class _FrozenEvidence:
+    """The source's own evidence: each record held as immutable bytes, read only as a
+    fresh copy through the certified resolver's checks (S3R4-2). Nothing it exposes can
+    change what a later read returns."""
+
+    __slots__ = ("_records",)
+
+    def __init__(self, records: Mapping[str, Mapping[str, Any]]) -> None:
+        object.__setattr__(self, "_records", MappingProxyType({sha: pickle.dumps(dict(record)) for sha, record in records.items()}))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise ChronologyRefused("the source's evidence is fixed")
+
+    def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
+        held = self._records.get(record_sha256) if isinstance(record_sha256, str) else None
+        records = {} if held is None else {record_sha256: pickle.loads(held)}
+        return _source_integrity.PersistedEvidenceResolver(records=records).resolve(record_sha256, schema_version=schema_version)
+
+
+class _FrozenMapping(Mapping):
+    """A read-only mapping whose every value is returned as a fresh copy (S3R4-2)."""
+
+    __slots__ = ("_items",)
+
+    def __init__(self, items: Mapping[str, Any]) -> None:
+        object.__setattr__(self, "_items", MappingProxyType({key: pickle.dumps(value) for key, value in items.items()}))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise ChronologyRefused("the source's attempts are fixed")
+
+    def __getitem__(self, key: str) -> Any:
+        return pickle.loads(self._items[key])
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
 class ChainInputSource:
     """``DailyInputSource`` bound to the authorized receipt chain.
 
@@ -602,13 +644,13 @@ class ChainInputSource:
         if not isinstance(chain, C.VerifiedReceiptChain) or plan[C.DIGEST_FIELD] != chain.capture_plan_sha256:
             raise ChronologyRefused("the source's plan is not the plan its receipt chain binds")
         bound = R._check_identities(identities, plan, registry)
-        self.identities = tuple(item.identity for item in bound)
-        self.registry = registry
+        self._identities = tuple(item.identity for item in bound)
+        self._registry = registry
         if sorted(sessions) != sorted(B.SESSION_TIMEFRAMES) or any(
             fixed.timeframe != timeframe for timeframe, fixed in sessions.items()
         ):
             raise ChronologyRefused("the fixed reference sessions cover 1d, 1w and 1mo")
-        digests = sorted(identity.identity_sha256 for identity in self.identities)
+        digests = sorted(identity.identity_sha256 for identity in self._identities)
         for timeframe, fixed in sessions.items():
             if not isinstance(fixed, R.FixedReferenceSessions) or sorted(fixed.identity_sha256s) != digests:
                 raise ChronologyRefused(f"the fixed {timeframe} reference sessions belong to other reference identities")
@@ -624,17 +666,17 @@ class ChainInputSource:
         if perp == {"1d"} and bitstamp_daily is None:
             raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
         self._plan_json = json.dumps(plan, sort_keys=True)
-        self.chain = chain
+        self._chain = chain
         # S3R3-2: one coherent snapshot of the evidence, taken now; nothing the caller
         # changes later reaches a decision, so a replay never depends on this source's history
         if not isinstance(resolver, _source_integrity.PersistedEvidenceResolver):
             raise ChronologyRefused("the chain source reads the certified PersistedEvidenceResolver")
-        self.attempts = copy.deepcopy(dict(attempts))
-        self.resolver = _source_integrity.PersistedEvidenceResolver(records=copy.deepcopy(dict(resolver.records)))
-        self.sessions = dict(sessions)
-        self.liquidation_days = liquidation_days
-        self.stage4 = stage4
-        self.bitstamp_daily = bitstamp_daily
+        self._attempts = _FrozenMapping(attempts)
+        self._evidence = _FrozenEvidence(resolver.records)
+        self._sessions = MappingProxyType(dict(sessions))  # minted, immutable stores
+        self._liquidation_days = liquidation_days
+        self._stage4 = stage4
+        self._bitstamp_store = bitstamp_daily
         self._shared: dict[datetime, M.SharedInputs] = {}
         self._decision_hours: dict[datetime, R.ReferenceHours] = {}
         self._frozen = True
@@ -658,17 +700,17 @@ class ChainInputSource:
         return json.loads(self._plan_json)
 
     def _kwargs(self) -> dict[str, Any]:
-        return {"plan": self.plan, "chain": self.chain, "attempts": self.attempts, "resolver": self.resolver, "registry": self.registry}
+        return {"plan": self.plan, "chain": self._chain, "attempts": self._attempts, "resolver": self._evidence, "registry": self._registry}
 
     def engine_bars(self, role: str, *, genesis_cutoff: datetime, last_decision: datetime) -> tuple[OhlcvBar, ...]:
-        if M._utc(genesis_cutoff, "genesis") != self.chain.genesis_cutoff:
+        if M._utc(genesis_cutoff, "genesis") != self._chain.genesis_cutoff:
             raise ChronologyRefused("a chain-bound chronology starts at the chain's genesis")
-        return chain_engine_bars(self.identities, role, genesis_cutoff=genesis_cutoff, last_decision=last_decision, **self._kwargs())
+        return chain_engine_bars(self._identities, role, genesis_cutoff=genesis_cutoff, last_decision=last_decision, **self._kwargs())
 
     def _decision_hour(self, decision: datetime) -> R.ReferenceHours:
         if decision not in self._decision_hours:
             self._decision_hours[decision] = R.engine_hour(
-                self.identities, hour=decision - _v1.DECISION_DELAY - _HOUR, **self._kwargs()
+                self._identities, hour=decision - _v1.DECISION_DELAY - _HOUR, **self._kwargs()
             )
         return self._decision_hours[decision]
 
@@ -676,17 +718,17 @@ class ChainInputSource:
         decision = C._require_decision_instant(decision_time)
         if not M.is_daily_decision_instant(decision):
             raise ChronologyRefused("inputs are supplied at daily decision instants")
-        identity = next((item for item in self.identities if item.role == role), None)
+        identity = next((item for item in self._identities if item.role == role), None)
         if identity is None:
             raise ChronologyRefused(f"the source has no {role} reference")
         day_end = decision - _v1.DECISION_DELAY
         record = next(iter(self._decision_hour(decision).by_role[role].values()))
         if record is None:
             raise ChronologyRefused("the decision's reference hour is absent at its origin")
-        quality = R.reference_hours(self.identities, cutoff=decision, first_hour=day_end - timedelta(days=1), hour_count=24, **self._kwargs())
+        quality = R.reference_hours(self._identities, cutoff=decision, first_hour=day_end - timedelta(days=1), hour_count=24, **self._kwargs())
         bars = {
             timeframe: R.session_bars(
-                R.read_fixed_reference_sessions(self.sessions[timeframe], decision_time=decision, chain=self.chain), identity
+                R.read_fixed_reference_sessions(self._sessions[timeframe], decision_time=decision, chain=self._chain), identity
             )
             for timeframe in ("1d", "1w", "1mo")
         }
@@ -703,16 +745,16 @@ class ChainInputSource:
 
     def _selected(self, family: str, decision: datetime, arguments: Mapping[str, Any]) -> tuple[Any, ...]:
         census = C.run_census(
-            family=family, plan=self.plan, chain=self.chain, cutoff=decision, attempts=self.attempts,
-            resolver=self.resolver, scope_arguments=arguments,
+            family=family, plan=self.plan, chain=self._chain, cutoff=decision, attempts=self._attempts,
+            resolver=self._evidence, scope_arguments=arguments,
         )
         return () if census.scope.refused else tuple(census.scope.outputs)
 
     def _bitstamp_daily(self, decision: datetime) -> tuple[OhlcvBar, ...]:
-        if self.bitstamp_daily is None:
+        if self._bitstamp_store is None:
             raise ChronologyRefused("daily perp volume needs Bitstamp's fixed daily sessions (Q38, Q44)")
         bars = []
-        for record in B.read_fixed_session_bars(self.bitstamp_daily, decision_time=decision, chain=self.chain):
+        for record in B.read_fixed_session_bars(self._bitstamp_store, decision_time=decision, chain=self._chain):
             bar = record["providers"].get(BITSTAMP_PROVIDER, {}).get("bar")
             if bar is not None:
                 bars.append(B.ohlcv_bar_from_record({**bar, "observation_time": C._parse(bar["timestamp"]),
@@ -723,14 +765,14 @@ class ChainInputSource:
     def _shared_inputs(self, decision: datetime) -> M.SharedInputs:
         if decision in self._shared:
             return self._shared[decision]
-        families = dict(self.stage4(decision))
+        families = dict(self._stage4(decision))
         unknown = set(families) - {"etf_days", "funding_rates", "futures_basis", "open_interest", "perp_volumes"}
         if unknown:
             raise ChronologyRefused(f"stage 4 supplies no family {sorted(unknown)}")
-        first_hour = first_slot_hour(self.chain.genesis_cutoff)
+        first_hour = first_slot_hour(self._chain.genesis_cutoff)
         last_hour = decision - _v1.DECISION_DELAY - _HOUR
         census = B.ohlcv_census(
-            plan=self.plan, chain=self.chain, cutoff=decision, attempts=self.attempts, resolver=self.resolver,
+            plan=self.plan, chain=self._chain, cutoff=decision, attempts=self._attempts, resolver=self._evidence,
             first_hour=first_hour, hour_count=int((last_hour - first_hour) / _HOUR) + 1,
         )
         bitstamp = () if census.scope.refused else tuple(
@@ -752,7 +794,7 @@ class ChainInputSource:
             market_caps=self._selected(C.FAMILY_MARKET_CAP, decision, {}),
             cvd_observations=self._selected(C.FAMILY_CVD, decision, {"current_observation_time": last_hour}),
             etf_days=tuple(families.get("etf_days", ())),
-            liquidation_percentile=Q.liquidation_percentile(decision_time=decision, fixed=self.liquidation_days, chain=self.chain),
+            liquidation_percentile=Q.liquidation_percentile(decision_time=decision, fixed=self._liquidation_days, chain=self._chain),
             bitstamp_hourly_volume=tuple((bar.timestamp, bar.volume) for bar in bitstamp),
             spot_bars=spot,
             reference_available=tuple(sorted(available.items())),

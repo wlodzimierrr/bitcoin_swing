@@ -845,6 +845,21 @@ def test_the_chain_source_is_one_snapshot_fixed_at_construction(chain_world) -> 
     with pytest.raises(X.ChronologyRefused, match="fixed at construction"):
         source.resolver = caller
     assert source.perp_timeframe is None  # the bound plan names no perp volume
+    # S3R4-2: the source's own copies are not reachable for change
+    for name in ("resolver", "attempts", "sessions"):
+        assert not hasattr(source, name)
+    with pytest.raises(TypeError):
+        source._attempts[next(iter(source._attempts))] = {}
+    first = next(iter(source._attempts))
+    source._attempts[first]["covered_key_ids"] = []  # a read is a fresh copy
+    assert source._attempts[first]["covered_key_ids"] != []
+    with pytest.raises(X.ChronologyRefused, match="fixed"):
+        source._evidence._records = {}
+    record = source._evidence.resolve(late)
+    record["available_at"] = None
+    assert source._evidence.resolve(late)["available_at"] is not None
+    with pytest.raises(Exception, match="missing"):
+        source._evidence.resolve("0" * 64)
     with pytest.raises(X.ChronologyRefused, match="certified PersistedEvidenceResolver"):
         _chain_source(chain_world, resolver=type("Other", (), {"resolve": caller.resolve})())
 
@@ -1045,7 +1060,10 @@ def test_the_builder_digest_keeps_each_values_type() -> None:
     numeric.factor[0] = "1"
     with pytest.raises(R.ReferenceRefused, match="no longer matches"):
         registry.resolve(Typed.name, digest)
-    assert R._typed([1, 1.0, True, None]) == ["list", [["int", 1], ["float", "1.0"], ["bool", True], ["None", None]]]
+    assert R._typed([1, 1.0, True, None]) == ["list", [["int", 1], ["float", "3ff0000000000000"], ["bool", True], ["None", None]]]
+    # S3R4-1: a NaN's sign and a datetime's fold are kept
+    assert R._typed(float("nan")) != R._typed(-float("nan"))
+    assert R._typed(datetime(2025, 1, 1, tzinfo=UTC)) != R._typed(datetime(2025, 1, 1, tzinfo=UTC, fold=1))
     # S3R3-1: a mapping's order is kept, and a timestamp must already be UTC
     assert R._typed({"bitstamp": 1, "coinbase": 2}) != R._typed({"coinbase": 2, "bitstamp": 1})
     from datetime import timezone as tz
@@ -1164,6 +1182,26 @@ def test_the_contract_states_q43s_order_and_every_owner_inputs_producer() -> Non
             params = [f.name for f in dataclasses.fields(owner)] if isinstance(owner, type) else list(inspect.signature(owner).parameters)
             passed.setdefault(name, set()).update(params[: len(node.args)])
             passed[name].update(keyword.arg for keyword in node.keywords)
+    # S3R4-3: the exact argument expressions are re-derived from the source and must match
+    helpers = {"_intent": M._ManagementRun, "_structure_score": M._DailyRun}
+    derived: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id in called:
+            owner = getattr(M, node.func.id)
+            key = owner.__name__ if isinstance(owner, type) else node.func.id
+            params = [f.name for f in dataclasses.fields(owner)] if isinstance(owner, type) else list(inspect.signature(owner).parameters)
+        elif isinstance(node.func, ast.Attribute) and node.func.attr in helpers and isinstance(node.func.value, ast.Name) and node.func.value.id == "self":
+            key, params = node.func.attr, list(inspect.signature(getattr(helpers[node.func.attr], node.func.attr)).parameters)[1:]
+        else:
+            continue
+        given = {params[index]: ast.unparse(arg) for index, arg in enumerate(node.args) if index < len(params)}
+        given.update({keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords if keyword.arg})
+        for param in params:
+            derived.setdefault(f"{key}.{param}", set()).add(given.get(param, "<default>"))
+    assert M.CALL_ARGUMENTS == {key: sorted(value) for key, value in derived.items()}
+    assert M.composition_contract()["call_arguments"] == dict(sorted(M.CALL_ARGUMENTS.items()))
     wrong = []
     for key, text in M.PRODUCERS.items():
         owner, _, param = key.partition(".")
