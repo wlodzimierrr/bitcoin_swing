@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-27
+- **Last updated:** 2026-12-26
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -2024,7 +2024,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Re-review 14 FAILED (S3R14-1..S3R14-2 P1, S3R14-3 P2; Q45 governs).
     The fixes are `2103d38`: 371 passed across stages 1-3 and the guards.
     Re-review 15 FAILED (S3R15-1 P1: a timezone holding the caller's
-    timedelta subclass; Q45 governs). The owner ruled Q46 (2026-12-27):
+    timedelta subclass; Q45 governs). The owner ruled Q46 (2026-12-26):
     after the fix, hostile-object findings count only if they break the
     stated isolation invariant, and monkeypatching is out of scope. The
     fix is `7de3e09`: 371 passed across stages 1-3 and the guards.
@@ -2037,7 +2037,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     stores not bound to the source's own evidence), S3N1-2..3 (P2) and S3N1-4
     (P3); no owner questions. The fixes are `3eea944`: 60 stage-3 tests, and
     372 passed across stages 1-3 and the guards. The focused re-review
-    PASSED (2026-12-27): **stage 3 is CLOSED.** Full suite 24 at the close
+    PASSED (2026-12-26): **stage 3 is CLOSED.** Full suite 24 at the close
     (`750cfd0`) gave 10,212 passed and 1 failed: EPIC Y's owner-less-input
     guard, which R1's composition trips under Q35. The owner ruled Q50,
     naming R1 in that guard (`0556f28`). The owner also ruled Q47 (synthetic

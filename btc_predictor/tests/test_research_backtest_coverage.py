@@ -334,7 +334,7 @@ def test_no_production_code_produces_the_owner_less_entry_inputs() -> None:
     composer = ROOT / "btc_predictor" / "research_backtest" / "entry_composer.py"
     # EPIC X POSTP1-001V2R1's daily composition is the one other authorized
     # implementation: EPIC X ruling Q35 adopts the same completion rules for R1, and
-    # owner ruling Q50 (2026-12-27) names it here. It must implement every pattern too.
+    # owner ruling Q50 (2026-12-26) names it here. It must implement every pattern too.
     r1_composition = ROOT / "btc_predictor" / "research" / "prospective_r1_composition.py"
     # The RBT-005 management composer is exempt only from the flow-input pattern,
     # and only for constructions that carry no value (checked below).
