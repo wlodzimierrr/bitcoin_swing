@@ -2064,7 +2064,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     S4R3-4..S4R3-5 P2) with one owner question: may an unsettled date's ETF
     observation supply AUM. The owner ruled Q53: it is audited and supplies
     no values. The fixes are `c5522c4` (60 stage-4 tests; 498 passed).
-    **Next:** re-review 3, then stage 4b.
+    Re-review 3 FAILED (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner
+    questions): Q53's exclusion must hold per identity, by date, whatever key
+    is claimed. **Next:** the fixes, re-review 4, then stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
