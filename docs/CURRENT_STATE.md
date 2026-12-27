@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-26
+- **Last updated:** 2026-12-27
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -2054,8 +2054,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     integration test found. 41 stage-4 tests; 479 passed across stages 1-4,
     the guards and the coverage module. Its focused review FAILED
     (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2) with two owner questions: the
-    capture-to-ledger epoch binding, and out-of-plan records. **Next:** the
-    owner's rulings, the fixes, a focused re-review, then stage 4b.
+    capture-to-ledger epoch binding, and out-of-plan records. The owner ruled
+    Q51 (a capture chain's epoch id is its ledger epoch's) and Q52 (unplanned
+    records are audited, as in stages 1-3; only planned identities refuse).
+    **Next:** the fixes, a focused re-review, then stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
