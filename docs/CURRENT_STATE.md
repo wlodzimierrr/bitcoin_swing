@@ -2057,7 +2057,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     capture-to-ledger epoch binding, and out-of-plan records. The owner ruled
     Q51 (a capture chain's epoch id is its ledger epoch's) and Q52 (unplanned
     records are audited, as in stages 1-3; only planned identities refuse).
-    **Next:** the fixes, a focused re-review, then stage 4b.
+    The fixes are `6c464a7`: 49 stage-4 tests; 487 passed across stages 1-4,
+    the guards and the coverage module. **Next:** the focused re-review, then
+    stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
