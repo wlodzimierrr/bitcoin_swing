@@ -761,9 +761,11 @@ def _perp_plan(*timeframes: str) -> dict:
     return C.build_capture_plan("synthetic-stage3-perp-" + "-".join(timeframes), [*C.frozen_plan_facts(), *entries])
 
 
-def _chain_for(plan, groups, *, genesis, head):
+def _chain_for(plan, groups, *, genesis, head, epoch=None):
     receipts, previous, cutoff = [], None, genesis
     from btc_predictor.tests.test_prospective_r1_stage2 import EPOCH, LEDGER_HEAD
+
+    EPOCH = epoch or EPOCH  # stage 4a's chains name their ledger epoch (Q51)
 
     while cutoff <= head:
         receipt = C.build_receipt(epoch_id=EPOCH, capture_plan_sha256=plan["record_sha256"], sequence=len(receipts), cutoff=cutoff,
@@ -776,7 +778,7 @@ def _chain_for(plan, groups, *, genesis, head):
                                   genesis_cutoff=genesis)
 
 
-def _build_world(plan, extra=()):
+def _build_world(plan, extra=(), epoch=None):
     """``extra``: (native record, attempt, cutoff) triples captured besides the provider hours."""
 
     records, groups = _capture(DAY_START - HOUR, 2 * 24 + 1)
@@ -790,7 +792,7 @@ def _build_world(plan, extra=()):
                 group.remove(attempt)
                 groups.setdefault(DAY_START + 47 * HOUR + DELAY, []).append(attempt)
     groups = {k: v for k, v in groups.items() if v}
-    chain = _chain_for(plan, groups, genesis=CHAIN_GENESIS, head=CHAIN_HEAD)
+    chain = _chain_for(plan, groups, genesis=CHAIN_GENESIS, head=CHAIN_HEAD, epoch=epoch)
     kwargs = dict(plan=plan, chain=chain, attempts=_by_sha(groups), resolver=_resolver(records))
     starts = [DAY_START - DAY + k * DAY for k in range(3)]
 

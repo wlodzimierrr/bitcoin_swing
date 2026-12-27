@@ -22,17 +22,21 @@ day's windows are fixed at their origin).
   its end session, summed in the owner's own order. The owner's summation, zero-AUM
   and reason-code rules are unchanged. When every cohort fund is active through the
   whole window, the result equals ``etf_flow_window`` with ``funds`` set to the cohort.
-- **The census scope** of one decision is, per planned fund, the 20-session window's
-  sessions inside its life and the epoch. Every earlier record of the fund belongs to
-  the scope too, as AUM evidence preceding the window (RR8). A record off the sessions
-  inside the window, or before its fund's first session, refuses the scope.
+- **The census scope** of one decision expects, per planned fund, the 20-session
+  window's sessions inside its life and the epoch. Every record of a planned fund dated
+  through the day before the decision is examined, the AUM evidence preceding the window
+  included (RR8): one dated off the epoch's sessions, or outside its fund's life, refuses
+  the scope wherever it falls (S4R1-3, S4R1-5). A fund the roster does not list is
+  audited out of scope and unused until a new roster version lists it (Q7, Q52). The
+  walk is the census's own, from the closure calendar and the decision's receipt; no
+  caller supplies one (S4R1-2).
 - **Fixed at origin (Q49).** Each daily decision's windows are derived once, under its
   own receipt, and sealed; a store of them, complete from the genesis, is verified by
   re-derivation. At a decision the current windows are fresh, and each earlier
-  publication day contributes the record of its own origin, the first decision whose
-  endpoint it is. Sessions are linked back through the walks the records themselves
-  made, so the history needs no other consultation. A later restatement never
-  rewrites an earlier day.
+  publication day of the epoch, from the current walk's own session list, contributes
+  the record of its own origin, the first decision whose endpoint it is; a day whose
+  origin refused contributes no windows, and the days before it still count (S4R1-4).
+  A later restatement never rewrites an earlier day.
 """
 
 from __future__ import annotations
@@ -200,9 +204,7 @@ def build_flow_record(flow: Any) -> dict[str, Any]:
         raise C.CaptureRefused(f"the owner refuses the ETF flow row: {exc}") from exc
     for name in ("available_at", "ingested_at"):
         record[name] = record[name].astimezone(UTC)
-    S.check_columns(_raw.etf_flows, record)
-    if record["aum_usd"] is not None and record["aum_usd"] < 0:  # the table's etf_flows_aum_usd_non_negative
-        raise C.CaptureRefused("an ETF flow's AUM is null or non-negative")
+    S.check_columns(_raw.etf_flows, record)  # the columns and the table's own CHECK constraints
     for name in C.IDENTITY_FIELDS[C.FAMILY_ETF]:
         if not record[name]:
             raise C.CaptureRefused(f"the ETF identity field {name} is empty")
@@ -336,33 +338,50 @@ def result_from_record(record: Any) -> EtfFlowFeatureResult | None:
 # ---------------------------------------------------------------------------
 
 
-def _checked(plan: Mapping[str, Any], walk: Any, roster: Any, decision: datetime) -> tuple[dict[str, Any], dict[str, Any]]:
-    walk = K.check_walk(walk, decision)
+def _examined_through(decision: datetime) -> datetime:
+    """The last date a decision's ETF census examines: the day before its own date, the
+    consulted range's end; a later date is not yet a completed session."""
+
+    return _midnight(decision.date() - _DAY)
+
+
+def _walk(plan: Mapping[str, Any], receipt: Mapping[str, Any], roster: Any, calendar: Any, decision: datetime) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The census's own walk, from the closure calendar and the decision's own receipt (S4R1-2)."""
+
     roster = validate_roster(roster)
     check_plan_roster(plan, roster)
-    return walk, roster
+    if not isinstance(calendar, K.ClosureCalendar):
+        raise C.CaptureRefused("ETF windows walk the closure calendar")
+    return calendar.walk(receipt, decision), roster
 
 
 def _scope_times(
     decision_time: datetime,
     *,
     plan: Mapping[str, Any],
+    receipt: Mapping[str, Any],
     epoch_genesis: datetime,
     declared_times_list: Sequence[datetime],
-    walk: Any,
-    roster: Any,
-) -> dict[str, tuple[datetime, ...]]:
-    walk, roster = _checked(plan, walk, roster, decision_time)
+    roster: Any = None,
+    calendar: Any = None,
+) -> C.IdentityScope:
+    through = _examined_through(decision_time)
+    if not C.plan_identities(plan, C.FAMILY_ETF):
+        return C.IdentityScope(times={}, examined_through=through)  # an audit: nothing expected (S4R1-6)
+    walk, roster = _walk(plan, receipt, roster, calendar, decision_time)
     lives = _lives(roster)
     sessions = K.walk_sessions(walk, _TWENTY)
-    return {
-        C.identity_sha256(C.FAMILY_ETF, identity): tuple(
-            _midnight(day)
-            for day in sessions
-            if _active(lives[identity["fund"]], day) and C.publication_date_in_epoch(_midnight(day), epoch_genesis)
-        )
-        for identity in C.plan_identities(plan, C.FAMILY_ETF)
-    }
+    return C.IdentityScope(
+        times={
+            C.identity_sha256(C.FAMILY_ETF, identity): tuple(
+                _midnight(day)
+                for day in sessions
+                if _active(lives[identity["fund"]], day) and C.publication_date_in_epoch(_midnight(day), epoch_genesis)
+            )
+            for identity in C.plan_identities(plan, C.FAMILY_ETF)
+        },
+        examined_through=through,
+    )
 
 
 def _verify(native_sha256: str, resolver: Any) -> C.VerifiedObservation:
@@ -389,13 +408,21 @@ def _run_scope(
     decision_time: datetime,
     resolver: Any,
     plan: Mapping[str, Any],
-    walk: Any,
-    roster: Any,
+    receipt: Mapping[str, Any],
+    roster: Any = None,
+    calendar: Any = None,
 ) -> C.ScopeResult:
-    walk, roster = _checked(plan, walk, roster, decision_time)
+    if not C.plan_identities(plan, C.FAMILY_ETF):
+        if natives:
+            raise C.CaptureRefused("an ETF record reached a scope that expects none")
+        return C.ScopeResult(C.SCOPE_SELECTED, None, (), (), ())
+    walk, roster = _walk(plan, receipt, roster, calendar, decision_time)
     lives = _lives(roster)
     planned = {C.identity_sha256(C.FAMILY_ETF, identity) for identity in C.plan_identities(plan, C.FAMILY_ETF)}
     sessions = K.walk_sessions(walk, _TWENTY)
+    epoch_sessions = {*K.history_sessions(walk), *sessions}
+    history_from = date.fromisoformat(walk["history_from"])
+    last = date.fromisoformat(walk["consulted_end"])
     endpoint = date.fromisoformat(walk["endpoint"])
     distinct = {native[C.DIGEST_FIELD]: native for native in natives}  # one record named twice is one row
     by_key: dict[tuple[Any, ...], tuple[EtfFlow, dict[str, Any]]] = {}
@@ -406,10 +433,10 @@ def _run_scope(
         if C.identity_sha256(C.FAMILY_ETF, {name: record[name] for name in C.IDENTITY_FIELDS[C.FAMILY_ETF]}) not in planned:
             raise C.CaptureRefused("an ETF flow of an identity the plan does not name reached its selector")
         day = flow.observation_date
-        if sessions[0] <= day <= endpoint and day not in sessions:
-            off_schedule.append(sha)
-        if day < lives[flow.fund][0]:
-            outside.append(sha)  # a launch needs a new roster version before use (Q7)
+        if history_from <= day <= last and day not in epoch_sessions:
+            off_schedule.append(sha)  # off the epoch's sessions, before or inside the window (S4R1-3)
+        if not _active(lives[flow.fund], day):
+            outside.append(sha)  # a launch or a closure needs a new roster version before use (Q7, S4R1-5)
         key = _raw_key(flow)
         if key in by_key:
             raise C.CaptureRefused(f"{S.CAUSE_KEY_COLLISION}: two ETF flow rows share one raw primary key")
@@ -446,7 +473,9 @@ def _run_scope(
     )
 
 
-ETF_ADAPTER = C.FamilyAdapter(C.FAMILY_ETF, _scope_times, _verify, _run_scope, (), _eligible, C._floor_day, per_identity=True)
+ETF_ADAPTER = C.register_companion(
+    C.FamilyAdapter(C.FAMILY_ETF, _scope_times, _verify, _run_scope, (), _eligible, C._floor_day, per_identity=True)
+)
 
 
 # ---------------------------------------------------------------------------
@@ -508,12 +537,12 @@ def derive_etf_decision(
         "walk": None,
     }
     try:
-        walk = calendar.walk(receipt["ledger_head_sha256"], decision)
+        walk = calendar.walk(receipt, decision)
     except K.CalendarRefused as exc:
         return C._sealed({**record, "outcome": OUTCOME_REFUSED, "reason": exc.reason})
     census = C.run_census(
         family=C.FAMILY_ETF, plan=plan, chain=chain, cutoff=decision, attempts=attempts, resolver=resolver,
-        scope_arguments={"walk": walk, "roster": roster}, adapter=ETF_ADAPTER,
+        scope_arguments={"calendar": calendar, "roster": roster}, adapter=ETF_ADAPTER,
     )
     five = twenty = None
     if not census.scope.refused:
@@ -642,9 +671,9 @@ def publication_days(
 
     - Every daily decision from the genesis's first through the day before must have a
       fixed record (Q33), each bound to the receipt the chain holds at its decision.
-    - Each session's predecessor comes from a walk a record made; the history runs back
-      to the first session whose origin is at or after the genesis, or to a gap no walk
-      spans (a refusal longer than the 20-session window), where it ends.
+    - The days are the current walk's own sessions of the epoch, its first publication
+      date through the endpoint, so the history runs to the epoch's start across any
+      refusal, however long (S4R1-4).
     - A day whose origin record refused contributes no windows; it is never inferred.
     """
 
@@ -671,20 +700,14 @@ def publication_days(
         instant += _DAY
     if now["outcome"] == OUTCOME_REFUSED:
         return ()
-    previous: dict[date, date] = {}
-    for walk in [now["walk"], *(record["walk"] for record in visible.values() if record["outcome"] == OUTCOME_DERIVED)]:
-        sessions = K.walk_sessions(walk, _TWENTY)
-        for earlier, later in zip(sessions, sessions[1:]):
-            if previous.setdefault(later, earlier) != earlier:
-                raise C.CaptureRefused("two walks disagree on a session's predecessor")
     endpoint = date.fromisoformat(now["walk"]["endpoint"])
     days = [(endpoint, result_from_record(now["five_day"]), result_from_record(now["twenty_day"]))]
-    session = endpoint
-    while session in previous:
-        session = previous[session]
+    for session in reversed(K.history_sessions(now["walk"])):
+        if session >= endpoint:
+            continue
         at = origin(session)
-        if at < chain.genesis_cutoff:
-            break
+        if at < chain.genesis_cutoff:  # pragma: no cover - the walk's history starts at the epoch
+            raise C.CaptureRefused("the walk's history reaches before the epoch")
         record = visible[at]
         if record["outcome"] == OUTCOME_REFUSED:
             days.append((session, None, None))
@@ -722,6 +745,25 @@ def etf_inputs(*, roster: Mapping[str, Any], fixed: FixedEtfDecisions) -> EtfInp
     return EtfInputs(json.dumps(roster, sort_keys=True), fixed, _mint=_INPUTS_MINT)
 
 
+def audit_etf(
+    *,
+    decision_time: datetime,
+    plan: Mapping[str, Any],
+    chain: C.VerifiedReceiptChain,
+    attempts: Mapping[str, Mapping[str, Any]],
+    resolver: Any,
+) -> C.CensusResult:
+    """The ETF census of a plan without ETF entries: nothing expected, every attempt
+    labelled with the family or claiming its keys audited (S4R1-6)."""
+
+    if C.plan_identities(plan, C.FAMILY_ETF):
+        raise C.CaptureRefused("a plan with ETF entries derives its windows, not an audit")
+    return C.run_census(
+        family=C.FAMILY_ETF, plan=plan, chain=chain, cutoff=_daily(decision_time), attempts=attempts,
+        resolver=resolver, scope_arguments={}, adapter=ETF_ADAPTER,
+    )
+
+
 def etf_contract() -> dict[str, Any]:
     return C._sealed(
         {
@@ -736,6 +778,8 @@ def etf_contract() -> dict[str, Any]:
             "outcomes": [OUTCOME_DERIVED, OUTCOME_REFUSED],
             "record_choice": "btc_predictor.features.flow._latest_available_flows_by_fund_date",
             "refusal_causes": [CAUSE_OUTSIDE_LIFE, S.CAUSE_KEY_COLLISION, S.CAUSE_OFF_SCHEDULE],
+            "unplanned_rule": "a fund the roster does not list is audited out of scope and unused until a new "
+            "roster version lists it (Q7, Q52)",
             "roster_fund_fields": list(FUND_FIELDS),
             "roster_schema_version": ROSTER_VERSION,
             "schema_version": ETF_CONTRACT_VERSION,

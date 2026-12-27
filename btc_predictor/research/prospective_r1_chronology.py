@@ -1122,9 +1122,16 @@ class ChainInputSource:
         generic = self._select(C.FAMILY_GENERIC, decision)
         selections = {**families["selections"], C.FAMILY_GENERIC: generic}
         current = families["current_etf"]
+        audit = None
+        if self._etf is None:  # S4R1-6: a plan without ETF entries still audits every ETF attempt
+            try:
+                audit = E.audit_etf(decision_time=decision, **self._evidence_kwargs()).as_record()[C.DIGEST_FIELD]
+            except C.CaptureRefused as exc:
+                raise ChronologyRefused(f"the ETF audit refuses: {exc}") from exc
         return M.sealed(
             {
                 "current_etf_sha256": None if current is None else current[C.DIGEST_FIELD],
+                "etf_audit_census_sha256": audit,
                 "decision_time": decision,
                 "etf_days": [day.observation_date for day in families["etf_days"]],
                 "fixed_etf_sha256s": [] if self._etf is None else sorted(

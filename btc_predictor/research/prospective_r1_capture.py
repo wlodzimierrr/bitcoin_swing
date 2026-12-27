@@ -692,9 +692,39 @@ class FamilyAdapter:
     selector_eligible: Callable[[Mapping[str, Any], datetime], bool]
     grid_floor: Callable[[datetime], datetime]
     # stage 4: a family whose plan entries carry their own schedules. Its scope is per
-    # identity, {identity sha: expected times}, and its scope and selector read the
-    # census's own validated, chain-bound plan, never one a caller supplies.
+    # identity (an IdentityScope), and its scope and selector read the census's own
+    # validated, chain-bound plan and the decision's own receipt, never ones a caller supplies.
     per_identity: bool = False
+    # stage 4: for a selector whose outputs are its selected records one for one, the
+    # rule that an output is the named record's own (S4R1-2)
+    binds_output: Callable[[Mapping[str, Any], Any], bool] | None = None
+
+
+@dataclass(frozen=True)
+class IdentityScope:
+    """A per-identity scope (stage 4): each planned identity's expected times, and the
+    latest declared time at which a planned identity's record is still examined.
+
+    Every record of a planned identity declaring a time at or before ``examined_through``
+    belongs to the scope, so its selector sees and judges each one: an off-schedule record
+    refuses wherever it falls, never only up to the last expected key (S4R1-5, Q52)."""
+
+    times: Mapping[str, Sequence[datetime]]
+    examined_through: datetime
+
+
+# stage 4: each companion module registers its family's one adapter; the census takes
+# no other, so no caller can substitute a selector (S4R1-2)
+_COMPANIONS: dict[str, FamilyAdapter] = {}
+
+
+def register_companion(adapter: FamilyAdapter) -> FamilyAdapter:
+    if not isinstance(adapter, FamilyAdapter) or adapter.family not in FAMILIES or adapter.family in FAMILY_ADAPTERS_WIRED:
+        raise CaptureRefused("a companion adapter serves one family this module does not wire")
+    existing = _COMPANIONS.setdefault(adapter.family, adapter)
+    if existing is not adapter:
+        raise CaptureRefused(f"{adapter.family} already has its companion adapter")
+    return adapter
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -935,6 +965,7 @@ NATIVE_SCHEMA_FAMILIES: dict[str, str] = {
 }
 
 
+FAMILY_ADAPTERS_WIRED = (FAMILY_CVD, FAMILY_MARKET_CAP)
 FAMILY_ADAPTERS: dict[str, FamilyAdapter] = {
     FAMILY_CVD: FamilyAdapter(
         FAMILY_CVD, cvd_scope_times, _verify_cvd, _run_cvd_scope,
@@ -1053,13 +1084,17 @@ def run_census(
     elif not isinstance(adapter, FamilyAdapter) or adapter.family != family or family in FAMILY_ADAPTERS:
         # a companion module's adapter serves only its own family, never one wired here
         raise CaptureRefused(f"the supplied adapter is not a companion adapter for {family}")
+    elif _COMPANIONS.get(family) is not adapter:
+        # only the companion module's own registered adapter, never a substitute (S4R1-2)
+        raise CaptureRefused(f"the supplied adapter is not {family}'s registered companion adapter")
     plan = validate_capture_plan(copy.deepcopy(dict(plan)))
     if chain.capture_plan_sha256 != plan[DIGEST_FIELD]:
         raise CaptureRefused("the census plan is not the plan the receipt chain binds")
     decision = _require_decision_instant(cutoff)
     arguments = dict(scope_arguments)
-    if adapter.per_identity and "plan" in arguments:
-        raise CaptureRefused("a per-identity scope reads the census's own plan, never a supplied one")
+    if adapter.per_identity and {"plan", "receipt"} & set(arguments):
+        raise CaptureRefused("a per-identity scope reads the census's own plan and receipt, never supplied ones")
+    own = {"plan": plan, "receipt": chain.receipt_at(decision)} if adapter.per_identity else {}
 
     # 1. trusted admission; every admitted attempt is considered, whatever its label
     admitted_all: list[dict[str, Any]] = []
@@ -1091,21 +1126,20 @@ def run_census(
     # 3. the family's certified scope, derived once (S1-2), and the keys it maps to
     declared_times_list = [t for t in (declared_slot(sha) for sha in declared) if t is not None]
     if adapter.per_identity:
-        # stage 4: each identity's own expected times, from the census's own plan
-        per_identity = _per_identity_scope(
-            adapter.scope_times(
-                decision, plan=plan, epoch_genesis=chain.genesis_cutoff,
-                declared_times_list=declared_times_list, **arguments,
-            ),
-            plan,
-            family,
-        )
+        # stage 4: each identity's own expected times, from the census's own plan and receipt
+        try:
+            raw_scope = adapter.scope_times(
+                decision, epoch_genesis=chain.genesis_cutoff, declared_times_list=declared_times_list,
+                **copy.deepcopy(own), **arguments,
+            )
+        except TypeError as exc:
+            raise CaptureRefused(f"the scope arguments do not fit the {family} scope: {exc}") from exc
+        per_identity, examined_through = _per_identity_scope(raw_scope, plan, family, decision)
         keys = {
             key_id(family, identity, time): (identity, time)
             for identity in plan_identities(plan, family)
             for time in per_identity.get(identity_sha256(family, identity), ())
         }
-        last_slot = {sha: times[-1] for sha, times in per_identity.items() if times}
         scope_time_set: set[datetime] = set()
     else:
         scope_times = adapter.scope_times(
@@ -1116,21 +1150,20 @@ def run_census(
         )
         keys = expected_keys(plan, family, scope_times)
         scope_time_set = set(scope_times)
-        last_slot = {}
+        examined_through = None
 
     def declares_scope_slot(sha: str) -> bool:
         """A native record declaring one of the scope's slots. Per identity (stage 4),
-        a record of a planned identity belongs to the scope up to that identity's last
-        expected time, so its selector sees every record a raw read would, and judges
-        an off-schedule one itself."""
+        every record of a planned identity declaring a time at or before the scope's
+        examination bound belongs to it, so its selector sees every record a raw read
+        would and judges an off-schedule one itself (S4R1-5, Q52)."""
 
-        slot = declared_slot(sha)
+        slot = declared_slot(sha)  # None unless a planned identity declares it
         if slot is None:
             return False
         if not adapter.per_identity:
             return slot in scope_time_set
-        last = last_slot.get(identity_sha256(family, declared[sha][0]))
-        return last is not None and slot <= last
+        return slot <= examined_through
 
     # each native record's own origin, by its own schema and family, whichever
     # family's scope it claims (Q32, S2R2-1)
@@ -1237,8 +1270,7 @@ def run_census(
     else:
         natives.sort(key=lambda native: native[DIGEST_FIELD])
         try:
-            own_plan = {"plan": copy.deepcopy(plan)} if adapter.per_identity else {}
-            scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **own_plan, **arguments)
+            scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **copy.deepcopy(own), **arguments)
         except _NATIVE_FAILURES as exc:
             owner_error = isinstance(
                 exc, (_v1.ProspectiveCorpusError, _source_integrity.ProspectiveSourceIntegrityError)
@@ -1266,6 +1298,11 @@ def run_census(
             candidates = [sha for sha in candidates if sha == named[position]]
         if len(set(candidates)) != 1:
             raise CaptureRefused("a selected output does not identify exactly one native record")
+        if named is not None and adapter.binds_output is not None:
+            # and the output must be that record's own, never a tied revision's (S4R1-2)
+            record = next(native for native in natives if native[DIGEST_FIELD] == candidates[0])
+            if len(scope.outputs) != len(scope.selected) or not adapter.binds_output(record, scope.outputs[position]):
+                raise CaptureRefused("a selected output is not the named native record's own")
         selected_shas.append(candidates[0])
 
     # 3. labels, for evidence only
@@ -1338,23 +1375,27 @@ def run_census(
 
 
 def _per_identity_scope(
-    raw: Any, plan: Mapping[str, Any], family: str
-) -> dict[str, tuple[datetime, ...]]:
+    raw: Any, plan: Mapping[str, Any], family: str, decision: datetime
+) -> tuple[dict[str, tuple[datetime, ...]], datetime]:
     """A per-identity scope, checked: each key is one of the family's plan identities,
-    each value its expected times, UTC, ascending and unique (stage 4)."""
+    each value its expected times, UTC, ascending, unique and examined; the examination
+    bound is no later than the decision (stage 4)."""
 
-    if not isinstance(raw, Mapping):
+    if type(raw) is not IdentityScope or not isinstance(raw.times, Mapping):
         raise CaptureRefused(f"a per-identity {family} scope maps identities to their times")
+    through = _utc(raw.examined_through, "examination bound")
+    if through > decision:
+        raise CaptureRefused(f"a per-identity {family} scope examines no record after its decision")
     planned = {identity_sha256(family, identity) for identity in plan_identities(plan, family)}
     scope: dict[str, tuple[datetime, ...]] = {}
-    for sha, times in raw.items():
+    for sha, times in raw.times.items():
         if sha not in planned:
             raise CaptureRefused(f"a per-identity {family} scope names an identity the plan does not")
         checked = tuple(_utc(time, "scope time") for time in times)
-        if list(checked) != sorted(set(checked)):
-            raise CaptureRefused(f"a per-identity {family} scope's times are not ascending and unique")
+        if list(checked) != sorted(set(checked)) or any(time > through for time in checked):
+            raise CaptureRefused(f"a per-identity {family} scope's times are not ascending, unique and examined")
         scope[sha] = checked
-    return scope
+    return scope, through
 
 
 def _declared(
@@ -1378,7 +1419,8 @@ def _declared(
     # identity, never this one's, though its fields may coincide (funding and open
     # interest name one venue's instrument alike); its family is its own schema's, as
     # its origin's is. A record of no registered schema is read by its fields.
-    own_family = NATIVE_SCHEMA_FAMILIES.get(native.get("schema_version"))
+    schema = native.get("schema_version")
+    own_family = NATIVE_SCHEMA_FAMILIES.get(schema) if isinstance(schema, str) else None  # S4R1-8: typed
     if own_family is not None and own_family != family:
         return None, None
     identity: dict[str, Any] | None = {field: native.get(field) for field in IDENTITY_FIELDS[family]}

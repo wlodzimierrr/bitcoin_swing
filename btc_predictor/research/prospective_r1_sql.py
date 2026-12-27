@@ -12,13 +12,17 @@ The families are funding, open interest, futures basis and perp volume, through
   table holds it, sealed. It is built from the owner's own row type and replays
   only by rebuilding from it. Each value must be one the certified column holds
   exactly: a string within its length, a Decimal within its precision and scale,
-  a UTC instant. A futures expiry, part of the basis identity, is held as UTC text
-  so the plan can name it.
+  a UTC instant, and the row must satisfy the table's own CHECK constraints
+  (S4R1-9). A futures expiry, part of the basis identity, is held as UTC text so
+  the plan can name it.
 - **The scope** is per identity, from each plan entry's own schedule: every
   scheduled observation from the epoch's first through the decision (the
   certified query's ``observation_time <= decision``), and for a futures contract
-  through its expiry. A record of a planned identity off its schedule refuses the
-  scope; two records under one raw primary key refuse it, as the raw table would.
+  through its expiry. Every record of a planned identity observed at or before the
+  decision is examined, and one off its schedule refuses the scope wherever it falls
+  (S4R1-5); two records under one raw primary key refuse it, as the raw table would.
+  A record of an identity the plan does not name is audited out of scope, as in
+  stages 1-3 (Q52).
 - **The query.** The certified ``Select`` builders run unchanged on in-memory
   SQLite. The certified ``raw`` schema is attached as an in-memory database named
   ``raw``, and its table is created from the certified ``Table`` object and filled
@@ -132,8 +136,51 @@ def fits_numeric(value: Any, precision: int, scale: int) -> bool:
     return exponent >= -scale and len(digits) + exponent <= precision - scale
 
 
+# The certified raw tables' CHECK constraints, restated by name and text; a test holds
+# them equal to the tables' own, so a changed constraint is never silently skipped (S4R1-9).
+TABLE_CHECKS: dict[str, dict[str, tuple[str, Callable[[Mapping[str, Any]], bool]]]] = {
+    "funding_rates": {
+        "ck_funding_rates_funding_interval_hours_positive": (
+            "funding_interval_hours > 0", lambda row: row["funding_interval_hours"] > 0,
+        ),
+    },
+    "open_interest": {
+        "ck_open_interest_open_interest_non_negative": ("open_interest >= 0", lambda row: row["open_interest"] >= 0),
+    },
+    "futures_basis": {},
+    "perp_volume": {
+        "ck_perp_volume_perp_volume_non_negative": ("volume >= 0", lambda row: row["volume"] >= 0),
+        "ck_perp_volume_perp_volume_notional_usd_non_negative": (
+            "notional_usd is null or notional_usd >= 0", lambda row: row["notional_usd"] is None or row["notional_usd"] >= 0,
+        ),
+    },
+    "etf_flows": {
+        "ck_etf_flows_etf_flows_aum_usd_non_negative": (
+            "aum_usd is null or aum_usd >= 0", lambda row: row["aum_usd"] is None or row["aum_usd"] >= 0,
+        ),
+    },
+    "generic_series": {
+        "ck_generic_series_generic_series_type_valid": (
+            "series_type in ('macro', 'liquidity', 'onchain', 'market_proxy')",
+            lambda row: row["series_type"] in ("macro", "liquidity", "onchain", "market_proxy"),
+        ),
+    },
+}
+
+
+def table_check_texts(table: Table) -> dict[str, str]:
+    """The table's own CHECK constraints, by name and SQL text."""
+
+    return {
+        constraint.name: str(constraint.sqltext)
+        for constraint in table.constraints
+        if constraint.__class__.__name__ == "CheckConstraint"
+    }
+
+
 def check_columns(table: Table, record: Mapping[str, Any], *, text_times: Sequence[str] = ()) -> None:
-    """Every column of the certified table, each value one the column holds exactly."""
+    """Every column of the certified table, each value one the column holds exactly, and
+    the table's own CHECK constraints."""
 
     if set(record) != {column.name for column in table.columns}:
         raise C.CaptureRefused(f"a {table.name} row does not carry exactly the table's columns")
@@ -163,6 +210,12 @@ def check_columns(table: Table, record: Mapping[str, Any], *, text_times: Sequen
                 raise C.CaptureRefused(f"the {table.name} column {column.name} is a string of at most {kind.length}")
         else:  # pragma: no cover - every certified column is one of the kinds above
             raise C.CaptureRefused(f"the {table.name} column {column.name} has an unknown type")
+    checks = TABLE_CHECKS.get(table.name)
+    if checks is None or {name: text for name, (text, _) in checks.items()} != table_check_texts(table):
+        raise C.CaptureRefused(f"the {table.name} table's CHECK constraints are not the restated ones")
+    for name, (text, holds) in sorted(checks.items()):
+        if not holds(record):
+            raise C.CaptureRefused(f"the {table.name} row fails its CHECK constraint {name} ({text})")
 
 
 def build_row_record(family: str, row: Any) -> dict[str, Any]:
@@ -279,7 +332,7 @@ def _entries(plan: Mapping[str, Any], family: str) -> list[dict[str, Any]]:
 
 
 def _identity_times(
-    family: str, entry: Mapping[str, Any], *, decision: datetime, genesis: datetime, calendar: Any, head: str | None
+    family: str, entry: Mapping[str, Any], *, decision: datetime, genesis: datetime, calendar: Any, receipt: Mapping[str, Any]
 ) -> tuple[datetime, ...]:
     spec = _spec(family)
     schedule, identity = entry["schedule"], entry["identity"]
@@ -294,13 +347,10 @@ def _identity_times(
             raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
         first = (floor + timedelta(days=1)).date() if _midnight(floor.date()) <= floor else floor.date()
         last = through.date()
+        head = calendar.head_of(receipt)  # the census's own receipt, of the calendar's epoch (Q51)
         times = () if first > last else tuple(_midnight(day) for day in calendar.sessions(head, first, last)[1])
     epoch_rule = C.EPOCH_GRIDS[family][1]
     return tuple(time for time in times if epoch_rule(time, genesis))
-
-
-def _decision_head(chain: C.VerifiedReceiptChain, decision: datetime) -> str:
-    return chain.receipt_at(decision)["ledger_head_sha256"]
 
 
 # ---------------------------------------------------------------------------
@@ -313,18 +363,21 @@ def _scope_times(family: str) -> Callable[..., dict[str, tuple[datetime, ...]]]:
         decision_time: datetime,
         *,
         plan: Mapping[str, Any],
+        receipt: Mapping[str, Any],
         epoch_genesis: datetime,
         declared_times_list: Sequence[datetime],
         calendar: Any = None,
-        head: str | None = None,
-    ) -> dict[str, tuple[datetime, ...]]:
+    ) -> C.IdentityScope:
         check_plan(plan)
-        return {
-            C.identity_sha256(family, entry["identity"]): _identity_times(
-                family, entry, decision=decision_time, genesis=epoch_genesis, calendar=calendar, head=head
-            )
-            for entry in _entries(plan, family)
-        }
+        return C.IdentityScope(
+            times={
+                C.identity_sha256(family, entry["identity"]): _identity_times(
+                    family, entry, decision=decision_time, genesis=epoch_genesis, calendar=calendar, receipt=receipt
+                )
+                for entry in _entries(plan, family)
+            },
+            examined_through=decision_time,  # the certified query's observation_time <= decision
+        )
 
     return scope_times
 
@@ -399,8 +452,8 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
         decision_time: datetime,
         resolver: Any,
         plan: Mapping[str, Any],
+        receipt: Mapping[str, Any],
         calendar: Any = None,
-        head: str | None = None,
     ) -> C.ScopeResult:
         distinct = {native[C.DIGEST_FIELD]: native for native in natives}  # one record named twice is one row
         by_identity = {C.identity_sha256(family, entry["identity"]): entry for entry in _entries(plan, family)}
@@ -411,11 +464,11 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
             if entry is None:
                 raise C.CaptureRefused(f"a {family} row of an identity the plan does not name reached its selector")
             replayed.append((sha, row, record, entry))
-        sessions = _publication_sessions(family, replayed, calendar=calendar, head=head)
+        sessions = _publication_sessions(family, replayed, calendar=calendar, receipt=receipt)
         originals: dict[tuple[Any, ...], tuple[Any, dict[str, Any]]] = {}
         off_schedule: list[str] = []
         for sha, row, record, entry in replayed:
-            if not _scheduled(entry, record["observation_time"], sessions):
+            if not _scheduled(family, entry, record["observation_time"], sessions):
                 off_schedule.append(sha)
             key = primary_key(family, record)
             if key in originals:
@@ -448,7 +501,8 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
 
 
 def _publication_sessions(
-    family: str, replayed: Sequence[tuple[str, Any, Mapping[str, Any], Mapping[str, Any]]], *, calendar: Any, head: str | None
+    family: str, replayed: Sequence[tuple[str, Any, Mapping[str, Any], Mapping[str, Any]]], *, calendar: Any,
+    receipt: Mapping[str, Any],
 ) -> frozenset[date]:
     """The sessions among the publication-day records' dates, in one consultation of the
     range the scope already consulted whole."""
@@ -464,19 +518,32 @@ def _publication_sessions(
         return frozenset()
     if not isinstance(calendar, K.ClosureCalendar):
         raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
-    return frozenset(calendar.sessions(head, days[0], days[-1])[1])
+    return frozenset(calendar.sessions(calendar.head_of(receipt), days[0], days[-1])[1])
 
 
-def _scheduled(entry: Mapping[str, Any], observation_time: datetime, sessions: frozenset[date]) -> bool:
+def _scheduled(family: str, entry: Mapping[str, Any], observation_time: datetime, sessions: frozenset[date]) -> bool:
     schedule = entry["schedule"]
+    for name in _spec(family).text_times:
+        if observation_time > C._parse(entry["identity"][name]):
+            return False  # a futures contract is observed through its expiry, never after
     if schedule["kind"] == C.SCHEDULE_INTERVAL:
         return on_interval(schedule, observation_time)
     return observation_time == _midnight(observation_time.date()) and observation_time.date() in sessions
 
 
+def _binds_output(family: str) -> Callable[[Mapping[str, Any], Any], bool]:
+    def binds(record: Mapping[str, Any], output: Any) -> bool:
+        return row_from_record(family, record) == output  # the output is the named record's own row (S4R1-2)
+
+    return binds
+
+
 ADAPTERS: dict[str, C.FamilyAdapter] = {
-    family: C.FamilyAdapter(
-        family, _scope_times(family), _verify(family), _run_scope(family), (), _eligible, C._exact, per_identity=True
+    family: C.register_companion(
+        C.FamilyAdapter(
+            family, _scope_times(family), _verify(family), _run_scope(family), (), _eligible, C._exact,
+            per_identity=True, binds_output=_binds_output(family),
+        )
     )
     for family in FAMILIES
 }
@@ -517,17 +584,16 @@ def select_family(
 ) -> FamilySelection:
     """The certified query's rows at one decision, through the capture census.
 
-    A family the plan names no entry for has nothing expected and nothing selected. A
-    refused scope hands its owner nothing, so the owner reports the input missing
-    (RR1, Q6). A publication-day scope past the closure table's coverage refuses, typed.
+    A family the plan names no entry for has nothing expected and nothing selected; its
+    census still runs, so every attempt labelled with it is audited (S4R1-6). A refused
+    scope hands its owner nothing, so the owner reports the input missing (RR1, Q6). A
+    publication-day scope past the closure table's coverage refuses, typed.
     """
 
     decision = C._require_decision_instant(decision_time)
-    if not C.plan_identities(plan, family):
-        return FamilySelection(family, None, (), None)
     arguments: dict[str, Any] = {}
     if any(entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY for entry in _entries(plan, family)):
-        arguments = {"calendar": calendar, "head": _decision_head(chain, decision)}
+        arguments = {"calendar": calendar}
     try:
         census = C.run_census(
             family=family, plan=copy.deepcopy(dict(plan)), chain=chain, cutoff=decision, attempts=attempts,
@@ -560,6 +626,8 @@ def sql_projection_contract() -> dict[str, Any]:
             "refusal_causes": [CAUSE_KEY_COLLISION, CAUSE_OFF_SCHEDULE, CAUSE_TABLE_CONSTRAINT],
             "revision_order": "Unicode code point (SQLite BINARY, PostgreSQL C)",
             "row_order": "ascending primary key, in the raw table's own key order",
+            "table_checks": {table: {name: text for name, (text, _) in checks.items()} for table, checks in sorted(TABLE_CHECKS.items())},
+            "unplanned_rule": "a record of an identity the plan does not name is audited out of scope (Q52)",
             "schema_version": SQL_PROJECTION_VERSION,
         }
     )

@@ -16,18 +16,24 @@ the endpoint search as well as the 5- and 20-session walk).
 - **A session** is a weekday that is not an ``ALL_VENUES_CLOSED`` row. A
   ``VENUE_DISAGREEMENT`` row inside a consulted range refuses it, as T2's own
   decision-time lookup does.
+- **One epoch (Q51).** A capture chain's epoch id is its ledger epoch's id: the
+  calendar serves only a chain and a receipt of its own epoch.
 - **The walk.** The endpoint is the most recent session before the decision's
   UTC date. The 5- and 20-session windows walk back from it with the flow owner's
-  own ``_trailing_publication_dates``, given the table's closures. The consulted
-  range is exactly the 20-session window's first session through the day before
-  the decision's date, and the walk binds the version selected for that range.
+  own ``_trailing_publication_dates``, given the table's closures. The walk also
+  lists every session from the epoch's first publication date through the
+  endpoint, the history a decision reads (Q49, S4R1-3, S4R1-4). The consulted range
+  is exactly the earlier of the 20-session window's first session and the epoch's
+  first publication date, through the day before the decision's date, and the walk
+  binds the version selected for that range. Its search never reaches before the
+  epoch's admissible coverage, so a covered walk never refuses (S4R1-7).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import InitVar, dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from btc_predictor.features import flow as _flow
@@ -77,8 +83,11 @@ class ClosureCalendar:
             raise C.CaptureRefused("a closure calendar comes only from closure_calendar")
 
     def check_chain(self, chain: C.VerifiedReceiptChain) -> None:
-        """Every receipt's ledger head is a prefix of this ledger, never regressing (Q26)."""
+        """The chain is of this calendar's epoch (Q51), and every receipt's ledger head is a
+        prefix of this ledger, never regressing (Q26)."""
 
+        if chain.epoch_id != self.epoch:
+            raise C.CaptureRefused(f"the receipt chain's epoch {chain.epoch_id} is not the calendar's {self.epoch} (Q51)")
         try:
             L.verify_receipt_ledger_heads(self._ledger, chain.ledger_heads)
         except L.LedgerRefused as exc:
@@ -102,33 +111,67 @@ class ClosureCalendar:
         days = (start + offset * _DAY for offset in range((end - start).days + 1))
         return release, tuple(day for day in days if day.weekday() < 5 and day not in closed)
 
-    def walk(self, head: str, decision_time: datetime) -> dict[str, Any]:
-        """The endpoint and the 5- and 20-session windows of one daily decision, sealed."""
+    def head_of(self, receipt: Mapping[str, Any]) -> str:
+        """A receipt's ledger head, once the receipt is shown to be of this epoch (Q51)."""
+
+        if receipt.get("epoch_id") != self.epoch:
+            raise C.CaptureRefused(f"the receipt's epoch {receipt.get('epoch_id')} is not the calendar's {self.epoch} (Q51)")
+        return receipt["ledger_head_sha256"]
+
+    def _coverage_floor(self, head: str) -> date:
+        try:
+            visible = self._ledger.releases[: self._ledger.prefix_length(head)]
+        except L.LedgerRefused as exc:
+            raise C.CaptureRefused(f"the decision's ledger head cannot select a closure table: {exc}") from exc
+        starts = [release.coverage_start for release in visible if release.epoch == self.epoch]
+        if not starts:
+            raise C.CaptureRefused(f"epoch {self.epoch} is not open in the bound ledger")
+        return min(starts)
+
+    def walk(self, receipt: Mapping[str, Any], decision_time: datetime) -> dict[str, Any]:
+        """The endpoint, the 5- and 20-session windows and the epoch's sessions of one daily
+        decision, under the decision's own receipt, sealed."""
 
         decision = C._require_decision_instant(decision_time)
+        if receipt.get("cutoff") != C._iso(decision):
+            raise C.CaptureRefused("a walk reads the decision's own receipt")
+        head = self.head_of(receipt)
+        genesis = decision - receipt["sequence"] * C.RECEIPT_INTERVAL
+        first = first_publication_date(genesis)
         last = decision.date() - _DAY  # the endpoint precedes the decision's own date (Q2)
-        span = 2 * 7 * (_LONGEST // 5 + 2)
+        floor = self._coverage_floor(head)
+        low = max(floor, min(first, last - _LONGEST * 2 * _DAY))
         while True:
             # walk over a range wide enough to hold the whole 20-session window; a walk
-            # reaching below it would read unfetched dates as open, so it widens instead
-            low = last - span * _DAY
+            # reaching below it would read unfetched dates as open, so it widens, but never
+            # below the epoch's admissible coverage, so a covered walk never refuses (S4R1-7)
             sessions = _walk_from(self._consult(head, low, last)[1], last)
             if sessions[0] >= low:
                 break
-            span *= 2
-        consulted_start = sessions[0]
+            if low <= floor:
+                raise CalendarRefused(REASON_BEYOND_COVERAGE, f"the 20-session window before {last.isoformat()} reaches past {floor.isoformat()}")
+            low = max(floor, low - (last - low))
+        consulted_start = min(sessions[0], first)
         # the exact consulted range binds its own version and must reproduce the walk
         release, rows = self._consult(head, consulted_start, last)
         _refuse_disagreement(rows, consulted_start, last)
         if _walk_from(rows, last) != sessions:
             raise C.CaptureRefused("the closure table's versions disagree on the consulted range")
+        endpoint = sessions[-1]
+        closed = {day for day, agreement in rows.items() if agreement == _t2.ALL_VENUES_CLOSED}
+        history = [
+            day for day in (first + offset * _DAY for offset in range((endpoint - first).days + 1))
+            if day.weekday() < 5 and day not in closed
+        ]
         return C._sealed(
             {
                 "consulted_end": last.isoformat(),
                 "consulted_start": consulted_start.isoformat(),
                 "decision_time": C._iso(decision),
                 "definition_sha256": release.definition_sha256,
-                "endpoint": sessions[-1].isoformat(),
+                "endpoint": endpoint.isoformat(),
+                "history_from": first.isoformat(),
+                "history_sessions": [day.isoformat() for day in history],
                 "ledger_entry_sha256": release.entry_sha256,
                 "ledger_epoch": self.epoch,
                 "ledger_head_sha256": head,
@@ -137,6 +180,16 @@ class ClosureCalendar:
                 "sessions": {str(count): [day.isoformat() for day in sessions[-count:]] for count in WINDOW_SESSIONS},
             }
         )
+
+
+def first_publication_date(genesis: datetime) -> date:
+    """The epoch's first publication date: the first whose origin, the daily decision
+    five minutes after it closes, is at or after the genesis (Q32, Q49)."""
+
+    day = C._utc(genesis, "epoch genesis").date() - _DAY
+    while not C.publication_date_in_epoch(datetime(day.year, day.month, day.day, tzinfo=timezone.utc), genesis):
+        day += _DAY
+    return day
 
 
 def _walk_from(rows: Mapping[date, str], last: date) -> tuple[date, ...]:
@@ -221,7 +274,8 @@ def genesis_calendar() -> ClosureCalendar:
 
 
 def check_walk(walk: Any, decision_time: datetime) -> dict[str, Any]:
-    """A sealed walk of this decision, with its windows nested as the walk makes them."""
+    """A sealed walk of this decision: its windows nested as the walk makes them, and its
+    epoch's sessions ending at its endpoint."""
 
     sealed = C._check_sealed(walk, WALK_VERSION, "publication walk")
     if sealed.get("decision_time") != C._iso(decision_time):
@@ -235,11 +289,21 @@ def check_walk(walk: Any, decision_time: datetime) -> dict[str, Any]:
     for count in WINDOW_SESSIONS:
         if [date.fromisoformat(day) for day in sessions[str(count)]] != longest[-count:]:
             raise C.CaptureRefused("a publication walk's shorter window is not the longer one's end")
+    first = date.fromisoformat(sealed["history_from"])
+    history = [date.fromisoformat(day) for day in sealed["history_sessions"]]
+    if history != sorted(set(history)) or any(not first <= day <= longest[-1] for day in history):
+        raise C.CaptureRefused("a publication walk's history runs from its epoch's first date to its endpoint")
+    if [day for day in longest if day >= first] != [day for day in history if day >= longest[0]]:
+        raise C.CaptureRefused("a publication walk's history and windows disagree")
     return sealed
 
 
 def walk_sessions(walk: Mapping[str, Any], count: int) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in walk["sessions"][str(count)])
+
+
+def history_sessions(walk: Mapping[str, Any]) -> tuple[date, ...]:
+    return tuple(date.fromisoformat(day) for day in walk["history_sessions"])
 
 
 def calendar_contract() -> dict[str, Any]:
@@ -249,6 +313,9 @@ def calendar_contract() -> dict[str, Any]:
             "receipt, the earliest admissible version whose coverage contains every date it consults; past the "
             "last admissible coverage it refuses, and an uncovered date is never implied open",
             "endpoint_rule": "the most recent US session before the decision's UTC date (Q2)",
+            "epoch_rule": "a capture chain's epoch id is its ledger epoch's id (Q51)",
+            "history_rule": "the walk lists every session from the epoch's first publication date through the "
+            "endpoint, the history the decision reads (Q49)",
             "genesis_definition_sha256": L.GENESIS_DEFINITION_SHA256,
             "refusal_reasons": [REASON_BEYOND_COVERAGE, REASON_VENUE_DISAGREEMENT],
             "schema_version": CALENDAR_VERSION,
