@@ -392,9 +392,12 @@ def _scope_times(
             for identity in C.plan_identities(plan, C.FAMILY_ETF)
         },
         examined_through=through,
-        # Q53: a record on a date the table cannot settle is outside the scope: audited, never
-        # judged, never a source of flow or AUM
-        unsettled=tuple(_midnight(day) for day in K.history_unsettled(walk)),
+        # Q53: a fund's record on a date the table cannot settle is outside the scope, whatever
+        # key it claims: audited, never judged, never a source of flow or AUM (S4R4-1)
+        unsettled={
+            C.identity_sha256(C.FAMILY_ETF, identity): K.history_unsettled(walk)
+            for identity in C.plan_identities(plan, C.FAMILY_ETF)
+        },
     )
 
 
@@ -708,6 +711,8 @@ def read_publication_days(
     publication days it reads. Every fixed record before the decision must re-derive from
     this same evidence, as Q49 requires (S4R3-5)."""
 
+    if not isinstance(fixed, FixedEtfDecisions):  # typed, before anything reads it (S4R4-4)
+        raise C.CaptureRefused("fixed ETF decisions come only from fix_etf_decisions")
     evidence = {"plan": plan, "chain": chain, "attempts": attempts, "resolver": resolver, "roster": roster, "calendar": calendar}
     current = derive_etf_decision(decision_time=decision_time, **evidence)
     for record in fixed.records:

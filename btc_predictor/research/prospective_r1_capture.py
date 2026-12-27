@@ -712,9 +712,10 @@ class IdentityScope:
 
     times: Mapping[str, Sequence[datetime]]
     examined_through: datetime
-    # slots the closure table cannot settle: outside the scope, so a record on one is
-    # audited, never judged and never a source of values (Q53, S4R3-3, S4R3-4)
-    unsettled: Sequence[datetime] = ()
+    # each planned identity's UTC dates the closure table cannot settle: a record of that
+    # identity on one is outside the scope whatever key it claims, so it is audited, never
+    # judged and never a source of values (Q53, S4R3-3, S4R4-1..S4R4-3)
+    unsettled: Mapping[str, Sequence[date]] = dataclasses.field(default_factory=dict)
 
 
 # stage 4: each family a companion module wires, and that module. The census takes only
@@ -1153,7 +1154,7 @@ def run_census(
             )
         except TypeError as exc:
             raise CaptureRefused(f"the scope arguments do not fit the {family} scope: {exc}") from exc
-        per_identity, examined_through, unsettled_slots = _per_identity_scope(raw_scope, plan, family, decision)
+        per_identity, examined_through, unsettled_dates = _per_identity_scope(raw_scope, plan, family, decision)
         keys = {
             key_id(family, identity, time): (identity, time)
             for identity in plan_identities(plan, family)
@@ -1170,7 +1171,15 @@ def run_census(
         keys = expected_keys(plan, family, scope_times)
         scope_time_set = set(scope_times)
         examined_through = None
-        unsettled_slots = frozenset()
+        unsettled_dates = {}
+
+    def unsettled(sha: str) -> bool:
+        """A record of a planned identity declaring one of that identity's unsettled dates (Q53)."""
+
+        identity, time = declared[sha]
+        if identity is None or time is None or identity not in plan_identities_set:
+            return False
+        return time.date() in unsettled_dates.get(identity_sha256(family, identity), frozenset())
 
     def declares_scope_slot(sha: str) -> bool:
         """A native record declaring one of the scope's slots. Per identity (stage 4),
@@ -1183,7 +1192,7 @@ def run_census(
             return False
         if not adapter.per_identity:
             return slot in scope_time_set
-        return slot <= examined_through and slot not in unsettled_slots  # an unsettled slot is outside (Q53)
+        return slot <= examined_through
 
     # each native record's own origin, by its own schema and family, whichever
     # family's scope it claims (Q32, S2R2-1)
@@ -1205,8 +1214,8 @@ def run_census(
         the attempt's family label decides nothing (S1R4-2). A record declaring a
         slot before the epoch is never a member, so its claim decides nothing (Q32)."""
 
-        if pre_epoch(record[DIGEST_FIELD]):
-            return False
+        if pre_epoch(record[DIGEST_FIELD]) or unsettled(record[DIGEST_FIELD]):
+            return False  # Q53: an unsettled date's record is outside, whatever key it claims (S4R4-1)
         covered = record.get("covered_key_ids")
         claimed = isinstance(covered, list) and any(isinstance(k, str) and k in keys for k in covered)
         return claimed or declares_scope_slot(record[DIGEST_FIELD])
@@ -1399,7 +1408,7 @@ def run_census(
 
 def _per_identity_scope(
     raw: Any, plan: Mapping[str, Any], family: str, decision: datetime
-) -> tuple[dict[str, tuple[datetime, ...]], datetime, frozenset[datetime]]:
+) -> tuple[dict[str, tuple[datetime, ...]], datetime, dict[str, frozenset[date]]]:
     """A per-identity scope, checked: each key is one of the family's plan identities,
     each value its expected times, UTC, ascending, unique, examined and settled; the
     examination bound is no later than the decision (stage 4)."""
@@ -1409,14 +1418,20 @@ def _per_identity_scope(
     through = _utc(raw.examined_through, "examination bound")
     if through > decision:
         raise CaptureRefused(f"a per-identity {family} scope examines no record after its decision")
-    unsettled = frozenset(_utc(slot, "unsettled slot") for slot in raw.unsettled)
     planned = {identity_sha256(family, identity) for identity in plan_identities(plan, family)}
+    if not isinstance(raw.unsettled, Mapping):
+        raise CaptureRefused(f"a per-identity {family} scope's unsettled dates are per identity")
+    unsettled: dict[str, frozenset[date]] = {}
+    for sha, days in raw.unsettled.items():
+        if sha not in planned or any(type(day) is not date for day in days):
+            raise CaptureRefused(f"a per-identity {family} scope's unsettled dates are dates of planned identities")
+        unsettled[sha] = frozenset(days)
     scope: dict[str, tuple[datetime, ...]] = {}
     for sha, times in raw.times.items():
         if sha not in planned:
             raise CaptureRefused(f"a per-identity {family} scope names an identity the plan does not")
         checked = tuple(_utc(time, "scope time") for time in times)
-        if list(checked) != sorted(set(checked)) or any(time > through or time in unsettled for time in checked):
+        if list(checked) != sorted(set(checked)) or any(time > through or time.date() in unsettled.get(sha, ()) for time in checked):
             raise CaptureRefused(f"a per-identity {family} scope's times are not ascending, unique, examined and settled")
         scope[sha] = checked
     return scope, through, unsettled

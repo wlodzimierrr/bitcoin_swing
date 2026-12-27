@@ -1414,3 +1414,72 @@ def test_s4r3_5_the_public_reader_rederives_every_fixed_record_from_its_own_evid
     E.read_publication_days(decision_time=ETF_HEAD, fixed=fixed, roster=ROSTER, calendar=calendar, **short)  # its own evidence
     with pytest.raises(C.CaptureRefused, match="does not reproduce"):
         E.read_publication_days(decision_time=ETF_HEAD, fixed=fixed, roster=ROSTER, calendar=calendar, **world)
+
+
+# --------------------------------------------------------------------------- #
+# L. Re-review 3's findings (S4R4-1..S4R4-4): Q53 per identity, by date, whatever is claimed
+# --------------------------------------------------------------------------- #
+
+
+def test_s4r4_1_an_unsettled_dates_record_stays_outside_whatever_key_it_claims() -> None:
+    decision = datetime(2028, 3, 1, 0, 5, tzinfo=UTC)
+    days = [date(2028, 1, 3) + k * DAY for k in range((decision.date() - date(2028, 1, 3)).days)]
+    sessions = [d for d in days if d.weekday() < 5 and d not in {date(2028, 1, 10), date(2028, 1, 17)}]
+    flows = [_flow(f, d, "1", "10") for f in ("AAA", "CCC") for d in sessions]
+    on_the_day = E.build_flow_record(_flow("AAA", date(2028, 1, 10), "5", "50"))
+    settled_key = C.key_id(C.FAMILY_ETF, {"fund": "AAA", "provider": "prov"}, datetime(2028, 2, 29, tzinfo=UTC))
+    claim = C.build_attempt(attempt_id="claims-a-settled-key", family=C.FAMILY_ETF, kind=C.ATTEMPT_OBSERVATION,
+                            covered_key_ids=[settled_key], native_record_sha256=on_the_day["record_sha256"])
+    calendar, world = _disagreement_world(flows, decision)
+    plain = E.derive_etf_decision(decision_time=decision, roster=ROSTER, calendar=calendar, **world)
+    attempts = {**world["attempts"], claim["record_sha256"]: claim}
+    groups = {}
+    for sha, attempt in attempts.items():
+        native = {**world["resolver"].records, on_the_day["record_sha256"]: on_the_day}[attempt["native_record_sha256"]]
+        groups.setdefault(max(_commit(native["available_at"]), datetime(2028, 1, 4, 0, 5, tzinfo=UTC)), []).append(attempt)
+    world = {**world, "attempts": attempts, "resolver": si.PersistedEvidenceResolver(records={**world["resolver"].records, on_the_day["record_sha256"]: on_the_day}),
+             "chain": _chain(ETF_PLAN, groups, genesis=datetime(2028, 1, 4, 0, 5, tzinfo=UTC), head=decision,
+                             heads={datetime(2028, 1, 4, 0, 5, tzinfo=UTC): calendar._ledger.heads[1]})}
+    record = E.derive_etf_decision(decision_time=decision, roster=ROSTER, calendar=calendar, **world)
+    assert record["scope_outcome"] == C.SCOPE_SELECTED and record["twenty_day"] == plain["twenty_day"]
+    assert E.result_from_record(record["twenty_day"]).complete
+    census = C.run_census(family=C.FAMILY_ETF, cutoff=decision, adapter=E.ETF_ADAPTER, scope_arguments={"calendar": calendar, "roster": ROSTER}, **world)
+    assert claim["record_sha256"] in census.out_of_scope_attempts and claim["record_sha256"] in census.key_mismatch_attempts
+
+
+def test_s4r4_2_an_interval_series_keeps_its_own_schedule_beside_a_publication_day_series() -> None:
+    decision = datetime(2028, 1, 12, 0, 5, tzinfo=UTC)
+    sopr_midnight = S.build_row_record(C.FAMILY_GENERIC, _generic(SOPR_ID, datetime(2028, 1, 10, tzinfo=UTC), "1"))
+    mixed = _plan("mixed", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION), (C.FAMILY_GENERIC, SOPR_ID, DAILY))
+    calendar, world = _disagreement_world(None, decision, plan=mixed, captured=[(C.FAMILY_GENERIC, sopr_midnight)])
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert selection.census.scope.outcome == C.SCOPE_SELECTED
+    assert selection.census.selected_native_sha256s == (sopr_midnight["record_sha256"],)  # the interval's own midnight key
+    assert C.key_id(C.FAMILY_GENERIC, SOPR_ID, datetime(2028, 1, 10, tzinfo=UTC)) in selection.census.scope_keys
+    shifted = _plan("mixed-shifted", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION),
+                    (C.FAMILY_GENERIC, SOPR_ID, {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 86400, "phase_seconds": 3600}))
+    calendar, world = _disagreement_world(None, decision, plan=shifted, captured=[(C.FAMILY_GENERIC, sopr_midnight)])
+    refused = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert refused.census.scope.reason == f"CaptureRefused: {S.CAUSE_OFF_SCHEDULE}: {sopr_midnight['record_sha256']}"
+
+
+def test_s4r4_3_every_record_on_an_unsettled_publication_date_is_outside_whatever_its_time() -> None:
+    decision = datetime(2028, 1, 12, 0, 5, tzinfo=UTC)
+    plan = _plan("vix-one-am", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
+    one_am = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2028, 1, 10, 1, tzinfo=UTC), "21"))
+    settled = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2028, 1, 11, tzinfo=UTC), "22"))
+    calendar, world = _disagreement_world(None, decision, plan=plan, captured=[(C.FAMILY_GENERIC, one_am), (C.FAMILY_GENERIC, settled)])
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert selection.census.scope.outcome == C.SCOPE_SELECTED and selection.census.selected_native_sha256s == (settled["record_sha256"],)
+    attempt = next(a for a, att in world["attempts"].items() if att["native_record_sha256"] == one_am["record_sha256"])
+    assert attempt in selection.census.out_of_scope_attempts
+    off_hour = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2028, 1, 11, 1, tzinfo=UTC), "23"))
+    calendar, world = _disagreement_world(None, decision, plan=plan, captured=[(C.FAMILY_GENERIC, off_hour)])
+    refused = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert refused.census.scope.reason == f"CaptureRefused: {S.CAUSE_OFF_SCHEDULE}: {off_hour['record_sha256']}"  # a settled date
+
+
+def test_s4r4_4_the_public_reader_refuses_an_unminted_store_typed(etf_world) -> None:
+    for fixed in (None, object()):
+        with pytest.raises(C.CaptureRefused, match="fix_etf_decisions"):
+            E.read_publication_days(decision_time=ETF_HEAD, fixed=fixed, roster=ROSTER, calendar=etf_world["calendar"], **etf_world["world"])

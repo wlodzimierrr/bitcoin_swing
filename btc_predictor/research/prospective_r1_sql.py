@@ -401,8 +401,13 @@ def _scope_times(family: str) -> Callable[..., dict[str, tuple[datetime, ...]]]:
                 for entry in _entries(plan, family)
             },
             examined_through=decision_time,  # the certified query's observation_time <= decision
-            # Q53: a date the table cannot settle is outside the scope: audited, never selected
-            unsettled=() if days is None else tuple(_midnight(day) for day in sorted(days[1])),
+            # Q53: a publication-day identity's record on a date the table cannot settle is outside
+            # the scope: audited, never selected; an interval identity keeps its own schedule (S4R4-2)
+            unsettled={
+                C.identity_sha256(family, entry["identity"]): tuple(sorted(days[1]))
+                for entry in _entries(plan, family)
+                if days is not None and entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY
+            },
         )
 
     return scope_times
