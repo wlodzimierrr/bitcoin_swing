@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import importlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
@@ -713,18 +714,29 @@ class IdentityScope:
     examined_through: datetime
 
 
-# stage 4: each companion module registers its family's one adapter; the census takes
-# no other, so no caller can substitute a selector (S4R1-2)
-_COMPANIONS: dict[str, FamilyAdapter] = {}
+# stage 4: each family a companion module wires, and that module. The census takes only
+# the adapter the module itself names in its COMPANION_ADAPTERS, looked up by this fixed
+# path at use, so no caller can substitute or pre-register a selector (S4R1-2, S4R2-2).
+COMPANION_MODULES: dict[str, str] = {
+    FAMILY_OHLCV: "btc_predictor.research.prospective_r1_bars",
+    FAMILY_LIQUIDATIONS: "btc_predictor.research.prospective_r1_liquidation",
+    FAMILY_ETF: "btc_predictor.research.prospective_r1_etf",
+    **{
+        family: "btc_predictor.research.prospective_r1_sql"
+        for family in (FAMILY_BASIS, FAMILY_FUNDING, FAMILY_GENERIC, FAMILY_OPEN_INTEREST, FAMILY_PERP_VOLUME)
+    },
+}
 
 
-def register_companion(adapter: FamilyAdapter) -> FamilyAdapter:
-    if not isinstance(adapter, FamilyAdapter) or adapter.family not in FAMILIES or adapter.family in FAMILY_ADAPTERS_WIRED:
-        raise CaptureRefused("a companion adapter serves one family this module does not wire")
-    existing = _COMPANIONS.setdefault(adapter.family, adapter)
-    if existing is not adapter:
-        raise CaptureRefused(f"{adapter.family} already has its companion adapter")
-    return adapter
+def companion_adapter(family: str) -> FamilyAdapter | None:
+    """The adapter the family's companion module names for it, or None."""
+
+    module_name = COMPANION_MODULES.get(family)
+    if module_name is None:
+        return None
+    adapters = getattr(importlib.import_module(module_name), "COMPANION_ADAPTERS", {})
+    adapter = adapters.get(family)
+    return adapter if isinstance(adapter, FamilyAdapter) and adapter.family == family else None
 
 
 def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
@@ -965,7 +977,6 @@ NATIVE_SCHEMA_FAMILIES: dict[str, str] = {
 }
 
 
-FAMILY_ADAPTERS_WIRED = (FAMILY_CVD, FAMILY_MARKET_CAP)
 FAMILY_ADAPTERS: dict[str, FamilyAdapter] = {
     FAMILY_CVD: FamilyAdapter(
         FAMILY_CVD, cvd_scope_times, _verify_cvd, _run_cvd_scope,
@@ -1084,9 +1095,9 @@ def run_census(
     elif not isinstance(adapter, FamilyAdapter) or adapter.family != family or family in FAMILY_ADAPTERS:
         # a companion module's adapter serves only its own family, never one wired here
         raise CaptureRefused(f"the supplied adapter is not a companion adapter for {family}")
-    elif _COMPANIONS.get(family) is not adapter:
-        # only the companion module's own registered adapter, never a substitute (S4R1-2)
-        raise CaptureRefused(f"the supplied adapter is not {family}'s registered companion adapter")
+    elif companion_adapter(family) is not adapter:
+        # only the companion module's own adapter, by its fixed path, never a substitute (S4R2-2)
+        raise CaptureRefused(f"the supplied adapter is not {family}'s companion module's own adapter")
     plan = validate_capture_plan(copy.deepcopy(dict(plan)))
     if chain.capture_plan_sha256 != plan[DIGEST_FIELD]:
         raise CaptureRefused("the census plan is not the plan the receipt chain binds")
@@ -1283,6 +1294,9 @@ def run_census(
     named = scope.selected_native_sha256s
     if named is not None and len(named) != len(scope.selected):
         raise CaptureRefused("a selector names one record per selected output")
+    if adapter.binds_output is not None and not scope.refused and (named is None or len(scope.outputs) != len(scope.selected)):
+        # a selector whose outputs are its records names each, one output per record (S4R2-2)
+        raise CaptureRefused("a selected output is not the named native record's own")
     for position, (identity_sha, observation_time, available_at) in enumerate(scope.selected):
         # bind the winner under the selector's own eligibility rules (S1R1-2)
         candidates = [
@@ -1298,10 +1312,10 @@ def run_census(
             candidates = [sha for sha in candidates if sha == named[position]]
         if len(set(candidates)) != 1:
             raise CaptureRefused("a selected output does not identify exactly one native record")
-        if named is not None and adapter.binds_output is not None:
+        if adapter.binds_output is not None:
             # and the output must be that record's own, never a tied revision's (S4R1-2)
             record = next(native for native in natives if native[DIGEST_FIELD] == candidates[0])
-            if len(scope.outputs) != len(scope.selected) or not adapter.binds_output(record, scope.outputs[position]):
+            if not adapter.binds_output(record, scope.outputs[position]):
                 raise CaptureRefused("a selected output is not the named native record's own")
         selected_shas.append(candidates[0])
 

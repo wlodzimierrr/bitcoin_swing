@@ -253,17 +253,16 @@ def _liquidation_selector_eligible(native: Mapping[str, Any], decision: datetime
     return native.get("available_at") <= decision
 
 
-LIQUIDATION_ADAPTER = C.register_companion(  # the census takes no other liquidation adapter (S4R1-2)
-    C.FamilyAdapter(
-        C.FAMILY_LIQUIDATIONS,
-        liquidation_scope_times,
-        _verify_liquidation,
-        _run_liquidation_scope,
-        (),  # a missing hour is an explicit NONE outcome, never a refusal
-        _liquidation_selector_eligible,
-        C._floor_hour,
-    )
+LIQUIDATION_ADAPTER = C.FamilyAdapter(
+    C.FAMILY_LIQUIDATIONS,
+    liquidation_scope_times,
+    _verify_liquidation,
+    _run_liquidation_scope,
+    (),  # a missing hour is an explicit NONE outcome, never a refusal
+    _liquidation_selector_eligible,
+    C._floor_hour,
 )
+COMPANION_ADAPTERS = {C.FAMILY_LIQUIDATIONS: LIQUIDATION_ADAPTER}  # the census takes no other (S4R2-2)
 
 
 def liquidation_census(

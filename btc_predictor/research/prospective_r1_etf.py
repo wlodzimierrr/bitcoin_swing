@@ -364,10 +364,17 @@ def _scope_times(
     declared_times_list: Sequence[datetime],
     roster: Any = None,
     calendar: Any = None,
+    refusal: str | None = None,
 ) -> C.IdentityScope:
     through = _examined_through(decision_time)
     if not C.plan_identities(plan, C.FAMILY_ETF):
         return C.IdentityScope(times={}, examined_through=through)  # an audit: nothing expected (S4R1-6)
+    if refusal is not None:
+        # S4R2-5: the walk refused; nothing is expected or examined, and every ETF attempt,
+        # an unlisted fund's included, is audited out of scope (Q52)
+        S._check_refusal(refusal)
+        first = K.first_publication_date(epoch_genesis)
+        return C.IdentityScope(times={}, examined_through=_midnight(first - _DAY))
     walk, roster = _walk(plan, receipt, roster, calendar, decision_time)
     lives = _lives(roster)
     sessions = K.walk_sessions(walk, _TWENTY)
@@ -411,16 +418,22 @@ def _run_scope(
     receipt: Mapping[str, Any],
     roster: Any = None,
     calendar: Any = None,
+    refusal: str | None = None,
 ) -> C.ScopeResult:
     if not C.plan_identities(plan, C.FAMILY_ETF):
         if natives:
             raise C.CaptureRefused("an ETF record reached a scope that expects none")
         return C.ScopeResult(C.SCOPE_SELECTED, None, (), (), ())
+    if refusal is not None:
+        S._check_refusal(refusal)
+        if natives:
+            raise C.CaptureRefused("an ETF record reached a scope the calendar refused")
+        return C.ScopeResult(C.SCOPE_MISSING_INPUT, f"{refusal}: the closure table cannot answer this decision's walk", (), (), ())
     walk, roster = _walk(plan, receipt, roster, calendar, decision_time)
     lives = _lives(roster)
     planned = {C.identity_sha256(C.FAMILY_ETF, identity) for identity in C.plan_identities(plan, C.FAMILY_ETF)}
     sessions = K.walk_sessions(walk, _TWENTY)
-    epoch_sessions = {*K.history_sessions(walk), *sessions}
+    epoch_sessions = {*K.history_sessions(walk), *sessions, *K.history_unsettled(walk)}  # unsettled: never judged (S4R2-3)
     history_from = date.fromisoformat(walk["history_from"])
     last = date.fromisoformat(walk["consulted_end"])
     endpoint = date.fromisoformat(walk["endpoint"])
@@ -473,9 +486,8 @@ def _run_scope(
     )
 
 
-ETF_ADAPTER = C.register_companion(
-    C.FamilyAdapter(C.FAMILY_ETF, _scope_times, _verify, _run_scope, (), _eligible, C._floor_day, per_identity=True)
-)
+ETF_ADAPTER = C.FamilyAdapter(C.FAMILY_ETF, _scope_times, _verify, _run_scope, (), _eligible, C._floor_day, per_identity=True)
+COMPANION_ADAPTERS = {C.FAMILY_ETF: ETF_ADAPTER}  # the census takes no other (S4R2-2)
 
 
 # ---------------------------------------------------------------------------
@@ -520,6 +532,7 @@ def derive_etf_decision(
     check_plan_roster(plan, roster)
     if not isinstance(calendar, K.ClosureCalendar):
         raise C.CaptureRefused("ETF windows walk the closure calendar")
+    calendar.check_chain(chain)  # the chain's epoch is the calendar's, open from its genesis (Q51, S4R2-1)
     receipt = chain.receipt_at(decision)
     record: dict[str, Any] = {
         "census_sha256": None,
@@ -536,14 +549,28 @@ def derive_etf_decision(
         "twenty_day": None,
         "walk": None,
     }
+    def census_with(extra: Mapping[str, Any]) -> C.CensusResult:
+        return C.run_census(
+            family=C.FAMILY_ETF, plan=plan, chain=chain, cutoff=decision, attempts=attempts, resolver=resolver,
+            scope_arguments={"calendar": calendar, "roster": roster, **extra}, adapter=ETF_ADAPTER,
+        )
+
     try:
         walk = calendar.walk(receipt, decision)
     except K.CalendarRefused as exc:
-        return C._sealed({**record, "outcome": OUTCOME_REFUSED, "reason": exc.reason})
-    census = C.run_census(
-        family=C.FAMILY_ETF, plan=plan, chain=chain, cutoff=decision, attempts=attempts, resolver=resolver,
-        scope_arguments={"calendar": calendar, "roster": roster}, adapter=ETF_ADAPTER,
-    )
+        # S4R2-5: the refused record carries an audit of every ETF attempt (Q52)
+        audit = census_with({"refusal": exc.reason})
+        return C._sealed(
+            {
+                **record,
+                "census_sha256": audit.as_record()[C.DIGEST_FIELD],
+                "outcome": OUTCOME_REFUSED,
+                "reason": exc.reason,
+                "scope_outcome": audit.scope.outcome,
+                "scope_reason": audit.scope.reason,
+            }
+        )
+    census = census_with({})
     five = twenty = None
     if not census.scope.refused:
         five, twenty = census.scope.outputs
@@ -659,7 +686,27 @@ def _first_daily(genesis: datetime) -> datetime:
     return first if first >= genesis else first + _DAY
 
 
-def publication_days(
+def read_publication_days(
+    *,
+    decision_time: datetime,
+    fixed: FixedEtfDecisions,
+    plan: Mapping[str, Any],
+    chain: C.VerifiedReceiptChain,
+    attempts: Mapping[str, Mapping[str, Any]],
+    resolver: Any,
+    roster: Mapping[str, Any],
+    calendar: K.ClosureCalendar,
+) -> tuple[dict[str, Any], tuple[tuple[date, EtfFlowFeatureResult | None, EtfFlowFeatureResult | None], ...]]:
+    """A decision's own windows, derived here and never supplied (S4R2-6), and the
+    publication days it reads."""
+
+    current = derive_etf_decision(
+        decision_time=decision_time, plan=plan, chain=chain, attempts=attempts, resolver=resolver, roster=roster, calendar=calendar
+    )
+    return current, _publication_days(decision_time=decision_time, current=current, fixed=fixed, chain=chain)
+
+
+def _publication_days(
     *,
     decision_time: datetime,
     current: Mapping[str, Any],
@@ -667,13 +714,14 @@ def publication_days(
     chain: C.VerifiedReceiptChain,
 ) -> tuple[tuple[date, EtfFlowFeatureResult | None, EtfFlowFeatureResult | None], ...]:
     """The publication days a decision reads, newest first: its own fresh windows, then
-    each earlier day's windows as fixed at that day's origin (Q49).
+    each earlier day's windows as fixed at that day's origin (Q49). ``current`` is the
+    decision's own derivation; ``read_publication_days`` is the reader.
 
     - Every daily decision from the genesis's first through the day before must have a
       fixed record (Q33), each bound to the receipt the chain holds at its decision.
     - The days are the current walk's own sessions of the epoch, its first publication
       date through the endpoint, so the history runs to the epoch's start across any
-      refusal, however long (S4R1-4).
+      refusal, however long (S4R1-4); an unsettled date is not a day (S4R2-3).
     - A day whose origin record refused contributes no windows; it is never inferred.
     """
 

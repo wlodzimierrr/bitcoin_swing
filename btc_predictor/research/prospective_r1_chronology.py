@@ -1070,42 +1070,34 @@ class ChainInputSource:
         except C.CaptureRefused as exc:
             raise ChronologyRefused(f"the {family} selection refuses: {exc}") from exc
 
-    def _etf_current(self, decision: datetime) -> dict[str, Any] | None:
+    def _etf_days(self, decision: datetime) -> tuple[dict[str, Any] | None, tuple[M.EtfPublicationDay, ...]]:
+        """Q49: the decision's own windows, derived here, then each earlier day's as fixed
+        at its origin. Every fixed record before the decision re-derives once from this
+        source's evidence first (S3N1-1)."""
+
         if self._etf is None:
-            return None
-        try:
-            return E.derive_etf_decision(
-                decision_time=decision, roster=self._etf.roster, calendar=self._calendar, **self._evidence_kwargs()
-            )
-        except C.CaptureRefused as exc:
-            raise ChronologyRefused(f"the ETF windows refuse: {exc}") from exc
-
-    def _etf_days(self, decision: datetime, current: Mapping[str, Any] | None) -> tuple[M.EtfPublicationDay, ...]:
-        """Q49: the decision's own windows, then each earlier day's as fixed at its origin.
-        Every fixed record before the decision re-derives once from this source's evidence
-        first (S3N1-1)."""
-
-        if self._etf is None or current is None:
-            return ()
+            return None, ()
         fixed = self._etf.fixed
         for record in fixed.records:
             if E.check_decision_record(record)[1] < decision:
                 self._bind("etf", record)
         try:
-            days = E.publication_days(decision_time=decision, current=current, fixed=fixed, chain=self._chain)
+            current, days = E.read_publication_days(
+                decision_time=decision, fixed=fixed, roster=self._etf.roster, calendar=self._calendar, **self._evidence_kwargs()
+            )
         except C.CaptureRefused as exc:
-            raise ChronologyRefused(f"the fixed ETF history refuses: {exc}") from exc
-        return tuple(M.EtfPublicationDay(day, five, twenty) for day, five, twenty in days)
+            raise ChronologyRefused(f"the ETF windows or their fixed history refuse: {exc}") from exc
+        return current, tuple(M.EtfPublicationDay(day, five, twenty) for day, five, twenty in days)
 
     def _stage4_families(self, decision: datetime) -> dict[str, Any]:
         """Stage 4a's families at one daily decision, each from this source's own evidence."""
 
         if decision not in self._stage4:
             selections = {family: self._select(family, decision) for family in _STAGE4_SHARED}
-            current = self._etf_current(decision)
+            current, days = self._etf_days(decision)
             self._stage4[decision] = {
                 "current_etf": current,
-                "etf_days": self._etf_days(decision, current),
+                "etf_days": days,
                 "selections": selections,
                 **{name: selections[family].rows for family, name in _STAGE4_SHARED.items()},
             }

@@ -225,17 +225,16 @@ def _ohlcv_selector_eligible(native: Mapping[str, Any], decision: datetime) -> b
     return native.get("available_at") <= decision
 
 
-OHLCV_ADAPTER = C.register_companion(  # the census takes no other OHLCV adapter (S4R1-2)
-    C.FamilyAdapter(
-        C.FAMILY_OHLCV,
-        ohlcv_scope_times,
-        _verify_ohlcv,
-        _run_ohlcv_scope,
-        (),  # an absent hour is an explicit gap, never a refusal: the owner emits no bar
-        _ohlcv_selector_eligible,
-        C._floor_hour,
-    )
+OHLCV_ADAPTER = C.FamilyAdapter(
+    C.FAMILY_OHLCV,
+    ohlcv_scope_times,
+    _verify_ohlcv,
+    _run_ohlcv_scope,
+    (),  # an absent hour is an explicit gap, never a refusal: the owner emits no bar
+    _ohlcv_selector_eligible,
+    C._floor_hour,
 )
+COMPANION_ADAPTERS = {C.FAMILY_OHLCV: OHLCV_ADAPTER}  # the census takes no other (S4R2-2)
 
 
 def ohlcv_census(
