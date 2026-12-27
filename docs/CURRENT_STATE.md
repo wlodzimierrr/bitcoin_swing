@@ -2067,7 +2067,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Re-review 3 FAILED (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner
     questions): Q53's exclusion must hold per identity, by date, whatever key
     is claimed. The fixes are `945a18c` (64 stage-4 tests; 502 passed).
-    **Next:** re-review 4, then stage 4b.
+    Re-review 4 FAILED on one P2 (S4R5-1, the epoch's first partial date).
+    **Next:** the fix, re-review 5, then stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
