@@ -1082,9 +1082,12 @@ class ChainInputSource:
             if E.check_decision_record(record)[1] < decision:
                 self._bind("etf", record)
         try:
-            current, days = E.read_publication_days(
-                decision_time=decision, fixed=fixed, roster=self._etf.roster, calendar=self._calendar, **self._evidence_kwargs()
+            # each fixed record re-derived from this source's own evidence above, once (S3N1-1),
+            # so the history reads them against the decision's own fresh windows
+            current = E.derive_etf_decision(
+                decision_time=decision, roster=self._etf.roster, calendar=self._calendar, **self._evidence_kwargs()
             )
+            days = E._publication_days(decision_time=decision, current=current, fixed=fixed, chain=self._chain)
         except C.CaptureRefused as exc:
             raise ChronologyRefused(f"the ETF windows or their fixed history refuse: {exc}") from exc
         return current, tuple(M.EtfPublicationDay(day, five, twenty) for day, five, twenty in days)

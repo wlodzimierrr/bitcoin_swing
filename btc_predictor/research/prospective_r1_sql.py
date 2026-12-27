@@ -331,8 +331,30 @@ def _entries(plan: Mapping[str, Any], family: str) -> list[dict[str, Any]]:
     return [entry for entry in plan["entries"] if entry["family"] == family]
 
 
+def _publication_days(
+    family: str, plan: Mapping[str, Any], *, decision: datetime, chain: C.VerifiedReceiptChain, calendar: Any,
+    receipt: Mapping[str, Any],
+) -> tuple[frozenset[date], frozenset[date]] | None:
+    """The epoch's sessions and unsettled dates through the decision's own date, for a family
+    with publication-day entries, in one consultation under the decision's receipt; None
+    when the family has none. The chain's epoch is checked from its genesis first (S4R3-1);
+    a refusal is the calendar's own, raised typed (S4R3-2)."""
+
+    if not any(entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY for entry in _entries(plan, family)):
+        return None
+    if not isinstance(calendar, K.ClosureCalendar):
+        raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
+    calendar.check_chain(chain)  # Q51, S4R2-1, S4R3-1
+    floor = chain.genesis_cutoff - C.RECEIPT_INTERVAL  # the instant rule's open lower bound (Q32)
+    first, last = floor.date() + timedelta(days=1), decision.date()
+    if first > last:
+        return frozenset(), frozenset()
+    _, sessions, unsettled = calendar.settled_sessions(calendar.head_of(receipt), first, last)
+    return frozenset(sessions), frozenset(unsettled)
+
+
 def _identity_times(
-    family: str, entry: Mapping[str, Any], *, decision: datetime, genesis: datetime, calendar: Any, receipt: Mapping[str, Any]
+    family: str, entry: Mapping[str, Any], *, decision: datetime, genesis: datetime, days: tuple[frozenset[date], frozenset[date]] | None
 ) -> tuple[datetime, ...]:
     spec = _spec(family)
     schedule, identity = entry["schedule"], entry["identity"]
@@ -343,12 +365,7 @@ def _identity_times(
     if schedule["kind"] == C.SCHEDULE_INTERVAL:
         times = interval_instants(schedule, after=floor, through=through) if through > floor else ()
     else:
-        if not isinstance(calendar, K.ClosureCalendar):
-            raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
-        first = (floor + timedelta(days=1)).date() if _midnight(floor.date()) <= floor else floor.date()
-        last = through.date()
-        head = calendar.head_of(receipt)  # the census's own receipt, of the calendar's epoch (Q51)
-        times = () if first > last else tuple(_midnight(day) for day in calendar.settled_sessions(head, first, last)[1])
+        times = tuple(_midnight(day) for day in sorted(days[0]) if _midnight(day) <= through)
     epoch_rule = C.EPOCH_GRIDS[family][1]
     return tuple(time for time in times if epoch_rule(time, genesis))
 
@@ -364,25 +381,28 @@ def _scope_times(family: str) -> Callable[..., dict[str, tuple[datetime, ...]]]:
         *,
         plan: Mapping[str, Any],
         receipt: Mapping[str, Any],
+        chain: C.VerifiedReceiptChain,
         epoch_genesis: datetime,
         declared_times_list: Sequence[datetime],
         calendar: Any = None,
-        refusal: str | None = None,
     ) -> C.IdentityScope:
         check_plan(plan)
-        if refusal is not None:
-            # S4R2-5: the calendar refused; nothing is expected or examined, and every attempt
-            # of the family, unplanned ones included, is audited out of scope (Q52)
-            _check_refusal(refusal)
+        try:
+            days = _publication_days(family, plan, decision=decision_time, chain=chain, calendar=calendar, receipt=receipt)
+        except K.CalendarRefused:
+            # S4R2-5: the calendar itself refused; nothing is expected or examined, and every
+            # attempt of the family, unplanned ones included, is audited out of scope (Q52)
             return C.IdentityScope(times={}, examined_through=epoch_genesis - C.RECEIPT_INTERVAL)
         return C.IdentityScope(
             times={
                 C.identity_sha256(family, entry["identity"]): _identity_times(
-                    family, entry, decision=decision_time, genesis=epoch_genesis, calendar=calendar, receipt=receipt
+                    family, entry, decision=decision_time, genesis=epoch_genesis, days=days
                 )
                 for entry in _entries(plan, family)
             },
             examined_through=decision_time,  # the certified query's observation_time <= decision
+            # Q53: a date the table cannot settle is outside the scope: audited, never selected
+            unsettled=() if days is None else tuple(_midnight(day) for day in sorted(days[1])),
         )
 
     return scope_times
@@ -459,14 +479,16 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
         resolver: Any,
         plan: Mapping[str, Any],
         receipt: Mapping[str, Any],
+        chain: C.VerifiedReceiptChain,
         calendar: Any = None,
-        refusal: str | None = None,
     ) -> C.ScopeResult:
-        if refusal is not None:
-            _check_refusal(refusal)
+        try:
+            days = _publication_days(family, plan, decision=decision_time, chain=chain, calendar=calendar, receipt=receipt)
+        except K.CalendarRefused as exc:
             if natives:
-                raise C.CaptureRefused(f"a {family} record reached a scope the calendar refused")
-            return C.ScopeResult(C.SCOPE_MISSING_INPUT, f"{refusal}: the closure table cannot answer this scope", (), (), ())
+                raise C.CaptureRefused(f"a {family} record reached a scope the calendar refused") from exc
+            return C.ScopeResult(C.SCOPE_MISSING_INPUT, f"{exc.reason}: the closure table cannot answer this scope", (), (), ())
+        sessions = frozenset() if days is None else days[0]
         distinct = {native[C.DIGEST_FIELD]: native for native in natives}  # one record named twice is one row
         by_identity = {C.identity_sha256(family, entry["identity"]): entry for entry in _entries(plan, family)}
         replayed: list[tuple[str, Any, dict[str, Any], dict[str, Any]]] = []
@@ -476,11 +498,10 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
             if entry is None:
                 raise C.CaptureRefused(f"a {family} row of an identity the plan does not name reached its selector")
             replayed.append((sha, row, record, entry))
-        sessions, unsettled = _publication_sessions(family, replayed, calendar=calendar, receipt=receipt)
         originals: dict[tuple[Any, ...], tuple[Any, dict[str, Any]]] = {}
         off_schedule: list[str] = []
         for sha, row, record, entry in replayed:
-            if not _scheduled(family, entry, record["observation_time"], sessions, unsettled):
+            if not _scheduled(family, entry, record["observation_time"], sessions):
                 off_schedule.append(sha)
             key = primary_key(family, record)
             if key in originals:
@@ -512,39 +533,15 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
     return run_scope
 
 
-def _publication_sessions(
-    family: str, replayed: Sequence[tuple[str, Any, Mapping[str, Any], Mapping[str, Any]]], *, calendar: Any,
-    receipt: Mapping[str, Any],
-) -> tuple[frozenset[date], frozenset[date]]:
-    """The sessions and the unsettled dates among the publication-day records' dates, in one
-    consultation of the range the scope already consulted whole."""
-
-    days = sorted(
-        {
-            record["observation_time"].date()
-            for _, _, record, entry in replayed
-            if entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY
-        }
-    )
-    if not days:
-        return frozenset(), frozenset()
-    if not isinstance(calendar, K.ClosureCalendar):
-        raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
-    _, sessions, unsettled = calendar.settled_sessions(calendar.head_of(receipt), days[0], days[-1])
-    return frozenset(sessions), frozenset(unsettled)
-
-
-def _scheduled(
-    family: str, entry: Mapping[str, Any], observation_time: datetime, sessions: frozenset[date], unsettled: frozenset[date]
-) -> bool:
+def _scheduled(family: str, entry: Mapping[str, Any], observation_time: datetime, sessions: frozenset[date]) -> bool:
     schedule = entry["schedule"]
     for name in _spec(family).text_times:
         if observation_time > C._parse(entry["identity"][name]):
             return False  # a futures contract is observed through its expiry, never after
     if schedule["kind"] == C.SCHEDULE_INTERVAL:
         return on_interval(schedule, observation_time)
-    # a date the table cannot settle is never judged off the schedule (S4R2-3)
-    return observation_time == _midnight(observation_time.date()) and observation_time.date() in sessions | unsettled
+    # an unsettled date never reaches here: it is outside the scope (Q53)
+    return observation_time == _midnight(observation_time.date()) and observation_time.date() in sessions
 
 
 def _binds_output(family: str) -> Callable[[Mapping[str, Any], Any], bool]:
@@ -608,28 +605,18 @@ def select_family(
     decision = C._require_decision_instant(decision_time)
     arguments: dict[str, Any] = {}
     if any(entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY for entry in _entries(plan, family)):
-        if not isinstance(calendar, K.ClosureCalendar):
-            raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
-        calendar.check_chain(chain)  # the chain's epoch is the calendar's, open from its genesis (Q51, S4R2-1)
         arguments = {"calendar": calendar}
-
-    def census_with(extra: Mapping[str, Any]) -> C.CensusResult:
-        return C.run_census(
-            family=family, plan=copy.deepcopy(dict(plan)), chain=chain, cutoff=decision, attempts=attempts,
-            resolver=resolver, scope_arguments={**arguments, **extra}, adapter=ADAPTERS[family],
-        )
-
-    try:
-        census = census_with({})
-    except K.CalendarRefused as exc:
-        # S4R2-5: the refusal is recorded with an audit of every attempt of the family (Q52)
-        return FamilySelection(family, census_with({"refusal": exc.reason}), (), exc.reason)
-    return FamilySelection(family, census, () if census.scope.refused else tuple(census.scope.outputs), None)
-
-
-def _check_refusal(refusal: Any) -> None:
-    if refusal not in (K.REASON_BEYOND_COVERAGE, K.REASON_VENUE_DISAGREEMENT):
-        raise C.CaptureRefused("an audit-only scope names the calendar's own refusal")
+    census = C.run_census(
+        family=family, plan=copy.deepcopy(dict(plan)), chain=chain, cutoff=decision, attempts=attempts,
+        resolver=resolver, scope_arguments=arguments, adapter=ADAPTERS[family],
+    )
+    # S4R2-5: a calendar refusal is the adapter's own, recorded with its audit census (Q52)
+    reason = census.scope.reason or ""
+    refusal = next(
+        (code for code in K.REFUSAL_REASONS if census.scope.outcome == C.SCOPE_MISSING_INPUT and reason.startswith(f"{code}: ")),
+        None,
+    )
+    return FamilySelection(family, census, () if census.scope.refused else tuple(census.scope.outputs), refusal)
 
 
 def sql_projection_contract() -> dict[str, Any]:

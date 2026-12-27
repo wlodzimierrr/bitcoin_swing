@@ -137,8 +137,8 @@ def test_a_per_identity_scope_maps_each_identity_to_its_own_times_and_reads_the_
     assert set(census.scope_keys) == keys  # never one identity at the other's times
     adapter = S.ADAPTERS[C.FAMILY_GENERIC]
     common = dict(family=C.FAMILY_GENERIC, cutoff=G0 + DAY, adapter=adapter, **world)
-    for supplied in ({"plan": plan}, {"receipt": world["chain"].receipt_at(G0 + DAY)}):
-        with pytest.raises(C.CaptureRefused, match="census's own plan and receipt"):
+    for supplied in ({"plan": plan}, {"receipt": world["chain"].receipt_at(G0 + DAY)}, {"chain": world["chain"]}):
+        with pytest.raises(C.CaptureRefused, match="census's own plan, chain and receipt"):
             C.run_census(scope_arguments=supplied, **common)
     with pytest.raises(C.CaptureRefused, match="do not fit"):  # an argument the scope does not take is typed
         C.run_census(scope_arguments={"walk": {}}, **common)
@@ -1269,6 +1269,10 @@ def test_s4r2_3_a_historical_venue_disagreement_is_unsettled_and_never_refuses_a
     assert record["outcome"] == E.OUTCOME_DERIVED and record["scope_outcome"] == C.SCOPE_SELECTED
     walk = record["walk"]
     assert K.history_unsettled(walk) == (disagreement,) and disagreement not in K.history_sessions(walk)
+    census = C.run_census(family=C.FAMILY_ETF, cutoff=decision, adapter=E.ETF_ADAPTER, scope_arguments={"calendar": calendar, "roster": ROSTER}, **world)
+    on_the_day = {sha for sha, a in world["attempts"].items()
+                  if world["resolver"].records[a["native_record_sha256"]]["observation_date"] == disagreement}
+    assert on_the_day and on_the_day <= set(census.out_of_scope_attempts)  # Q53: audited, never used
     twenty = E.result_from_record(record["twenty_day"])
     owner = flow_owner.etf_flow_window(flows, as_of=decision, window_days=20, funds=twenty.funds,
                                        market_holidays={date(2028, 1, 17)}, end_date=date(2028, 2, 29),  # the successor's closures
@@ -1298,12 +1302,10 @@ def test_s4r2_5_a_calendar_refusal_still_audits_every_attempt() -> None:
     record = E.derive_etf_decision(decision_time=genesis, roster=ROSTER, calendar=calendar, **world)
     assert record["outcome"] == E.OUTCOME_REFUSED and record["census_sha256"] is not None
     audit = C.run_census(family=C.FAMILY_ETF, cutoff=genesis, adapter=E.ETF_ADAPTER,
-                         scope_arguments={"calendar": calendar, "roster": ROSTER, "refusal": K.REASON_BEYOND_COVERAGE}, **world)
+                         scope_arguments={"calendar": calendar, "roster": ROSTER}, **world)  # the adapter's own refusal
     assert audit.as_record()["record_sha256"] == record["census_sha256"] and audit.scope_keys == ()
+    assert audit.scope.outcome == C.SCOPE_MISSING_INPUT and audit.scope.reason.startswith(f"{K.REASON_BEYOND_COVERAGE}: ")
     assert set(world["attempts"]) <= set(audit.out_of_scope_attempts)  # the unlisted fund's and the planned fund's alike
-    with pytest.raises(C.CaptureRefused, match="calendar's own refusal"):
-        C.run_census(family=C.FAMILY_ETF, cutoff=genesis, adapter=E.ETF_ADAPTER,
-                     scope_arguments={"calendar": calendar, "roster": ROSTER, "refusal": "ANY"}, **world)
     plan = _plan("vix-2028", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
     sopr = S.build_row_record(C.FAMILY_GENERIC, _generic(SOPR_ID, datetime(2028, 1, 7, tzinfo=UTC), "1"))
     generic_world = _world(plan, [(C.FAMILY_GENERIC, sopr)], genesis=genesis, head=genesis)
@@ -1317,3 +1319,98 @@ def test_s4r2_6_the_history_reader_derives_the_decisions_own_windows() -> None:
     import inspect
 
     assert "current" not in inspect.signature(E.read_publication_days).parameters
+
+
+# --------------------------------------------------------------------------- #
+# K. Re-review 2's findings (S4R3-1..S4R3-5) and ruling Q53
+# --------------------------------------------------------------------------- #
+
+
+def test_s4r3_1_the_census_itself_refuses_a_chain_whose_epoch_opens_late() -> None:
+    calendar = _amendment_calendar()
+    opened = calendar._ledger.heads[1]
+    genesis = datetime(2026, 4, 8, 0, 5, tzinfo=UTC)
+    plan = _plan("late-epoch", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
+    vix = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2026, 4, 7, tzinfo=UTC), "20"))
+    heads = {genesis: GENESIS_HEAD, genesis + HOUR: opened}
+    world = _world(plan, [(C.FAMILY_GENERIC, vix, genesis)], genesis=genesis, head=genesis + DAY, heads=heads)
+    world["chain"] = _chain(plan, {genesis: list(world["attempts"].values())}, genesis=genesis, head=genesis + DAY, heads=heads, epoch="EPOCH_1")
+    with pytest.raises(C.CaptureRefused, match="not open"):
+        C.run_census(family=C.FAMILY_GENERIC, cutoff=genesis + DAY, adapter=S.ADAPTERS[C.FAMILY_GENERIC],
+                     scope_arguments={"calendar": calendar}, **world)
+    etf = dict(plan=ETF_PLAN, chain=_chain(ETF_PLAN, {}, genesis=genesis, head=genesis + DAY, heads=heads, epoch="EPOCH_1"),
+               attempts={}, resolver=si.PersistedEvidenceResolver(records={}))
+    with pytest.raises(C.CaptureRefused, match="not open"):
+        C.run_census(family=C.FAMILY_ETF, cutoff=genesis + DAY, adapter=E.ETF_ADAPTER,
+                     scope_arguments={"calendar": calendar, "roster": ROSTER}, **etf)
+
+
+def test_s4r3_2_no_caller_can_declare_a_calendar_refusal() -> None:
+    plan = _plan("no-refusal", (C.FAMILY_FUNDING, FUNDING_ID, EIGHT_HOURS))
+    record = S.build_row_record(C.FAMILY_FUNDING, _funding(datetime(2026, 4, 7, tzinfo=UTC), "0.0001"))
+    world = _world(plan, [(C.FAMILY_FUNDING, record)], genesis=G0, head=G0 + DAY)
+    assert S.select_family(C.FAMILY_FUNDING, decision_time=G0 + DAY, **world).rows == (_funding(datetime(2026, 4, 7, tzinfo=UTC), "0.0001"),)
+    for adapter, arguments in ((S.ADAPTERS[C.FAMILY_FUNDING], {}), (E.ETF_ADAPTER, {"roster": ROSTER, "calendar": K.genesis_calendar()})):
+        with pytest.raises(C.CaptureRefused, match="do not fit"):
+            C.run_census(family=adapter.family, cutoff=G0 + DAY, adapter=adapter,
+                         scope_arguments={**arguments, "refusal": K.REASON_BEYOND_COVERAGE},
+                         **(world if adapter.family == C.FAMILY_FUNDING else {**world, "plan": plan}))
+
+
+def _disagreement_world(flows, decision, *, plan=ETF_PLAN, captured=None):
+    disagreement = date(2028, 1, 10)
+    t5_sha = "5" * 64
+    t5 = _release(1, version_id="T5", predecessor=L.GENESIS_VERSION_ID, definition=t5_sha, start=date(2023, 1, 1),
+                  end=date(2028, 12, 31), kind=L.KIND_EXTENSION, epoch=L.GENESIS_EPOCH)
+    rows = L.genesis_rows(L.GENESIS_DEFINITION_SHA256, date(2023, 1, 1), date(2027, 12, 31)) + ROWS_2028 + (_row(disagreement, agreement="VENUE_DISAGREEMENT"),)
+    calendar = _successor_calendar(t5, tables={t5_sha: rows})
+    genesis = datetime(2028, 1, 4, 0, 5, tzinfo=UTC)
+    heads = {genesis: calendar._ledger.heads[1]}
+    if captured is not None:
+        return calendar, _world(plan, captured, genesis=genesis, head=decision, heads=heads)
+    return calendar, _etf_world(flows, plan=plan, genesis=genesis, head=decision, heads=heads)
+
+
+def test_s4r3_3_q53_an_unsettled_dates_record_supplies_no_aum() -> None:
+    decision = datetime(2028, 3, 1, 0, 5, tzinfo=UTC)
+    days = [date(2028, 1, 3) + k * DAY for k in range((decision.date() - date(2028, 1, 3)).days)]
+    sessions = [d for d in days if d.weekday() < 5 and d not in {date(2028, 1, 10), date(2028, 1, 17)}]
+    flows = [_flow(f, d, "1", None if f == "AAA" else "10") for f in ("AAA", "CCC") for d in sessions]
+    calendar, world = _disagreement_world(flows, decision)
+    without = E.derive_etf_decision(decision_time=decision, roster=ROSTER, calendar=calendar, **world)
+    assert not E.result_from_record(without["twenty_day"]).complete  # AAA has no AUM on any settled session
+    unsettled_aum = _flow("AAA", date(2028, 1, 10), "0", "9999")
+    calendar, world = _disagreement_world([*flows, unsettled_aum], decision)
+    record = E.derive_etf_decision(decision_time=decision, roster=ROSTER, calendar=calendar, **world)
+    twenty = E.result_from_record(record["twenty_day"])
+    assert not twenty.complete and E.REASON_AUM_MISSING in twenty.reason_codes and record["twenty_day"] == without["twenty_day"]
+    census = C.run_census(family=C.FAMILY_ETF, cutoff=decision, adapter=E.ETF_ADAPTER, scope_arguments={"calendar": calendar, "roster": ROSTER}, **world)
+    sha = E.build_flow_record(unsettled_aum)["record_sha256"]
+    attempt = next(a for a, att in world["attempts"].items() if att["native_record_sha256"] == sha)
+    assert attempt in census.out_of_scope_attempts and sha not in census.selected_native_sha256s
+
+
+def test_s4r3_4_a_publication_day_series_never_selects_an_unsettled_dates_row() -> None:
+    decision = datetime(2028, 1, 12, 0, 5, tzinfo=UTC)
+    plan = _plan("vix-unsettled", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
+    rows = [_generic(VIX_ID, datetime(2028, 1, day, tzinfo=UTC), "20") for day in (4, 10, 11)]
+    records = [S.build_row_record(C.FAMILY_GENERIC, row) for row in rows]
+    calendar, world = _disagreement_world(None, decision, plan=plan, captured=[(C.FAMILY_GENERIC, r) for r in records])
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert selection.census.scope.outcome == C.SCOPE_SELECTED and selection.rows == (rows[0], rows[2])
+    assert C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime(2028, 1, 10, tzinfo=UTC)) not in selection.census.scope_keys
+    attempt = next(a for a, att in world["attempts"].items() if att["native_record_sha256"] == records[1]["record_sha256"])
+    assert attempt in selection.census.out_of_scope_attempts and records[1]["record_sha256"] not in selection.census.selected_native_sha256s
+
+
+def test_s4r3_5_the_public_reader_rederives_every_fixed_record_from_its_own_evidence(etf_world) -> None:
+    world, calendar = etf_world["world"], etf_world["calendar"]
+    dropped = next(sha for sha, record in world["resolver"].records.items()
+                   if record.get("fund") == "AAA" and record.get("observation_date") == date(2026, 3, 9))
+    short = {**world, "resolver": si.PersistedEvidenceResolver(records={k: v for k, v in world["resolver"].records.items() if k != dropped})}
+    decisions = [ETF_GENESIS + k * DAY for k in range((ETF_HEAD - ETF_GENESIS).days)]
+    records = [E.derive_etf_decision(decision_time=t, roster=ROSTER, calendar=calendar, **short) for t in decisions]
+    fixed = E.fix_etf_decisions(records, roster=ROSTER, calendar=calendar, **short)
+    E.read_publication_days(decision_time=ETF_HEAD, fixed=fixed, roster=ROSTER, calendar=calendar, **short)  # its own evidence
+    with pytest.raises(C.CaptureRefused, match="does not reproduce"):
+        E.read_publication_days(decision_time=ETF_HEAD, fixed=fixed, roster=ROSTER, calendar=calendar, **world)
