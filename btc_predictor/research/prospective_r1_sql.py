@@ -346,7 +346,9 @@ def _publication_days(
         raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
     calendar.check_chain(chain)  # Q51, S4R2-1, S4R3-1
     floor = chain.genesis_cutoff - C.RECEIPT_INTERVAL  # the instant rule's open lower bound (Q32)
-    first, last = floor.date() + timedelta(days=1), decision.date()
+    # from the date holding that bound, so every date an in-epoch record can bear is consulted
+    # (S4R5-1); expected keys still follow the instant rule, so that date's midnight is not one
+    first, last = floor.date(), decision.date()
     if first > last:
         return frozenset(), frozenset()
     _, sessions, unsettled = calendar.settled_sessions(calendar.head_of(receipt), first, last)

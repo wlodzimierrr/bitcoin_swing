@@ -1483,3 +1483,29 @@ def test_s4r4_4_the_public_reader_refuses_an_unminted_store_typed(etf_world) -> 
     for fixed in (None, object()):
         with pytest.raises(C.CaptureRefused, match="fix_etf_decisions"):
             E.read_publication_days(decision_time=ETF_HEAD, fixed=fixed, roster=ROSTER, calendar=etf_world["calendar"], **etf_world["world"])
+
+
+def test_s4r5_1_the_epochs_first_partial_date_is_consulted_and_its_unsettled_record_audited() -> None:
+    """A genesis at 08:05 on the unsettled 2028-01-10: a VIX record at 08:00 that day is in the
+    epoch and is audited out of scope (Q53); the settled 2028-01-11 record is selected."""
+
+    disagreement = date(2028, 1, 10)
+    t5_sha = "5" * 64
+    t5 = _release(1, version_id="T5", predecessor=L.GENESIS_VERSION_ID, definition=t5_sha, start=date(2023, 1, 1),
+                  end=date(2028, 12, 31), kind=L.KIND_EXTENSION, epoch=L.GENESIS_EPOCH)
+    rows = L.genesis_rows(L.GENESIS_DEFINITION_SHA256, date(2023, 1, 1), date(2027, 12, 31)) + ROWS_2028 + (_row(disagreement, agreement="VENUE_DISAGREEMENT"),)
+    calendar = _successor_calendar(t5, tables={t5_sha: rows})
+    genesis = datetime(2028, 1, 10, 8, 5, tzinfo=UTC)
+    decision = datetime(2028, 1, 12, 0, 5, tzinfo=UTC)
+    plan = _plan("partial-first-date", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
+    first_day = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2028, 1, 10, 8, tzinfo=UTC), "20", available=genesis))
+    settled = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2028, 1, 11, tzinfo=UTC), "21"))
+    assert C.instant_in_epoch(first_day["observation_time"], genesis)
+    world = _world(plan, [(C.FAMILY_GENERIC, first_day, genesis), (C.FAMILY_GENERIC, settled)], genesis=genesis, head=decision,
+                   heads={genesis: calendar._ledger.heads[1]})
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=calendar, **world)
+    assert selection.census.scope.outcome == C.SCOPE_SELECTED and selection.census.selected_native_sha256s == (settled["record_sha256"],)
+    attempt = next(a for a, att in world["attempts"].items() if att["native_record_sha256"] == first_day["record_sha256"])
+    assert attempt in selection.census.out_of_scope_attempts
+    keys = {C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime(2028, 1, day, tzinfo=UTC)) for day in (11, 12)}
+    assert set(selection.census.scope_keys) == keys  # the first partial date's midnight is before the epoch
