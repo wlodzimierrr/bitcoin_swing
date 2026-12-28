@@ -2137,7 +2137,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     partials, and exact sentinels. There are 152 stage-4b tests, and 658
     passed. Re-review 5 FAILED (NR5-1..NR5-2 P1; no owner questions): the
     dataclass field mapping's keys, and imported classes bound by name alone.
-    **Next:** the fixes, then re-review 6.
+    The fixes are `11ce842`: only the ABC caches left out of a class, and every
+    reference marked by its identity. There are 154 stage-4b tests, and 660
+    passed. **Next:** re-review 6.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
