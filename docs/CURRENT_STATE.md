@@ -2102,7 +2102,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     stopped, first at the reviewer's usage limit, then on a content flag. Its
     log showed two gaps (S4B-R3-1, the guard's method replaceable through
     another module; S4B-R3-2, the coverage hook's environment). The fixes are
-    `3e0660e`: 129 stage-4b tests, 635 passed. **Next:** a new-session review.
+    `3e0660e`: 129 stage-4b tests, 635 passed. The new-session review
+    FAILED (N1-N2 P1, N3-N7 P2, N8 P3) with one owner question: whether
+    R2-7's digests supersede DR6's and RR7's extracted constants and
+    defaults. **Next:** the owner's ruling on N4, then the fixes.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
