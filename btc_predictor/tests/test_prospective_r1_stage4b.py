@@ -176,6 +176,24 @@ UNSUPPORTED_FORMS = {
     "an owner module re-exported from another R1 module": "from btc_predictor.research.prospective_r1_capture import _v1 as _again\n",
     "an R1 module passed as a value": "_HELD = C\n",
     "a machinery module the sites never name": "import runpy\n",
+    # S4B-R1-3: dynamic builtins taken as values, and reflection
+    "__import__ taken as a value": "_load = __import__\n\ndef _probe():\n    return _load('btc_predictor.quant.arrays')\n",
+    "__import__ passed as an argument": "def _probe(call=__import__):\n    return call('btc_predictor.quant.arrays')\n",
+    "an owner reached through a function's globals": "def _probe():\n    return S.select_family.__globals__['_raw']\n",
+    "getattr by a reflective name": "def _probe():\n    return getattr(S.select_family, '__globals__')\n",
+    "getattr by a computed name": "def _probe(holder, name):\n    return getattr(holder, name)\n",
+    "a pin bypassed through its wrapped function": "def _probe():\n    return S.select_family.__wrapped__\n",
+    "an attribute getter": "import operator\n\ndef _probe(holder):\n    return operator.attrgetter('_raw')(holder)\n",
+    # S4B-R1-1: R1 may not write a Decimal context
+    "a context replaced": "import decimal\n\ndef _probe():\n    decimal.setcontext(decimal.Context(prec=6))\n",
+    "a context field written": "import decimal\n\ndef _probe():\n    decimal.getcontext().prec = 6\n",
+    "a trap written": "import decimal\n\ndef _probe():\n    decimal.getcontext().traps[decimal.Inexact] = True\n",
+    "a local context": "import decimal\n\ndef _probe():\n    with decimal.localcontext(prec=6):\n        return None\n",
+    "a context writer imported by name": "from decimal import setcontext\n",
+    # each R1 module's own imports are frozen, and reflective modules are machinery
+    "a new standard-library import": "import struct\n",
+    "a reflective module": "import pickle\n",
+    "a function made from code": "from types import FunctionType\n",
 }
 
 
@@ -188,7 +206,15 @@ def test_a_reference_the_scan_cannot_enumerate_refuses(tmp_path: Path, form: str
 
 def test_the_import_machinery_is_used_only_at_its_frozen_sites(tmp_path: Path) -> None:
     sites = D.DYNAMIC_SITES
-    assert {module for module, _ in sites} == {C.__name__, D.VERIFIER_MODULE, D.LAUNCHER_MODULE}
+    machinery = {module for (module, _), expressions in sites.items() if any(e.startswith(("importlib", "sys.")) for e in expressions)}
+    assert machinery == {C.__name__, D.VERIFIER_MODULE, D.LAUNCHER_MODULE}
+    # elsewhere R1's sites are attribute reads by computed name on its own records, and the
+    # chronology's isolated reads of an object's own state and referents (Q45)
+    elsewhere = {site: expressions for site, expressions in sites.items() if site[0] not in machinery}
+    assert {expression for expressions in elsewhere.values() for expression in expressions} == {
+        "getattr(self, name)", "getattr(row, item.name)", "getattr(result.inputs, item.name)",
+        "getattr(value, field.name)", "getattr(builder, member, None)", "object.__getattribute__(value, '__dict__')",
+        "gc.get_referents(value)", "gc.get_referents(items)"}
     assert sites[(C.__name__, "companion_adapter")] == ("importlib.import_module(module_name)",)
     assert [site for site, expressions in sites.items() if any("import_module" in e for e in expressions)] == [
         (C.__name__, "companion_adapter"), (D.VERIFIER_MODULE, "verify_environment")]
@@ -197,6 +223,11 @@ def test_the_import_machinery_is_used_only_at_its_frozen_sites(tmp_path: Path) -
     _edit(root, "btc_predictor/research/prospective_r1_drift.py", "    check_launch(root)\n",
           "    check_launch(root)\n    importlib.import_module(\"btc_predictor.quant.arrays\")\n")
     _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+    # so does a new use of a reflective module a module already imports
+    root = _bound_tree(tmp_path / "inspect")
+    _append(root, "btc_predictor/research/prospective_r1_drift.py", "def _probe():\n    return inspect.getmembers(decimal)\n")
+    _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+    assert D.R1_IMPORTS == {name: D.module_imports(D._parse(ROOT, name)[1]) for name in D.R1_MODULES}
 
 
 def test_the_census_companion_lookup_only_loads_r1_modules(monkeypatch) -> None:
@@ -250,6 +281,11 @@ def test_an_import_added_anywhere_in_the_closure_changes_it(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("line", [
+    "_load = __import__\n",  # S4B-R1-3: taken as a value
+    "import builtins\n",
+    "import decimal\n\ndef _later():\n    decimal.setcontext(decimal.Context(prec=6))\n",  # S4B-R1-1
+    "import decimal\n\ndef _later():\n    decimal.getcontext().prec = 6\n",
+    "import decimal\n\ndef _later():\n    decimal.getcontext().traps[decimal.Inexact] = True\n",
     "import importlib\n",
     "from importlib import import_module\n",
     "import pkgutil\n",
@@ -611,6 +647,34 @@ def test_a_change_to_the_scopes_own_context_inside_it_refuses() -> None:
     assert decimal.getcontext().prec == 28  # the caller's own context is untouched
 
 
+def test_an_input_source_replacing_the_context_inside_the_chronology_refuses(market) -> None:
+    class Replacing(T3S.F.MarketSource):
+        def engine_bars(self, role, *, genesis_cutoff, last_decision):
+            decimal.setcontext(decimal.Context(prec=6, rounding=decimal.ROUND_DOWN))
+            return super().engine_bars(role, genesis_cutoff=genesis_cutoff, last_decision=last_decision)
+
+    caller = decimal.getcontext()
+    _refused(D.DECIMAL_SCOPE_CHANGED, X.run_track_chronology, role=T3S.CONTROL, genesis_cutoff=T3S.GENESIS,
+             last_decision=SHORT_LAST, inputs=Replacing(market), config=T3S.F.CONFIG)
+    assert decimal.getcontext() is caller  # the caller's own context is back
+
+
+def test_a_nested_pinned_call_finds_its_scope_changed_and_refuses() -> None:
+    inner = D.pinned(lambda: None)
+
+    def outer_body():
+        context = decimal.getcontext()
+        context.traps[decimal.Inexact] = True
+        try:
+            inner()
+        finally:
+            context.traps[decimal.Inexact] = False
+
+    _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(outer_body))
+    replaced = D.pinned(lambda: (decimal.setcontext(decimal.Context()), inner()))
+    _refused(D.DECIMAL_SCOPE_CHANGED, replaced)
+
+
 def test_a_nested_pinned_call_runs_on_its_enclosing_scope() -> None:
     seen = []
     inner = D.pinned(lambda: seen.append(decimal.getcontext()))
@@ -640,11 +704,12 @@ if MODE != "pristine":
     perturb()
 launch = None
 if MODE in ("pristine", "launched"):
-    sys.argv = ["launch", "verify"]
-    try:
-        runpy.run_path({launcher!r}, run_name="__main__")
-    except SystemExit as stop:
-        launch = stop.code
+    # the launcher's own pin, read from its file before anything first-party is imported
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("r1_launch_pin", {launcher!r})
+    pin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pin)
+    launch = pin.pin()["first_party_loaded"]
 from btc_predictor.research import prospective_r1_drift as D
 if MODE == "restored":
     # the two owners holding a context, imported under the change, then the default restored
@@ -695,11 +760,11 @@ def _import_state(mode: str) -> dict:
 
 def test_a_pre_import_default_change_is_pinned_away_by_the_launch_or_refused() -> None:
     pristine = _import_state("pristine")
-    assert pristine["launch"] == 0 and pristine["check"] == "ok" and pristine["decimals"] > 0
-    # the launcher pins before any first-party import: the import-time Decimal state of
+    assert pristine["launch"] == [] and pristine["check"] == "ok" and pristine["decimals"] > 0
+    # the launcher's pin, before any first-party import: the import-time Decimal state of
     # the whole loaded tree is then the pristine one, whatever the default was before
     launched = _import_state("launched")
-    assert launched["launch"] == 0 and launched["check"] == "ok" and launched["state"] == pristine["state"]
+    assert launched["launch"] == [] and launched["check"] == "ok" and launched["state"] == pristine["state"]
     # unlaunched, the changed default refuses R1's own import: its import-time calls are pinned
     unpinned = _import_state("unpinned")
     assert unpinned == {"launch": None, "import": D.DECIMAL_DEFAULT_CHANGED}
@@ -715,8 +780,16 @@ def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
     # S4B-6: an owner holding no Decimal context, imported first, still makes the pin late
     code, refused = _launch(ROOT, before=f"import sys\nsys.path.insert(0, {str(ROOT)!r})\nimport btc_predictor.quant.comparisons\n")
     assert code == 2 and refused["refused"] == D.DECIMAL_PIN_TOO_LATE
-    code, clean = _launch(ROOT, before="import decimal\n")  # the standard library before the pin is fine
-    assert code == 0 and "manifest_sha256" in clean
+    # S4B-R1-2: a wrapper running code before the launcher is no launch, whatever it ran
+    code, refused = _launch(ROOT, before="import decimal\n")
+    assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED
+    code, refused = _launch(ROOT, before="import sys\nsys.modules['_cython_1_2_3'] = type(sys)('_cython_1_2_3')\n")
+    assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED
+    for flags in (("-B",), ("-P", "-X", "pycache_prefix=/tmp/x"), ("-Wignore",)):
+        assert D._launched_directly([sys.executable, *flags, str(ROOT / LAUNCHER), "verify"], (ROOT / LAUNCHER).resolve())
+    for argv in (("-c", "x"), ("-m", "runpy", str(ROOT / LAUNCHER), "verify"), ("-i", str(ROOT / LAUNCHER), "verify"),
+                 (str(ROOT / LAUNCHER), "verify", "extra"), ("-Bc", "x")):
+        assert not D._launched_directly([sys.executable, *argv], (ROOT / LAUNCHER).resolve())
     spec = importlib.util.spec_from_file_location("launch_constants", ROOT / LAUNCHER)
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)  # a private copy, read for its constants only
@@ -976,9 +1049,27 @@ def test_the_process_census_admits_only_bound_files(tmp_path: Path) -> None:
     }
     for case, extra in cases.items():
         _refused(D.UNBOUND_MODULE, D.check_process, {**bound, **extra})
-    # a standard-library file under another name, a standard-library alias that is no module, and a Cython runtime pass
+    # a standard-library file under another name, a standard-library alias that is no module, and the
+    # bound build's own Cython runtime modules, spec-less and file-less, pass
     D.check_process({**bound, "_sysconfigdata_probe": module("_sysconfigdata_probe", str(stdlib / "json" / "__init__.py")),
-                     "typing.io": object(), "cython_runtime": module("cython_runtime", None)})
+                     "typing.io": object(), "cython_runtime": types.ModuleType("cython_runtime"),
+                     "_cython_3_2_9": types.ModuleType("_cython_3_2_9")})
+    # S4B-R1-2: provenance, not a name
+    elsewhere = str(tmp_path / "_cython_1_2_3.py")
+    disguised = types.ModuleType("_cython_3_2_9")
+    disguised.__spec__ = importlib.machinery.ModuleSpec("_cython_3_2_9", None, origin=elsewhere)
+    disguised.__spec__.has_location = True
+    refusals = {
+        "a source-backed module whose file is cleared": {"_cython_1_2_3": disguised},
+        "an unknown Cython runtime name": {"_cython_1_2_3": types.ModuleType("_cython_1_2_3")},
+        "a Cython name with a spec": {"_cython_3_2_9": module("_cython_3_2_9", None)},
+        "a built-in name made in Python": {"math": types.ModuleType("math")},
+        "a file and an origin that disagree": {"helper": module("helper", str(stdlib / "json" / "__init__.py"), spec_origin=elsewhere)},
+    }
+    for case, extra in refusals.items():
+        if case == "a file and an origin that disagree":
+            extra["helper"].__spec__.has_location = True
+        _refused(D.UNBOUND_MODULE, D.check_process, {**bound, **extra})
 
 
 def test_every_file_the_r1_import_loads_is_bound() -> None:

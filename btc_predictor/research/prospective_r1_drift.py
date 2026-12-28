@@ -78,7 +78,6 @@ import inspect
 import io
 import json
 import os
-import re
 import sys
 import sysconfig
 import types
@@ -179,22 +178,273 @@ VERIFIER_MODULE = "btc_predictor.research.prospective_r1_drift"
 LAUNCHER_MODULE = "btc_predictor.research.prospective_r1_launch"
 
 # the import machinery an R1 module may reach, only unaliased and only at a frozen site
-_MACHINERY_MODULES = frozenset({"builtins", "imp", "importlib", "pkgutil", "runpy", "sys", "zipimport"})
-_ALLOWED_MACHINERY_IMPORTS = frozenset({"importlib", "importlib.machinery", "importlib.metadata", "sys"})
-# the sys attributes any R1 code may read; every other use of sys is a frozen site
-_PLAIN_SYS = frozenset({
-    "argv", "builtin_module_names", "executable", "exit", "flags", "getprofile", "implementation", "setprofile",
-    "stdlib_module_names", "version",
+_MACHINERY_MODULES = frozenset({
+    "builtins", "ctypes", "gc", "imp", "importlib", "inspect", "marshal", "pickle", "pkgutil", "runpy", "sys", "types",
+    "zipimport",
 })
-_DYNAMIC_NAMES = frozenset({"__import__", "compile", "eval", "exec", "globals", "vars"})
+_ALLOWED_MACHINERY_IMPORTS = frozenset({"gc", "importlib", "importlib.machinery", "importlib.metadata", "inspect", "sys", "types"})
+# the attributes of a machinery module any R1 code may read; every other use is a frozen site
+_PLAIN_MACHINERY = {
+    "gc": frozenset(),
+    "importlib": frozenset(),
+    "inspect": frozenset({"isasyncgenfunction", "iscoroutinefunction", "isfunction", "isgeneratorfunction"}),
+    "sys": frozenset({
+        "argv", "builtin_module_names", "executable", "exit", "flags", "getprofile", "implementation", "setprofile",
+        "stdlib_module_names", "version",
+    }),
+    "types": frozenset({"MappingProxyType", "ModuleType"}),
+}
+_DYNAMIC_NAMES = frozenset({"__import__", "compile", "eval", "exec", "globals", "locals", "vars"})
+# getattr and its kin are plain with a constant, non-reflective name; otherwise a site (S4B-R1-3)
+_ATTRIBUTE_FUNCTIONS = frozenset({"delattr", "getattr", "hasattr", "setattr"})
+_ATTRIBUTE_FACTORIES = frozenset({"attrgetter", "methodcaller"})
+# attributes that reach a namespace, a frame, code, or a function a pin wraps (S4B-R1-3)
+_REFLECTION_ATTRIBUTES = frozenset({
+    "__builtins__", "__closure__", "__code__", "__dict__", "__func__", "__getattribute__", "__globals__",
+    "__loader__", "__self__", "__spec__", "__subclasses__", "__wrapped__", "ag_frame", "cr_frame", "f_back",
+    "f_builtins", "f_code", "f_globals", "f_locals", "gi_frame", "tb_frame", "tb_next",
+})
+# what writes a Decimal context (S4B-R1-1): only the launcher's pin and the verifier's scope may
+_DECIMAL_WRITERS = frozenset({"clear_flags", "clear_traps", "localcontext", "setcontext"})
+_CONTEXT_FIELDS = frozenset({"Emax", "Emin", "capitals", "clamp", "flags", "prec", "rounding", "traps"})
 # every use of the import machinery in R1, by module and enclosing function, as its exact
 # expressions (S4B-2): the census's companion lookup, the launcher's pin and import root,
 # and the verifier's inspection of what is loaded
+# each R1 module's imports from outside the package, frozen: a new standard-library or
+# third-party import refuses, so no reflective module enters unseen (S4B-R1-3)
+R1_IMPORTS: dict[str, tuple[str, ...]] = {
+    "btc_predictor.research.prospective_r1_bars": (
+        "__future__:annotations",
+        "copy",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "json",
+        "typing:Any",
+        "typing:Mapping",
+        "typing:Sequence",
+    ),
+    "btc_predictor.research.prospective_r1_calendar": (
+        "__future__:annotations",
+        "collections.abc:Callable",
+        "collections.abc:Mapping",
+        "collections.abc:Sequence",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "datetime:timezone",
+        "typing:Any",
+    ),
+    "btc_predictor.research.prospective_r1_capture": (
+        "__future__:annotations",
+        "collections.abc:Callable",
+        "collections.abc:Mapping",
+        "collections.abc:Sequence",
+        "copy",
+        "dataclasses",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "dataclasses:field",
+        "datetime:UTC",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "importlib",
+        "json",
+        "typing:Any",
+    ),
+    "btc_predictor.research.prospective_r1_chronology": (
+        "__future__:annotations",
+        "collections:ChainMap",
+        "collections:Counter",
+        "collections:UserDict",
+        "collections:UserList",
+        "collections:defaultdict",
+        "copy",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "datetime:timezone",
+        "decimal:Decimal",
+        "gc",
+        "json",
+        "types:MappingProxyType",
+        "typing:Any",
+        "typing:Callable",
+        "typing:Mapping",
+        "typing:Protocol",
+        "typing:Sequence",
+    ),
+    "btc_predictor.research.prospective_r1_composition": (
+        "__future__:annotations",
+        "dataclasses",
+        "dataclasses:dataclass",
+        "dataclasses:field",
+        "datetime:UTC",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "functools",
+        "hashlib",
+        "json",
+        "typing:Any",
+        "typing:Mapping",
+        "typing:Sequence",
+    ),
+    "btc_predictor.research.prospective_r1_drift": (
+        "__future__:annotations",
+        "ast",
+        "base64",
+        "collections.abc:Callable",
+        "collections.abc:Iterator",
+        "collections.abc:Mapping",
+        "collections.abc:Sequence",
+        "contextlib",
+        "contextvars",
+        "csv",
+        "decimal",
+        "functools",
+        "hashlib",
+        "importlib",
+        "importlib.machinery",
+        "importlib.metadata",
+        "inspect",
+        "io",
+        "json",
+        "os",
+        "pathlib:Path",
+        "sqlite3",
+        "sys",
+        "sysconfig",
+        "types",
+        "typing:Any",
+        "typing:TypeVar",
+    ),
+    "btc_predictor.research.prospective_r1_etf": (
+        "__future__:annotations",
+        "collections.abc:Mapping",
+        "collections.abc:Sequence",
+        "copy",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "datetime:UTC",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "json",
+        "typing:Any",
+    ),
+    "btc_predictor.research.prospective_r1_launch": (
+        "decimal",
+        "json",
+        "pathlib:Path",
+        "sys",
+    ),
+    "btc_predictor.research.prospective_r1_ledger": (
+        "__future__:annotations",
+        "collections.abc:Callable",
+        "collections.abc:Mapping",
+        "collections.abc:Sequence",
+        "dataclasses:dataclass",
+        "datetime:date",
+        "typing:Any",
+    ),
+    "btc_predictor.research.prospective_r1_liquidation": (
+        "__future__:annotations",
+        "collections.abc:Callable",
+        "copy",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "datetime:UTC",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:time",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "json",
+        "typing:Any",
+        "typing:Mapping",
+        "typing:Sequence",
+    ),
+    "btc_predictor.research.prospective_r1_reference": (
+        "__future__:annotations",
+        "copy",
+        "dataclasses",
+        "dataclasses:InitVar",
+        "dataclasses:dataclass",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "datetime:timezone",
+        "decimal:Decimal",
+        "json",
+        "struct",
+        "typing:Any",
+        "typing:Mapping",
+        "typing:Protocol",
+        "typing:Sequence",
+    ),
+    "btc_predictor.research.prospective_r1_sql": (
+        "__future__:annotations",
+        "collections.abc:Callable",
+        "collections.abc:Mapping",
+        "collections.abc:Sequence",
+        "copy",
+        "dataclasses:dataclass",
+        "dataclasses:fields",
+        "datetime:UTC",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "sqlalchemy.exc:IntegrityError",
+        "sqlalchemy.pool:StaticPool",
+        "sqlalchemy:Date",
+        "sqlalchemy:DateTime",
+        "sqlalchemy:Numeric",
+        "sqlalchemy:Select",
+        "sqlalchemy:String",
+        "sqlalchemy:Table",
+        "sqlalchemy:create_engine",
+        "sqlalchemy:event",
+        "sqlalchemy:insert",
+        "typing:Any",
+    ),
+}
+
 DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_capture", "companion_adapter"): (
         "importlib.import_module(module_name)",
     ),
+    ("btc_predictor.research.prospective_r1_chronology", "_convert"): (
+        "gc.get_referents(value)",
+    ),
+    ("btc_predictor.research.prospective_r1_chronology", "_index_entries"): (
+        "gc.get_referents(items)",
+    ),
+    ("btc_predictor.research.prospective_r1_chronology", "_own_state"): (
+        "object.__getattribute__(value, '__dict__')",
+    ),
+    ("btc_predictor.research.prospective_r1_composition", "__post_init__"): (
+        "getattr(self, name)",
+        "getattr(self, name)",
+    ),
+    ("btc_predictor.research.prospective_r1_composition", "_immutable_row"): (
+        "getattr(row, item.name)",
+    ),
+    ("btc_predictor.research.prospective_r1_composition", "detector_missing_inputs"): (
+        "getattr(result.inputs, item.name)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_decimal_implementation"): (
+        "getattr(c_module, attribute, None)",
         "sys.modules.get('_decimal')",
         "vars(decimal)",
     ),
@@ -203,17 +453,33 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "importlib.metadata.distribution(name)",
         "sys.modules.items()",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_fileless_admitted"): (
+        "getattr(module, '__loader__', None)",
+        "getattr(module, '__spec__', None)",
+        "importlib.machinery.BuiltinImporter",
+        "importlib.machinery.FrozenImporter",
+        "vars(module)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_module_location"): (
+        "getattr(module, '__spec__', None)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_runtime_state"): (
         "sys.modules",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_decimal"): (
+        "getattr(module, attribute, None)",
         "sys.modules.get(module_name)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_launch"): (
         "sys.modules",
         "sys.modules.get('__main__')",
+        "sys.orig_argv",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_loaded_tree"): (
+        "getattr(module, '__spec__', None)",
+        "getattr(module, attribute)",
+        "getattr(value, '__code__', None)",
+        "hasattr(module, attribute)",
         "importlib.machinery.SourceFileLoader",
         "sys.modules.get(name)",
         "sys.modules['btc_predictor.research.prospective_r1_capture']",
@@ -224,6 +490,7 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "vars(module)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_pins"): (
+        "getattr(target, part, None)",
         "sys.modules.get(module_name)",
         "vars(target)",
     ),
@@ -231,9 +498,25 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.modules",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_trace"): (
+        "getattr(sys.modules.get(module), head, None)",
         "sys.modules.get(module)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "decimal_scope"): (
+        "decimal.localcontext(frozen_context())",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "frozen_context"): (
+        "getattr(decimal, name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "profile"): (
+        "caller.f_back",
+        "caller.f_globals.get('__name__')",
+        "caller.f_globals.get('__name__')",
+        "frame.f_back",
+        "frame.f_code.co_qualname",
+        "frame.f_globals.get('__name__')",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "resolved_inventory"): (
+        "getattr(module, entry, None)",
         "sys.modules.get(module_name)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "verify_environment"): (
@@ -246,6 +529,25 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.path",
         "sys.path.insert(0, str(here.parents[2]))",
         "sys.path[:]",
+    ),
+    ("btc_predictor.research.prospective_r1_launch", "pin"): (
+        "decimal.setcontext(decimal.Context(prec=frozen['prec'], rounding=frozen['rounding'], Emin=frozen['Emin'], Emax=frozen['Emax'], capitals=frozen['capitals'], clamp=frozen['clamp'], flags=[], traps=traps))",
+        "default.Emax = ...",
+        "default.Emin = ...",
+        "default.capitals = ...",
+        "default.clamp = ...",
+        "default.clear_flags()",
+        "default.clear_traps()",
+        "default.prec = ...",
+        "default.rounding = ...",
+        "default.traps[trap] = ...",
+        "getattr(decimal, name)",
+    ),
+    ("btc_predictor.research.prospective_r1_reference", "_typed"): (
+        "getattr(value, field.name)",
+    ),
+    ("btc_predictor.research.prospective_r1_reference", "builder_registry"): (
+        "getattr(builder, member, None)",
     ),
 }
 
@@ -353,7 +655,17 @@ def _machinery_expression(node: ast.AST, parents: dict[int, ast.AST]) -> str:
 
 
 def _scan_machinery(name: str, tree: ast.Module) -> dict[tuple[str, str], list[str]]:
-    """Every use of the import machinery in one R1 module, by enclosing function (S4B-2)."""
+    """Every dynamic resolution or context write in one R1 module, by enclosing function (S4B-2, S4B-R1-1, S4B-R1-3).
+
+    Recorded as sites:
+    - each use of the import machinery;
+    - each call of a dynamic builtin;
+    - each attribute read by a computed or reflective name;
+    - each reflective attribute;
+    - each Decimal context write.
+
+    A dynamic builtin, an attribute function or a context writer taken as a value refuses.
+    """
 
     spans = _function_spans(tree)
     parents = _parents(tree)
@@ -369,20 +681,57 @@ def _scan_machinery(name: str, tree: ast.Module) -> dict[tuple[str, str], list[s
                                            + (f" under {alias.asname}" if alias.asname else ""))
                     imported.add(top)
         elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _MACHINERY_MODULES:
-            raise _unsupported(name, node, f"a name imported from the import machinery ({node.module})")
+            plain = _PLAIN_MACHINERY.get(node.module or "", frozenset())
+            taken = sorted(alias.name for alias in node.names if alias.name not in plain or alias.asname is not None)
+            if taken:
+                raise _unsupported(name, node, f"{taken[0]} from-imported from the import machinery ({node.module})")
+        elif isinstance(node, ast.ImportFrom):
+            taken = {alias.name for alias in node.names} & (_DECIMAL_WRITERS | _ATTRIBUTE_FACTORIES)
+            if taken:
+                raise _unsupported(name, node, f"{sorted(taken)[0]} imported by name")
+    callables = _DYNAMIC_NAMES | _ATTRIBUTE_FUNCTIONS
     for node in ast.walk(tree):
         site = (name, _enclosing_function(spans, getattr(node, "lineno", 0)))
+        parent = parents.get(id(node))
         if isinstance(node, ast.Name) and node.id == "__builtins__":
             raise _unsupported(name, node, "the builtins reached by name")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _DYNAMIC_NAMES:
-            found.setdefault(site, []).append(ast.unparse(node))
+        if isinstance(node, ast.Name) and node.id in callables:
+            if not (isinstance(parent, ast.Call) and parent.func is node):
+                raise _unsupported(name, node, f"{node.id} used as a value")
+            if node.id in _ATTRIBUTE_FUNCTIONS:
+                attribute = parent.args[1] if len(parent.args) > 1 else None
+                if isinstance(attribute, ast.Constant) and isinstance(attribute.value, str) and attribute.value not in _REFLECTION_ATTRIBUTES:
+                    continue  # a constant, plain attribute name
+            found.setdefault(site, []).append(ast.unparse(parent))
+        if isinstance(node, ast.Attribute):
+            if node.attr in _REFLECTION_ATTRIBUTES or node.attr in _ATTRIBUTE_FACTORIES or (
+                node.attr in _DECIMAL_WRITERS and isinstance(node.ctx, ast.Load)
+            ):
+                found.setdefault(site, []).append(_machinery_expression(node, parents))
+            elif node.attr in _CONTEXT_FIELDS and not isinstance(node.ctx, ast.Load):
+                found.setdefault(site, []).append(f"{ast.unparse(node)} = ...")
+        if isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load):
+            if isinstance(node.value, ast.Attribute) and node.value.attr in ("flags", "traps"):
+                found.setdefault(site, []).append(f"{ast.unparse(node)} = ...")
         if isinstance(node, ast.Name) and node.id in imported:
-            parent = parents.get(id(node))
             if not (isinstance(parent, ast.Attribute) and parent.value is node and isinstance(parent.ctx, ast.Load)):
                 raise _unsupported(name, node, f"the module {node.id} used other than by reading an attribute")
-            if node.id != "sys" or parent.attr not in _PLAIN_SYS:
+            if parent.attr not in _PLAIN_MACHINERY.get(node.id, frozenset()):
                 found.setdefault(site, []).append(_machinery_expression(node, parents))
     return {site: sorted(expressions) for site, expressions in found.items()}
+
+
+def module_imports(tree: ast.Module) -> tuple[str, ...]:
+    """An R1 module's imports from outside the package: ``module`` or ``module:name``, sorted."""
+
+    entries = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            entries.update(alias.name if alias.asname is None else f"{alias.name} as {alias.asname}" for alias in node.names
+                           if not _first_party(alias.name))
+        elif isinstance(node, ast.ImportFrom) and not _first_party(node.module) and node.level == 0:
+            entries.update(f"{node.module}:{alias.name}" + (f" as {alias.asname}" if alias.asname else "") for alias in node.names)
+    return tuple(sorted(entries))
 
 
 def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
@@ -433,6 +782,9 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
         r1_aliases[name] = ours
         r1_imports[name] = from_r1
         machinery.update({site: tuple(expressions) for site, expressions in _scan_machinery(name, tree).items()})
+        if module_imports(tree) != R1_IMPORTS.get(name):
+            added = sorted(set(module_imports(tree)) - set(R1_IMPORTS.get(name, ())))
+            raise DriftRefused(REFERENCE_FORM_UNSUPPORTED, f"{name} imports outside its frozen imports: {added}")
     if machinery != DYNAMIC_SITES:
         moved = sorted(set(machinery.items()) ^ set(DYNAMIC_SITES.items()))
         raise DriftRefused(REFERENCE_FORM_UNSUPPORTED, f"the import machinery is used outside its frozen sites: {moved}")
@@ -488,8 +840,16 @@ def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, 
     for node in ast.walk(tree):
         if r1:
             pass  # R1's own modules follow the reference rules (scan_references)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("__import__", "compile", "eval", "exec"):
-            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} runs code the closure scan cannot see ({node.func.id})")
+        elif isinstance(node, ast.Name) and node.id in ("__import__", "compile", "eval", "exec"):
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches code the closure scan cannot see ({node.id})")
+        elif isinstance(node, ast.Attribute) and node.attr in ("__import__", "setcontext", "clear_traps", "clear_flags"):
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches {node.attr}, which the closure may not use")
+        elif isinstance(node, ast.Name) and node.id == "setcontext":
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches setcontext, which the closure may not use")
+        elif isinstance(node, ast.Attribute) and node.attr in _CONTEXT_FIELDS and not isinstance(node.ctx, ast.Load) and node.attr != "flags":
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} writes a Decimal context's {node.attr}")
+        elif isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Attribute) and node.value.attr == "traps":
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} writes a Decimal context's traps")
         elif isinstance(node, ast.Name) and node.id == "__builtins__":
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches the builtins by name")
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -854,15 +1214,15 @@ def check_module_contexts() -> None:
 
 # the frozen context an enclosing pinned call entered, so a nested call runs straight on it
 _ACTIVE_SCOPE: contextvars.ContextVar[decimal.Context | None] = contextvars.ContextVar("r1_decimal_scope", default=None)
-_FAST_FIELDS = ("prec", "rounding", "Emin", "Emax", "capitals", "clamp")
 
 
 @contextlib.contextmanager
 def decimal_scope() -> Iterator[None]:
     """Run inside the frozen context, refusing a changed default or owner-local context.
 
-    On exit the context it entered must still hold the frozen settings, so nothing inside
-    changed the context R1 and its owners ran under.
+    On exit the current context must still be the very context it entered, holding the
+    frozen settings, traps included: nothing inside replaced or changed the context R1 and
+    its owners ran under (S4B-R1-1).
     """
 
     check_decimal()
@@ -872,9 +1232,16 @@ def decimal_scope() -> Iterator[None]:
             yield
         finally:
             _ACTIVE_SCOPE.reset(token)
-        if _settings(local) != _FROZEN_SETTINGS:
-            raise DriftRefused(DECIMAL_SCOPE_CHANGED, f"the frozen context was changed inside its scope: {_settings(local)}")
+        _check_scope_context(local)
     check_decimal()
+
+
+def _check_scope_context(active: decimal.Context) -> None:
+    current = decimal.getcontext()
+    if current is not active:
+        raise DriftRefused(DECIMAL_SCOPE_CHANGED, f"the frozen context was replaced inside its scope: {_settings(current)}")
+    if _settings(active) != _FROZEN_SETTINGS:
+        raise DriftRefused(DECIMAL_SCOPE_CHANGED, f"the frozen context was changed inside its scope: {_settings(active)}")
 
 
 _Function = TypeVar("_Function", bound=Callable[..., Any])
@@ -883,9 +1250,11 @@ PINNING_RULE = (
     "every public callable of R1 runs inside the frozen Decimal context and refuses a changed default or "
     "owner-local context (S4B-4): each module-level function whose name does not start with an underscore, "
     "and each such method of a class at module level, with __init__, __post_init__ and __call__, properties "
-    "aside, in every R1 module but the verifier and the launcher; a call nested in an enclosing pin runs "
-    "straight on that pin's context, which must still hold the frozen settings when the pin exits; the corpus "
-    "process's launcher pins the default before any first-party module is imported"
+    "aside, in every R1 module but the verifier and the launcher; a call nested in an enclosing pin must find "
+    "that pin's own context current, with every frozen setting and trap, and runs straight on it; a pin's "
+    "context must still be current and frozen when it exits; no R1 module but the launcher's pin and the "
+    "verifier's scope, and no closure module, writes a Decimal context; the corpus process's launcher pins "
+    "the default before any first-party module is imported"
 )
 _PINNED_DUNDERS = frozenset({"__call__", "__init__", "__post_init__"})
 _UNPINNED_DECORATORS = frozenset({"cached_property", "functools.cached_property", "property"})
@@ -940,9 +1309,8 @@ def pinned(fn: _Function) -> _Function:
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         active = _ACTIVE_SCOPE.get()
-        if active is not None and decimal.getcontext() is active and all(
-            getattr(active, field) == FROZEN_DECIMAL_CONTEXT[field] for field in _FAST_FIELDS
-        ):
+        if active is not None:
+            _check_scope_context(active)  # nested: the enclosing pin's own context, frozen, traps included
             return fn(*args, **kwargs)
         with decimal_scope():
             return fn(*args, **kwargs)
@@ -1147,8 +1515,36 @@ def verify_runtime() -> dict[str, Any]:
 # The process (S4B-1, S4B-6)
 # ---------------------------------------------------------------------------
 
-# file-less modules a bound Cython extension creates for its own runtime
-_CYTHON_RUNTIME = re.compile(r"cython_runtime|_cython_\d+_\d+_\d+")
+# the file-less, spec-less modules the bound SciPy build's Cython extensions create for their
+# own runtime, by exact name (S4B-R1-2)
+CYTHON_RUNTIME_MODULES: tuple[str, ...] = ("_cython_3_2_9", "cython_runtime")
+# interpreter options that take the next argument as their value
+_OPTIONS_WITH_VALUES = frozenset({"-W", "-X", "--check-hash-based-pycs"})
+
+
+def _launched_directly(argv: Sequence[str], launcher: Path) -> bool:
+    """The command line runs the launcher file itself as the script: no ``-c``, ``-m``, ``-i`` or wrapper."""
+
+    arguments = list(argv)[1:]
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument in _OPTIONS_WITH_VALUES:
+            index += 2
+            continue
+        if argument.startswith("--"):
+            return False  # no long option but the hash-check one, which takes a value
+        if argument.startswith("-") and len(argument) > 1:
+            letters = argument[1:]
+            if letters[0] in "WX":
+                index += 1  # -Xvalue, -Wvalue
+                continue
+            if set(letters) & set("cmi") or not set(letters) <= set("BEIOPRSbdqsuv"):
+                return False
+            index += 1
+            continue
+        return Path(argument).resolve() == launcher and arguments[index + 1 :] == ["verify"]
+    return False
 
 
 def check_launch(root: Path | None = None) -> None:
@@ -1160,6 +1556,9 @@ def check_launch(root: Path | None = None) -> None:
     file = getattr(main, "__file__", None)
     if not file or Path(file).resolve() != expected:
         raise DriftRefused(LAUNCH_REQUIRED, "the process was not started by the R1 launcher")
+    if not _launched_directly(sys.orig_argv, expected):
+        # S4B-R1-2: a wrapper (-c, -m, runpy) would run unbound code before the launcher
+        raise DriftRefused(LAUNCH_REQUIRED, "the launcher was not the process's own script")
     if LAUNCHER_MODULE in sys.modules:
         raise DriftRefused(LAUNCH_REQUIRED, "the launcher was imported a second time under its module name")
     if getattr(main, "FROZEN_DECIMAL_CONTEXT", None) != FROZEN_DECIMAL_CONTEXT:
@@ -1197,27 +1596,58 @@ def check_process(
             if name not in first_party:
                 raise DriftRefused(UNBOUND_MODULE, f"{name} is a first-party module outside the closure and R1")
             continue
-        file = getattr(module, "__file__", None)
-        spec = getattr(module, "__spec__", None)
-        if file is None:
-            origin = getattr(spec, "origin", None)
-            namespace = spec is not None and origin is None and spec.submodule_search_locations is not None
-            # the standard library registers a few non-module aliases (typing.io, typing.re)
-            stdlib_alias = name.split(".", 1)[0] in sys.stdlib_module_names and not isinstance(module, types.ModuleType)
-            if name in sys.builtin_module_names or origin in ("built-in", "frozen") or namespace or stdlib_alias:
-                continue
-            if _CYTHON_RUNTIME.fullmatch(name):
-                continue
-            raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from no bound file")
-        path = Path(file).resolve()
-        in_stdlib = path.is_relative_to(stdlib) and not path.is_relative_to(stdlib / "site-packages")
+        location = _module_location(name, module)
+        if location is None:
+            if not _fileless_admitted(name, module, stdlib, verified):
+                raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from no bound file")
+            continue
+        in_stdlib = location.is_relative_to(stdlib) and not location.is_relative_to(stdlib / "site-packages")
         if name.split(".", 1)[0] in sys.stdlib_module_names:
             if not in_stdlib:
                 raise DriftRefused(UNBOUND_MODULE, f"the standard-library module {name} is loaded from outside the interpreter's tree")
             continue
-        if in_stdlib or path in verified or path in hooks:
+        if in_stdlib or location in verified or location in hooks:
             continue
-        raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from {path.name}, outside every bound file")
+        raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from {location.name}, outside every bound file")
+
+
+def _module_location(name: str, module: Any) -> Path | None:
+    """The file a module was loaded from, by its ``__file__`` and its spec's origin, which must agree."""
+
+    file = getattr(module, "__file__", None)
+    spec = getattr(module, "__spec__", None)
+    origin = getattr(spec, "origin", None) if getattr(spec, "has_location", False) else None
+    paths = {Path(value).resolve() for value in (file, origin) if isinstance(value, str)}
+    if len(paths) > 1:
+        raise DriftRefused(UNBOUND_MODULE, f"{name}'s file and its spec's origin disagree")
+    if (file is not None and not isinstance(file, str)) or (origin is not None and not isinstance(origin, str)):
+        raise DriftRefused(UNBOUND_MODULE, f"{name} names its file by no path")
+    return next(iter(paths), None)
+
+
+def _fileless_admitted(name: str, module: Any, stdlib: Path, verified: frozenset[Path]) -> bool:
+    """A file-less entry the interpreter or a bound extension made itself (S4B-R1-2)."""
+
+    spec = getattr(module, "__spec__", None)
+    loader = getattr(spec, "loader", None)
+    origin = getattr(spec, "origin", None)
+    if spec is not None and origin == "built-in":
+        return name in sys.builtin_module_names and loader is importlib.machinery.BuiltinImporter
+    if spec is not None and origin == "frozen":
+        return loader is importlib.machinery.FrozenImporter
+    if spec is not None and origin is None and type(loader).__name__ == "NamespaceLoader":
+        locations = [Path(entry).resolve() for entry in (spec.submodule_search_locations or ())]
+        return bool(locations) and all(
+            location.is_relative_to(stdlib) or any(path.is_relative_to(location) for path in verified) for location in locations
+        )
+    if not isinstance(module, types.ModuleType):
+        return name.split(".", 1)[0] in sys.stdlib_module_names  # a standard-library alias (typing.io)
+    return (
+        name in CYTHON_RUNTIME_MODULES
+        and spec is None
+        and getattr(module, "__loader__", None) is None
+        and "__file__" not in vars(module)
+    )
 
 
 # ---------------------------------------------------------------------------
