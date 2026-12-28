@@ -2122,7 +2122,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     bootstrap, made up of the interpreter and its startup standard library,
     the launcher's and verifier's early standard-library imports, the
     launcher and the verifier. Each is bound and checked before any evidence
-    exists. **Next:** the fixes, then re-review 3.
+    exists. The fixes are `3413e62`: a table by its current name, every
+    reference by identity, the named bootstrap with the launcher's main-only
+    no-bytecode statement, and an isolating pattern test. There are 148
+    stage-4b tests, and 654 passed. **Next:** re-review 3.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
