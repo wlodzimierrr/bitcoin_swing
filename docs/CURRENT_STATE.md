@@ -2125,7 +2125,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     exists. The fixes are `3413e62`: a table by its current name, every
     reference by identity, the named bootstrap with the launcher's main-only
     no-bytecode statement, and an isolating pattern test. There are 148
-    stage-4b tests, and 654 passed. **Next:** re-review 3.
+    stage-4b tests, and 654 passed. Re-review 3 FAILED (NR3-1..NR3-2 P1,
+    NR3-3 P3; no owner questions): a code digest without its constants, and
+    ufuncs and SQLAlchemy's func generator bound by type. The bootstrap passed
+    Q55. **Next:** the fixes, then re-review 4.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
