@@ -2105,7 +2105,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     `3e0660e`: 129 stage-4b tests, 635 passed. The new-session review
     FAILED (N1-N2 P1, N3-N7 P2, N8 P3) with one owner question: whether
     R2-7's digests supersede DR6's and RR7's extracted constants and
-    defaults. **Next:** the owner's ruling on N4, then the fixes.
+    defaults. Owner ruling Q54 (2026-12-28): the constants and defaults are
+    bound by value too, extracted and verified in the launched process.
+    **Next:** the fixes, then a re-review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
