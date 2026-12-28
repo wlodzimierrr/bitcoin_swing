@@ -2115,7 +2115,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     context-dependent Decimal form, and the check order. The fixes are
     `5d941b1`: material forms, digests before execution, the guard before any
     package root, values before R1's import, and no bytecode read. There are
-    146 stage-4b tests, and 652 passed. **Next:** re-review 2.
+    146 stage-4b tests, and 652 passed. Re-review 2 FAILED (NR2-1..NR2-2 P1,
+    NR2-3 P2, NR2-4 P3): a table's name and module-level callables escape
+    the values, and the bootstrap runs before it is verified, with one
+    boundary question. **Next:** the owner's ruling on the bootstrap, then
+    the fixes.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
