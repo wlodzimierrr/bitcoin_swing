@@ -863,8 +863,6 @@ def test_a_pre_import_default_change_is_pinned_away_by_the_launch_or_refused() -
 
 
 def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
-    import importlib.util
-
     # S4B-6: an owner holding no Decimal context, imported first, still makes the pin late
     site = str(Path(sys.executable).parent.parent / "lib" / f"python{sys.version_info[0]}.{sys.version_info[1]}" / "site-packages")
     code, refused = _launch(ROOT, before=f"import sys\nsys.path[:0] = [{str(ROOT)!r}, {site!r}]\nimport btc_predictor.quant.comparisons\n")
@@ -884,10 +882,16 @@ def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
                  ("-IS", "-W", "ignore::probe.Category", launcher, "verify"), ("-IS", "-O", launcher, "verify"),
                  ("-IS", "-c", "x"), ("-IS", "-m", "runpy", launcher, "verify"), ("-IS", launcher, "verify", "extra")):
         assert not D._launched_directly([sys.executable, *argv], (ROOT / LAUNCHER).resolve()), argv
-    spec = importlib.util.spec_from_file_location("launch_constants", ROOT / LAUNCHER)
-    launch = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(launch)  # a private copy, read for its constants only
-    assert launch.FROZEN_DECIMAL_CONTEXT == D.FROZEN_DECIMAL_CONTEXT and launch.PIN_TOO_LATE == D.DECIMAL_PIN_TOO_LATE
+    # the launcher's constants, read from its source: executing it here would set this process's
+    # bytecode prefix (its first statement) for every later test
+    constants = {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in ast.parse((ROOT / LAUNCHER).read_text()).body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id in ("FROZEN_DECIMAL_CONTEXT", "PIN_TOO_LATE", "NO_BYTECODE")
+    }
+    assert constants["FROZEN_DECIMAL_CONTEXT"] == D.FROZEN_DECIMAL_CONTEXT and constants["PIN_TOO_LATE"] == D.DECIMAL_PIN_TOO_LATE
+    assert constants["NO_BYTECODE"] == D.NO_BYTECODE and sys.pycache_prefix != D.NO_BYTECODE
 
 
 def test_verification_outside_the_launched_process_refuses() -> None:
@@ -1211,6 +1215,24 @@ def test_the_values_are_checked_before_any_r1_module_is_imported(tmp_path: Path)
     assert not marker.exists()
 
 
+def test_the_launcher_turns_off_bytecode_caches_as_its_first_statement() -> None:
+    # Q55, NR2-3: only the interpreter's own startup can read a cache
+    tree = ast.parse((ROOT / LAUNCHER).read_text())
+    body = [node for node in tree.body if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
+    assert ast.unparse(body[0]) == "import sys"
+    assert ast.unparse(body[1]).startswith("NO_BYTECODE = ")
+    assert ast.unparse(body[2]) == "if __name__ == '__main__':\n    sys.pycache_prefix = NO_BYTECODE"
+    # imported as a module (the EPIC Y guards import every listed module), it changes nothing
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("launch_imported_elsewhere", ROOT / LAUNCHER)
+    module = importlib.util.module_from_spec(spec)
+    before = sys.pycache_prefix
+    spec.loader.exec_module(module)
+    assert sys.pycache_prefix == before
+    assert "the trusted bootstrap (Q55)" in D.BOOTSTRAP_RULE and D.drift_contract()["bootstrap_rule"] == D.BOOTSTRAP_RULE
+
+
 def test_the_launch_compiles_every_module_from_its_source_never_a_cache(tmp_path: Path) -> None:
     import importlib._bootstrap_external as bootstrap
 
@@ -1402,7 +1424,40 @@ def test_a_changed_table_definition_in_memory_refuses(monkeypatch) -> None:
     info = _refused(D.VALUES_CHANGED, D.check_values)
     assert "btc_predictor.db.raw" in info.detail
     form = D._canonical_value(raw.funding_rates, ROOT)
-    assert form[0] == "sqlalchemy.Table" and any("scale=6" in column[1] for column in form[3])
+    assert form[0] == "sqlalchemy.Table" and any("scale=6" in column[2] for column in form[6])
+    monkeypatch.undo()
+    # NR2-1: the table's current name, which admission reads, though SQLAlchemy keeps its fullname
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    fullname = raw.funding_rates.fullname
+    monkeypatch.setattr(raw.funding_rates, "name", "renamed_rates")
+    assert raw.funding_rates.fullname == fullname
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+
+
+def test_a_reference_replaced_in_memory_refuses(monkeypatch) -> None:
+    import math
+
+    from btc_predictor.quant import arrays
+
+    # NR2-2: a module-level callable, an imported built-in, by identity
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert arrays.fsum is math.fsum
+    monkeypatch.setattr(arrays, "fsum", math.prod)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.arrays" in info.detail
+    monkeypatch.undo()
+    # an imported Python function, by its qualified name, first line and code
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    original = trim_owner.decision_greater_equal
+
+    def decision_greater_equal(*args, **kwargs):
+        return original(*args, **kwargs)
+
+    decision_greater_equal.__module__, decision_greater_equal.__qualname__ = original.__module__, original.__qualname__
+    monkeypatch.setattr(trim_owner, "decision_greater_equal", decision_greater_equal)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.signals.trim" in info.detail
 
 
 def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tmp_path: Path) -> None:
@@ -1420,7 +1475,9 @@ def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tm
         assert form(Decimal("1E+5"), ROOT) == plain
     import re
 
-    assert form(re.compile("61"), ROOT) != form(re.compile(b"a"), ROOT)
+    text, raw_bytes = re.compile("61", re.ASCII), re.compile(b"a", re.ASCII)
+    assert text.flags == raw_bytes.flags  # NR2-4: equal flags, so only the kind can tell them apart
+    assert form(text, ROOT) != form(raw_bytes, ROOT)
     nested: list = []
     for _ in range(40):
         nested = [nested]

@@ -27,16 +27,23 @@ Command ``verify`` prints the environment manifest as one JSON line and exits 0.
 refusal prints ``{"refused": reason, "detail": ...}`` and exits 2.
 """
 
-import decimal
-import importlib.util
-import json
 import sys
-from pathlib import Path
+
+NO_BYTECODE = "/dev/null/prospective-r1-no-bytecode"  # a directory that cannot exist
+# the very first statement (Q55, NR2-3): in the launched process, every module imported from
+# here on, the launcher's own standard-library imports included, compiles from its source and
+# never from a bytecode cache; imported as a module elsewhere, the launcher changes nothing
+if __name__ == "__main__":
+    sys.pycache_prefix = NO_BYTECODE
+
+import decimal  # noqa: E402 - after the bytecode setting, deliberately
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 PACKAGE = "btc_predictor"
 EXIT_REFUSED = 2
 PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"  # the verifier's DECIMAL_PIN_TOO_LATE, restated likewise
-NO_BYTECODE = "/dev/null/prospective-r1-no-bytecode"  # a directory that cannot exist
 
 # the verifier's FROZEN_DECIMAL_CONTEXT, restated because nothing first-party may load
 # before the pin; verify_environment refuses unless the two are equal
@@ -104,9 +111,6 @@ def main(argv):
     except LaunchRefused as refusal:
         print(json.dumps({"detail": str(refusal), "refused": PIN_TOO_LATE}, sort_keys=True))
         return EXIT_REFUSED
-    # every module imported from here on compiles from its bound source: no bytecode cache is read,
-    # since a cache whose recorded time and size match a changed source would load its old code
-    sys.pycache_prefix = NO_BYTECODE
     here = Path(__file__).resolve()
     script_directory = here.parent
     # the script's own directory is never an import root; the tree's root is the first

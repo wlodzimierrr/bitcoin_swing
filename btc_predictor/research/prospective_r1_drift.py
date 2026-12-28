@@ -218,119 +218,119 @@ _CONTEXT_FIELDS = frozenset({"Emax", "Emin", "capitals", "clamp", "flags", "prec
 # expressions (S4B-2): the census's companion lookup, the launcher's pin and import root,
 # and the verifier's inspection of what is loaded
 VALUES_SHA256: dict[str, str] = {
-    "btc_predictor": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-    "btc_predictor.backtest": "5ef5dec6c2136897b4fdcca1cba5bd7dd0bdb690cd8b2b080a38d7a9db5630e1",
-    "btc_predictor.backtest.costs": "8942b1eb1fedce4d1aebaa7e027b58d0fce806a305ac392ba8ca9d02d20e7b0d",
-    "btc_predictor.backtest.engine": "1df20293d004394c7d1631f252dc744e22c2d47c8f7bf7c38b370c8d5eb2414d",
-    "btc_predictor.backtest.parameter_surfaces": "3579d0da327bed49a63da6210aee2252dea79b671095f824583865f390e6659a",
-    "btc_predictor.backtest.regime_performance": "06dfd49f15b334df32eda1eeca061bbfe84eb0254f9657fa2582256c797267e9",
-    "btc_predictor.backtest.setup_performance": "c5dfc704028998b0d6170d56420dd3b552aac066bde486116ad8bb234432693a",
-    "btc_predictor.backtest.threshold_sweeps": "5b00a63cd89a5622cb84dd7b481685ca7f5fbb4d59f8fae4465f6dffb73c5d09",
-    "btc_predictor.backtest.walk_forward": "3e984a4ad6d4c420c84ac5a1716ecacbd10c2912069e642f1432507018c951b2",
-    "btc_predictor.config": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-    "btc_predictor.config.application": "d44a20711a3940d076ce913d97e85d1e8c468226824eb8d935ebcb04e1b88a84",
-    "btc_predictor.config.runtime": "52c63662434c1758cf4cfa2a191ea119f6a2c60ff5ac20bb0433e9e0f0e02448",
-    "btc_predictor.config.strategy": "eb4db5048583a6323b4beaa0f17f851304f18c2eb4e0e2bb7c7e2d2af5913123",
-    "btc_predictor.data": "bd55839b1270202e40ffc9a3d9d11e3f5b98c6f68794ee5a3880d3eab13877ec",
-    "btc_predictor.data.audit": "7cb04a24fc3b99322fce7380ed4247a2ef82f4662b5827f9f43280665b36814c",
-    "btc_predictor.data.bitfinex": "124ea6228bf532c51c09b2428bac34c0fba6a41a4ae27724bf7a37566d2bc44e",
-    "btc_predictor.data.bitstamp": "d2f187b1e5c01f415d6fe1f26b1326f2088e9f68ee27ee29dac7fcff52fb3083",
-    "btc_predictor.data.coinbase": "998be9034ddf59e555f15784d0a24424329dbd2c9bd30158fe9ac5e71bf74a67",
-    "btc_predictor.data.derivatives": "70288094c24e25097604fe052d8c85240902e874394d93ee35a53e391f479ab3",
-    "btc_predictor.data.etf_flows": "3815e276ddea53ff06993ea3170efbe07e6d1363b61062ade6022057e9258cab",
-    "btc_predictor.data.generic_series": "db4941b0d43825e778d264a19e83e129379d9876164734ba1b4941ca78552fdf",
-    "btc_predictor.data.ohlcv": "67751cf967dd798a267825e27292aa9219a66154f3b6984c5734819fe9040b72",
-    "btc_predictor.data.quality": "a8f2104c77675da962cf254e0e1b66c93022996a86abd805a198131f37bdff88",
-    "btc_predictor.db": "d66a1eca7f019d614d1b3aa7221c9d0893216612ce48984d68345d0c350f05c0",
-    "btc_predictor.db.alembic": "c27f9498b7560a5722cf516c1ff13fb94cdd4e61f42646552aa00d4776068cec",
-    "btc_predictor.db.base": "6a70be0371fa1911bdcf3aef94da8ebb413b16a5c9d2551c6674fce8ffc1014f",
-    "btc_predictor.db.connections": "63ae5284df440b85502e00f6f969927bf3bf796de83410df28abe07c0164f07a",
-    "btc_predictor.db.derived": "da2713b968bb16645459035eda92481c8190809044fa2377db4290bfe9c9ad69",
-    "btc_predictor.db.portfolio": "573a0d3bc787c2bc3ab1c43cb8273e9b898288e7a7c855e9a404397ae18f2177",
-    "btc_predictor.db.raw": "50213c2c4afd9164167e120838b01854eaa9c769706c7b16ac10b9cc5bcdee4e",
-    "btc_predictor.db.research": "6dbe532c1650d0422dfcadb1b9d1ef8ccba0ef2398677f7fd13933cb5a4314e8",
-    "btc_predictor.db.signals": "18d0950b411dcc6262cd1d03e27c763deed7b9cc0319ea331c2fbc4226b4c24d",
-    "btc_predictor.db.system": "ab6e37df7fcf1739b39b9a0c6da25113eb3d73a71a0a05412e1bb0db2d8f48b0",
-    "btc_predictor.features": "68eef2a4fa34090694c42cb38d8b4a2e5a42888ee01e84220fb891da4296b5d9",
-    "btc_predictor.features._scoring": "8d629357bc5c61111ff1254b89b7a6bd7a1080f9a0a2742b7a6c4385be410e4b",
-    "btc_predictor.features.add": "eaa0c5958f45cc86c792f651444a95b29439af67a7c6d5892d445f9a5cf65198",
-    "btc_predictor.features.entry": "02904fdf8e811bc297735db209eb8e9fc25304bc9190ea5168b74cd28a069829",
-    "btc_predictor.features.flow": "c0b48def866ed5de3a3ca0354b753579267c099b783d55fff8421e845195c9aa",
-    "btc_predictor.features.hold": "8c1b21eb4dd1e6fffaf2755ad4b55a045365ac5bd44f1ac8de1a1500e567a943",
-    "btc_predictor.features.momentum": "5ba1efb4cb93ba7bb1be0d70640938c55ec2195201b5c36ac052129da7494756",
-    "btc_predictor.features.positioning": "58ed2e5dd272a3ef2b43f978697d2e47a457bad8b60d1f9b8e6065d0bb2b57f7",
-    "btc_predictor.features.regime": "8b90499f47ef765c9c8d7c61cf5d6ea79212097721318a1b1eb44a1f18994a6a",
-    "btc_predictor.features.rolling": "870b90185177d009bf0e6efd4083e8a003ed688409ff0ccb87fd511c736bb55e",
-    "btc_predictor.features.scoring_contracts": "286ced666917918f3af1e2308824630e423972a2e76ff09bbc708a32b208fb09",
-    "btc_predictor.features.setup": "177bf3289dd55d90df3f187234a6380be6ceb74675a9ab2c0b4a643747098917",
-    "btc_predictor.features.structure": "40100ae2a425b8adf66160488651edc434da19a1f4390884634f78126828204b",
-    "btc_predictor.features.trend": "225493c317bf75520488681e312dd9d266b3db60361d6cba62c9437fd09e034c",
-    "btc_predictor.features.volatility": "e50b2734a6bb6fe8ff4a855690c56f9fddaa96d53402455a0694689065716e81",
-    "btc_predictor.levels": "8a37100863adc3c831e0e998dc206184b9975be74bce89b45a605be321ef7247",
-    "btc_predictor.levels.anchored_vwap": "359f6c71cfcc91c98339099c7817b3a723e7d6d3a12b6bc36ee0c386b398b648",
-    "btc_predictor.levels.breakout": "da8b1c9f9be96bcc9d74ceeb8d29b08be7b9883ba8991d4587dc38a186631929",
-    "btc_predictor.levels.clustering": "7a0b6e134e10170ae97b3e6c322d507db2a37f551e1122afa7ae00ac09e1e2ad",
-    "btc_predictor.levels.strength": "2b24bb8bdb692fbb6b170d3ac6bb07269a4654ba30205a33bdecf308c31a5852",
-    "btc_predictor.levels.swing": "e557c7361c45d075833ada44cc90bfa4649bb905c849ab17444fec8ed80ef943",
-    "btc_predictor.levels.volume_profile": "dce06ec01eb40e8b73b95c45098a23b5799cac5d1b4b749d56fcac3fdd307736",
-    "btc_predictor.logging": "da151cbda251f9b1c89a09ad941847ac2f0d1bf9c2c08696965b1f15f9d0bc40",
-    "btc_predictor.portfolio": "dc3e97fb4fb748f99d922e6e55dd3d8d2fb44174eaea45c14a4822c771ddd7b0",
-    "btc_predictor.portfolio.account": "f685507dd095585c7955dff3bc20bbad49d6f542c089f6f39d64d1f31ef0c925",
-    "btc_predictor.portfolio.accounting": "2fe24cef181c103ed420ca75bce8fff9720fb81aaf38fd9199b88e06450cc2f4",
-    "btc_predictor.portfolio.add_execution": "e9a28ae967042e7d5ece66ebee8f111d876e249095a5d829e8974ac0ebc9b272",
-    "btc_predictor.portfolio.entry_execution": "16a41121f6359d8a5c1176a7e6761d2785a4a35a421c6dab9755e819083f0642",
-    "btc_predictor.portfolio.exit_execution": "7ff9cdfeb62c70e2d4b763b104c7e5f44cab758a22fcfe761b0139b908895927",
-    "btc_predictor.portfolio.lifecycle_persistence": "20e5e500cc7fe4377005551c29480ee628e9de7eae73e7d46638d4dbd54ce64f",
-    "btc_predictor.portfolio.state_machine": "36d8d0816e1148b6747c4554691f81d5682bb056a5492c3a10fd5f33c7d17f95",
-    "btc_predictor.portfolio.stop_execution": "67a6817c4cd060b7a5b1a44600cd82cc2858c4ee2bdf01c0bd594cd0e0363163",
-    "btc_predictor.portfolio.trim_execution": "1a2d2634c3cf63625aaeb6e1d099fa76013dfa2821856ab350230706273fada2",
-    "btc_predictor.quant": "15af42caeef697ff6ad8b5d8e979ba64e59b1a7e396e8d718761aef47c7badcb",
-    "btc_predictor.quant.arrays": "8a08b0792a9d3c4b9006f16d695efb87df02acada8d46dbb93f7d48ff3483dee",
-    "btc_predictor.quant.comparisons": "b05d22807e6108d7195d30834632eaeb56382041e0f066fc5e39a79e34b5042d",
-    "btc_predictor.quant.distances": "2428a7b3011457b70efcce0eca623a325136a1d1dbc7e23494e2afb3a5882cc3",
-    "btc_predictor.quant.portfolio": "1b4e7238f46129f9420b60c44f25633a3d0f9c6c42f62c11bf8827f4ff42c455",
-    "btc_predictor.quant.risk": "06dc3803d4fbe4a896e99ac079a738accfd342d9d30623524c45becea1959194",
-    "btc_predictor.quant.rolling": "b6140a6f3a04b06b053c3f004d8ba01614ef9b7b288dfe4b82e9e1f5b3a38e0b",
-    "btc_predictor.quant.scoring": "f52bddd2724d60d69ea208edd8317795ad277c129ab1d6170dcce51d49451ef9",
-    "btc_predictor.quant.simulation": "fa1b3175aa886e65c8cf3b85930ba970a1acc3dbb54ac0703a1deed9145c90de",
-    "btc_predictor.quant.transforms": "2638d5a35dc89132ee168812fc80014d49c8462b38eb4ac6d2bbb9517cf3119a",
-    "btc_predictor.research": "cbd9f7acc246c5b82e4cdb38fb0ae7ea120b55286026fc9ebded4014f9862b1f",
-    "btc_predictor.research.component_ablation": "b122801d96c7d7e98f1284523437abd0b99e4e2e97c1dc95e4bd8c62d3c88ed8",
-    "btc_predictor.research.decision_state": "c749fa8eefb5d8ce6f82b8f6a7ef8df3df7561f8ce5a0f9ae3219fc07effb916",
-    "btc_predictor.research.feature_interactions": "8bbceb3e19a731c6f791fe06a521b8ba82087e3bd4e584201c2c2b8cc2b5e88c",
-    "btc_predictor.research.feature_matrix": "b6da98b4041d653810e63ea0345987b5fca0b53e565045b2bf6a6205b4d2adab",
-    "btc_predictor.research.monte_carlo_risk": "b3adbddebcb0cf0113593432cf94f141df2b3c634c553be3a889d7af096f25d5",
-    "btc_predictor.research.paper_trade_outcomes": "356a10610b24634c333bade96e456b0be9fe9436229bc4f063b170167ce1369b",
-    "btc_predictor.research.predictor_diagnostics": "aca0571dd1a396988ed1e657b37dd55be82525162e9e55d58e0760f41dfd4ebc",
-    "btc_predictor.research.price_source_policy": "0074935ff1d211cba4ffc859c6624b1d30cbc70bba6d216cd787af9ba6b8a479",
-    "btc_predictor.research.prospective_integration_corpus": "20858eced03228a0a7aa37c468336a7cb7c91d6f0127adb05e48f20652a13a62",
-    "btc_predictor.research.prospective_source_integrity": "dba95498a6fef11fe1e47932cc6afd6284e718e45ce103d9ab154c92c59f55dd",
-    "btc_predictor.research.reference_composite": "ee433b00133feb657721b559415d6171d76ac95997e5f51c7df5d0ae1054411f",
-    "btc_predictor.research.reference_composite_v2": "589402345a6209d2100f87230669ee0776cfb82d8b54800a01a3b64e1d155ba9",
-    "btc_predictor.research.strategy_comparison": "4ab03aa9b7565eb37f1e5b3fb9dc7abaf33fd8967b37c038cd75b643221544c0",
-    "btc_predictor.research.strategy_promotion": "7aedcaddbc7913a627805f52bc3ebf08ca78058ffb4914274b29808e5055b214",
-    "btc_predictor.research.us_equity_market_closures_v2": "f8d3d834629a1a3915bda7ead4b589035664d8a5df2996f696c99fb6f3250051",
-    "btc_predictor.risk": "a9fcd270b16e25cf70e41804aafe00207cd398c98653f9a2e5f140c334f079c5",
-    "btc_predictor.risk.budget": "c13dfa6c57d522820cdb1d36bd6ef8328ae83d4ee3a560f77ec75518cf7a1c73",
-    "btc_predictor.risk.buffer": "6c4d8fa8795aa43fd093babdf6722a8c80dc678693160a97f8b22dc6723715ee",
-    "btc_predictor.risk.exposure": "ca3aa91fabae688d92da9dce8fd3d3c565169209e0763c1d51eb0d3fbdcddd1d",
-    "btc_predictor.risk.invalidation": "8c95989dbd9d18ec455863ca82ccc9da01231474f4388db144492e46c2aa4c63",
-    "btc_predictor.risk.reward": "dfeb59ae58436948390475a16c076c20f65bd44d367792636300b62c51d407fe",
-    "btc_predictor.risk.sizing": "a1efb0a77d07cecdd61559c417d0354b78abac5aa7375cf61b639209144ac46a",
-    "btc_predictor.risk.stop": "9cae1e20ffb14a45c3f199fb7291045a5c4f58ad2ef04d33a215322cc081c8e5",
-    "btc_predictor.risk.trailing": "e7410db16ee24dec226a71616c8adee63c56e196d5d73768e29bcbdb8d24cd91",
-    "btc_predictor.risk.tranches": "dd223f767f95229215124c3620ff260fb1fd22467f9e31693088010cfa2f663c",
-    "btc_predictor.signals": "181332c51cbdcd51eaf5efb524b84da704a229741110cabc5a95fdc04a553231",
-    "btc_predictor.signals.add_requirements": "849d1b3c902c51db3f141cf2cb057a01b95663b93c3693453140952412d72d6b",
-    "btc_predictor.signals.breakout_retest": "07ab04a6fe2e526762c9352657bf3e55eb0346cca404641b26e7acfc3a2688b0",
-    "btc_predictor.signals.data_quality": "388ecd74b59518f96ceb197e3afe209b9d309986cbd4ab8e680a3d6091fab4d5",
-    "btc_predictor.signals.exit_rules": "18af69855b14b474e922a3f30660be3c873104ee2fd99345862b4c56672b453c",
-    "btc_predictor.signals.hard_veto": "c9a9045cc74181a580b766e001c12c1def798593efd7efc2596b09d62f907b57",
-    "btc_predictor.signals.higher_low": "a26f3c0b38151411d894e02f2872b17ccef0757f03fc8202cd87272116f4d604",
-    "btc_predictor.signals.no_chase": "25814ffe1d28ffaacd7ab26c3068051953b2191b3059937234baf1e09acf9662",
-    "btc_predictor.signals.reason_codes": "9a68068e71c5bee475ca0ee0a9756a8d7b9b897a6b523cb6eef58b3dd500f7a8",
-    "btc_predictor.signals.reclaim": "66779bbe89939d0a94eba588f7a7b3f39aa6588f4550b7ed410448b04bcc9bba",
-    "btc_predictor.signals.trim": "ef33cb09823b76fa381371bf241eb34e0d81cb4751c3e56af9bfa55adb8f3170",
+    "btc_predictor": "5a316ab7ade37c0e8a96effd769e2d9afd1e115c64b21ed26872c48fb6f7a7af",
+    "btc_predictor.backtest": "ec06a97a8d35ec776fe4d2974dfc95f46ffac2e274534b5b04b6d1a57f785fb0",
+    "btc_predictor.backtest.costs": "772565310eb5e0264603c7e99aea6141a02acd37248c7151136d8ddef1f2b997",
+    "btc_predictor.backtest.engine": "2644abc43d51382f7b7e9df3d8a35ddb86969722d97cc46683b54dd6b2698e10",
+    "btc_predictor.backtest.parameter_surfaces": "ef02d4686b33199a52db2c02b571fe16c73ffa0c7546f72228c017cdb47b7556",
+    "btc_predictor.backtest.regime_performance": "68de6f82d53e5c617432d003956cc4c7d0e8cd318fca121445d956b87b77f332",
+    "btc_predictor.backtest.setup_performance": "755afce52edb0039b832d32090594f9ba3583e9333e394d27b03f7ce8d9647ff",
+    "btc_predictor.backtest.threshold_sweeps": "40b747f3e56fdd7d099818a755e7872729fe6d172eeb1bc4b90d6723628054b6",
+    "btc_predictor.backtest.walk_forward": "b8dab85b58d2d63dbdcbcf7de98bc5831bf069cdc28e6b06a7ddc719d910c0f3",
+    "btc_predictor.config": "44a2ef690357bc02ad2c20fda03c14ed546a5cc7b1c72750cfa2aa548c58bfc1",
+    "btc_predictor.config.application": "aa8b3bb4a6c0bb060ec4d8dc014bf92ba47a14648b1b84340ceba56f50c9524f",
+    "btc_predictor.config.runtime": "0065735a253c7aef495a0dc0e930e6fe426af7fec85293d2ba19bd0a787fd047",
+    "btc_predictor.config.strategy": "44330ce34765d1584e6f9665d8e087ffa1117c60da2bc240bd020869dec701c4",
+    "btc_predictor.data": "cdb8413811238c8d256622f3809555c5add9d7394b795595c085183e269e7e3f",
+    "btc_predictor.data.audit": "e5931bc46c70c6cdc561f3f6630f1bc2bfd820351a0f8a6fada6e063eadf07e0",
+    "btc_predictor.data.bitfinex": "1afd38750f896f9ce0de3f921d2643412ca7f8d3f2bb030e36ae7b6ea4f2404b",
+    "btc_predictor.data.bitstamp": "957525ef3490c15f50fe24f6a45af1e968474f5548e072e21141fdfe4b5020af",
+    "btc_predictor.data.coinbase": "b59ec555106e1d955123ff522dd554946017af8d8a2639c944ac0853beb912f2",
+    "btc_predictor.data.derivatives": "0c7f60d7a9fb0bf688b12dedae97fb8c8b815a9c4c81ed7006c6c9d898af59cd",
+    "btc_predictor.data.etf_flows": "8308e91306eef02eb4f9498b50044af989a7dc86aabf45a3d7b9a8f3e0c2cd16",
+    "btc_predictor.data.generic_series": "531768202324587379bf9d0685db79bdeaa79062d5e729d6d424bf3f5b90c8b9",
+    "btc_predictor.data.ohlcv": "a9a5e4ee654a7e6652256852fed4e6716164f9b73788f172e82e841dad557d67",
+    "btc_predictor.data.quality": "78ec3a37822939a92fccfa28370daf1b2f493e84e4a619061cc3ad50c5430b85",
+    "btc_predictor.db": "81546767a860e7e40e0b43862226a52ace5e7af7e8a588f07ceb310a3e39c021",
+    "btc_predictor.db.alembic": "4d85b688e5f16187db04ca0d88f84c074b8af386b006ff2237b4a5c1af661c8c",
+    "btc_predictor.db.base": "3a5722959e6470ead03b8e9c38ff73a660b96552a1b5e00f8d2c7352614fe6d3",
+    "btc_predictor.db.connections": "6913cbc6556bb4048c3f26caf2174b350d011ecf02771c624f8609a4fabebe74",
+    "btc_predictor.db.derived": "52aa4a61c000f7a1ef804b662413d95d5128e556d0dfd6bcbbea48ff268fea51",
+    "btc_predictor.db.portfolio": "02a774293083e7f009f896602b780bf5f436caa31bef8a857141d0f8d31627ad",
+    "btc_predictor.db.raw": "c8851a8e74a0f03d3f6c957cb425e1ca642bcafc77d4e6eb8c003d45977fbe9d",
+    "btc_predictor.db.research": "501bbb766812f781d359e3e21211aa51e3753619a479ec3ec5f676d7581fd95f",
+    "btc_predictor.db.signals": "2fec1d2c6c3dbf948d21eb90f7b8cfaec98906d692308090b471f27189466463",
+    "btc_predictor.db.system": "c4a97a2c7086c46a08ec1c9599eb3381ccdce9a7d4bfaf66126a1596d3706e84",
+    "btc_predictor.features": "9d4be2022cdea012707f043121373a7f06f2bc5c536bdac9bf1961a4593cd407",
+    "btc_predictor.features._scoring": "bd7f5a1535613028d7ed698310b5a3dfbde253bfc7e930d3d88a3bc8b284dfeb",
+    "btc_predictor.features.add": "cb8ae3b2fb99a3ca07246d1e65029ee6d565dfb50a054410bb29c14075af9e36",
+    "btc_predictor.features.entry": "d390387232e7082bae985b87bf52e2461b412c7240bfcb9aac673f2a9b8bf57b",
+    "btc_predictor.features.flow": "c9dd86162386a5ec4089f38953a65968bd1d730d2a6d012ca590a0c190c456cd",
+    "btc_predictor.features.hold": "fb102a2526d3f826edc675e1119dd9ca837a8ad0e25741ecc67749519ab3872e",
+    "btc_predictor.features.momentum": "ff3363550d90ec70314852206671a0457d760cffd7909b3790984ca05f1cb688",
+    "btc_predictor.features.positioning": "a9b688be9bb249abf65cad85a9e4f2ace8b18b2b8d97e0e507e596cad2496fab",
+    "btc_predictor.features.regime": "5340d27d4b9e615a152c654a24141c5546c0d79d2b90d833519e6c5de1bae97a",
+    "btc_predictor.features.rolling": "6ab3ef823980079612a04cef80b1ad4c7d33ad08b13ff14162d8743395d397b7",
+    "btc_predictor.features.scoring_contracts": "6c5d49c26c6620e8ba60d256804aa3746b5eeda364949aef9bfe4ca7de4d6686",
+    "btc_predictor.features.setup": "2eda64e2687866f6c8b7b5537a4f11593a33d1ec97ff8b57f2caa0f9e86d6ffe",
+    "btc_predictor.features.structure": "ca7e21670c6a2095d26b7adbf422b2aef34f2b136a36a00de305ffe8dfeb2f6c",
+    "btc_predictor.features.trend": "3fe2a1913379b68495b510149277adf372db72fec7da00b6eb54bc9929a00341",
+    "btc_predictor.features.volatility": "607cff499cb9a6f94e532d1229d7e7b9e16d2fc438e243e2b3dee3b5e4d4a2fd",
+    "btc_predictor.levels": "1eb648d2594958ab642be50bae961f85bfc74e2552eb2d7cc1c3abcbb8652cc2",
+    "btc_predictor.levels.anchored_vwap": "8f9351f2a11ba0bf75182ef647b04c527ac450a7bc1359aae11c0ce7469e579e",
+    "btc_predictor.levels.breakout": "1ffe05757f21bf528499c745d2d60f879fcf60042fa6d3caddbf3bfe8da5181e",
+    "btc_predictor.levels.clustering": "25e7f1976a0c9859898ecf47a4bb1476b93972e650043b1e1ea520255fb3e175",
+    "btc_predictor.levels.strength": "b2874b57d1f2bd82ba15a4aa8c04ba3c90119ad6c9596f1286665c93de1dd761",
+    "btc_predictor.levels.swing": "205a9c5038b57abd5deabe5e919f26ea2a2aadb03ec27e54d492a2eadaba2945",
+    "btc_predictor.levels.volume_profile": "e10950f69f0be72458d6f6472856ea374fbe73060327161d43d93591d8869d3d",
+    "btc_predictor.logging": "dfb8fd2807da8858980c87d6a54a764fcaaabf1d4bdce70f1d8d514f4e1d1144",
+    "btc_predictor.portfolio": "9e83ff2718badf2beb7691de873c06078ca2d30e3237fbed449b395a5f1f36f8",
+    "btc_predictor.portfolio.account": "188ac2d0629c9a26e53ff368f94243cd4f06b0f7a5c1aca751c889c4716c546f",
+    "btc_predictor.portfolio.accounting": "833cae189fde62f35bf957e44e40b1aaa7fb96800b2c28c4aeaa80814347f264",
+    "btc_predictor.portfolio.add_execution": "252d1a1d231ffc82c925834e681517dfee547ae13637cc68c07d8c6c4dc45eb8",
+    "btc_predictor.portfolio.entry_execution": "940f7e5dbe8d02abeecc3b36796c404671a9e5494a109a8dc1fac7329db39089",
+    "btc_predictor.portfolio.exit_execution": "987a33d473d18f7fdfc0a72fd8ed24d84f279352d8373e2e9de86c1c5983aa76",
+    "btc_predictor.portfolio.lifecycle_persistence": "78772c8f1ad3432580167595f50b1ea130fa7987e51dc54aebb0e744203b6e64",
+    "btc_predictor.portfolio.state_machine": "2dae27bf770cc2e38771f47144808b4c837bc7bfbf2b6f5f1a85cf7fddaea66d",
+    "btc_predictor.portfolio.stop_execution": "2ae12729106c18289ac453b5ac54396f3bdcc1423663897641a06a2e84c9a5e1",
+    "btc_predictor.portfolio.trim_execution": "1d9c2cb7bdc17d1b01f182e97a7a8d41e3fa2aabafc0f4ba5e046de50a0f492d",
+    "btc_predictor.quant": "03ed877bb6487bac2e62c59950ece80d1dd8ea342ede21bf3e50735cb816ef40",
+    "btc_predictor.quant.arrays": "b6af415f6c55b9f1c5ed0c76a8ce7588041eb73546a7a6573bb22d6b665b05d8",
+    "btc_predictor.quant.comparisons": "39b0e9975e5c770268f6ab1592eb42ca9278320d9c54cab60c062998348a8ba7",
+    "btc_predictor.quant.distances": "4900b2699904f871079f518e47b9a48b6932647e95c6941293ca552cc5450756",
+    "btc_predictor.quant.portfolio": "8226e3d6b790ea6fc839ddddd5bbc8e5f7542f62db04cfbf343523a9b959b920",
+    "btc_predictor.quant.risk": "455d7f2b5dbc78d3cf0cd9c216575c8ffa1a1fd554b637fea2d9697c3288dcb1",
+    "btc_predictor.quant.rolling": "f669949fa62135187baac40ca351d20982ba6959e81016d8223d156d6ed8e3c7",
+    "btc_predictor.quant.scoring": "a845d30783c07fa3646359050a7b7fb3dd931a92be7b794265b443f4b09c10ee",
+    "btc_predictor.quant.simulation": "b67e70adf640fcd9708d8e5493b3066e3d2d99cf159f9296ca940d9272a9e7c4",
+    "btc_predictor.quant.transforms": "30769a1df136e940022c3361a05e1711a716ada7ab40022cbf3d9f84e4ac59d3",
+    "btc_predictor.research": "0d2d7360cdcca72d513cdd5d933b7b7d1aed1ecb9b8bc70a20e07fc80f1c951f",
+    "btc_predictor.research.component_ablation": "ee59b948c81ae60bdf69bf8ba4c61fabbe46bf4188abb5ec0c0cf00608e0ce1c",
+    "btc_predictor.research.decision_state": "f6f8b7e7823e166e4df61c81b16afb89909e6f304f12bdd525ab544b787a89f6",
+    "btc_predictor.research.feature_interactions": "d27d369a13bb51d3faec526956b4b72ea64757a5a42898da8cf7fb5f96c23571",
+    "btc_predictor.research.feature_matrix": "b5caa74999ceceeca6f1b3e4cc9e60c9cbd312b731323b6cacc7b7b2e7167b57",
+    "btc_predictor.research.monte_carlo_risk": "59a74a7604084006945f00e53a75b70e54c877c1a684390bc7ba1965a640c282",
+    "btc_predictor.research.paper_trade_outcomes": "e73e6229618fe138008a183970d2e9e0fae7d51befc84a6657dc4ef1b94e956d",
+    "btc_predictor.research.predictor_diagnostics": "742b4c9320706bd7afa29fbe2e594604a062c979a0c82cfe987966ffe422e5ad",
+    "btc_predictor.research.price_source_policy": "04126c68468adca377281501de5f62486290cb81aac81520d729fd3a50f4e884",
+    "btc_predictor.research.prospective_integration_corpus": "13b41a7062cabbfc1420e19b71e925285c3aba5624e18008940cc3a0d6aceae2",
+    "btc_predictor.research.prospective_source_integrity": "d34aa2651cf6d33fdd0ad514b0f1dbe2ebad56a72a1ab317f695dfa32c54e8d0",
+    "btc_predictor.research.reference_composite": "dc916e4f8a4fd9ca061f59a49ffaebcd8d2099c97a1fa8bcfaab4d183499c525",
+    "btc_predictor.research.reference_composite_v2": "93364887a69241e1add2eeb9e5fd18ad9a1343c53ebb2ecc662561285c640b6f",
+    "btc_predictor.research.strategy_comparison": "abb4ba051724225981c13435c280d8e2e384a328070437657c80271d6d95e803",
+    "btc_predictor.research.strategy_promotion": "1de55aa059cd942854101b2a17cba3cea4cbf2d778c5e09ccc620113bef538dd",
+    "btc_predictor.research.us_equity_market_closures_v2": "34fc0d26ecc2d0af9d10be682cd586994a691f33ae2e3103dbb09fd42ce54051",
+    "btc_predictor.risk": "80f09e1eef5a9bf4ac9e10b73978114b57b3586b791c88b3bd94a5dbd7ab2980",
+    "btc_predictor.risk.budget": "2b3b7cce8c84657cbfb4a87fb1b105c879ddc6e85da809c9a58e1abe66642ce2",
+    "btc_predictor.risk.buffer": "4911f02da977cc1089e916cd924486d358fafcc20fef59a9d406aba0bdce4c34",
+    "btc_predictor.risk.exposure": "38f59ad5a8ad46787fd67e5b2782639d188796721613b648cb55ff1c71765499",
+    "btc_predictor.risk.invalidation": "c0774c8ccf0a0735cdc4221aef7d1708c8c6630311f7b0d9df749fa551ae83ea",
+    "btc_predictor.risk.reward": "2a3c1b9b14044dadd6226f587d8939d58cb1a5127231c8cdb05ab12e02870789",
+    "btc_predictor.risk.sizing": "477be9507c96b63b0a3ee294a4e26785863cfbe64db00d2a06d33d67299cf475",
+    "btc_predictor.risk.stop": "b7fdb45d03aeca3a99a8a79112d18aa810c19f4288c8cbb86e0eb571c540e7f3",
+    "btc_predictor.risk.trailing": "3f080cc71146dccf49e1d259b08cfd4eb9253076947fb303303d891b8647a32a",
+    "btc_predictor.risk.tranches": "22da72b319c8bdb9d87cc3790e4b715e4cef657a758fcbd901830c39d2f436e4",
+    "btc_predictor.signals": "f0242241633e10b6f200959810017ebecdcf465f1a0353f893315501f8d59abc",
+    "btc_predictor.signals.add_requirements": "8bf8088ec713b7084d09be4277477925c47ab3d70ac4457291e5dec1863c3ba1",
+    "btc_predictor.signals.breakout_retest": "2f6d28c74bc075385d9c12a391bbc9e360228fce0119f6eadb525b117a9deca0",
+    "btc_predictor.signals.data_quality": "60b689017340efb31d86683b2376fefe97669ccf4186f7f806b103f677f27f03",
+    "btc_predictor.signals.exit_rules": "fcfa67b3ec97bcb3a21c3ccb4a0f7abd2da10a0acdad7cc8a215c8ba6d929bcb",
+    "btc_predictor.signals.hard_veto": "89abfb2c0f6905b92828381ca48e20e902d60b98f1f0df1ed9453d288f156bae",
+    "btc_predictor.signals.higher_low": "36f8d6b2bb248542a734a5934409d6fe4b9b776b1511d8e006ea2a86f3290342",
+    "btc_predictor.signals.no_chase": "9a6c5a2224b82f1abe5ae3c95e93e8b9e0ac476bd23b59902e1b74b4eb1080ec",
+    "btc_predictor.signals.reason_codes": "b407b338cefc52d755e3ad40b62f4882436bc52179419f71c14d885f40b9edc6",
+    "btc_predictor.signals.reclaim": "4e1c5c96101ef51e9f3440c3019a02a662a9e2894faa030caf226e4a66297a4c",
+    "btc_predictor.signals.trim": "d0cb7bb337762c3a2c3c3d6b7ad452d63f18c76f44e3cf6304bc571d5ed2c297",
 }
 
 # each R1 module's imports from outside the package, frozen: a new standard-library or
@@ -594,7 +594,10 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "getattr(value, field.name)",
         "hasattr(value, '__dict__')",
         "types.BuiltinFunctionType",
+        "types.BuiltinFunctionType",
         "types.FunctionType",
+        "types.FunctionType",
+        "types.MethodType",
         "vars(value)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_check_launch_command"): (
@@ -622,6 +625,11 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     ("btc_predictor.research.prospective_r1_drift", "_module_location"): (
         "getattr(module, '__spec__', None)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_reference_form"): (
+        "getattr(value, '__code__', None)",
+        "getattr(value, '__self__', None)",
+        "types.CodeType",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_runtime_state"): (
         "sys.modules",
@@ -699,6 +707,9 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "importlib.import_module(name)",
         "importlib.import_module(name)",
     ),
+    ("btc_predictor.research.prospective_r1_launch", "<module>"): (
+        "sys.pycache_prefix = ...",
+    ),
     ("btc_predictor.research.prospective_r1_launch", "_first_party_loaded"): (
         "sys.modules",
     ),
@@ -710,7 +721,6 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.path.append(str(here.parents[2]))",
         "sys.path.append(str(venv / 'lib' / f'python{version[0]}.{version[1:]}' / 'site-packages'))",
         "sys.path[:]",
-        "sys.pycache_prefix = ...",
     ),
     ("btc_predictor.research.prospective_r1_launch", "pin"): (
         "decimal.setcontext(decimal.Context(prec=frozen['prec'], rounding=frozen['rounding'], Emin=frozen['Emin'], Emax=frozen['Emax'], capitals=frozen['capitals'], clamp=frozen['clamp'], flags=[], traps=traps))",
@@ -1265,8 +1275,10 @@ VALUES_RULE = (
     "independent of the process, the ambient Decimal context and the tree: exact for numbers, text and "
     "their subclasses, dates, Decimal by its tuple, Decimal contexts, enums, paths relative to the tree, "
     "containers, dataclass instances, first-party objects by their state, SQLAlchemy tables, metadata, "
-    "columns and types by their definitions, arrays, dtypes, patterns by kind, references by name and "
-    "typing constructs by their text; any other object by its type; a value nested too deeply refuses. A "
+    "columns and types by their definitions (a table by its current name, schema and key as well), arrays, "
+    "dtypes, patterns by kind, functions and classes, imported ones included, by their identity (a Python "
+    "function by its qualified name, first line and code digest), other callables by their qualified names, "
+    "and typing constructs by their text; any other object by its type; a value nested too deeply refuses. A "
     "digest per module is frozen and verified in the launched corpus process once the closure is imported, "
     "before any R1 module is imported or any owner is invoked from R1"
 )
@@ -1284,7 +1296,7 @@ def _sqlalchemy_form(value: Any, root: Path, depth: int) -> Any | None:
         default = getattr(getattr(item, "default", None), "arg", None)
         server = getattr(getattr(item, "server_default", None), "arg", None)
         return [
-            str(item.name), repr(item.type), bool(item.nullable), bool(item.primary_key), str(item.autoincrement),
+            str(item.name), str(item.key), repr(item.type), bool(item.nullable), bool(item.primary_key), str(item.autoincrement),
             _canonical_value(default, root, depth + 1) if not callable(default) else ["callable", getattr(default, "__qualname__", "?")],
             None if server is None else str(server), item.comment,
             sorted(str(key.target_fullname) for key in item.foreign_keys),
@@ -1295,20 +1307,35 @@ def _sqlalchemy_form(value: Any, root: Path, depth: int) -> Any | None:
         columns = sorted(str(name) for name in getattr(item, "columns", {}).keys()) if hasattr(item, "columns") else []
         return [type(item).__name__, str(item.name) if item.name is not None else None, None if text is None else str(text), columns]
 
-    if hasattr(value, "columns") and hasattr(value, "constraints") and hasattr(value, "fullname"):  # a Table
+    # by exact class: some SQLAlchemy objects answer any attribute (func), so no duck typing
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Table":
         return [
-            "sqlalchemy.Table", str(value.fullname), value.comment,
+            "sqlalchemy.Table", str(value.name), None if value.schema is None else str(value.schema), str(value.key),
+            str(value.fullname), value.comment,
             [column(item) for item in value.columns],
             sorted((constraint(item) for item in value.constraints), key=_canonical_text),
             sorted([str(index.name), sorted(str(c.name) for c in index.columns), bool(index.unique)] for index in value.indexes),
         ]
-    if hasattr(value, "tables") and hasattr(value, "naming_convention"):  # a MetaData
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "MetaData":
         return ["sqlalchemy.MetaData", value.schema, _canonical_value(dict(value.naming_convention), root, depth + 1), sorted(value.tables)]
-    if hasattr(value, "table") and hasattr(value, "type") and hasattr(value, "nullable"):  # a Column
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Column":
         return ["sqlalchemy.Column", column(value)]
     if kind.__module__.startswith("sqlalchemy.sql.sqltypes") or kind.__module__.startswith("sqlalchemy.types"):
         return ["sqlalchemy.type", repr(value)]
-    return None
+    return ["opaque", f"{kind.__module__}.{kind.__qualname__}"]  # another SQLAlchemy object, by its type
+
+
+def _reference_form(value: Any) -> Any:
+    """A callable or class by identity: its qualified name, and for Python code its first line and code digest (NR2-2)."""
+
+    name = f"{getattr(value, '__module__', None)}.{getattr(value, '__qualname__', getattr(value, '__name__', '?'))}"
+    code = getattr(value, "__code__", None)
+    if isinstance(code, types.CodeType):
+        return ["reference", name, code.co_firstlineno, _sha256(code.co_code)]
+    bound = getattr(value, "__self__", None)
+    if bound is not None and not isinstance(bound, types.ModuleType) and not isinstance(value, type):
+        return ["bound", name, f"{type(bound).__module__}.{type(bound).__qualname__}"]
+    return ["reference", name]
 
 
 def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
@@ -1370,10 +1397,15 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         if isinstance(value.pattern, str):
             return ["pattern", "str", value.pattern, value.flags]  # NR1-2: a text and a bytes pattern never collide
         return ["pattern", "bytes", value.pattern.hex(), value.flags]
-    if isinstance(value, (types.FunctionType, types.BuiltinFunctionType, type)):
-        return ["reference", f"{getattr(value, '__module__', '?')}.{getattr(value, '__qualname__', '?')}"]
-    if kind.__module__ in ("types", "typing") or kind.__name__ in ("UnionType", "TypeAliasType", "GenericAlias"):
-        return ["typing", kind.__name__, repr(value)]
+    if isinstance(value, types.ModuleType):
+        return ["module", value.__name__]
+    if kind.__module__ in ("types", "typing", "collections.abc") or kind.__name__ in ("UnionType", "TypeAliasType", "GenericAlias"):
+        if not isinstance(value, (types.FunctionType, types.BuiltinFunctionType, type)):
+            return ["typing", kind.__name__, repr(value)]
+    if isinstance(value, (types.FunctionType, types.BuiltinFunctionType, types.MethodType, type)) or (
+        callable(value) and hasattr(value, "__qualname__")
+    ):
+        return _reference_form(value)  # a ufunc, an array-function dispatcher, a builtin, a class
     if _first_party(kind.__module__) and hasattr(value, "__dict__"):
         state = [[key, _canonical_value(item, root, depth + 1)] for key, item in sorted(vars(value).items())]
         return ["object", f"{kind.__module__}.{kind.__qualname__}", state]
@@ -1402,10 +1434,13 @@ def module_values(module: Any, root: Path | None = None) -> list[Any]:
             continue
         if isinstance(value, types.FunctionType):
             if value.__module__ == name:
-                entries.append([attribute, "function", _effective_defaults(value, root)])
+                entries.append([attribute, "function", _effective_defaults(value, root), _reference_form(value)])
+            else:
+                entries.append([attribute, "reference", _reference_form(value)])  # NR2-2: an imported function
             continue
         if isinstance(value, type):
             if value.__module__ != name:
+                entries.append([attribute, "reference", _reference_form(value)])  # an imported class
                 continue
             members = []
             for member, held in sorted(vars(value).items()):
@@ -1419,10 +1454,7 @@ def module_values(module: Any, root: Path | None = None) -> list[Any]:
                     members.append([f"field:{field.name}", default, factory])
             entries.append([attribute, "class", members])
             continue
-        if callable(value) and not isinstance(value, (tuple, list, dict, frozenset, set)):
-            entries.append([attribute, "callable", f"{type(value).__module__}.{type(value).__qualname__}"])
-            continue
-        entries.append([attribute, "value", _canonical_value(value, root)])
+        entries.append([attribute, "value", _canonical_value(value, root)])  # NR2-2: callables by their identity too
     return entries
 
 
@@ -1974,6 +2006,15 @@ CYTHON_RUNTIME_MODULES: tuple[str, ...] = ("_cython_3_2_9", "cython_runtime")
 # ignores every PYTHON* variable and the script's own directory; -S runs no site module, so no
 # startup hook, .pth file or customizer runs at all; no option may import a module first, as -W
 # and -X can; the launcher puts the venv's site-packages on the path itself, after its pin
+BOOTSTRAP_RULE = (
+    "the trusted bootstrap (Q55) is what must run before the verifier can check it: the interpreter and the "
+    "standard-library modules it loads at startup; the standard-library modules the launcher and the verifier "
+    "import before the runtime comparison; the launcher; and the verifier. The interpreter and its standard "
+    "library are bound by the runtime manifest, the launcher and the verifier by R1's hash at the freeze; "
+    "each is checked after it runs and before any evidence exists, and a mismatch refuses the run. The "
+    "launcher turns off bytecode caches as its first statement, so only the interpreter's own startup can "
+    "read one. Everything after the bootstrap is admitted by the guard and verified before it runs"
+)
 _LAUNCH_LETTERS = frozenset("BIS")
 # the launcher points the bytecode cache at a directory that cannot exist, so every module it
 # imports compiles from its bound source, never from a stale or substituted cache
@@ -2249,6 +2290,7 @@ def drift_contract() -> dict[str, Any]:
     return C._sealed(
         {
             "baseline_commit": BASELINE_COMMIT,
+            "bootstrap_rule": BOOTSTRAP_RULE,
             "baseline_sha256": dict(sorted(BASELINE_SHA256.items())),
             "bound_files": list(BOUND_FILES),
             "closure_modules": list(CLOSURE_MODULES),
