@@ -1,8 +1,9 @@
 """POSTP1-001V2R1 stage 4b: the corpus process's launch (RR9, S4B-1, S4B-6).
 
-Run as ``python -I <root>/btc_predictor/research/prospective_r1_launch.py verify``
+Run as ``python -I -S <root>/btc_predictor/research/prospective_r1_launch.py verify``
 (``-B`` may be added). Isolated mode ignores every ``PYTHON*`` variable and the script's own
-directory, so nothing outside the interpreter's tree and site-packages runs before it.
+directory; ``-S`` runs no site module, so no startup hook, ``.pth`` file or customizer runs:
+before this file, only the interpreter's own modules run.
 
 RR9 has the corpus process set ``decimal.DefaultContext`` to the frozen default before
 any owner is imported. Importing any module of the package runs the package's own
@@ -104,12 +105,17 @@ def main(argv):
     # the script's own directory is never an import root; the tree's root is the first
     sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != script_directory]
     sys.path.insert(0, str(here.parents[2]))
+    # -S ran no site module, so the venv's own site-packages is added here, after the pin, with no
+    # .pth file processed; the venv's directory holds the interpreter's link and pyvenv.cfg
+    venv = Path(sys.executable).parent.parent
+    version = sys.implementation.cache_tag.removeprefix("cpython-")
+    sys.path.append(str(venv / "lib" / f"python{version[0]}.{version[1:]}" / "site-packages"))
     from btc_predictor.research import prospective_r1_drift as D
 
-    D.install_import_guard()  # every later import is admitted only from a bound file
     if list(argv) != ["verify"]:
         raise LaunchRefused(f"unknown command {list(argv)}")
     try:
+        D.install_import_guard()  # every later import is admitted only from a bound file (N7: inside the handler)
         manifest = D.verify_environment()
     except D.DriftRefused as refusal:
         print(json.dumps({"detail": refusal.detail, "refused": refusal.reason}, sort_keys=True))

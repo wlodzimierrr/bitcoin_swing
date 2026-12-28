@@ -103,7 +103,7 @@ def _json_out(result: subprocess.CompletedProcess[str]):
 LAUNCHER = "btc_predictor/research/prospective_r1_launch.py"
 
 
-def _launch(root: Path, *, flags: tuple[str, ...] = ("-I",), env: dict[str, str] | None = None, before: str | None = None):
+def _launch(root: Path, *, flags: tuple[str, ...] = ("-I", "-S"), env: dict[str, str] | None = None, before: str | None = None):
     """The corpus process's launch, ``verify``: its exit code and its last JSON line.
 
     ``before`` is code a wrapper runs before handing the process to the launcher.
@@ -185,10 +185,6 @@ UNSUPPORTED_FORMS = {
     "a pin bypassed through its wrapped function": "def _probe():\n    return S.select_family.__wrapped__\n",
     "an attribute getter": "import operator\n\ndef _probe(holder):\n    return operator.attrgetter('_raw')(holder)\n",
     # S4B-R1-1: R1 may not write a Decimal context
-    "a context replaced": "import decimal\n\ndef _probe():\n    decimal.setcontext(decimal.Context(prec=6))\n",
-    "a context field written": "import decimal\n\ndef _probe():\n    decimal.getcontext().prec = 6\n",
-    "a trap written": "import decimal\n\ndef _probe():\n    decimal.getcontext().traps[decimal.Inexact] = True\n",
-    "a local context": "import decimal\n\ndef _probe():\n    with decimal.localcontext(prec=6):\n        return None\n",
     "a context writer imported by name": "from decimal import setcontext\n",
     # each R1 module's own imports are frozen, and reflective modules are machinery
     # S4B-R2-2, S4B-R2-3: machinery through another R1 module, and setters
@@ -214,6 +210,27 @@ def test_a_reference_the_scan_cannot_enumerate_refuses(tmp_path: Path, form: str
     root = _bound_tree(tmp_path)
     _append(root, "btc_predictor/research/prospective_r1_etf.py", UNSUPPORTED_FORMS[form])
     _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+
+
+DECIMAL_WRITES = {
+    "a context replaced": "def _probe():\n    decimal.setcontext(decimal.Context(prec=6))\n",
+    "a context field written": "def _probe():\n    decimal.getcontext().prec = 6\n",
+    "a flag written": "def _probe():\n    decimal.getcontext().flags[decimal.Inexact] = True\n",
+    "a trap written": "def _probe():\n    decimal.getcontext().traps[decimal.Inexact] = True\n",
+    "a local context": "def _probe():\n    with decimal.localcontext(prec=6):\n        return None\n",
+    "a context field set by setattr": "def _probe():\n    setattr(decimal.getcontext(), 'prec', 6)\n",
+}
+
+
+@pytest.mark.parametrize("form", sorted(DECIMAL_WRITES))
+def test_a_context_write_in_r1_outside_its_frozen_sites_refuses(tmp_path: Path, form: str) -> None:
+    # N8: the verifier already imports decimal, so its frozen imports stay as they are and only
+    # the write itself can refuse
+    root = _bound_tree(tmp_path)
+    assert "decimal" in D.R1_IMPORTS[D.VERIFIER_MODULE]
+    _append(root, "btc_predictor/research/prospective_r1_drift.py", DECIMAL_WRITES[form])
+    info = _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+    assert "frozen sites" in info.detail
 
 
 def test_the_import_machinery_is_used_only_at_its_frozen_sites(tmp_path: Path) -> None:
@@ -305,6 +322,7 @@ def test_an_import_added_anywhere_in_the_closure_changes_it(tmp_path: Path) -> N
     "import decimal\n\ndef _later():\n    decimal.setcontext(decimal.Context(prec=6))\n",  # S4B-R1-1
     "import decimal\n\ndef _later():\n    decimal.getcontext().prec = 6\n",
     "import decimal\n\ndef _later():\n    decimal.getcontext().traps[decimal.Inexact] = True\n",
+    "import decimal\n\ndef _later():\n    decimal.getcontext().flags[decimal.Inexact] = True\n",  # N5
     "import importlib\n",
     "from importlib import import_module\n",
     "import pkgutil\n",
@@ -634,6 +652,12 @@ def test_every_public_r1_callable_is_pinned() -> None:
         assert getattr(target, "__r1_decimal_pinned__", False) is True, qualified
 
 
+def test_a_coroutine_in_an_r1_class_refuses_the_pin_rule(tmp_path: Path) -> None:
+    root = _bound_tree(tmp_path)
+    _append(root, "btc_predictor/research/prospective_r1_etf.py", "class _Probe:\n    async def go(self):\n        return None\n")
+    _refused(D.DECIMAL_UNPINNED, D.pinned_entry_points, root)
+
+
 def test_an_unpinned_public_callable_refuses_and_a_generator_cannot_be_pinned(monkeypatch) -> None:
     def unpinned(*args, **kwargs):
         return None
@@ -693,6 +717,41 @@ def test_a_nested_pinned_call_finds_its_scope_changed_and_refuses() -> None:
     _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(outer_body))
     replaced = D.pinned(lambda: (decimal.setcontext(decimal.Context()), inner()))
     _refused(D.DECIMAL_SCOPE_CHANGED, replaced)
+
+
+def test_the_pin_checks_hold_on_an_exceptional_exit_and_at_every_nested_boundary(monkeypatch) -> None:
+    # N1: a scope whose context changed refuses even when its body raises
+    def changes_then_raises():
+        decimal.getcontext().prec = 9
+        raise ValueError("an ordinary validation failure")
+
+    info = _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(changes_then_raises))
+    assert isinstance(info.__context__, ValueError)
+    # a nested call that leaves its scope's context changed refuses at its own exit
+    leaves_changed = D.pinned(lambda: setattr(decimal.getcontext(), "prec", 9))
+    _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(lambda: leaves_changed()))
+    # a nested call entered while the default is changed refuses at its entry
+    inner = D.pinned(lambda: "entered")
+
+    def default_changed_then_nested():
+        decimal.DefaultContext.prec = 9
+        try:
+            return inner()
+        finally:
+            decimal.DefaultContext.prec = 28
+
+    _refused(D.DECIMAL_DEFAULT_CHANGED, D.pinned(default_changed_then_nested))
+    assert decimal.DefaultContext.prec == 28 and decimal.getcontext().prec == 28
+
+
+def test_the_verifiers_contract_runs_pinned() -> None:
+    # N3: the contract reaches source integrity's digest, and it does so under the frozen context
+    expected = D.drift_contract()
+    with decimal.localcontext(decimal.Context(prec=6, rounding=decimal.ROUND_DOWN, traps=[])):
+        again, calls = D.trace_owner_calls(D.drift_contract)
+    assert again == expected and calls and all(pinned for _, _, pinned in calls)
+    assert ("btc_predictor.research.prospective_source_integrity", "digest", True) in calls
+    assert getattr(D.drift_contract, "__r1_decimal_pinned__", False) is True
 
 
 def test_a_nested_pinned_call_runs_on_its_enclosing_scope() -> None:
@@ -798,7 +857,8 @@ def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
     import importlib.util
 
     # S4B-6: an owner holding no Decimal context, imported first, still makes the pin late
-    code, refused = _launch(ROOT, before=f"import sys\nsys.path.insert(0, {str(ROOT)!r})\nimport btc_predictor.quant.comparisons\n")
+    site = str(Path(sys.executable).parent.parent / "lib" / f"python{sys.version_info[0]}.{sys.version_info[1]}" / "site-packages")
+    code, refused = _launch(ROOT, before=f"import sys\nsys.path[:0] = [{str(ROOT)!r}, {site!r}]\nimport btc_predictor.quant.comparisons\n")
     assert code == 2 and refused["refused"] == D.DECIMAL_PIN_TOO_LATE
     # S4B-R1-2: a wrapper running code before the launcher is no launch, whatever it ran
     code, refused = _launch(ROOT, before="import decimal\n")
@@ -806,13 +866,14 @@ def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
     code, refused = _launch(ROOT, before="import sys\nsys.modules['_cython_1_2_3'] = type(sys)('_cython_1_2_3')\n")
     assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED
     launcher = str(ROOT / LAUNCHER)
-    for flags in (("-I",), ("-I", "-B"), ("-IB",), ("-B", "-I")):
+    for flags in (("-I", "-S"), ("-IS",), ("-I", "-S", "-B"), ("-ISB",), ("-S", "-I"), ("-B", "-SI")):
         assert D._launched_directly([sys.executable, *flags, launcher, "verify"], (ROOT / LAUNCHER).resolve())
-    # S4B-R2-1: only isolated, and no option that can import a module before the launcher
-    for argv in (("-B", launcher, "verify"), ("-P", launcher, "verify"), (launcher, "verify"),
-                 ("-I", "-X", "pycache_prefix=/tmp/x", launcher, "verify"), ("-I", "-Wignore", launcher, "verify"),
-                 ("-I", "-W", "ignore::probe.Category", launcher, "verify"), ("-I", "-O", launcher, "verify"),
-                 ("-I", "-c", "x"), ("-I", "-m", "runpy", launcher, "verify"), ("-I", launcher, "verify", "extra")):
+    # S4B-R2-1, N2: only isolated and without site, and no option that can import a module first
+    for argv in (("-B", launcher, "verify"), ("-P", launcher, "verify"), (launcher, "verify"), ("-I", launcher, "verify"),
+                 ("-S", launcher, "verify"), ("-I", "-B", launcher, "verify"),
+                 ("-IS", "-X", "pycache_prefix=/tmp/x", launcher, "verify"), ("-IS", "-Wignore", launcher, "verify"),
+                 ("-IS", "-W", "ignore::probe.Category", launcher, "verify"), ("-IS", "-O", launcher, "verify"),
+                 ("-IS", "-c", "x"), ("-IS", "-m", "runpy", launcher, "verify"), ("-IS", launcher, "verify", "extra")):
         assert not D._launched_directly([sys.executable, *argv], (ROOT / LAUNCHER).resolve()), argv
     spec = importlib.util.spec_from_file_location("launch_constants", ROOT / LAUNCHER)
     launch = importlib.util.module_from_spec(spec)
@@ -915,11 +976,13 @@ def test_a_runtime_field_that_differs_refuses(monkeypatch, field: str) -> None:
     assert field in info.detail
 
 
-def test_a_distribution_version_or_record_that_differs_refuses(monkeypatch) -> None:
+@pytest.mark.parametrize("field", ["version", "record_sha256", "verified_files"])
+def test_a_distribution_version_or_record_that_differs_refuses(monkeypatch, field: str) -> None:
     frozen = json.loads(json.dumps(D.FROZEN_RUNTIME))
-    frozen["distributions"]["numpy"]["record_sha256"] = "0" * 64
+    frozen["distributions"]["numpy"][field] = "0" if field != "verified_files" else 1
     monkeypatch.setattr(D, "FROZEN_RUNTIME", frozen)
-    _refused(D.RUNTIME_MISMATCH, D.verify_runtime)
+    info = _refused(D.RUNTIME_MISMATCH, D.verify_runtime)
+    assert "distributions" in info.detail
 
 
 def _fake_distribution(base: Path, *, content: bytes = b"VALUE = 1\n", recorded: bytes | None = None) -> Path:
@@ -1051,8 +1114,8 @@ def test_the_launched_process_binds_and_refuses_a_module_from_outside_the_bound_
         assert code == 0 and clean["manifest_sha256"] == manifest["manifest_sha256"] and not marker.exists(), case
         code, refused = _launch(ROOT, flags=("-P",), env=env)
         assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED, case
-    # an option that changes semantics, or can import a module first, is no launch
-    for flags in (("-I", "-O"), ("-I", "-Wignore")):
+    # an option that changes semantics, or can import a module first, is no launch; nor is one with site
+    for flags in (("-I", "-S", "-O"), ("-I", "-S", "-Wignore"), ("-I",)):
         code, refused = _launch(ROOT, flags=flags)
         assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED, flags
 
@@ -1082,6 +1145,56 @@ def test_the_import_guard_admits_only_bound_files_before_they_run(tmp_path: Path
     _refused(D.LAUNCH_REQUIRED, D.check_launch)  # this process is not the launch, nor guarded
 
 
+def test_the_guard_admits_a_bound_namespace_package_at_discovery(tmp_path: Path) -> None:
+    verified = D._runtime_state()[1]
+    numpy_core = next(path for path in verified if path.parts[-3:-1] == ("numpy", "_core")).parent
+    spec = importlib.machinery.ModuleSpec("probe_namespace", None, is_package=True)
+    spec.submodule_search_locations = [str(numpy_core)]  # as a finder makes it: no loader yet (N6)
+    D._admit_spec("probe_namespace", spec, root=ROOT, verified=verified)
+    spec.submodule_search_locations = [str(tmp_path)]
+    _refused(D.UNBOUND_MODULE, D._admit_spec, "probe_namespace", spec, root=ROOT, verified=verified)
+
+
+def test_the_guard_is_installed_only_on_the_frozen_runtime_and_checks_its_root(monkeypatch) -> None:
+    # N2: the runtime is compared with the frozen one before the guard admits anything
+    frozen = json.loads(json.dumps(D.FROZEN_RUNTIME))
+    frozen["sqlite_version"] = "0"
+    monkeypatch.setattr(D, "FROZEN_RUNTIME", frozen)
+    before = list(sys.meta_path)
+    _refused(D.LAUNCH_REQUIRED, D.install_import_guard)  # only the launched process installs it
+    assert D._GUARD is None and sys.meta_path == before
+    monkeypatch.undo()
+    elsewhere = D.BoundImportGuard(root=ROOT.parent, verified=frozenset())
+    monkeypatch.setattr(D, "_GUARD", elsewhere)
+    original = list(sys.meta_path)
+    try:
+        sys.meta_path[:] = [elsewhere, *original]
+        info = _refused(D.LAUNCH_REQUIRED, D.check_guard)
+        assert "another tree" in info.detail
+    finally:
+        sys.meta_path[:] = original
+
+
+def test_a_refusal_while_installing_the_guard_is_the_launchers_own(tmp_path: Path) -> None:
+    # N7: a runtime refusal at installation is a JSON refusal with exit code 2
+    root = _package_copy(tmp_path)
+    _edit(root, "btc_predictor/research/prospective_r1_drift.py", '    "sqlite_version": "3.53.1",\n', '    "sqlite_version": "0",\n')
+    code, refused = _launch(root)
+    assert code == 2 and refused["refused"] == D.RUNTIME_MISMATCH and "sqlite_version" in refused["detail"]
+
+
+def test_an_unbound_import_in_the_launched_process_is_refused_by_the_installed_guard(tmp_path: Path) -> None:
+    # N8: through the installed guard, not its method alone: an R1 module of the copy imports a
+    # first-party module outside the closure, which the guard refuses before it runs
+    root = _package_copy(tmp_path)
+    marker = tmp_path / "ran"
+    (root / "btc_predictor" / "review_probe.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    _edit(root, "btc_predictor/research/prospective_r1_sql.py", "SQL_PROJECTION_VERSION = ", "import btc_predictor.review_probe  # noqa\nSQL_PROJECTION_VERSION = ")
+    code, refused = _launch(root)
+    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and "btc_predictor.review_probe" in refused["detail"]
+    assert not marker.exists()  # refused before it ran
+
+
 def test_the_guard_is_frozen_and_checked_by_class_method_and_bound_set(monkeypatch) -> None:
     verified = D._runtime_state()[1]
     guard = D.BoundImportGuard(root=ROOT, verified=verified)
@@ -1105,8 +1218,16 @@ def test_the_guard_is_frozen_and_checked_by_class_method_and_bound_set(monkeypat
 def test_the_launch_refuses_an_environment_a_startup_hook_reads() -> None:
     assert D.STARTUP_HOOK_ENVIRONMENT == ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
     for variable in D.STARTUP_HOOK_ENVIRONMENT:
-        code, refused = _launch(ROOT, env={variable: ""})  # empty, so coverage itself does not start
+        code, refused = _launch(ROOT, env={variable: ""})
         assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED and variable in refused["detail"]
+    # N2: under -S the hook itself never runs; with site, coverage would start, failing on this file
+    clean = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    result = subprocess.run([sys.executable, "-I", "-S", str(ROOT / LAUNCHER), "verify"], cwd=ROOT, capture_output=True, text=True,
+                            env={**clean, "COVERAGE_PROCESS_START": "/no/such/coverage.rc"}, timeout=600)
+    assert result.returncode == 2 and "coverage" not in result.stderr.lower()
+    result = subprocess.run([sys.executable, "-I", "-c", "pass"], cwd=ROOT, capture_output=True, text=True,
+                            env={**clean, "COVERAGE_PROCESS_START": "/no/such/coverage.rc"}, timeout=600)
+    assert "coverage" in result.stderr.lower()  # the control: with site, the hook does run
 
 
 def test_the_process_census_admits_only_bound_files(tmp_path: Path) -> None:
@@ -1142,7 +1263,7 @@ def test_the_process_census_admits_only_bound_files(tmp_path: Path) -> None:
     disguised.__spec__ = importlib.machinery.ModuleSpec("_cython_3_2_9", None, origin=elsewhere)
     disguised.__spec__.has_location = True
     refusals = {
-        "a source-backed module whose file is cleared": {"_cython_1_2_3": disguised},
+        "a source-backed module whose file is cleared": {"_cython_3_2_9": disguised},  # N8: under a known name
         "an unknown Cython runtime name": {"_cython_1_2_3": types.ModuleType("_cython_1_2_3")},
         "a Cython name with a spec": {"_cython_3_2_9": module("_cython_3_2_9", None)},
         "a built-in name made in Python": {"math": types.ModuleType("math")},
@@ -1197,6 +1318,36 @@ def test_every_file_the_r1_import_loads_is_bound() -> None:
 # --------------------------------------------------------------------------- #
 
 
+def test_the_values_are_bound_in_the_launched_process_and_a_changed_value_refuses(monkeypatch) -> None:
+    # Q54: each closure module's values as frozen, verified in the launched process
+    code, manifest = _launch(ROOT)
+    assert code == 0 and manifest["values"] == D.VALUES_SHA256 and set(D.VALUES_SHA256) == set(D.CLOSURE_MODULES)
+    # in this process: hold the frozen digests to what it loaded, then change one value in memory
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    D.check_values()
+    monkeypatch.setattr(flow_owner, "FIVE_DAY_ETF_FLOW_WINDOW_DAYS", 6)  # the ETF lookback, in memory only
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.features.flow" in info.detail
+    monkeypatch.undo()
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    from btc_predictor.features import rolling
+    assert rolling.rolling_zscore.__kwdefaults__ == {"min_periods": None, "sample": False}
+    monkeypatch.setattr(rolling.rolling_zscore, "__kwdefaults__", {"min_periods": None, "sample": True})  # an effective default
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.features.rolling" in info.detail
+
+
+def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tmp_path: Path) -> None:
+    form = D._canonical_value
+    assert form(0.1, ROOT) != form(0.1 + 1e-17, ROOT) or 0.1 == 0.1 + 1e-17
+    assert form(0.1, ROOT) != form(0.30000000000000004 - 0.2, ROOT)
+    assert form(Decimal("1.0"), ROOT) != form(Decimal("1.00"), ROOT) and form(1, ROOT) != form(True, ROOT)
+    assert form(frozenset({"b", "a"}), ROOT) == form(frozenset({"a", "b"}), ROOT)
+    assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", "btc_predictor/x.toml"]
+    assert form(tmp_path / "btc_predictor" / "x.toml", tmp_path) == form(ROOT / "btc_predictor" / "x.toml", ROOT)
+    assert form(object(), ROOT) == ["opaque", "builtins.object"]
+
+
 def test_the_environment_manifest_reproduces_and_the_contract_is_sealed() -> None:
     (code, first), (again, second) = _launch(ROOT), _launch(ROOT)
     assert code == again == 0 and first == second and first["schema_version"] == D.MANIFEST_VERSION
@@ -1207,3 +1358,7 @@ def test_the_environment_manifest_reproduces_and_the_contract_is_sealed() -> Non
     assert contract["schema_version"] == D.DRIFT_CONTRACT_VERSION
     assert contract["reference_inventory"] == {module: list(names) for module, names in D.REFERENCE_INVENTORY.items()}
     assert contract["baseline_commit"] == D.BASELINE_COMMIT and len(contract["drift_table"]) == len(D.DRIFT_TABLE)
+    # N4: every frozen table is sealed by the contract itself
+    assert contract["values_sha256"] == D.VALUES_SHA256 and contract["r1_imports"] == {m: list(e) for m, e in D.R1_IMPORTS.items()}
+    assert contract["startup_hook_environment"] == list(D.STARTUP_HOOK_ENVIRONMENT)
+    assert contract["cython_runtime_modules"] == list(D.CYTHON_RUNTIME_MODULES)

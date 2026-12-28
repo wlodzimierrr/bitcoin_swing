@@ -117,6 +117,7 @@ DECIMAL_UNPINNED = "DECIMAL_ENTRY_POINT_UNPINNED"
 DECIMAL_SCOPE_CHANGED = "DECIMAL_SCOPE_CONTEXT_CHANGED"
 LAUNCH_REQUIRED = "DRIFT_LAUNCH_REQUIRED"
 UNBOUND_MODULE = "DRIFT_UNBOUND_MODULE_LOADED"
+VALUES_CHANGED = "DRIFT_VALUES_CHANGED"
 REFUSAL_REASONS = (
     R1_MODULE_SET_CHANGED,
     REFERENCE_FORM_UNSUPPORTED,
@@ -136,6 +137,7 @@ REFUSAL_REASONS = (
     DECIMAL_SCOPE_CHANGED,
     LAUNCH_REQUIRED,
     UNBOUND_MODULE,
+    VALUES_CHANGED,
 )
 
 
@@ -213,6 +215,122 @@ _CONTEXT_FIELDS = frozenset({"Emax", "Emin", "capitals", "clamp", "flags", "prec
 # every use of the import machinery in R1, by module and enclosing function, as its exact
 # expressions (S4B-2): the census's companion lookup, the launcher's pin and import root,
 # and the verifier's inspection of what is loaded
+VALUES_SHA256: dict[str, str] = {
+    "btc_predictor": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "btc_predictor.backtest": "74228b3bf19913ea94f0119336b11d62d5d34f7b328639d319a66d07b1fb01a3",
+    "btc_predictor.backtest.costs": "37be41abf5d139186ef94bca243c46dff6b060ada85494907b043434caa8c44f",
+    "btc_predictor.backtest.engine": "f41bcfd141b737e15294bd0ef3792d383c9c921f769c7dc19a4da0424b81411b",
+    "btc_predictor.backtest.parameter_surfaces": "d80002d4046ca9ab3df0a49c6ff12804bad91c34b046ca0bcc4a59bf2ec56446",
+    "btc_predictor.backtest.regime_performance": "a66e02cc533f8ab317918c23325a44b7435976b404079328e69450171a95e232",
+    "btc_predictor.backtest.setup_performance": "c0e009fb73efe04c7285f6128cfdeff6eaeb4aeb512c828fd4d4eba0c257d029",
+    "btc_predictor.backtest.threshold_sweeps": "1d6dd28c08553bc86cdfd4676e2b62b0482a4c8380bfb025b25f358b5412fae6",
+    "btc_predictor.backtest.walk_forward": "4febe9f15044fe0a2bfc3a4349b6805164cfeca9f161e03238450829e3f43229",
+    "btc_predictor.config": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "btc_predictor.config.application": "d44a20711a3940d076ce913d97e85d1e8c468226824eb8d935ebcb04e1b88a84",
+    "btc_predictor.config.runtime": "52c63662434c1758cf4cfa2a191ea119f6a2c60ff5ac20bb0433e9e0f0e02448",
+    "btc_predictor.config.strategy": "eb4db5048583a6323b4beaa0f17f851304f18c2eb4e0e2bb7c7e2d2af5913123",
+    "btc_predictor.data": "7ffc9a4553782558f05eb537d0736168e7e2ba5dd6e0202447005a7070182fd9",
+    "btc_predictor.data.audit": "6d5ed4edda6fcd4df4bbfc58c468b5c2c474df152372c356e38555e0c4a09f48",
+    "btc_predictor.data.bitfinex": "de0bb40c2245fa54200d7f203d1c728b7daba79f5a2cadf3f9987ce6c6d863d4",
+    "btc_predictor.data.bitstamp": "736b6d260b0cd741e03892820653204da3b19c93d17e4268181edcd7518aa5b3",
+    "btc_predictor.data.coinbase": "06acc7ed6fd23cea632ca42b5baf5c2049ca80a5a2801c2367dc937b48de7f2d",
+    "btc_predictor.data.derivatives": "c577af3ddd80103df46ac346a8796d7a5ed5c2b9675fc05ce3d0db5759c84ae3",
+    "btc_predictor.data.etf_flows": "2c1d5f3d742ae2d3fbf6aaadc620fb3ba5354fa6566e4e856f7677e6797a2435",
+    "btc_predictor.data.generic_series": "a4d49a68de7a80529fd2de5108300b30e50d842965ec3b8ff6b0db4b573a702f",
+    "btc_predictor.data.ohlcv": "412240dd5b8d6f811e0df21e8bbaf57de52b7598c08f8575b5c547ce7c35c76c",
+    "btc_predictor.data.quality": "6e3a33d01bbe9db65fbc58b99611b4d66684ed90a94d797b452a74128dd8b49c",
+    "btc_predictor.db": "f77b5e5d6266616bf7ec8c7770d5b8154265adac703067fd3d27a4e3d39b3474",
+    "btc_predictor.db.alembic": "c27f9498b7560a5722cf516c1ff13fb94cdd4e61f42646552aa00d4776068cec",
+    "btc_predictor.db.base": "0a349235ddda7435208a028acb36b5024bc52debe0707948e97da956c647bb9a",
+    "btc_predictor.db.connections": "63ae5284df440b85502e00f6f969927bf3bf796de83410df28abe07c0164f07a",
+    "btc_predictor.db.derived": "8a6ba0c4eca051a939a40845b8eb8556bf06b220aa5fef7379f232b8ab3a9704",
+    "btc_predictor.db.portfolio": "01a44ef633bd250fb1d28c245f8cbc4157f516a9217e971e31953d9633890010",
+    "btc_predictor.db.raw": "564633395187401a18e71f29b4a75e264a3d0ff2ba55c2b28650af637b89b475",
+    "btc_predictor.db.research": "259d2145b35575568a6e37c5ed46c52016231a3c4ddd99f282b2cb312aafdae7",
+    "btc_predictor.db.signals": "addad52531bce301a0589ff59a4732f465b65886fd6b61950358b53d2eaff12f",
+    "btc_predictor.db.system": "87be222f4fa04e62ad681854b404ae45e8940824f328a4798289afb101400bc7",
+    "btc_predictor.features": "25c61775473367b889e667c397effba1aadbdebda5e7a00f6dab853cc9886744",
+    "btc_predictor.features._scoring": "8d629357bc5c61111ff1254b89b7a6bd7a1080f9a0a2742b7a6c4385be410e4b",
+    "btc_predictor.features.add": "5c406e25998472dd8e1b78e24613cc228576a4447f7d76ed33223321122ad68e",
+    "btc_predictor.features.entry": "e31f7c1a2317cb0e140800bf8f6b384b25cb2ec86cc75096c765dfd8bec54f04",
+    "btc_predictor.features.flow": "887c18b502b68f960a037faf746562663479ac542f6bb88e134fdc7deb0268a9",
+    "btc_predictor.features.hold": "feae0412b70ba4a0c0b8e65d353c4f9582eeea60f1917839a15e75fa3cf13ce5",
+    "btc_predictor.features.momentum": "bd940089632b2b802fcbefc96e7711f19d06ee6c8e461b640ebd33b364aea59d",
+    "btc_predictor.features.positioning": "22cc92afb1a24f3d5446b033a4bd7e7adbf27df23f1d7e83ef91485f399089bb",
+    "btc_predictor.features.regime": "02845b2bd4b00551cec423c3657f4d92dde5c8d2c917e18d93c3c1a0a5f5851a",
+    "btc_predictor.features.rolling": "2103286b7e05310d4688ef163a4a9a0c01cbd16464da5f9788151c91c3f193ae",
+    "btc_predictor.features.scoring_contracts": "f016cdaf8b0c940209808e485ae3dd1941c957ae8a6cfabbdeaba32e7207e469",
+    "btc_predictor.features.setup": "0416177fd9d417c23bb61306bf82b62ea4264e6a92eca1f6f3f66793b4ad01e0",
+    "btc_predictor.features.structure": "d08d1c0f8e9c5bcda586a340b3c44ff034af6b52d026acd78db0f00c3dd4617d",
+    "btc_predictor.features.trend": "651e32a903725d964076835dbf4f7085f45ec8862af9cace2d511abcbac1461b",
+    "btc_predictor.features.volatility": "96d66eae9a8fb89be1e117852d4c8cfbd1a8aa38facf7ac84928571e177263e6",
+    "btc_predictor.levels": "2146f0c3d0aab3489710706c27b8d09c26fd56d8089c44e5c0aae067c2d390e7",
+    "btc_predictor.levels.anchored_vwap": "359f6c71cfcc91c98339099c7817b3a723e7d6d3a12b6bc36ee0c386b398b648",
+    "btc_predictor.levels.breakout": "c87d95377bd689720dcdf76ff57051b930d7da050de6b8aad17405a8be45ae47",
+    "btc_predictor.levels.clustering": "f5d79e5f14db2feb4122fe626312541f01c065189e6d991a68b8a6e3a024fe6d",
+    "btc_predictor.levels.strength": "1b0fafb74d99a69fe012f2feeb64082a80c74d8d7555329d3df930fce74f5707",
+    "btc_predictor.levels.swing": "e557c7361c45d075833ada44cc90bfa4649bb905c849ab17444fec8ed80ef943",
+    "btc_predictor.levels.volume_profile": "0099629e1df12dda6569ee5c211ba654f71797b56658f445a1b1d3b3dcd02166",
+    "btc_predictor.logging": "da151cbda251f9b1c89a09ad941847ac2f0d1bf9c2c08696965b1f15f9d0bc40",
+    "btc_predictor.portfolio": "a2f6fd2f9420401c1d1dc210cfc0bb30ef5e52001eca4371fb2c7109e7bcd4cd",
+    "btc_predictor.portfolio.account": "9621746d5aa2b45e12ffd6cccbfded65691f1fcbf728c0a292a6a7904a2ee9b4",
+    "btc_predictor.portfolio.accounting": "e051bb1aeac724701dbe2da26cb235d577be50ae842227a1e55e3ffe297cb328",
+    "btc_predictor.portfolio.add_execution": "e9a28ae967042e7d5ece66ebee8f111d876e249095a5d829e8974ac0ebc9b272",
+    "btc_predictor.portfolio.entry_execution": "16a41121f6359d8a5c1176a7e6761d2785a4a35a421c6dab9755e819083f0642",
+    "btc_predictor.portfolio.exit_execution": "7ff9cdfeb62c70e2d4b763b104c7e5f44cab758a22fcfe761b0139b908895927",
+    "btc_predictor.portfolio.lifecycle_persistence": "b1e491356124376d40358466264017c55fa675652c03357911d4ab2dd45a16a3",
+    "btc_predictor.portfolio.state_machine": "36d8d0816e1148b6747c4554691f81d5682bb056a5492c3a10fd5f33c7d17f95",
+    "btc_predictor.portfolio.stop_execution": "67a6817c4cd060b7a5b1a44600cd82cc2858c4ee2bdf01c0bd594cd0e0363163",
+    "btc_predictor.portfolio.trim_execution": "7d4d7879b650928b6b397545e4a6af061680e1e454d1c7c7dd352b5aaf2ffb27",
+    "btc_predictor.quant": "61692319e48ce87fb1ada546e9ea26de062bc1e1d71253c4432d83745e274e48",
+    "btc_predictor.quant.arrays": "72ed0cc293ce439eba02d6333820278c727f2851ca040b87861b23cddc0b36c1",
+    "btc_predictor.quant.comparisons": "7694499929071ad2f123e0e5ff0691d07f28c49085b66dbd23df93b946798e74",
+    "btc_predictor.quant.distances": "0bbde60847163cbca89e77373cf25c52d066a99b56eb535e7ef92a3b090819f7",
+    "btc_predictor.quant.portfolio": "110392837c930bb864c19186a9713413f3ac8cbc1ec5c9460cdf4d6ee2e92089",
+    "btc_predictor.quant.risk": "515a944a8a441dc6a5296f6fbcbcee9b2fc643d4a0c7e7f169186e93f9210c4c",
+    "btc_predictor.quant.rolling": "e23cf291ccc1b3d5c8232b96b8297f78765e8e1200f091e68528bee94fed9bab",
+    "btc_predictor.quant.scoring": "af6de7fb12ad41acf43e6a88f3acc8eb05020a29432ee386fdd243088f89e061",
+    "btc_predictor.quant.simulation": "fa1b3175aa886e65c8cf3b85930ba970a1acc3dbb54ac0703a1deed9145c90de",
+    "btc_predictor.quant.transforms": "2933a385328c57e296ebea852b338f1ac7a2fae38901e0fd7002e026b14ee20b",
+    "btc_predictor.research": "ee859c769ab043d39412a357578a76bfd1b0e4c2071dde91fe22fee9d50b7264",
+    "btc_predictor.research.component_ablation": "c214b93be731b3f65e0c3ab4c148abd88e6903f3040b5e2b12290cb370bac77d",
+    "btc_predictor.research.decision_state": "392847fac51b9cae50900525e9f547143313edd4ff23b9a01403e49f5d8e629c",
+    "btc_predictor.research.feature_interactions": "5ffd5372e3a640eaa27cf657a76bf6a98b6c4f088ed49fcecb95807481235274",
+    "btc_predictor.research.feature_matrix": "afc45bf156a34271cd032dadc3b7d23772f79ca4264754e3392e775ca179cdb5",
+    "btc_predictor.research.monte_carlo_risk": "a3ec416ef6ab2b1160f841fa4fdcc44e4a683d42996b475156d406da8bc0e70f",
+    "btc_predictor.research.paper_trade_outcomes": "c2090e5dd7483d0daff38840e0225e658f32a4498364cda66a5ec35c550f251a",
+    "btc_predictor.research.predictor_diagnostics": "dbc9d085d3728ebae3c1cea03d271e92fe693f1fc655644a6e6f0c6d3da66df7",
+    "btc_predictor.research.price_source_policy": "eb0ea73dc4db805873f393b8a53b12c9eec9b49fd3a6d0edd2e1ced7bb71351f",
+    "btc_predictor.research.prospective_integration_corpus": "6540f1311b987fbbb4c48416244a8dc0c2864c3f5839c071460f24646d3c2256",
+    "btc_predictor.research.prospective_source_integrity": "54cb352960ed90915316748bcf67015d4d52f909e161370b9ca042f4ff1cc4b5",
+    "btc_predictor.research.reference_composite": "d19c36d902b85e8c4a3c60f3ee8a258a940523bdaafd82c37ea05085c2754fd0",
+    "btc_predictor.research.reference_composite_v2": "f5115968270d22994c58827c090b968137886ac39abf6b33ad8d9b32068ba32d",
+    "btc_predictor.research.strategy_comparison": "c9cdffc8f0a463e5cff1b4ab04c02b8f5cde39b9d95baa409a8dc15f2f14da2d",
+    "btc_predictor.research.strategy_promotion": "7aedcaddbc7913a627805f52bc3ebf08ca78058ffb4914274b29808e5055b214",
+    "btc_predictor.research.us_equity_market_closures_v2": "f8d3d834629a1a3915bda7ead4b589035664d8a5df2996f696c99fb6f3250051",
+    "btc_predictor.risk": "87d7901a0f97b8f2e1e4a0563b9e38453dffe74d4e7d6a1c2c41892179fea3a3",
+    "btc_predictor.risk.budget": "c13dfa6c57d522820cdb1d36bd6ef8328ae83d4ee3a560f77ec75518cf7a1c73",
+    "btc_predictor.risk.buffer": "a91cb3b3f44e11b4118881fed42ac5d1713ed9c62d196a4ac5eb4c54b68ea1fb",
+    "btc_predictor.risk.exposure": "da6cd73525095d29392791af91298e9141e1c0b6c0efccd757de7b578b2256db",
+    "btc_predictor.risk.invalidation": "4675325aa92654b075ce9645d225d512a0cde409d568ea3be0ba888d09ac21a2",
+    "btc_predictor.risk.reward": "c5a05f7882dc27665011cf17fefb7ee8e242f48d9cdd667a19ea17b7155fe799",
+    "btc_predictor.risk.sizing": "a1efb0a77d07cecdd61559c417d0354b78abac5aa7375cf61b639209144ac46a",
+    "btc_predictor.risk.stop": "9cae1e20ffb14a45c3f199fb7291045a5c4f58ad2ef04d33a215322cc081c8e5",
+    "btc_predictor.risk.trailing": "e7410db16ee24dec226a71616c8adee63c56e196d5d73768e29bcbdb8d24cd91",
+    "btc_predictor.risk.tranches": "5e810b94e866b7b47d2689b8582bb5ca7ebe0f3fd8a61c9c7f2349ecf2a624f2",
+    "btc_predictor.signals": "0900b0b25297be47434323a923f297d720746bff131d11f54d0e5bd0d96bc65b",
+    "btc_predictor.signals.add_requirements": "849d1b3c902c51db3f141cf2cb057a01b95663b93c3693453140952412d72d6b",
+    "btc_predictor.signals.breakout_retest": "c777117f6579b43b8bbf5c0c7c055445c0dec1dd2e08370ec1cee5ace96289a7",
+    "btc_predictor.signals.data_quality": "4b4c863a3d988eb9d70eb90724b1783a0d83fc0775bf42abcda3c6306627d872",
+    "btc_predictor.signals.exit_rules": "18af69855b14b474e922a3f30660be3c873104ee2fd99345862b4c56672b453c",
+    "btc_predictor.signals.hard_veto": "c9a9045cc74181a580b766e001c12c1def798593efd7efc2596b09d62f907b57",
+    "btc_predictor.signals.higher_low": "f3f4f0b004e93d2da6633e0d8c4224ec66e3ea57ad408cc404fdf3e815e8ba51",
+    "btc_predictor.signals.no_chase": "84b033953172568f23cbd4974b78ecf0f74fedeafda5bd6b58555c45197957d6",
+    "btc_predictor.signals.reason_codes": "21b7c05dc2e18f9c027554fff8d2f6a4ea20a59fa7cad9b8f8e5f20a346e0cd4",
+    "btc_predictor.signals.reclaim": "d5e2f79382e87bec8aa54b34ce962619a607b3347756b465fe9c9e07ad8916e7",
+    "btc_predictor.signals.trim": "ef33cb09823b76fa381371bf241eb34e0d81cb4751c3e56af9bfa55adb8f3170",
+}
+
 # each R1 module's imports from outside the package, frozen: a new standard-library or
 # third-party import refuses, so no reflective module enters unseen (S4B-R1-3)
 R1_IMPORTS: dict[str, tuple[str, ...]] = {
@@ -469,6 +587,14 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_drift", "_admit_spec"): (
         "module.__spec__",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_canonical_value"): (
+        "getattr(value, field.name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_check_launch_command"): (
+        "sys.modules",
+        "sys.modules.get('__main__')",
+        "sys.orig_argv",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_decimal_implementation"): (
         "getattr(c_module, attribute, None)",
         "sys.modules.get('_decimal')",
@@ -500,11 +626,6 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.meta_path",
         "sys.meta_path[0]",
         "vars(BoundImportGuard)",
-    ),
-    ("btc_predictor.research.prospective_r1_drift", "check_launch"): (
-        "sys.modules",
-        "sys.modules.get('__main__')",
-        "sys.orig_argv",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_loaded_tree"): (
         "getattr(module, '__spec__', None)",
@@ -544,6 +665,13 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_drift", "install_import_guard"): (
         "sys.meta_path.insert(0, _GUARD)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "module_values"): (
+        "held.__func__",
+        "types.FunctionType",
+        "types.FunctionType",
+        "vars(module)",
+        "vars(value)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "profile"): (
         "caller.f_back",
         "caller.f_globals.get('__name__')",
@@ -556,6 +684,9 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "getattr(module, entry, None)",
         "sys.modules.get(module_name)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "values_manifest"): (
+        "sys.modules.get(name)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "verify_environment"): (
         "importlib.import_module(name)",
     ),
@@ -564,6 +695,7 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     ("btc_predictor.research.prospective_r1_launch", "main"): (
         "sys.path",
+        "sys.path.append(str(venv / 'lib' / f'python{version[0]}.{version[1:]}' / 'site-packages'))",
         "sys.path.insert(0, str(here.parents[2]))",
         "sys.path[:]",
     ),
@@ -913,10 +1045,10 @@ def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, 
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches {_closure_constant_attribute(node)} by name")
         elif isinstance(node, ast.Name) and node.id == "setcontext":
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches setcontext, which the closure may not use")
-        elif isinstance(node, ast.Attribute) and node.attr in _CONTEXT_FIELDS and not isinstance(node.ctx, ast.Load) and node.attr != "flags":
+        elif isinstance(node, ast.Attribute) and node.attr in _CONTEXT_FIELDS and not isinstance(node.ctx, ast.Load):
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} writes a Decimal context's {node.attr}")
-        elif isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Attribute) and node.value.attr == "traps":
-            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} writes a Decimal context's traps")
+        elif isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Attribute) and node.value.attr in ("flags", "traps"):
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} writes a Decimal context's {node.value.attr}")
         elif isinstance(node, ast.Name) and node.id == "__builtins__":
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches the builtins by name")
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -1105,6 +1237,140 @@ def check_loaded_tree(root: Path | None = None) -> None:
     outside = sorted(set(capture.COMPANION_MODULES.values()) - set(R1_MODULES))
     if outside:
         raise DriftRefused(REFERENCE_FORM_UNSUPPORTED, f"the companion lookup names modules outside R1: {outside}")
+
+
+# ---------------------------------------------------------------------------
+# The material values (DR6, RR7, Q54)
+# ---------------------------------------------------------------------------
+
+VALUES_RULE = (
+    "each closure module's values are bound by value (Q54): every module-level name it defines, other than "
+    "a module, each as its runtime value after import; every function's effective defaults; and every "
+    "class's methods' defaults and dataclass field defaults. Values are read in a typed canonical form: "
+    "exact for numbers, text, dates, Decimal, enums, paths relative to the tree, containers, dataclass "
+    "instances, arrays and patterns, and by type alone for anything else. A digest per module is frozen and "
+    "verified in the launched corpus process, before any owner runs"
+)
+_VALUE_DEPTH = 8
+
+
+def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
+    """A value in a typed canonical form, the same in every process and from every tree."""
+
+    if depth > _VALUE_DEPTH:
+        return ["deep"]
+    kind = type(value)
+    if value is None or kind is bool:
+        return [kind.__name__, value]
+    if kind is int:
+        return ["int", str(value)]
+    if kind is float:
+        return ["float", value.hex()]
+    if kind is complex:
+        return ["complex", value.real.hex(), value.imag.hex()]
+    if kind is str:
+        return ["str", value]
+    if kind is bytes:
+        return ["bytes", value.hex()]
+    if kind is decimal.Decimal:
+        return ["Decimal", str(value)]
+    if kind.__module__ == "fractions" and kind.__name__ == "Fraction":
+        return ["Fraction", str(value)]
+    if kind.__module__ == "datetime":
+        return [kind.__name__, repr(value)]
+    if kind.__module__ == "enum" or any(base.__module__ == "enum" and base.__name__ == "Enum" for base in kind.__mro__):
+        if hasattr(value, "name") and hasattr(value, "value"):
+            return ["enum", f"{kind.__module__}.{kind.__qualname__}", value.name, _canonical_value(value.value, root, depth + 1)]
+    if isinstance(value, os.PathLike):
+        path = Path(os.fspath(value))
+        return ["path", str(path.relative_to(root)) if path.is_absolute() and path.is_relative_to(root) else str(path)]
+    if isinstance(value, (tuple, list)):
+        return [kind.__name__, [_canonical_value(item, root, depth + 1) for item in value]]
+    if isinstance(value, (frozenset, set)):
+        return [kind.__name__, sorted((_canonical_value(item, root, depth + 1) for item in value), key=_canonical_text)]
+    if isinstance(value, (dict, types.MappingProxyType)):
+        items = [[_canonical_value(key, root, depth + 1), _canonical_value(item, root, depth + 1)] for key, item in value.items()]
+        return [kind.__name__, sorted(items, key=_canonical_text)]
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = [[field.name, _canonical_value(getattr(value, field.name), root, depth + 1)] for field in dataclasses.fields(value)]
+        return ["dataclass", f"{kind.__module__}.{kind.__qualname__}", fields]
+    if kind.__module__ == "numpy" and kind.__name__ == "ndarray":
+        return ["ndarray", str(value.dtype), list(value.shape), _sha256(value.tobytes())]
+    if kind.__module__ == "numpy" and hasattr(value, "item") and hasattr(value, "dtype"):
+        return ["numpy", str(value.dtype), repr(value.item())]
+    if kind.__module__ == "re" and kind.__name__ == "Pattern":
+        pattern = value.pattern if isinstance(value.pattern, str) else value.pattern.hex()
+        return ["pattern", pattern, value.flags]
+    return ["opaque", f"{kind.__module__}.{kind.__qualname__}"]
+
+
+def _canonical_text(form: Any) -> str:
+    return json.dumps(form, sort_keys=True, separators=(",", ":"))
+
+
+def _effective_defaults(function: Any, root: Path) -> list[Any]:
+    return [
+        _canonical_value(tuple(getattr(function, "__defaults__", None) or ()), root),
+        _canonical_value(dict(getattr(function, "__kwdefaults__", None) or {}), root),
+    ]
+
+
+def module_values(module: Any, root: Path | None = None) -> list[Any]:
+    """One closure module's values, by name: its constants, its functions' and classes' defaults (Q54)."""
+
+    root = root or package_root()
+    name = module.__name__
+    entries: list[Any] = []
+    for attribute, value in sorted(vars(module).items()):
+        if (attribute.startswith("__") and attribute.endswith("__")) or isinstance(value, types.ModuleType):
+            continue
+        if isinstance(value, types.FunctionType):
+            if value.__module__ == name:
+                entries.append([attribute, "function", _effective_defaults(value, root)])
+            continue
+        if isinstance(value, type):
+            if value.__module__ != name:
+                continue
+            members = []
+            for member, held in sorted(vars(value).items()):
+                function = held.__func__ if isinstance(held, (staticmethod, classmethod)) else held
+                if isinstance(function, types.FunctionType):
+                    members.append([member, _effective_defaults(function, root)])
+            if dataclasses.is_dataclass(value):
+                for field in dataclasses.fields(value):
+                    default = ["missing"] if field.default is dataclasses.MISSING else _canonical_value(field.default, root)
+                    factory = None if field.default_factory is dataclasses.MISSING else getattr(field.default_factory, "__qualname__", "?")
+                    members.append([f"field:{field.name}", default, factory])
+            entries.append([attribute, "class", members])
+            continue
+        if callable(value) and not isinstance(value, (tuple, list, dict, frozenset, set)):
+            entries.append([attribute, "callable", f"{type(value).__module__}.{type(value).__qualname__}"])
+            continue
+        entries.append([attribute, "value", _canonical_value(value, root)])
+    return entries
+
+
+def values_manifest(root: Path | None = None) -> dict[str, str]:
+    """Each closure module's values digest, from the modules as loaded."""
+
+    root = root or package_root()
+    digests = {}
+    for name in CLOSURE_MODULES:
+        module = sys.modules.get(name)
+        if module is None:
+            raise DriftRefused(VALUES_CHANGED, f"{name} is not loaded")
+        digests[name] = _sha256(_canonical_text(module_values(module, root)).encode())
+    return digests
+
+
+def check_values(root: Path | None = None) -> dict[str, str]:
+    """The closure's values as frozen (Q54); verified in the launched process before any owner runs."""
+
+    found = values_manifest(root)
+    changed = sorted(name for name in CLOSURE_MODULES if found[name] != VALUES_SHA256.get(name))
+    if changed:
+        raise DriftRefused(VALUES_CHANGED, f"the values of {changed} differ from their frozen digests")
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -1317,9 +1583,10 @@ def decimal_scope() -> Iterator[None]:
         try:
             yield
         finally:
+            # on every exit, an exception's included (N1): a drift refusal supersedes it
             _ACTIVE_SCOPE.reset(token)
-        _check_scope_context(local)
-    check_decimal()
+            _check_scope_context(local)
+            check_decimal()
 
 
 def _check_scope_context(active: decimal.Context) -> None:
@@ -1336,9 +1603,11 @@ PINNING_RULE = (
     "every public callable of R1 runs inside the frozen Decimal context and refuses a changed default or "
     "owner-local context (S4B-4): each module-level function whose name does not start with an underscore, "
     "and each such method of a class at module level, with __init__, __post_init__ and __call__, properties "
-    "aside, in every R1 module but the verifier and the launcher; a call nested in an enclosing pin must find "
-    "that pin's own context current, with every frozen setting and trap, and runs straight on it; a pin's "
-    "context must still be current and frozen when it exits; no R1 module but the launcher's pin and the "
+    "aside, in every R1 module but the verifier and the launcher, and the verifier's contract; a call nested "
+    "in an enclosing pin must find that pin's own context current, with every frozen setting and trap, and "
+    "the default and owner-local contexts frozen, at its entry and at every exit, and runs straight on it; a "
+    "pin's context must still be current and frozen at every exit, an exception's included; no R1 module "
+    "but the launcher's pin and the "
     "verifier's scope, and no closure module, writes a Decimal context; the corpus process's launcher pins "
     "the default before any first-party module is imported"
 )
@@ -1369,6 +1638,8 @@ def pinned_entry_points(root: Path | None = None) -> tuple[str, ...]:
                 names.append(f"{module}.{node.name}")
             elif isinstance(node, ast.ClassDef):
                 for member in node.body:
+                    if isinstance(member, ast.AsyncFunctionDef):
+                        raise DriftRefused(DECIMAL_UNPINNED, f"{module}.{node.name}.{member.name} is a coroutine, which no scope can pin")
                     if isinstance(member, ast.FunctionDef) and _pinnable(member):
                         names.append(f"{module}.{node.name}.{member.name}")
     return tuple(sorted(names))
@@ -1396,8 +1667,15 @@ def pinned(fn: _Function) -> _Function:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         active = _ACTIVE_SCOPE.get()
         if active is not None:
-            _check_scope_context(active)  # nested: the enclosing pin's own context, frozen, traps included
-            return fn(*args, **kwargs)
+            # nested (N1): at entry and at every exit, the enclosing pin's own context, frozen,
+            # traps included, and the default and owner-local contexts
+            _check_scope_context(active)
+            check_decimal()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _check_scope_context(active)
+                check_decimal()
         with decimal_scope():
             return fn(*args, **kwargs)
 
@@ -1532,7 +1810,12 @@ def _decimal_implementation() -> str:
 
 
 def _site_directories() -> list[Path]:
-    return sorted({Path(sysconfig.get_paths()[key]).resolve() for key in ("purelib", "platlib")})
+    """The venv's site-packages, derived from the interpreter's own path, with or without the site module."""
+
+    venv = Path(sys.executable).parent.parent
+    if not (venv / "pyvenv.cfg").is_file():
+        raise DriftRefused(RUNTIME_MISMATCH, "the interpreter is not a venv's")
+    return [(venv / "lib" / f"python{sys.implementation.cache_tag.removeprefix('cpython-')[0]}.{sys.implementation.cache_tag.removeprefix('cpython-')[1:]}" / "site-packages").resolve()]
 
 
 def _stdlib_directory() -> Path:
@@ -1611,27 +1894,39 @@ def verify_runtime() -> dict[str, Any]:
 # the file-less, spec-less modules the bound SciPy build's Cython extensions create for their
 # own runtime, by exact name (S4B-R1-2)
 CYTHON_RUNTIME_MODULES: tuple[str, ...] = ("_cython_3_2_9", "cython_runtime")
-# the launch is exactly ``python -I [-B] <launcher> verify`` (S4B-R2-1): isolated mode ignores
-# every PYTHON* variable (PYTHONPATH, PYTHONWARNINGS, PYTHONSTARTUP) and the script's own
-# directory, and no option may import a module, as -W and -X can, before the launcher runs
-_LAUNCH_OPTIONS = frozenset({"-I", "-IB", "-BI", "-B"})
-# the environment the bound startup hooks read, which isolated mode does not hide from them:
-# coverage's .pth starts coverage when either is set (S4B-R2-1)
+# the launch is exactly ``python -I -S [-B] <launcher> verify`` (S4B-R2-1, N2): isolated mode
+# ignores every PYTHON* variable and the script's own directory; -S runs no site module, so no
+# startup hook, .pth file or customizer runs at all; no option may import a module first, as -W
+# and -X can; the launcher puts the venv's site-packages on the path itself, after its pin
+_LAUNCH_LETTERS = frozenset("BIS")
+_REQUIRED_LAUNCH_LETTERS = frozenset("IS")
+# the environment the bound startup hooks read; under -S no hook runs, and a set one still refuses
 STARTUP_HOOK_ENVIRONMENT: tuple[str, ...] = ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
 
 
 def _launched_directly(argv: Sequence[str], launcher: Path) -> bool:
-    """The command line runs the launcher file itself, isolated, with no option that imports anything."""
+    """The command line runs the launcher file itself, isolated and without site, importing nothing first."""
 
     arguments = list(argv)[1:]
     if len(arguments) < 2 or arguments[-1] != "verify" or Path(arguments[-2]).resolve() != launcher:
         return False
-    options = arguments[:-2]
-    return bool(options) and all(option in _LAUNCH_OPTIONS for option in options) and any("I" in option for option in options)
+    letters: set[str] = set()
+    for option in arguments[:-2]:
+        if not option.startswith("-") or option.startswith("--") or len(option) < 2 or not set(option[1:]) <= _LAUNCH_LETTERS:
+            return False
+        letters.update(option[1:])
+    return _REQUIRED_LAUNCH_LETTERS <= letters
 
 
 def check_launch(root: Path | None = None) -> None:
-    """The process was started by the launcher, which pinned before any first-party import."""
+    """The process was started by the launcher, which pinned before any first-party import, and is guarded."""
+
+    _check_launch_command(root)
+    check_guard()
+
+
+def _check_launch_command(root: Path | None = None) -> None:
+    """The launch's command line, flags, environment and pin record (everything but the guard)."""
 
     root = root or package_root()
     main = sys.modules.get("__main__")
@@ -1639,10 +1934,10 @@ def check_launch(root: Path | None = None) -> None:
     file = getattr(main, "__file__", None)
     if not file or Path(file).resolve() != expected:
         raise DriftRefused(LAUNCH_REQUIRED, "the process was not started by the R1 launcher")
-    if not _launched_directly(sys.orig_argv, expected) or sys.flags.isolated != 1:
-        # S4B-R1-2, S4B-R2-1: a wrapper, an importing option or the environment would run
-        # unbound code before the launcher, where no later census could see it
-        raise DriftRefused(LAUNCH_REQUIRED, "the launch is not the isolated launcher itself (python -I <launcher> verify)")
+    if not _launched_directly(sys.orig_argv, expected) or sys.flags.isolated != 1 or sys.flags.no_site != 1:
+        # S4B-R1-2, S4B-R2-1, N2: a wrapper, an importing option, the environment or a startup
+        # hook would run code before the launcher, where no later census could see it
+        raise DriftRefused(LAUNCH_REQUIRED, "the launch is not the isolated launcher itself (python -I -S <launcher> verify)")
     if LAUNCHER_MODULE in sys.modules:
         raise DriftRefused(LAUNCH_REQUIRED, "the launcher was imported a second time under its module name")
     if getattr(main, "FROZEN_DECIMAL_CONTEXT", None) != FROZEN_DECIMAL_CONTEXT:
@@ -1653,7 +1948,6 @@ def check_launch(root: Path | None = None) -> None:
     for variable in STARTUP_HOOK_ENVIRONMENT:
         if variable in os.environ:
             raise DriftRefused(LAUNCH_REQUIRED, f"{variable} is set, which a bound startup hook reads before the launcher")
-    check_guard()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -1703,6 +1997,8 @@ def check_guard(verified: frozenset[Path] | None = None) -> None:
         raise DriftRefused(LAUNCH_REQUIRED, "the import guard is not the first finder on the meta path")
     if vars(BoundImportGuard).get("find_spec") is not _FIND_SPEC:
         raise DriftRefused(LAUNCH_REQUIRED, "the import guard's method was replaced")
+    if guard.root != package_root().resolve():
+        raise DriftRefused(LAUNCH_REQUIRED, "the import guard admits another tree than this one")
     if verified is not None and guard.verified != verified:
         raise DriftRefused(LAUNCH_REQUIRED, "the import guard admits another set of files than the bound one")
 
@@ -1713,7 +2009,10 @@ def install_import_guard(root: Path | None = None) -> None:
     global _GUARD
     if _GUARD is not None:
         raise DriftRefused(LAUNCH_REQUIRED, "the import guard is already installed")
-    _GUARD = BoundImportGuard(root=(root or package_root()).resolve(), verified=_runtime_state()[1])
+    _check_launch_command(root)  # only the launched corpus process installs the guard
+    runtime, verified = _runtime_state()
+    _check_runtime(runtime)  # N2: admission rests on the frozen runtime, compared before anything is admitted
+    _GUARD = BoundImportGuard(root=(root or package_root()).resolve(), verified=verified)
     sys.meta_path.insert(0, _GUARD)
 
 
@@ -1806,7 +2105,9 @@ def _fileless_admitted(name: str, module: Any, stdlib: Path, verified: frozenset
         return name in sys.builtin_module_names and loader is importlib.machinery.BuiltinImporter
     if spec is not None and origin == "frozen":
         return loader is importlib.machinery.FrozenImporter
-    if spec is not None and origin is None and type(loader).__name__ == "NamespaceLoader":
+    if spec is not None and origin is None and spec.submodule_search_locations is not None and (
+        loader is None or type(loader).__name__ == "NamespaceLoader"  # None at discovery, set on import (N6)
+    ):
         locations = [Path(entry).resolve() for entry in (spec.submodule_search_locations or ())]
         return bool(locations) and all(
             location.is_relative_to(stdlib) or any(path.is_relative_to(location) for path in verified) for location in locations
@@ -1846,16 +2147,18 @@ def verify_environment() -> dict[str, Any]:
     check_decimal()
     check_module_contexts()
     check_pins(root)
-    drift = drift_manifest(root)
+    drift = drift_manifest(root)  # a changed file refuses here, naming it
+    values = check_values(root)  # Q54: a value changed in memory refuses here; no owner has run
     runtime, verified = _runtime_state()
     _check_runtime(runtime)
     check_loaded_tree(root)
     check_process(verified=verified, root=root)
     check_guard(verified)
-    manifest = {"drift": drift, "runtime": runtime, "schema_version": MANIFEST_VERSION}
+    manifest = {"drift": drift, "runtime": runtime, "schema_version": MANIFEST_VERSION, "values": values}
     return {**manifest, "manifest_sha256": _sha256(_canonical(manifest))}
 
 
+@pinned
 def drift_contract() -> dict[str, Any]:
     from btc_predictor.research import prospective_r1_capture as C  # by the time a contract is sealed R1 is loaded
 
@@ -1866,6 +2169,7 @@ def drift_contract() -> dict[str, Any]:
             "bound_files": list(BOUND_FILES),
             "closure_modules": list(CLOSURE_MODULES),
             "drift_table": {path: dict(sorted(entry.items())) for path, entry in sorted(DRIFT_TABLE.items())},
+            "cython_runtime_modules": list(CYTHON_RUNTIME_MODULES),
             "dynamic_sites": [[module, function, list(expressions)] for (module, function), expressions in sorted(DYNAMIC_SITES.items())],
             "frozen_decimal_context": {key: list(value) if isinstance(value, tuple) else value for key, value in FROZEN_DECIMAL_CONTEXT.items()},
             "frozen_runtime": FROZEN_RUNTIME,
@@ -1876,11 +2180,15 @@ def drift_contract() -> dict[str, Any]:
                 [module, attribute, {key: list(value) if isinstance(value, tuple) else value for key, value in expected.items()}]
                 for (module, attribute), expected in sorted(OWNER_DECIMAL_CONTEXTS.items())
             ],
+            "r1_imports": {module: list(entries) for module, entries in sorted(R1_IMPORTS.items())},
             "r1_modules": list(R1_MODULES),
             "reference_inventory": {module: list(names) for module, names in REFERENCE_INVENTORY.items()},
             "refusal_reasons": list(REFUSAL_REASONS),
             "runtime_distributions": list(RUNTIME_DISTRIBUTIONS),
             "schema_version": DRIFT_CONTRACT_VERSION,
+            "startup_hook_environment": list(STARTUP_HOOK_ENVIRONMENT),
+            "values_rule": VALUES_RULE,
+            "values_sha256": dict(sorted(VALUES_SHA256.items())),
             "trace_rule": TRACE_RULE,
         }
     )
