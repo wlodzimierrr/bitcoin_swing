@@ -1477,6 +1477,58 @@ def test_a_functions_code_constant_changed_in_memory_refuses(monkeypatch) -> Non
     assert "btc_predictor.quant.comparisons" in info.detail
 
 
+def test_a_class_member_or_a_code_exception_table_changed_in_memory_refuses(monkeypatch) -> None:
+    from btc_predictor.portfolio import state_machine
+    from btc_predictor.quant import arrays
+
+    # NR4-1: a property getter, and a class constant, are members the class binds
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert isinstance(vars(state_machine.PositionLifecycle)["is_terminal"], property)
+    monkeypatch.setattr(state_machine.PositionLifecycle, "is_terminal", property(lambda self: True))
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.portfolio.state_machine" in info.detail
+    monkeypatch.undo()
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(state_machine.PositionLifecycle, "A_LATER_CLASS_CONSTANT", 1, raising=False)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.portfolio.state_machine" in info.detail
+    monkeypatch.undo()
+    # NR4-2: the exception table, everything else of the code unchanged
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    code = arrays.as_float64_array.__code__
+    assert code.co_exceptiontable
+    changed = code.replace(co_exceptiontable=b"")
+    assert (changed.co_code, changed.co_consts, changed.co_firstlineno) == (code.co_code, code.co_consts, code.co_firstlineno)
+    monkeypatch.setattr(arrays.as_float64_array, "__code__", changed)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.arrays" in info.detail
+
+
+def test_bound_methods_partials_and_sentinels_have_exact_forms() -> None:
+    import dataclasses
+    import functools
+
+    from btc_predictor.quant import comparisons
+
+    form = D._canonical_value
+    # NR4-3: a bound method by its receiver as well as its function
+    first, second = _lifecycle("BTC-USD"), _lifecycle("ETH-USD")
+    assert form(first.as_record, ROOT) != form(second.as_record, ROOT)
+    assert form(first.as_record, ROOT)[0] == "bound"
+    # a partial is bound by its function and its arguments, not refused
+    partial = functools.partial(comparisons.decision_greater_equal, tolerance=comparisons.DEFAULT_DECISION_TOLERANCE)
+    assert form(partial, ROOT)[0] == "partial"
+    # NR4-4: only the stateless dataclass singletons are sentinels; a stateful Field refuses
+    assert form(dataclasses.MISSING, ROOT) == ["sentinel", "dataclasses._MISSING_TYPE"]
+    _refused(D.VALUES_CHANGED, form, dataclasses.field(default=1), ROOT)
+
+
+def _lifecycle(symbol: str):
+    from btc_predictor.portfolio.state_machine import start_position_lifecycle
+
+    return start_position_lifecycle(symbol=symbol, config_metadata=T3S.F.CONFIG.run_metadata())
+
+
 def test_a_ufunc_or_the_sql_function_generator_replaced_in_memory_refuses(monkeypatch) -> None:
     from sqlalchemy import func
 
