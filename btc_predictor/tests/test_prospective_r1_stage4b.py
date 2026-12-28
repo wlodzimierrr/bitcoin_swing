@@ -197,6 +197,12 @@ UNSUPPORTED_FORMS = {
     "a context field set by setattr": "def _probe(context):\n    setattr(context, 'prec', 6)\n",
     "a field set through object": "def _probe(context):\n    object.__setattr__(context, 'prec', 6)\n",
     "an object re-initialised": "def _probe(context):\n    context.__init__(prec=6)\n",
+    # writes into another module's state, at any depth
+    "the verifier's guard replaced": "def _probe():\n    D._GUARD = None\n",
+    "the verifier's guard's method replaced": "def _probe():\n    D._GUARD.find_spec = None\n",
+    "an owner's state written deep": "def _probe():\n    _flow.FIVE_DAY_ETF_FLOW_WINDOW_DAYS.real = 6\n",
+    "a standard-library module's state written": "def _probe():\n    json.dumps = None\n",
+    "an item of another R1 module written": "def _probe():\n    C.COMPANION_MODULES['x'] = 'y'\n",
     "a new standard-library import": "import struct\n",
     "a reflective module": "import pickle\n",
     "a function made from code": "from types import FunctionType\n",
@@ -1074,6 +1080,33 @@ def test_the_import_guard_admits_only_bound_files_before_they_run(tmp_path: Path
     _refused(D.UNBOUND_MODULE, guard.find_spec, "antigravity")  # a standard-library name from elsewhere
     _refused(D.UNBOUND_MODULE, guard.find_spec, "review_probe")
     _refused(D.LAUNCH_REQUIRED, D.check_launch)  # this process is not the launch, nor guarded
+
+
+def test_the_guard_is_frozen_and_checked_by_class_method_and_bound_set(monkeypatch) -> None:
+    verified = D._runtime_state()[1]
+    guard = D.BoundImportGuard(root=ROOT, verified=verified)
+    for attribute in ("find_spec", "verified", "root"):
+        with pytest.raises((AttributeError, TypeError)):
+            setattr(guard, attribute, None)
+    monkeypatch.setattr(D, "_GUARD", guard)
+    original = list(sys.meta_path)
+    try:
+        sys.meta_path[:] = [guard, *original]
+        D.check_guard(verified)
+        _refused(D.LAUNCH_REQUIRED, D.check_guard, verified - {next(iter(verified))})  # another bound set
+        monkeypatch.setattr(D.BoundImportGuard, "find_spec", lambda self, *args, **kwargs: None)
+        _refused(D.LAUNCH_REQUIRED, D.check_guard, verified)  # the method replaced on the class
+    finally:
+        sys.meta_path[:] = original
+    monkeypatch.undo()
+    _refused(D.LAUNCH_REQUIRED, D.check_guard)  # not installed in this process
+
+
+def test_the_launch_refuses_an_environment_a_startup_hook_reads() -> None:
+    assert D.STARTUP_HOOK_ENVIRONMENT == ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
+    for variable in D.STARTUP_HOOK_ENVIRONMENT:
+        code, refused = _launch(ROOT, env={variable: ""})  # empty, so coverage itself does not start
+        assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED and variable in refused["detail"]
 
 
 def test_the_process_census_admits_only_bound_files(tmp_path: Path) -> None:

@@ -68,6 +68,7 @@ import base64
 import contextlib
 import contextvars
 import csv
+import dataclasses
 import decimal
 import functools
 import hashlib
@@ -311,6 +312,7 @@ R1_IMPORTS: dict[str, tuple[str, ...]] = {
         "contextlib",
         "contextvars",
         "csv",
+        "dataclasses",
         "decimal",
         "functools",
         "hashlib",
@@ -461,6 +463,9 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_composition", "detector_missing_inputs"): (
         "getattr(result.inputs, item.name)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "<module>"): (
+        "vars(BoundImportGuard)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_admit_spec"): (
         "module.__spec__",
     ),
@@ -491,9 +496,12 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "getattr(module, attribute, None)",
         "sys.modules.get(module_name)",
     ),
-    ("btc_predictor.research.prospective_r1_drift", "check_launch"): (
+    ("btc_predictor.research.prospective_r1_drift", "check_guard"): (
         "sys.meta_path",
         "sys.meta_path[0]",
+        "vars(BoundImportGuard)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_launch"): (
         "sys.modules",
         "sys.modules.get('__main__')",
         "sys.orig_argv",
@@ -835,6 +843,15 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
         for node, module, imported in r1_imports[name]:
             if imported in bound_modules[module]:
                 raise _unsupported(name, node, f"a module re-exported from {module} ({imported})")
+        modules_here = bound_modules[name]
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
+                root_node = node.value
+                while isinstance(root_node, (ast.Attribute, ast.Subscript)):
+                    root_node = root_node.value
+                # a machinery module's own writes are frozen sites (_scan_machinery); any other module's refuse
+                if isinstance(root_node, ast.Name) and root_node.id in modules_here and root_node.id not in _MACHINERY_MODULES:
+                    raise _unsupported(name, node, f"a write into another module's state ({ast.unparse(node)})")
         used: set[int] = set()
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
@@ -1598,6 +1615,9 @@ CYTHON_RUNTIME_MODULES: tuple[str, ...] = ("_cython_3_2_9", "cython_runtime")
 # every PYTHON* variable (PYTHONPATH, PYTHONWARNINGS, PYTHONSTARTUP) and the script's own
 # directory, and no option may import a module, as -W and -X can, before the launcher runs
 _LAUNCH_OPTIONS = frozenset({"-I", "-IB", "-BI", "-B"})
+# the environment the bound startup hooks read, which isolated mode does not hide from them:
+# coverage's .pth starts coverage when either is set (S4B-R2-1)
+STARTUP_HOOK_ENVIRONMENT: tuple[str, ...] = ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
 
 
 def _launched_directly(argv: Sequence[str], launcher: Path) -> bool:
@@ -1630,10 +1650,13 @@ def check_launch(root: Path | None = None) -> None:
     record = getattr(main, "PIN_RECORD", None)
     if not isinstance(record, dict) or record.get("first_party_loaded") != []:
         raise DriftRefused(DECIMAL_PIN_TOO_LATE, "the launcher's pin did not precede every first-party import")
-    if _GUARD is None or not sys.meta_path or sys.meta_path[0] is not _GUARD:
-        raise DriftRefused(LAUNCH_REQUIRED, "the import guard is not the first finder on the meta path")
+    for variable in STARTUP_HOOK_ENVIRONMENT:
+        if variable in os.environ:
+            raise DriftRefused(LAUNCH_REQUIRED, f"{variable} is set, which a bound startup hook reads before the launcher")
+    check_guard()
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
 class BoundImportGuard:
     """A meta-path finder admitting an import only from a bound file, before any of its code runs.
 
@@ -1646,12 +1669,13 @@ class BoundImportGuard:
     - a bound distribution's verified file or a bound startup hook;
     - a built-in, frozen or bound namespace module.
 
-    Anything else refuses before the module is executed.
+    Anything else refuses before the module is executed. The guard is frozen and slotted, so
+    nothing replaces its method or its bound set on the instance; ``check_guard`` holds its
+    class, its method and its set to the ones the verifier made.
     """
 
-    def __init__(self, root: Path, verified: frozenset[Path]) -> None:
-        self.root = root
-        self.verified = verified
+    root: Path
+    verified: frozenset[Path]
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
         spec = None
@@ -1668,6 +1692,19 @@ class BoundImportGuard:
 
 
 _GUARD: BoundImportGuard | None = None
+_FIND_SPEC = vars(BoundImportGuard)["find_spec"]
+
+
+def check_guard(verified: frozenset[Path] | None = None) -> None:
+    """The verifier's own guard is first on the meta path, unchanged in class, method and bound set."""
+
+    guard = _GUARD
+    if guard is None or not sys.meta_path or sys.meta_path[0] is not guard or type(guard) is not BoundImportGuard:
+        raise DriftRefused(LAUNCH_REQUIRED, "the import guard is not the first finder on the meta path")
+    if vars(BoundImportGuard).get("find_spec") is not _FIND_SPEC:
+        raise DriftRefused(LAUNCH_REQUIRED, "the import guard's method was replaced")
+    if verified is not None and guard.verified != verified:
+        raise DriftRefused(LAUNCH_REQUIRED, "the import guard admits another set of files than the bound one")
 
 
 def install_import_guard(root: Path | None = None) -> None:
@@ -1676,7 +1713,7 @@ def install_import_guard(root: Path | None = None) -> None:
     global _GUARD
     if _GUARD is not None:
         raise DriftRefused(LAUNCH_REQUIRED, "the import guard is already installed")
-    _GUARD = BoundImportGuard((root or package_root()).resolve(), _runtime_state()[1])
+    _GUARD = BoundImportGuard(root=(root or package_root()).resolve(), verified=_runtime_state()[1])
     sys.meta_path.insert(0, _GUARD)
 
 
@@ -1814,6 +1851,7 @@ def verify_environment() -> dict[str, Any]:
     _check_runtime(runtime)
     check_loaded_tree(root)
     check_process(verified=verified, root=root)
+    check_guard(verified)
     manifest = {"drift": drift, "runtime": runtime, "schema_version": MANIFEST_VERSION}
     return {**manifest, "manifest_sha256": _sha256(_canonical(manifest))}
 
