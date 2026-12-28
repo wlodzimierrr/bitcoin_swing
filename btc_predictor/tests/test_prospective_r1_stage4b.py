@@ -1460,6 +1460,44 @@ def test_a_reference_replaced_in_memory_refuses(monkeypatch) -> None:
     assert "btc_predictor.signals.trim" in info.detail
 
 
+def test_a_functions_code_constant_changed_in_memory_refuses(monkeypatch) -> None:
+    from btc_predictor.quant import comparisons
+
+    # NR3-1, NR3-3: the same name, first line and bytecode, one constant changed
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    function = comparisons.decision_greater_equal
+    code = function.__code__
+    index = next(i for i, constant in enumerate(code.co_consts) if isinstance(constant, str))
+    constants = list(code.co_consts)
+    constants[index] = constants[index] + " (changed)"
+    changed = code.replace(co_consts=tuple(constants))
+    assert (changed.co_code, changed.co_firstlineno, changed.co_qualname) == (code.co_code, code.co_firstlineno, code.co_qualname)
+    monkeypatch.setattr(function, "__code__", changed)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.comparisons" in info.detail
+
+
+def test_a_ufunc_or_the_sql_function_generator_replaced_in_memory_refuses(monkeypatch) -> None:
+    from sqlalchemy import func
+
+    from btc_predictor.data import generic_series
+    from btc_predictor.quant import transforms
+
+    # NR3-2: a ufunc by its name, arity and loops
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert type(transforms.ndtr).__name__ == "ufunc"
+    monkeypatch.setattr(transforms, "ndtr", transforms.expit)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.transforms" in info.detail
+    monkeypatch.undo()
+    # SQLAlchemy's function generator by its state
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert generic_series.func is func
+    monkeypatch.setattr(generic_series, "func", func.max)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.data.generic_series" in info.detail
+
+
 def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tmp_path: Path) -> None:
     form = D._canonical_value
     assert form(0.1, ROOT) != form(0.1 + 1e-17, ROOT) or 0.1 == 0.1 + 1e-17
@@ -1468,7 +1506,11 @@ def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tm
     assert form(frozenset({"b", "a"}), ROOT) == form(frozenset({"a", "b"}), ROOT)
     assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", "btc_predictor/x.toml"]
     assert form(tmp_path / "btc_predictor" / "x.toml", tmp_path) == form(ROOT / "btc_predictor" / "x.toml", ROOT)
-    assert form(object(), ROOT) == ["opaque", "builtins.object"]
+    assert form(object(), ROOT) == ["sentinel", "builtins.object"]
+    # NR3-2: a value with no canonical form refuses; nothing is bound by its type alone
+    import threading
+
+    _refused(D.VALUES_CHANGED, form, threading.Lock(), ROOT)
     # NR1-2: independent of the ambient context, exact by kind, and refusing rather than collapsing
     plain = form(Decimal("1E+5"), ROOT)
     with decimal.localcontext(decimal.Context(capitals=0)):
