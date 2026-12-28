@@ -2095,7 +2095,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     stage-4b tests, and 617 passed. Re-review 2 FAILED (S4B-R2-1..S4B-R2-3
     P1, S4B-R2-4 P3; no owner questions): startup code run before the census
     can see it, machinery reached through attributes, and context writes by
-    setter. **Next:** the fixes, then re-review 3.
+    setter. The fixes are `7384453`: an isolated launch, an import guard that
+    admits every later import only from a bound file before it runs, and
+    setters treated as writes. There are 122 stage-4b tests; the regression
+    gave 627 passed and 1 test-side race, fixed and re-run. **Next:**
+    re-review 3.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
