@@ -8072,7 +8072,7 @@ showing S3R16-1..S3R16-2 (P1); fixed (7a93060); new-session independent review F
 (S3N1-1 P1, S3N1-2..3 P2, S3N1-4 P3; Q46 invariant PASS; no owner questions); fixed
 (3eea944); focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard),
 ruling Q50, fixed (0556f28); rulings Q47-Q49 (synthetic roster; stage 4 split 4a/4b; ETF windows
-fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); focused review FAIL (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2); owner rulings Q51-Q52 (one shared epoch id; unplanned records audited); fixed (6c464a7); re-review 1 FAIL (S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2; no owner questions); fixed (bf72b8e); re-review 2 FAIL (S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2); owner ruling Q53 (an unsettled date's record is audited and supplies no values); fixed (c5522c4); re-review 3 FAIL (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner questions); fixed (945a18c); re-review 4 FAIL (S4R5-1 P2; no owner questions); fixed (19545a2); re-review 5 FAIL (S4R6-1 P2; no owner questions); fixed (453d2e7); re-review 6 FAIL (S4R7-1 P2; no owner questions); fixed (45894ce); re-review 7 PASS: stage 4a CLOSED 2026-12-28; stage 4b next`
+fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); focused review FAIL (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2); owner rulings Q51-Q52 (one shared epoch id; unplanned records audited); fixed (6c464a7); re-review 1 FAIL (S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2; no owner questions); fixed (bf72b8e); re-review 2 FAIL (S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2); owner ruling Q53 (an unsettled date's record is audited and supplies no values); fixed (c5522c4); re-review 3 FAIL (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner questions); fixed (945a18c); re-review 4 FAIL (S4R5-1 P2; no owner questions); fixed (19545a2); re-review 5 FAIL (S4R6-1 P2; no owner questions); fixed (453d2e7); re-review 6 FAIL (S4R7-1 P2; no owner questions); fixed (45894ce); re-review 7 PASS: stage 4a CLOSED 2026-12-28; full suite 26 PASS (be08f56); stage 4b implemented (94ec7eb); focused review next`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -11925,6 +11925,209 @@ Codex's own probes agreed with the certified owners:
 **Next:** stage 4b, the drift inventory (Q4, R2-7), the runtime binding (R3-7) and Decimal
 pinning (RR9), each with its focused review; then stage 5.
 
+### POSTP1-001V2R1 stage 4b implemented (2026-12-28)
+
+Stage 4b implements Q48's second half at `94ec7eb`: the drift inventory (Q4, DR6, RR7,
+R2-7), the runtime binding (R3-7) and Decimal pinning (DR8, RR9). Stage 5 calls its
+verification at construction and at replay and binds the manifest into the corpus hash.
+
+**The module:** `prospective_r1_drift.py`, standard library only at import.
+- **The reference inventory (R2-7).** A frozen list of the 238 first-party names, in 49
+  owner modules, that R1's modules reference outside R1. Each is a `from <owner> import
+  name`, or an attribute of an owner module imported under an alias. A static scan of R1's
+  own modules must find exactly that set.
+  - The scan refuses a form it cannot enumerate:
+    - a plain or relative import of a first-party module, or a star import;
+    - an owner module used other than by attribute, or an owner attribute written;
+    - an owner module reached through another R1 module;
+    - dynamic code, or a module looked up by name.
+  - The one dynamic import is the census's companion lookup. It is frozen by its site and
+    may load only R1 modules.
+  - At replay, every name must resolve to an object defined in the closure.
+- **The closure (Q4, RR7).** The static first-party import closure of R1's modules: 113
+  modules, each package whose `__init__` the import runs included. Imports anywhere in a
+  file count, so an import inside a function counts too. The closure is frozen and equals,
+  exactly, what a fresh process loads when it imports R1.
+  - The scan is complete because no closure module imports by name. One that calls
+    `__import__`, `eval` or `exec`, or imports `importlib`, `pkgutil`, `runpy` or
+    `zipimport`, refuses. None does.
+  - R1's own 11 modules are left out: stage 5 anchors them by their own hashes, and the
+    manifest records each one's digest.
+- **The drift table (R2-7).** Every closure file, and every bound data file, is compared
+  with its bytes at `946e393`. Six files differ, and each is a reviewed entry with its
+  current digest:
+
+  | File | Change | Classification | Ticket |
+  | --- | --- | --- | --- |
+  | `db/__init__.py` | modified: re-exports the research schema's trusted-acquisition table | not material | POSTP1-001V2B |
+  | `db/research.py` | added: that table in its own `research` MetaData | not material | POSTP1-001V2B |
+  | `research/us_equity_market_closures_v2.py` | added: T2 | material | POSTP1-001V2A-T2 |
+  | T2's definition, closure rows and source index | added | material | POSTP1-001V2A-T2 |
+
+  - Why not material: R1 reads only raw tables. Each raw table is created alone, from the
+    raw MetaData.
+  - The scientific packages are unchanged since the baseline: features, data, quant,
+    signals, risk, portfolio, backtest, levels and config.
+  - An unlisted difference refuses, and so does a listed file whose digest moved.
+- **The bound data files.** These are the files the closure reads, found by an audit hook
+  over stages 1-4:
+  - the strategy configuration `default.toml`, unchanged since the baseline;
+  - T2's three tables.
+- **The loaded tree.** Each loaded closure and R1 module must come from its bound source
+  file, through the standard source loader.
+- **The runtime (R3-7):**
+  - the interpreter: its SHA-256, `sys.version`, its implementation, and its standard
+    library's tree digest; its real path is recorded in each manifest;
+  - the C `decimal` with its libmpdec version;
+  - SQLite's library version.
+
+  Every distribution that a module loaded by the R1 import comes from is bound:
+  - NumPy, SciPy and SQLAlchemy;
+  - alembic, which the closure imports;
+  - Mako, MarkupSafe, Pygments, greenlet and typing_extensions, which load in turn.
+
+  For each one:
+  - its version and the digest of its `RECORD` are bound;
+  - every file `RECORD` lists with a hash is verified, about 3,200 files;
+  - each loaded module under its top-level names, submodules included, must be one of its
+    own verified files.
+
+  The site-packages startup hooks are bound too: each `.pth` file and the modules its
+  import lines load. Any mismatch refuses.
+- **Decimal (DR8, RR9).** The frozen context is the interpreter default's own parameters.
+  - `decimal.DefaultContext` must hold it, because an owner's call-time `Context(prec=N)`
+    takes its other parameters from it.
+  - The two owner-local contexts built at import are verified against their frozen full
+    parameters: the V1 corpus's `_CONTEXT` and source integrity's `DECIMAL_CONTEXT`, each
+    `Context(prec=60)`. The parameters are precision, rounding, exponent limits, clamping,
+    capitals, traps and flags.
+  - No other context may exist at module level in the loaded tree.
+  - R1's construction and replay entry points refuse a changed default or owner-local
+    context, at entry and at exit, and run inside the frozen context. So an ambient change
+    cannot reach an owner invocation. There are 26:
+    - the public compose, derive, fix, read, re-derive, resolve, re-time, run, select and
+      verify functions of the family modules, the composition and the chronology;
+    - the chain bars and the chain source's methods.
+  - `pin_decimal_default()` is the corpus process's pin. It must run before any owner
+    holding a context is imported, and refuses after.
+- **The trace (R2-7).** `trace_owner_calls` records every call from an R1 frame into
+  first-party code outside R1 and the tests. `check_trace` holds each one inside the
+  inventory:
+  - a function by its inventory name, as written or as defined;
+  - a method of an inventory class, or of a class an inventory module defines;
+  - a dataclass-generated method in an inventory module.
+
+  An inventory function's or class's defining module counts as an inventory module.
+- **`verify_environment()`:**
+  - imports R1;
+  - checks the inventory, the closure, the drift table, the loaded tree, Decimal and the
+    runtime;
+  - returns a sealed-digest manifest.
+
+  `drift_contract()` seals every frozen table and rule.
+
+**Design decisions, for the review:**
+1. **The closure is taken whole, I/O modules included.** Q4 excluded I/O, command-line
+   and corpus modules. R2-7 compares every module in the entry points' closure, and RR7
+   takes mixed modules whole.
+   - Each I/O module in the closure is imported by a package an entry point's import
+     runs, so it executes in R1's process. Examples are the database modules and the
+     exchange clients `btc_predictor.data` imports.
+   - No command-line module is in the closure. The V1 corpus is bound whole, with its
+     selectors.
+2. **The runtime binds more than R3-7 names:**
+   - every distribution the import loads, not only NumPy, SciPy and SQLAlchemy;
+   - the standard library's tree;
+   - the startup hooks.
+
+   Each executes in R1's process. The interpreter's real path is recorded per manifest,
+   not frozen in public code.
+3. **A re-exported name resolves to its defining module (found by the trace).** R1
+   imports `EtfFlow` through `btc_predictor.data`, but its methods run in
+   `btc_predictor.data.etf_flows`. The inventory records the import site, and the trace
+   check resolves each function and class to its definition.
+4. **The pinned entry points are a rule a test holds the code to.** A decorator is not a
+   call, so the composition's frozen call-site table is unchanged. Smaller public helpers
+   run inside their caller's pin.
+5. **The verifier is exempt from the dynamic-code rules.** It reads modules by name to
+   inspect them and invokes no owner. The import rules still apply to it.
+6. **Verification runs per construction or replay, not per call.** It takes about two
+   seconds, most of it the `RECORD` hashes. The Decimal check runs on every pinned call.
+
+**Tests:** `test_prospective_r1_stage4b.py`, 36 tests, 63 with parameters.
+- **The inventory:**
+  - the scan reproduces it;
+  - ten unenumerable reference forms each refuse;
+  - an added reference and a dropped one each refuse;
+  - the companion lookup may load only R1.
+- **The closure:**
+  - it equals a fresh process's loaded set;
+  - an import added inside a function changes it;
+  - each of five ways of importing by name refuses;
+  - a missing module refuses;
+  - every third-party module the closure or R1 imports is a bound distribution's.
+- **The baseline and the drift table:**
+  - each baseline digest equals `git show 946e393:<path>`;
+  - every difference is listed, kind and digest exact, and only the differences.
+- **The mutation controls (RR7, R2-7).** Each refuses, naming its file:
+  - a V1 selector (the CVD window's exact-hour check);
+  - a transitive tolerance (`quant.arrays`, which sizing reaches through
+    `quant.comparisons`);
+  - the ETF lookback, 5 to 6;
+  - the trim owner's crowding branch, outside the synthetic success path;
+  - a configuration byte;
+  - a reviewed not-material file;
+  - T2's rows.
+
+  The lookback mutation also refuses the whole binding in a fresh process importing a
+  mutated copy of the package, and the unmutated copy binds.
+- **The loaded tree:** a module from elsewhere, or by a sourceless loader, refuses; so does
+  an entry point replaced, swapped or deleted.
+- **The trace:**
+  - the stage-3 market chronology, the stage-4 world's construction and its chain
+    chronology stay inside the inventory, across nine named owner modules;
+  - a call to an owner function outside the inventory refuses.
+- **Decimal:**
+  - the frozen context is a fresh interpreter's default;
+  - the module-level contexts are exactly the AST scan's.
+  - **Pre-import changes, in fresh processes:**
+    - pinned before import, a changed default leaves the loaded tree's whole import-time
+      Decimal state pristine;
+    - unpinned, it refuses;
+    - restored after import, the owner contexts refuse;
+    - a pin after import refuses.
+  - **A post-import ambient change:** the pinned chronology reproduces exactly, and every
+    owner invocation sees the frozen context. Without its pin, the same chronology
+    differs.
+  - **A changed default refuses every entry point:** its precision, rounding, exponent
+    limit, a trap or a flag.
+  - **An owner-local context changed refuses:** its precision, a flag, replacing it, or
+    an extra context.
+- **The runtime:**
+  - the frozen runtime is the running one;
+  - each field changed refuses;
+  - a `RECORD` file that differs or is missing refuses (on a synthetic distribution);
+  - an impostor module refuses, a submodule from elsewhere and a module file `RECORD`
+    lists without a hash among them;
+  - every file the R1 import loads is a bound distribution's or the tree's own.
+- **The manifest** reproduces, and the contract is sealed.
+
+The two EPIC Y guard lists name the module. Stages 1-4a's tests are unchanged.
+
+**R1 regression:** 569 passed across stages 1-4b, the two EPIC Y guards and the
+coverage module, with stages 1-4a's tests under the new pins.
+
+**Residual risks:**
+- **Same-account filesystem trust.** A file changed after import, or a bytecode cache
+  crafted to match its source's timestamp, is not detected. Stage 5's launch can run with
+  `-B` and an empty bytecode prefix, as RBT-105 did.
+- **In-process mutation.** Owner state changed by code other than R1 is not detected. The
+  scan shows R1 writes no owner attribute, and the corpus process runs only R1.
+- **Libraries outside the interpreter's tree are not bound,** the system math library
+  among them. The owners R1 invokes use no BLAS routine.
+- **Machine-specific values.** The frozen runtime is the owner's `.venv312`. A reinstall,
+  or a moved checkout, refuses until a reviewed update.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -12000,5 +12203,5 @@ pinning (RR9), each with its focused review; then stage 5.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), focused review FAIL (S4R1-1..S4R1-9), owner rulings Q51-Q52, fixed (6c464a7), re-review 1 FAIL (S4R2-1..S4R2-6), fixed (bf72b8e), re-review 2 FAIL (S4R3-1..S4R3-5), owner ruling Q53, fixed (c5522c4), re-review 3 FAIL (S4R4-1..S4R4-4), fixed (945a18c), re-review 4 FAIL (S4R5-1), fixed (19545a2), re-review 5 FAIL (S4R6-1), fixed (453d2e7), re-review 6 FAIL (S4R7-1), fixed (45894ce), re-review 7 PASS: stage 4a CLOSED 2026-12-28; stage 4b next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), focused review FAIL (S4R1-1..S4R1-9), owner rulings Q51-Q52, fixed (6c464a7), re-review 1 FAIL (S4R2-1..S4R2-6), fixed (bf72b8e), re-review 2 FAIL (S4R3-1..S4R3-5), owner ruling Q53, fixed (c5522c4), re-review 3 FAIL (S4R4-1..S4R4-4), fixed (945a18c), re-review 4 FAIL (S4R5-1), fixed (19545a2), re-review 5 FAIL (S4R6-1), fixed (453d2e7), re-review 6 FAIL (S4R7-1), fixed (45894ce), re-review 7 PASS: stage 4a CLOSED 2026-12-28; full suite 26 PASS (be08f56); stage 4b implemented (94ec7eb), focused review next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
