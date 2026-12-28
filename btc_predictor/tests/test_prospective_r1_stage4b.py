@@ -1504,6 +1504,52 @@ def test_a_class_member_or_a_code_exception_table_changed_in_memory_refuses(monk
     assert "btc_predictor.quant.arrays" in info.detail
 
 
+def test_a_dataclass_field_mapping_or_an_imported_class_changed_in_memory_refuses(monkeypatch) -> None:
+    from btc_predictor.backtest import costs
+    from btc_predictor.data import etf_flows
+
+    # NR5-1: the field mapping's keys, which R1's replay reads, are bound with the fields
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    fields = dict(etf_flows.EtfFlow.__dataclass_fields__)
+    first = next(iter(fields))
+    renamed = {("renamed" if key == first else key): field for key, field in fields.items()}
+    monkeypatch.setattr(etf_flows.EtfFlow, "__dataclass_fields__", renamed)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.data.etf_flows" in info.detail
+    monkeypatch.undo()
+    # NR5-2: an imported class must be the very class its name names
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    original = costs.StrategyConfig
+    substitute = type(original.__name__, (), {})
+    substitute.__module__, substitute.__qualname__ = original.__module__, original.__qualname__
+    monkeypatch.setattr(costs, "StrategyConfig", substitute)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.backtest.costs" in info.detail
+    assert D._identity(original) == "named" and D._identity(substitute) == "unnamed"
+
+
+def test_the_abc_registry_is_bound() -> None:
+    # NR5-1: a subclass registered with an owner's ABC changes what isinstance answers; a fresh
+    # process, since a registration cannot be undone
+    result = _json_out(_python(
+        """
+        import importlib, json, sys
+        from btc_predictor.research import prospective_r1_drift as D
+        for name in D.CLOSURE_MODULES:
+            importlib.import_module(name)
+        owners = [(name, value) for name in D.CLOSURE_MODULES for value in vars(sys.modules[name]).values()
+                  if isinstance(value, type) and value.__module__ == name and "_abc_impl" in vars(value) and hasattr(value, "register")]
+        name, abstract = owners[0]
+        before = D.values_manifest()[name]
+        registered = type("Registered", (), {})  # kept alive: the registry holds weak references
+        abstract.register(registered)
+        print(json.dumps({"module": name, "changed": D.values_manifest()[name] != before}))
+        """,
+        cwd=ROOT,
+    ))
+    assert result["changed"] is True
+
+
 def test_bound_methods_partials_and_sentinels_have_exact_forms() -> None:
     import dataclasses
     import functools
@@ -1518,9 +1564,12 @@ def test_bound_methods_partials_and_sentinels_have_exact_forms() -> None:
     # a partial is bound by its function and its arguments, not refused
     partial = functools.partial(comparisons.decision_greater_equal, tolerance=comparisons.DEFAULT_DECISION_TOLERANCE)
     assert form(partial, ROOT)[0] == "partial"
-    # NR4-4: only the stateless dataclass singletons are sentinels; a stateful Field refuses
+    # NR4-4: only the stateless dataclass singletons are sentinels; a Field is bound by its state
+    # (NR5-1), and another stateful dataclasses object refuses
     assert form(dataclasses.MISSING, ROOT) == ["sentinel", "dataclasses._MISSING_TYPE"]
-    _refused(D.VALUES_CHANGED, form, dataclasses.field(default=1), ROOT)
+    assert form(dataclasses.field(default=1), ROOT)[0] == "dataclass field"
+    assert form(dataclasses.field(default=1), ROOT) != form(dataclasses.field(default=2), ROOT)
+    _refused(D.VALUES_CHANGED, form, dataclasses.InitVar(int), ROOT)
 
 
 def _lifecycle(symbol: str):
