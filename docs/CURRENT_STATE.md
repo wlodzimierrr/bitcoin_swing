@@ -2092,7 +2092,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     `afeba6e`: the pin holds its own context object, the census judges modules
     by provenance, a launch is the launcher itself, and every dynamic
     resolution in R1 is a frozen site, with R1's imports frozen. There are 111
-    stage-4b tests, and 617 passed. **Next:** re-review 2.
+    stage-4b tests, and 617 passed. Re-review 2 FAILED (S4B-R2-1..S4B-R2-3
+    P1, S4B-R2-4 P3; no owner questions): startup code run before the census
+    can see it, machinery reached through attributes, and context writes by
+    setter. **Next:** the fixes, then re-review 3.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
