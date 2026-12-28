@@ -43,6 +43,7 @@ from typing import Any
 
 from btc_predictor.features import flow as _flow
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_ledger as L
 from btc_predictor.research import us_equity_market_closures_v2 as _t2
 
@@ -63,6 +64,7 @@ RowLookup = Callable[[str, date, date], Sequence[Mapping[str, Any]]]
 class CalendarRefused(C.CaptureRefused):
     """A consultation the closure table cannot answer: beyond coverage, or a venue disagreement."""
 
+    @D.pinned
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(f"{reason}: {detail}")
         self.reason = reason
@@ -84,10 +86,12 @@ class ClosureCalendar:
     _rows: RowLookup
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise C.CaptureRefused("a closure calendar comes only from closure_calendar")
 
+    @D.pinned
     def check_chain(self, chain: C.VerifiedReceiptChain) -> None:
         """The chain is of this calendar's epoch (Q51), and every receipt's ledger head is a
         prefix of this ledger, never regressing (Q26)."""
@@ -110,6 +114,7 @@ class ClosureCalendar:
             raise C.CaptureRefused(f"the decision's ledger head cannot select a closure table: {exc}") from exc
         return release, _row_agreements(self._rows(release.definition_sha256, start, end), start, end)
 
+    @D.pinned
     def settled_sessions(self, head: str, start: date, end: date) -> tuple[L.Release, tuple[date, ...], tuple[date, ...]]:
         """Every session in ``[start, end]`` and every unsettled date, under the version the
         head selects for the range; a disagreement here is unsettled, never refused (S4R2-3)."""
@@ -117,6 +122,7 @@ class ClosureCalendar:
         release, rows = self._consult(head, start, end)
         return (release, *_settle(rows, start, end))
 
+    @D.pinned
     def head_of(self, receipt: Mapping[str, Any]) -> str:
         """A receipt's ledger head, once the receipt is shown to be of this epoch (Q51)."""
 
@@ -134,6 +140,7 @@ class ClosureCalendar:
             raise C.CaptureRefused(f"epoch {self.epoch} is not open in the bound ledger")
         return min(starts)
 
+    @D.pinned
     def walk(self, receipt: Mapping[str, Any], decision_time: datetime) -> dict[str, Any]:
         """The endpoint, the 5- and 20-session windows and the epoch's sessions of one daily
         decision, under the decision's own receipt, sealed."""
@@ -193,6 +200,7 @@ class ClosureCalendar:
         )
 
 
+@D.pinned
 def first_publication_date(genesis: datetime) -> date:
     """The epoch's first publication date: the first whose origin, the daily decision
     five minutes after it closes, is at or after the genesis (Q32, Q49)."""
@@ -261,6 +269,7 @@ def _authenticated(rows: RowLookup | None) -> RowLookup:
     return lookup
 
 
+@D.pinned
 def closure_calendar(
     entries: Sequence[Mapping[str, Any]],
     *,
@@ -283,6 +292,7 @@ def closure_calendar(
     return ClosureCalendar(epoch, ledger, lookup, _mint=_MINT)
 
 
+@D.pinned
 def genesis_calendar() -> ClosureCalendar:
     """The calendar of the genesis ledger alone: T2, reviewed 2026-12-19."""
 
@@ -294,6 +304,7 @@ def genesis_calendar() -> ClosureCalendar:
     )
 
 
+@D.pinned
 def check_walk(walk: Any, decision_time: datetime) -> dict[str, Any]:
     """A sealed walk of this decision: its windows nested as the walk makes them, and its
     epoch's sessions ending at its endpoint."""
@@ -322,18 +333,22 @@ def check_walk(walk: Any, decision_time: datetime) -> dict[str, Any]:
     return sealed
 
 
+@D.pinned
 def walk_sessions(walk: Mapping[str, Any], count: int) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in walk["sessions"][str(count)])
 
 
+@D.pinned
 def history_sessions(walk: Mapping[str, Any]) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in walk["history_sessions"])
 
 
+@D.pinned
 def history_unsettled(walk: Mapping[str, Any]) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in walk["history_unsettled"])
 
 
+@D.pinned
 def calendar_contract() -> dict[str, Any]:
     return C._sealed(
         {

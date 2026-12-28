@@ -122,6 +122,7 @@ def _spec(family: str) -> SqlFamily:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def fits_numeric(value: Any, precision: int, scale: int) -> bool:
     """A finite Decimal the column ``numeric(precision, scale)`` holds without rounding."""
 
@@ -169,6 +170,7 @@ TABLE_CHECKS: dict[str, dict[str, tuple[str, Callable[[Mapping[str, Any]], bool]
 }
 
 
+@D.pinned
 def table_check_texts(table: Table) -> dict[str, str]:
     """The table's own CHECK constraints, by name and SQL text."""
 
@@ -179,6 +181,7 @@ def table_check_texts(table: Table) -> dict[str, str]:
     }
 
 
+@D.pinned
 def check_columns(table: Table, record: Mapping[str, Any], *, text_times: Sequence[str] = ()) -> None:
     """Every column of the certified table, each value one the column holds exactly, and
     the table's own CHECK constraints."""
@@ -219,6 +222,7 @@ def check_columns(table: Table, record: Mapping[str, Any], *, text_times: Sequen
             raise C.CaptureRefused(f"the {table.name} row fails its CHECK constraint {name} ({text})")
 
 
+@D.pinned
 def build_row_record(family: str, row: Any) -> dict[str, Any]:
     """The sealed native record of one raw row, built from the owner's own row type."""
 
@@ -241,6 +245,7 @@ def build_row_record(family: str, row: Any) -> dict[str, Any]:
     return C._sealed({**record, "schema_version": spec.schema_version})
 
 
+@D.pinned
 def row_from_record(family: str, record: Mapping[str, Any]) -> Any:
     spec = _spec(family)
     values = {item.name: record[item.name] for item in fields(spec.row_type)}
@@ -249,6 +254,7 @@ def row_from_record(family: str, record: Mapping[str, Any]) -> Any:
     return spec.row_type(**values)
 
 
+@D.pinned
 def replay_row(family: str, record_sha256: str, resolver: Any) -> tuple[Any, dict[str, Any]]:
     """Resolve one native row and rebuild it from the owner's row type; any difference refuses."""
 
@@ -264,6 +270,7 @@ def replay_row(family: str, record_sha256: str, resolver: Any) -> tuple[Any, dic
     return row, derived
 
 
+@D.pinned
 def primary_key(family: str, record: Mapping[str, Any]) -> tuple[Any, ...]:
     """A native record's raw primary key, its datetimes as UTC instants."""
 
@@ -281,6 +288,7 @@ def _seconds(instant: datetime) -> tuple[int, bool]:
     return offset // _SECOND, offset % _SECOND == timedelta(0)
 
 
+@D.pinned
 def interval_instants(schedule: Mapping[str, Any], *, after: datetime, through: datetime) -> tuple[datetime, ...]:
     """The schedule's instants in ``(after, through]``."""
 
@@ -292,6 +300,7 @@ def interval_instants(schedule: Mapping[str, Any], *, after: datetime, through: 
     return tuple(_UNIX + (phase + index * period) * _SECOND for index in range(first, last + 1))
 
 
+@D.pinned
 def on_interval(schedule: Mapping[str, Any], instant: datetime) -> bool:
     seconds, whole = _seconds(instant)
     return whole and (seconds - schedule["phase_seconds"]) % schedule["period_seconds"] == 0
@@ -301,6 +310,7 @@ def _midnight(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
 
 
+@D.pinned
 def check_plan(plan: Mapping[str, Any]) -> None:
     """Each SQL family's plan entries carry a schedule this projection keeps.
 
@@ -463,6 +473,7 @@ def _attach_raw(dbapi_connection: Any, _record: Any) -> None:
     dbapi_connection.execute(f"ATTACH DATABASE ':memory:' AS {_raw.RAW_SCHEMA}")
 
 
+@D.pinned
 def project_keys(family: str, rows: Sequence[Any], decision_time: datetime) -> tuple[tuple[Any, ...], ...]:
     """Run the certified query over the rows on in-memory SQLite; return the selected
     rows' primary keys alone, rebuilt as UTC (R3-6, R4-6), in the frozen order."""
@@ -605,6 +616,7 @@ class FamilySelection:
     rows: tuple[Any, ...]
     refusal: str | None
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return C._sealed(
             {
@@ -655,6 +667,7 @@ def select_family(
     return FamilySelection(family, census, () if census.scope.refused else tuple(census.scope.outputs), refusal)
 
 
+@D.pinned
 def sql_projection_contract() -> dict[str, Any]:
     return C._sealed(
         {

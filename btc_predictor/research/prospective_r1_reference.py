@@ -87,10 +87,13 @@ class ReferenceBuilder(Protocol):
     name: str
     synthetic: bool
 
+    @D.pinned
     def validate_settings(self, settings: Mapping[str, Any], planned_providers: frozenset[str]) -> None: ...
 
+    @D.pinned
     def build(self, settings: Mapping[str, Any], hour: datetime, provider_records: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None: ...
 
+    @D.pinned
     def contract(self) -> dict[str, Any]: ...
 
 
@@ -101,6 +104,7 @@ class SingleProviderPassThrough:
     name: str = BUILDER_SINGLE_PROVIDER
     synthetic: bool = True
 
+    @D.pinned
     def validate_settings(self, settings: Mapping[str, Any], planned_providers: frozenset[str]) -> None:
         provider = settings.get("provider")
         if set(settings) != {"provider"} or not isinstance(provider, str) or not provider:
@@ -108,6 +112,7 @@ class SingleProviderPassThrough:
         if provider not in planned_providers:
             raise ReferenceRefused("a single-provider reference names a provider outside the capture plan")
 
+    @D.pinned
     def build(self, settings: Mapping[str, Any], hour: datetime, provider_records: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
         matches = [record for record in provider_records if record["provider"] == settings["provider"]]
         if not matches:
@@ -123,6 +128,7 @@ class SingleProviderPassThrough:
             "source_native_sha256s": [source[C.DIGEST_FIELD]],
         }
 
+    @D.pinned
     def contract(self) -> dict[str, Any]:
         return {
             "builder": self.name,
@@ -147,10 +153,12 @@ class BuilderRegistry:
     _builders: tuple[tuple[str, Any, str], ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _REGISTRY_MINT:
             raise ReferenceRefused("a builder registry comes only from builder_registry")
 
+    @D.pinned
     def resolve(self, name: str, contract_sha256: str) -> Any:
         for builder_name, builder, digest in self._builders:
             if builder_name == name:
@@ -162,12 +170,14 @@ class BuilderRegistry:
                 return builder
         raise ReferenceRefused(f"no builder {name} is registered for this evaluation")
 
+    @D.pinned
     def contract_sha256(self, name: str) -> str:
         for builder_name, _, digest in self._builders:
             if builder_name == name:
                 return digest
         raise ReferenceRefused(f"no builder {name} is registered for this evaluation")
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return C._sealed({"builders": {name: digest for name, _, digest in self._builders}, "schema_version": BUILDER_REGISTRY_VERSION})
 
@@ -219,6 +229,7 @@ def _builder_digest(builder: Any) -> str:
     return C._sealed(payload)[C.DIGEST_FIELD]
 
 
+@D.pinned
 def builder_registry(builders: Sequence[Any]) -> BuilderRegistry:
     """Register builders. Each is a frozen dataclass implementing the interface; its
     digest covers its contract, its class and its field values (S3R1-1)."""
@@ -251,6 +262,7 @@ class ReferenceIdentity:
     settings_json: str
     builder_contract_sha256: str
 
+    @D.pinned
     def __post_init__(self) -> None:
         if self.role not in _v1.REFERENCE_ROLES:
             raise ReferenceRefused(f"a reference role is one of {_v1.REFERENCE_ROLES}")
@@ -270,6 +282,7 @@ class ReferenceIdentity:
     def settings(self) -> dict[str, Any]:
         return json.loads(self.settings_json)
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return C._sealed(
             {
@@ -286,6 +299,7 @@ class ReferenceIdentity:
         return self.as_record()[C.DIGEST_FIELD]
 
 
+@D.pinned
 def synthetic_single_provider(role: str, provider: str) -> ReferenceIdentity:
     """A synthetic reference for acceptance: one planned provider's hour, passed through."""
 
@@ -339,6 +353,7 @@ def _price(value: Any, name: str) -> Decimal:
     return value
 
 
+@D.pinned
 def reference_hour_record(
     bound: _Bound, hour: datetime, cutoff: datetime, provider_records: Sequence[Mapping[str, Any]]
 ) -> dict[str, Any] | None:
@@ -400,6 +415,7 @@ class ReferenceHours:
         return self.census.as_record()[C.DIGEST_FIELD]
 
 
+@D.pinned
 def reference_hours(
     identities: Sequence[ReferenceIdentity],
     *,
@@ -457,12 +473,14 @@ def _hour_bar(record: Mapping[str, Any], *, ingested_at: datetime) -> OhlcvBar:
     )
 
 
+@D.pinned
 def reference_source_bar(record: Mapping[str, Any]) -> OhlcvBar:
     """A reference hour as a session constituent, with its observed availability (RR4)."""
 
     return _hour_bar(record, ingested_at=C._parse(record["observed_available_at"]))
 
 
+@D.pinned
 def engine_bar(record: Mapping[str, Any]) -> OhlcvBar:
     """A reference hour fixed at its own hourly decision, presented on the close clock (Q42)."""
 
@@ -478,6 +496,7 @@ def engine_bar(record: Mapping[str, Any]) -> OhlcvBar:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def engine_hour(
     identities: Sequence[ReferenceIdentity],
     *,
@@ -639,6 +658,7 @@ class FixedReferenceSessions:
     _records_json: tuple[str, ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise ReferenceRefused("fixed reference sessions come only from fix_reference_sessions")
@@ -720,6 +740,7 @@ def read_fixed_reference_sessions(
     return tuple(visible)
 
 
+@D.pinned
 def session_bars(records: Sequence[Mapping[str, Any]], identity: ReferenceIdentity) -> tuple[OhlcvBar, ...]:
     """One identity's fixed session bars, oldest first; a session absent at its origin
     stays absent. Each record must have been derived for exactly this identity (S3-3)."""
@@ -752,6 +773,7 @@ def session_bars(records: Sequence[Mapping[str, Any]], identity: ReferenceIdenti
     return tuple(bars)
 
 
+@D.pinned
 def reference_contract() -> dict[str, Any]:
     return C._sealed(
         {

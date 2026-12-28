@@ -113,6 +113,7 @@ def _check_citation(citation: Any, fund: str) -> None:
         raise C.CaptureRefused(f"a citation of {fund} names its retrieval as UTC text") from exc
 
 
+@D.pinned
 def validate_roster(roster: Any) -> dict[str, Any]:
     """Schema, dated lives and citations; the funds sorted, each once."""
 
@@ -145,6 +146,7 @@ def validate_roster(roster: Any) -> dict[str, Any]:
     return sealed
 
 
+@D.pinned
 def build_roster(roster_id: str, funds: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     roster = C._sealed(
         {
@@ -171,6 +173,7 @@ def _active(life: tuple[date, date | None], session: date) -> bool:
     return first <= session and (end is None or session <= end)
 
 
+@D.pinned
 def check_plan_roster(plan: Mapping[str, Any], roster: Mapping[str, Any]) -> None:
     """The plan's ETF identities name exactly the roster's funds (Q7)."""
 
@@ -194,6 +197,7 @@ def _midnight(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
 
 
+@D.pinned
 def build_flow_record(flow: Any) -> dict[str, Any]:
     """The sealed native record of one raw ``etf_flows`` row, from the owner's ``EtfFlow``."""
 
@@ -214,6 +218,7 @@ def build_flow_record(flow: Any) -> dict[str, Any]:
     )
 
 
+@D.pinned
 def replay_flow(record_sha256: str, resolver: Any) -> tuple[EtfFlow, dict[str, Any]]:
     persisted = resolver.resolve(record_sha256, schema_version=C.ETF_FLOW_SCHEMA_VERSION)
     try:
@@ -236,6 +241,7 @@ def _raw_key(flow: EtfFlow) -> tuple[Any, ...]:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def roster_window(
     flows: Sequence[EtfFlow],
     *,
@@ -307,6 +313,7 @@ def roster_window(
     return result, (*window_rows, *aum_rows)
 
 
+@D.pinned
 def result_from_record(record: Any) -> EtfFlowFeatureResult | None:
     """The owner's result rebuilt from its own ``as_record``, exactly."""
 
@@ -515,6 +522,7 @@ def _daily(decision_time: datetime) -> datetime:
     return decision
 
 
+@D.pinned
 def origin(session: date) -> datetime:
     """A publication day's origin: the first decision whose endpoint it is, five minutes
     after its UTC date closes."""
@@ -601,6 +609,7 @@ def derive_etf_decision(
     )
 
 
+@D.pinned
 def check_decision_record(record: Any) -> tuple[dict[str, Any], datetime]:
     sealed = C._check_sealed(copy.deepcopy(record), DECISION_VERSION, "ETF decision record")
     try:
@@ -658,6 +667,7 @@ class FixedEtfDecisions:
     _records_json: tuple[str, ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise C.CaptureRefused("fixed ETF decisions come only from fix_etf_decisions")
@@ -728,6 +738,7 @@ def read_publication_days(
     return current, _publication_days(decision_time=decision_time, current=current, fixed=fixed, chain=chain)
 
 
+@D.pinned
 def current_decision(record: Mapping[str, Any]) -> datetime:
     return check_decision_record(record)[1]
 
@@ -803,6 +814,7 @@ class EtfInputs:
     fixed: FixedEtfDecisions
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _INPUTS_MINT:
             raise C.CaptureRefused("ETF inputs come only from etf_inputs")
@@ -812,6 +824,7 @@ class EtfInputs:
         return json.loads(self._roster_json)
 
 
+@D.pinned
 def etf_inputs(*, roster: Mapping[str, Any], fixed: FixedEtfDecisions) -> EtfInputs:
     roster = validate_roster(roster)
     if not isinstance(fixed, FixedEtfDecisions) or fixed.roster_sha256 != roster[C.DIGEST_FIELD]:
@@ -819,6 +832,7 @@ def etf_inputs(*, roster: Mapping[str, Any], fixed: FixedEtfDecisions) -> EtfInp
     return EtfInputs(json.dumps(roster, sort_keys=True), fixed, _mint=_INPUTS_MINT)
 
 
+@D.pinned
 def audit_etf(
     *,
     decision_time: datetime,
@@ -838,6 +852,7 @@ def audit_etf(
     )
 
 
+@D.pinned
 def etf_contract() -> dict[str, Any]:
     return C._sealed(
         {

@@ -91,8 +91,10 @@ class DailyInputSource(Protocol):
     caller, so a chronology is a function of what the source admits (S3-2).
     """
 
+    @D.pinned
     def engine_bars(self, role: str, *, genesis_cutoff: datetime, last_decision: datetime) -> tuple[OhlcvBar, ...]: ...
 
+    @D.pinned
     def daily_inputs(self, decision_time: datetime, role: str) -> tuple[M.TrackInputs, M.SharedInputs]: ...
 
 
@@ -101,6 +103,7 @@ class DailyInputSource(Protocol):
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def first_slot_hour(genesis_cutoff: datetime) -> datetime:
     """The first hour whose own hourly decision is at or after the genesis (Q32)."""
 
@@ -111,6 +114,7 @@ def first_slot_hour(genesis_cutoff: datetime) -> datetime:
     return hour
 
 
+@D.pinned
 def slot_census(genesis_cutoff: datetime, last_decision: datetime) -> tuple[dict[str, str], ...]:
     """Every scheduled hourly slot from the genesis through ``last_decision``, from the
     epoch bounds and the cadence alone (V1's ``scheduled_decision_slots``)."""
@@ -143,11 +147,13 @@ def _check_engine_bars(bars: Sequence[OhlcvBar], role: str, first: datetime, las
 
 
 class _Memory:
+    @D.pinned
     def __init__(self) -> None:
         self.decisions: dict[datetime, M.DailyDecision] = {}
         self.armed: dict[str, M.ArmedEntry] = {}
         self.pending: M.PendingAdd | None = None
 
+    @D.pinned
     def pre_slot_state(self, decision_time: datetime, context: BacktestContext) -> M.PreSlotState:
         previous = self.decisions.get(decision_time - timedelta(days=1))
         return M.PreSlotState(
@@ -235,6 +241,7 @@ class TrackChronology:
     _entries_json: tuple[str, ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise ChronologyRefused("a track chronology comes only from run_track_chronology")
@@ -247,6 +254,7 @@ class TrackChronology:
     def head_sha256(self) -> str:
         return json.loads(self._entries_json[-1])[M.DIGEST_FIELD]
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return M.sealed(
             {
@@ -505,6 +513,7 @@ def verify_track_chronology(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def stop_in_force(chronology: TrackChronology, bar_start: datetime) -> dict[str, Any]:
     """The recomputed state's stop at an hourly bar's open: the state after every
     execution resolved before that bar, which is the entry of the hour before."""
@@ -792,12 +801,14 @@ class _FrozenEvidence:
 
     __slots__ = ("_records",)
 
+    @D.pinned
     def __init__(self, records: Mapping[str, Mapping[str, Any]]) -> None:
         object.__setattr__(self, "_records", _UNHOLDABLE if records is _UNHOLDABLE else _index(records))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise ChronologyRefused("the source's evidence is fixed")
 
+    @D.pinned
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
         if self._records is _UNHOLDABLE:
             raise _source_integrity.ProspectiveSourceIntegrityError("the evidence index cannot be held as an isolated copy (Q45)")
@@ -817,6 +828,7 @@ class _FrozenMapping(Mapping):
 
     __slots__ = ("_items",)
 
+    @D.pinned
     def __init__(self, items: Mapping[str, Any]) -> None:
         object.__setattr__(self, "_items", _index(items, attempt=True))
 
@@ -866,6 +878,7 @@ class ChainInputSource:
     The shared inputs are built once per decision and given to both tracks.
     """
 
+    @D.pinned
     def __init__(
         self,
         identities: Sequence[R.ReferenceIdentity],
@@ -1202,6 +1215,7 @@ _STAGE4_SHARED = {
 STAGE4_RECORD_VERSION = "PROSPECTIVE_R1_STAGE4_DECISION_EVIDENCE_V1"
 
 
+@D.pinned
 def chronology_contract() -> dict[str, Any]:
     return M.sealed(
         {

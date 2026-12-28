@@ -11,15 +11,19 @@ Decimal context, the owner-local contexts verified at construction and replay).
   an owner module imported under an alias. A static scan of R1's own modules must find
   exactly that set. A reference form the scan cannot enumerate (a plain import of a
   first-party module, a relative or star import, an owner module used other than by
-  attribute, an owner attribute written, an owner module reached through another R1
-  module, or dynamic code) refuses; the one dynamic import, the census's companion
-  lookup, is frozen by site and may only load R1 modules.
+  attribute, an owner attribute written, an owner module reached through or
+  re-exported from another R1 module, the import machinery imported under another name,
+  or dynamic code) refuses. Every use of the import machinery (``importlib``,
+  ``sys.modules``, ``sys.path``, ``vars``) is frozen by its exact expression and site,
+  this verifier's and the launcher's included (S4B-2); the census's companion lookup
+  may only load R1 modules.
 - **The closure** (Q4, RR7) is the static first-party import closure of R1's modules:
   every ``btc_predictor`` module any of them imports, recursively, at any level of the
   file, with each package whose ``__init__`` the import runs. R1's own modules are
   anchored separately, by their own hashes at the freeze. A module is taken whole, so a
   mixed module (the V1 corpus with its selectors, the raw table definitions) is bound
-  in full. The closure is frozen and the scan must reproduce it.
+  in full. The closure is frozen and the scan must reproduce it. No closure module may
+  import by name, so the static scan is complete (S4B-2).
 - **The drift table** (R2-7): every closure file, and every bound configuration file,
   is compared with its bytes in ``946e393``. A file that differs, or did not exist
   there, must be listed in the reviewed table with its current digest, as not material
@@ -28,25 +32,33 @@ Decimal context, the owner-local contexts verified at construction and replay).
 - **The loaded tree**: every loaded closure and R1 module must have been loaded from
   its bound source file by the standard source loader, and every inventory name must
   resolve to an object defined in the closure.
+- **The process** (S4B-1, S4B-6): construction and replay run in the corpus process
+  started by ``prospective_r1_launch``, which pins the Decimal default before any
+  first-party import. Every module that process has loaded must come from a bound file:
+  the closure or R1, the interpreter's own tree (a standard-library name only from
+  there), a bound distribution's verified files, or a bound startup hook.
 - **The runtime** (R3-7): the interpreter by its real path, its SHA-256, ``sys.version``
   and its standard library's tree digest; the ``decimal`` implementation; NumPy, SciPy
   and SQLAlchemy, and every other distribution the closure loads, by version and the
-  digest of its ``RECORD``, with every file ``RECORD`` lists with a hash verified
-  against it and each loaded top-level module served from its own distribution; the
-  site-packages startup hooks; and SQLite's library version. Any mismatch refuses.
+  digest of its ``RECORD`` file's bytes, with every file ``RECORD`` lists with a hash
+  verified against it and every loaded module under its names served from those
+  verified files; the site-packages startup hooks; the interpreter flags that change
+  semantics; and SQLite's library version. The ``decimal`` module's names must be the C
+  implementation's own. Any mismatch refuses.
 - **Decimal** (DR8, RR9): one frozen context, the interpreter default's own parameters.
   ``decimal.DefaultContext`` must hold it, because every owner context built at call
   time (``Context(prec=N)``) takes its other parameters from it. The two owner-local
   contexts built at import, the V1 corpus's and source integrity's, are verified
   against their frozen full parameters, and no other context may exist at module level
-  in the loaded tree. R1's construction and replay entry points run inside the frozen
-  context, so an ambient change cannot reach an owner invocation, and they refuse when
-  the default or an owner-local context has changed. The corpus process pins the
-  default before any owner holding a context is imported: this module imports only the
-  standard library, and the package roots it loads hold no Decimal state.
+  in the loaded tree. Every public R1 callable runs inside the frozen context, so an
+  ambient change cannot reach an owner invocation, and refuses when the default or an
+  owner-local context has changed (S4B-4). The corpus process's launcher pins the
+  default before any first-party module is imported (RR9, S4B-6).
 - **The trace** (R2-7): the acceptance demonstration's calls from R1 into first-party
   code stay inside the inventory: a function by its inventory name, a method by its
-  class's module, which must be an inventory module.
+  class's module, which must be an inventory module. A call belongs to R1 when the
+  nearest first-party frame above it is R1's, whatever standard-library or third-party
+  frames lie between (S4B-3).
 """
 
 from __future__ import annotations
@@ -54,6 +66,7 @@ from __future__ import annotations
 import ast
 import base64
 import contextlib
+import contextvars
 import csv
 import decimal
 import functools
@@ -65,8 +78,10 @@ import inspect
 import io
 import json
 import os
+import re
 import sys
 import sysconfig
+import types
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
@@ -98,6 +113,10 @@ RUNTIME_RECORD_MISMATCH = "RUNTIME_RECORD_FILE_MISMATCH"
 DECIMAL_DEFAULT_CHANGED = "DECIMAL_DEFAULT_CONTEXT_CHANGED"
 DECIMAL_OWNER_CONTEXT_CHANGED = "DECIMAL_OWNER_CONTEXT_CHANGED"
 DECIMAL_PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"
+DECIMAL_UNPINNED = "DECIMAL_ENTRY_POINT_UNPINNED"
+DECIMAL_SCOPE_CHANGED = "DECIMAL_SCOPE_CONTEXT_CHANGED"
+LAUNCH_REQUIRED = "DRIFT_LAUNCH_REQUIRED"
+UNBOUND_MODULE = "DRIFT_UNBOUND_MODULE_LOADED"
 REFUSAL_REASONS = (
     R1_MODULE_SET_CHANGED,
     REFERENCE_FORM_UNSUPPORTED,
@@ -113,11 +132,21 @@ REFUSAL_REASONS = (
     DECIMAL_DEFAULT_CHANGED,
     DECIMAL_OWNER_CONTEXT_CHANGED,
     DECIMAL_PIN_TOO_LATE,
+    DECIMAL_UNPINNED,
+    DECIMAL_SCOPE_CHANGED,
+    LAUNCH_REQUIRED,
+    UNBOUND_MODULE,
 )
 
 
-class DriftRefused(ValueError):
-    """The bound environment differs from the frozen one; ``reason`` names how."""
+class DriftRefused(BaseException):
+    """The bound environment differs from the frozen one; ``reason`` names how.
+
+    It derives from ``BaseException`` so that no owner's or adapter's ordinary exception
+    handling (``except ValueError``, ``except Exception``) can turn a drift refusal into a
+    typed scope refusal or an unholdable value: it always stops the construction or
+    replay.
+    """
 
     def __init__(self, reason: str, detail: str) -> None:
         if reason not in REFUSAL_REASONS:
@@ -140,19 +169,85 @@ R1_MODULES: tuple[str, ...] = (
     "btc_predictor.research.prospective_r1_composition",
     "btc_predictor.research.prospective_r1_drift",
     "btc_predictor.research.prospective_r1_etf",
+    "btc_predictor.research.prospective_r1_launch",
     "btc_predictor.research.prospective_r1_ledger",
     "btc_predictor.research.prospective_r1_liquidation",
     "btc_predictor.research.prospective_r1_reference",
     "btc_predictor.research.prospective_r1_sql",
 )
-# the one dynamic import in R1: the census's companion lookup, by its frozen module paths
-DYNAMIC_IMPORT_SITES: tuple[tuple[str, str], ...] = (
-    ("btc_predictor.research.prospective_r1_capture", "companion_adapter"),
-)
-_DYNAMIC_NAMES = frozenset({"__import__", "compile", "eval", "exec", "globals", "vars"})
-# this module is the verifier: it looks modules up by name to inspect them and invokes no
-# owner, so the dynamic-code rules do not apply to it; the import rules do
 VERIFIER_MODULE = "btc_predictor.research.prospective_r1_drift"
+LAUNCHER_MODULE = "btc_predictor.research.prospective_r1_launch"
+
+# the import machinery an R1 module may reach, only unaliased and only at a frozen site
+_MACHINERY_MODULES = frozenset({"builtins", "imp", "importlib", "pkgutil", "runpy", "sys", "zipimport"})
+_ALLOWED_MACHINERY_IMPORTS = frozenset({"importlib", "importlib.machinery", "importlib.metadata", "sys"})
+# the sys attributes any R1 code may read; every other use of sys is a frozen site
+_PLAIN_SYS = frozenset({
+    "argv", "builtin_module_names", "executable", "exit", "flags", "getprofile", "implementation", "setprofile",
+    "stdlib_module_names", "version",
+})
+_DYNAMIC_NAMES = frozenset({"__import__", "compile", "eval", "exec", "globals", "vars"})
+# every use of the import machinery in R1, by module and enclosing function, as its exact
+# expressions (S4B-2): the census's companion lookup, the launcher's pin and import root,
+# and the verifier's inspection of what is loaded
+DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("btc_predictor.research.prospective_r1_capture", "companion_adapter"): (
+        "importlib.import_module(module_name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_decimal_implementation"): (
+        "sys.modules.get('_decimal')",
+        "vars(decimal)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_distribution_record"): (
+        "importlib.metadata.PackageNotFoundError",
+        "importlib.metadata.distribution(name)",
+        "sys.modules.items()",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_runtime_state"): (
+        "sys.modules",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_decimal"): (
+        "sys.modules.get(module_name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_launch"): (
+        "sys.modules",
+        "sys.modules.get('__main__')",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_loaded_tree"): (
+        "importlib.machinery.SourceFileLoader",
+        "sys.modules.get(name)",
+        "sys.modules['btc_predictor.research.prospective_r1_capture']",
+        "sys.modules[module_name]",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_module_contexts"): (
+        "sys.modules.get(name)",
+        "vars(module)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_pins"): (
+        "sys.modules.get(module_name)",
+        "vars(target)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_process"): (
+        "sys.modules",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "check_trace"): (
+        "sys.modules.get(module)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "resolved_inventory"): (
+        "sys.modules.get(module_name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "verify_environment"): (
+        "importlib.import_module(name)",
+    ),
+    ("btc_predictor.research.prospective_r1_launch", "_first_party_loaded"): (
+        "sys.modules",
+    ),
+    ("btc_predictor.research.prospective_r1_launch", "main"): (
+        "sys.path",
+        "sys.path.insert(0, str(here.parents[2]))",
+        "sys.path[:]",
+    ),
+}
 
 MIXED_MODULE_RULE = (
     "a module is bound whole by its file digest: a module that mixes scientific owners with "
@@ -232,13 +327,70 @@ def _function_spans(tree: ast.Module) -> list[tuple[int, int, str]]:
     return spans
 
 
-def _enclosing_function(spans: list[tuple[int, int, str]], line: int) -> str | None:
+def _enclosing_function(spans: list[tuple[int, int, str]], line: int) -> str:
     inner = [span for span in spans if span[0] <= line <= span[1]]
-    return min(inner, key=lambda span: span[1] - span[0])[2] if inner else None
+    return min(inner, key=lambda span: span[1] - span[0])[2] if inner else "<module>"
+
+
+def _parents(tree: ast.Module) -> dict[int, ast.AST]:
+    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def _machinery_expression(node: ast.AST, parents: dict[int, ast.AST]) -> str:
+    """The expression a machinery name is used in: the call, subscript or attribute it heads."""
+
+    current = node
+    while True:
+        parent = parents.get(id(current))
+        if isinstance(parent, ast.Attribute) and parent.value is current:
+            current = parent
+        elif isinstance(parent, ast.Call) and parent.func is current:
+            return ast.unparse(parent)
+        elif isinstance(parent, ast.Subscript) and parent.value is current:
+            return ast.unparse(parent)
+        else:
+            return ast.unparse(current)
+
+
+def _scan_machinery(name: str, tree: ast.Module) -> dict[tuple[str, str], list[str]]:
+    """Every use of the import machinery in one R1 module, by enclosing function (S4B-2)."""
+
+    spans = _function_spans(tree)
+    parents = _parents(tree)
+    found: dict[tuple[str, str], list[str]] = {}
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                if top in _MACHINERY_MODULES:
+                    if alias.asname is not None or alias.name not in _ALLOWED_MACHINERY_IMPORTS:
+                        raise _unsupported(name, node, f"the import machinery imported as {alias.name}"
+                                           + (f" under {alias.asname}" if alias.asname else ""))
+                    imported.add(top)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _MACHINERY_MODULES:
+            raise _unsupported(name, node, f"a name imported from the import machinery ({node.module})")
+    for node in ast.walk(tree):
+        site = (name, _enclosing_function(spans, getattr(node, "lineno", 0)))
+        if isinstance(node, ast.Name) and node.id == "__builtins__":
+            raise _unsupported(name, node, "the builtins reached by name")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _DYNAMIC_NAMES:
+            found.setdefault(site, []).append(ast.unparse(node))
+        if isinstance(node, ast.Name) and node.id in imported:
+            parent = parents.get(id(node))
+            if not (isinstance(parent, ast.Attribute) and parent.value is node and isinstance(parent.ctx, ast.Load)):
+                raise _unsupported(name, node, f"the module {node.id} used other than by reading an attribute")
+            if node.id != "sys" or parent.attr not in _PLAIN_SYS:
+                found.setdefault(site, []).append(_machinery_expression(node, parents))
+    return {site: sorted(expressions) for site, expressions in found.items()}
 
 
 def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
-    """The first-party names outside R1 that R1's modules reference, by module (R2-7)."""
+    """The first-party names outside R1 that R1's modules reference, by module (R2-7).
+
+    The machinery check runs with it: every use of the import machinery in R1 must be one
+    of the frozen sites, expression for expression (S4B-2).
+    """
 
     root = root or package_root()
     check_r1_modules(root)
@@ -247,11 +399,12 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
     references: dict[str, set[str]] = {}
     owner_aliases: dict[str, dict[str, str]] = {}
     r1_aliases: dict[str, dict[str, str]] = {}
+    r1_imports: dict[str, list[tuple[ast.ImportFrom, str, str]]] = {}
+    machinery: dict[tuple[str, str], tuple[str, ...]] = {}
     for name, tree in trees.items():
         owners: dict[str, str] = {}
         ours: dict[str, str] = {}
-        spans = _function_spans(tree)
-        verifier = name == VERIFIER_MODULE
+        from_r1: list[tuple[ast.ImportFrom, str, str]] = []
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -271,26 +424,24 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
                     if full in r1:
                         ours[local] = full
                     elif module in r1:
-                        continue  # a name of R1's own
+                        from_r1.append((node, module, alias.name))  # judged once every module's aliases are known
                     elif _resolve(root, full) is not None:
                         owners[local] = full
                     else:
                         references.setdefault(module, set()).add(alias.name)
-            elif isinstance(node, ast.Call) and not verifier:
-                func = node.func
-                if isinstance(func, ast.Name) and func.id in _DYNAMIC_NAMES:
-                    raise _unsupported(name, node, f"dynamic code ({func.id})")
-                if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "importlib":
-                    site = (name, _enclosing_function(spans, node.lineno))
-                    if func.attr != "import_module" or site not in DYNAMIC_IMPORT_SITES:
-                        raise _unsupported(name, node, f"a dynamic import outside the frozen sites ({func.attr})")
-            elif not verifier and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "sys" and node.attr == "modules":
-                raise _unsupported(name, node, "a module looked up in sys.modules")
         owner_aliases[name] = owners
         r1_aliases[name] = ours
+        r1_imports[name] = from_r1
+        machinery.update({site: tuple(expressions) for site, expressions in _scan_machinery(name, tree).items()})
+    if machinery != DYNAMIC_SITES:
+        moved = sorted(set(machinery.items()) ^ set(DYNAMIC_SITES.items()))
+        raise DriftRefused(REFERENCE_FORM_UNSUPPORTED, f"the import machinery is used outside its frozen sites: {moved}")
     for name, tree in trees.items():
         owners = owner_aliases[name]
         ours = r1_aliases[name]
+        for node, module, imported in r1_imports[name]:
+            if imported in owner_aliases[module] or imported in r1_aliases[module]:
+                raise _unsupported(name, node, f"a module re-exported from {module} ({imported})")
         used: set[int] = set()
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
@@ -301,11 +452,15 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
                     raise _unsupported(name, node, f"an owner attribute written ({base}.{node.attr})")
                 references.setdefault(owners[base], set()).add(node.attr)
                 used.add(id(node.value))
-            elif base in ours and node.attr in owner_aliases.get(ours[base], {}):
-                raise _unsupported(name, node, f"an owner module reached through {ours[base]} ({base}.{node.attr})")
+            elif base in ours:
+                target = ours[base]
+                if node.attr in owner_aliases.get(target, {}) or node.attr in r1_aliases.get(target, {}):
+                    raise _unsupported(name, node, f"a module reached through {target} ({base}.{node.attr})")
+                used.add(id(node.value))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id in owners and id(node) not in used:
-                raise _unsupported(name, node, f"the owner module {owners[node.id]} used other than by attribute")
+            if isinstance(node, ast.Name) and (node.id in owners or node.id in ours) and id(node) not in used:
+                kind = "owner" if node.id in owners else "R1"
+                raise _unsupported(name, node, f"the {kind} module {(owners | ours)[node.id]} used other than by attribute")
     return {module: tuple(sorted(names)) for module, names in sorted(references.items())}
 
 
@@ -322,7 +477,7 @@ def check_inventory(root: Path | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-_DYNAMIC_IMPORT_MODULES = frozenset({"importlib", "pkgutil", "runpy", "zipimport"})
+_DYNAMIC_IMPORT_MODULES = frozenset({"builtins", "imp", "importlib", "pkgutil", "runpy", "zipimport"})
 
 
 def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, r1: bool = False) -> set[str]:
@@ -333,8 +488,10 @@ def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, 
     for node in ast.walk(tree):
         if r1:
             pass  # R1's own modules follow the reference rules (scan_references)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("__import__", "eval", "exec"):
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("__import__", "compile", "eval", "exec"):
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} runs code the closure scan cannot see ({node.func.id})")
+        elif isinstance(node, ast.Name) and node.id == "__builtins__":
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches the builtins by name")
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             modules = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""]
             dynamic = sorted(module for module in modules if module.split(".")[0] in _DYNAMIC_IMPORT_MODULES)
@@ -374,9 +531,10 @@ def static_closure(root: Path | None = None) -> tuple[str, ...]:
     """Every first-party module importing R1's modules can run, R1's own excluded.
 
     The scan is complete because no closure module imports by name: one that calls
-    ``__import__``, ``eval`` or ``exec``, or imports ``importlib``, ``pkgutil``, ``runpy``
-    or ``zipimport``, refuses. R1's own modules follow the stricter reference rules, the
-    census's frozen companion lookup and this verifier aside.
+    ``__import__``, ``compile``, ``eval`` or ``exec``, reaches ``__builtins__``, or imports
+    any of ``builtins``, ``imp``, ``importlib``, ``pkgutil``, ``runpy`` or ``zipimport``,
+    in any form, refuses. R1's own modules follow the reference rules and their frozen
+    machinery sites.
     """
 
     root = root or package_root()
@@ -466,6 +624,8 @@ def check_loaded_tree(root: Path | None = None) -> None:
 
     root = root or package_root()
     for name in CLOSURE_MODULES + R1_MODULES:
+        if name == LAUNCHER_MODULE:
+            continue  # it runs as __main__ (check_launch)
         module = sys.modules.get(name)
         if module is None:
             raise DriftRefused(MODULE_ORIGIN, f"{name} is not loaded")
@@ -509,10 +669,13 @@ _Result = TypeVar("_Result")
 
 
 def trace_owner_calls(fn: Callable[..., _Result], /, *args: Any, **kwargs: Any) -> tuple[_Result, tuple[tuple[str, str, bool], ...]]:
-    """Run ``fn``, recording each call from an R1 frame into first-party code outside R1 and the tests.
+    """Run ``fn``, recording each call from R1 into first-party code outside R1 and the tests.
 
-    Each call is ``(module, qualified name, pinned)``, where ``pinned`` says the
-    owner was invoked under the frozen Decimal context.
+    A call is R1's when the nearest first-party frame above it is an R1 frame, so an
+    owner reached through a standard-library or third-party frame (a dispatcher, a
+    ``sorted`` key, an engine callback) is recorded too (S4B-3). Each call is
+    ``(module, qualified name, pinned)``, where ``pinned`` says the owner was invoked
+    under the frozen Decimal context.
     """
 
     r1 = frozenset(R1_MODULES)
@@ -527,6 +690,8 @@ def trace_owner_calls(fn: Callable[..., _Result], /, *args: Any, **kwargs: Any) 
         if callee == TEST_PACKAGE or callee.startswith(TEST_PACKAGE + "."):
             return
         caller = frame.f_back
+        while caller is not None and not _first_party(caller.f_globals.get("__name__")):
+            caller = caller.f_back  # a standard-library or third-party frame between (S4B-3)
         if caller is None or caller.f_globals.get("__name__") not in r1:
             return
         calls.add((callee, frame.f_code.co_qualname, _settings(decimal.getcontext()) == _FROZEN_SETTINGS))
@@ -687,116 +852,103 @@ def check_module_contexts() -> None:
         raise DriftRefused(DECIMAL_OWNER_CONTEXT_CHANGED, f"the module-level contexts are {sorted(found)}")
 
 
+# the frozen context an enclosing pinned call entered, so a nested call runs straight on it
+_ACTIVE_SCOPE: contextvars.ContextVar[decimal.Context | None] = contextvars.ContextVar("r1_decimal_scope", default=None)
+_FAST_FIELDS = ("prec", "rounding", "Emin", "Emax", "capitals", "clamp")
+
+
 @contextlib.contextmanager
 def decimal_scope() -> Iterator[None]:
-    """Run inside the frozen context, refusing a changed default or owner-local context."""
+    """Run inside the frozen context, refusing a changed default or owner-local context.
+
+    On exit the context it entered must still hold the frozen settings, so nothing inside
+    changed the context R1 and its owners ran under.
+    """
 
     check_decimal()
-    with decimal.localcontext(frozen_context()):
-        yield
+    with decimal.localcontext(frozen_context()) as local:
+        token = _ACTIVE_SCOPE.set(local)
+        try:
+            yield
+        finally:
+            _ACTIVE_SCOPE.reset(token)
+        if _settings(local) != _FROZEN_SETTINGS:
+            raise DriftRefused(DECIMAL_SCOPE_CHANGED, f"the frozen context was changed inside its scope: {_settings(local)}")
     check_decimal()
 
 
 _Function = TypeVar("_Function", bound=Callable[..., Any])
 
-# R1's construction and replay entry points: in the family modules, the composition and the
-# chronology, every public function named for composing, deriving, fixing, reading,
-# re-deriving, resolving, re-timing, running, selecting or verifying, with the chronology's
-# chain bars and its chain source's methods
-PINNED_MODULES: tuple[str, ...] = (
-    "btc_predictor.research.prospective_r1_bars",
-    "btc_predictor.research.prospective_r1_chronology",
-    "btc_predictor.research.prospective_r1_composition",
-    "btc_predictor.research.prospective_r1_etf",
-    "btc_predictor.research.prospective_r1_liquidation",
-    "btc_predictor.research.prospective_r1_reference",
-    "btc_predictor.research.prospective_r1_sql",
-)
-PINNED_PREFIXES: tuple[str, ...] = (
-    "compose_",
-    "derive_",
-    "fix_",
-    "read_",
-    "rederive_",
-    "resolve_",
-    "retime_",
-    "run_",
-    "select_",
-    "verify_",
-)
-PINNED_ENTRY_POINTS: tuple[str, ...] = (
-    "btc_predictor.research.prospective_r1_bars.derive_session_bars",
-    "btc_predictor.research.prospective_r1_bars.fix_session_bars",
-    "btc_predictor.research.prospective_r1_bars.read_fixed_session_bars",
-    "btc_predictor.research.prospective_r1_bars.verify_session_derivation",
-    "btc_predictor.research.prospective_r1_chronology.ChainInputSource.daily_inputs",
-    "btc_predictor.research.prospective_r1_chronology.ChainInputSource.engine_bars",
-    "btc_predictor.research.prospective_r1_chronology.ChainInputSource.stage4_record",
-    "btc_predictor.research.prospective_r1_chronology.chain_engine_bars",
-    "btc_predictor.research.prospective_r1_chronology.run_track_chronology",
-    "btc_predictor.research.prospective_r1_chronology.verify_track_chronology",
-    "btc_predictor.research.prospective_r1_composition.compose_daily_decision",
-    "btc_predictor.research.prospective_r1_composition.resolve_pending_add",
-    "btc_predictor.research.prospective_r1_composition.retime_trail",
-    "btc_predictor.research.prospective_r1_etf.derive_etf_decision",
-    "btc_predictor.research.prospective_r1_etf.fix_etf_decisions",
-    "btc_predictor.research.prospective_r1_etf.read_publication_days",
-    "btc_predictor.research.prospective_r1_etf.verify_etf_decision",
-    "btc_predictor.research.prospective_r1_liquidation.derive_liquidation_day",
-    "btc_predictor.research.prospective_r1_liquidation.fix_liquidation_days",
-    "btc_predictor.research.prospective_r1_liquidation.rederive_daily_cutoff_surface",
-    "btc_predictor.research.prospective_r1_liquidation.verify_liquidation_day",
-    "btc_predictor.research.prospective_r1_reference.derive_reference_sessions",
-    "btc_predictor.research.prospective_r1_reference.fix_reference_sessions",
-    "btc_predictor.research.prospective_r1_reference.read_fixed_reference_sessions",
-    "btc_predictor.research.prospective_r1_reference.verify_reference_session_derivation",
-    "btc_predictor.research.prospective_r1_sql.select_family",
-)
 PINNING_RULE = (
-    "R1's construction and replay entry points run inside the frozen Decimal context and refuse a changed "
-    "default or owner-local context: in the family modules, the composition and the chronology, every "
-    "public function named for composing, deriving, fixing, reading, re-deriving, resolving, re-timing, "
-    "running, selecting or verifying, with the chronology's chain bars and its chain source's public "
-    "methods; the corpus pins the default before any owner holding a context is imported"
+    "every public callable of R1 runs inside the frozen Decimal context and refuses a changed default or "
+    "owner-local context (S4B-4): each module-level function whose name does not start with an underscore, "
+    "and each such method of a class at module level, with __init__, __post_init__ and __call__, properties "
+    "aside, in every R1 module but the verifier and the launcher; a call nested in an enclosing pin runs "
+    "straight on that pin's context, which must still hold the frozen settings when the pin exits; the corpus "
+    "process's launcher pins the default before any first-party module is imported"
 )
+_PINNED_DUNDERS = frozenset({"__call__", "__init__", "__post_init__"})
+_UNPINNED_DECORATORS = frozenset({"cached_property", "functools.cached_property", "property"})
+
+
+def _pinnable(node: ast.FunctionDef) -> bool:
+    if node.name.startswith("_") and node.name not in _PINNED_DUNDERS:
+        return False
+    decorators = {ast.unparse(decorator) for decorator in node.decorator_list}
+    return not decorators & _UNPINNED_DECORATORS and not any(decorator.endswith(".setter") for decorator in decorators)
+
+
+def pinned_entry_points(root: Path | None = None) -> tuple[str, ...]:
+    """Every R1 callable the pinning rule names, by qualified name, from the modules' own source."""
+
+    root = root or package_root()
+    names = []
+    for module in R1_MODULES:
+        if module in (VERIFIER_MODULE, LAUNCHER_MODULE):
+            continue
+        tree = _parse(root, module)[1]
+        for node in tree.body:
+            if isinstance(node, ast.AsyncFunctionDef):
+                raise DriftRefused(DECIMAL_UNPINNED, f"{module}.{node.name} is a coroutine, which no scope can pin")
+            if isinstance(node, ast.FunctionDef) and _pinnable(node):
+                names.append(f"{module}.{node.name}")
+            elif isinstance(node, ast.ClassDef):
+                for member in node.body:
+                    if isinstance(member, ast.FunctionDef) and _pinnable(member):
+                        names.append(f"{module}.{node.name}.{member.name}")
+    return tuple(sorted(names))
+
+
+def check_pins(root: Path | None = None) -> None:
+    """Every callable the pinning rule names is pinned, as loaded."""
+
+    for qualified in pinned_entry_points(root):
+        module_name = next(module for module in R1_MODULES if qualified.startswith(module + "."))
+        target: Any = sys.modules.get(module_name)
+        for part in qualified.removeprefix(module_name + ".").split("."):
+            target = vars(target).get(part) if isinstance(target, type) else getattr(target, part, None)
+        if getattr(target, "__r1_decimal_pinned__", False) is not True:
+            raise DriftRefused(DECIMAL_UNPINNED, f"{qualified} does not run inside the frozen Decimal context")
 
 
 def pinned(fn: _Function) -> _Function:
-    """An R1 construction or replay entry point, run inside :func:`decimal_scope`."""
+    """An R1 callable run inside :func:`decimal_scope`; a nested call runs on its enclosing scope."""
+
+    if inspect.isgeneratorfunction(fn) or inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+        raise TypeError(f"{fn.__qualname__}: a generator or coroutine would leave its scope before it runs")
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
+        active = _ACTIVE_SCOPE.get()
+        if active is not None and decimal.getcontext() is active and all(
+            getattr(active, field) == FROZEN_DECIMAL_CONTEXT[field] for field in _FAST_FIELDS
+        ):
+            return fn(*args, **kwargs)
         with decimal_scope():
             return fn(*args, **kwargs)
 
     wrapper.__r1_decimal_pinned__ = True  # type: ignore[attr-defined]
     return wrapper  # type: ignore[return-value]
-
-
-def pin_decimal_default() -> None:
-    """Set ``decimal.DefaultContext`` and the current context to the frozen parameters.
-
-    The corpus process calls this before any owner holding a Decimal context is
-    imported; afterwards the contexts those owners build at import would already hold
-    whatever default they found, so a late pin refuses.
-    """
-
-    loaded = sorted({module for module, _ in OWNER_DECIMAL_CONTEXTS} & set(sys.modules))
-    if loaded:
-        raise DriftRefused(DECIMAL_PIN_TOO_LATE, f"owners holding a Decimal context are already imported: {loaded}")
-    default = decimal.DefaultContext
-    frozen = FROZEN_DECIMAL_CONTEXT
-    default.prec = frozen["prec"]
-    default.rounding = frozen["rounding"]
-    default.Emin = frozen["Emin"]
-    default.Emax = frozen["Emax"]
-    default.capitals = frozen["capitals"]
-    default.clamp = frozen["clamp"]
-    default.clear_flags()
-    default.clear_traps()
-    for name in frozen["traps"]:
-        default.traps[getattr(decimal, name)] = True
-    decimal.setcontext(frozen_context())
 
 
 # ---------------------------------------------------------------------------
@@ -829,17 +981,29 @@ def _top_level_modules(paths: Sequence[str]) -> set[str]:
     return names
 
 
-def _distribution_manifest(name: str) -> dict[str, Any]:
+def _distribution_record(name: str) -> tuple[dict[str, Any], frozenset[Path]]:
+    """A distribution's version, its RECORD file's byte digest, and the files RECORD verifies.
+
+    Every file RECORD lists with a hash is verified against it, and every loaded module
+    under the distribution's top-level names, submodules included, must be one of those
+    verified files.
+    """
+
     try:
         distribution = importlib.metadata.distribution(name)
     except importlib.metadata.PackageNotFoundError:
         raise DriftRefused(RUNTIME_MISMATCH, f"the distribution {name} is not installed") from None
-    record_text = distribution.read_text("RECORD")
-    if record_text is None:
-        raise DriftRefused(RUNTIME_MISMATCH, f"{name} has no RECORD")
+    record_files = [
+        Path(str(listed.locate())).resolve()
+        for listed in distribution.files or ()
+        if listed.name == "RECORD" and listed.parent.name.endswith(".dist-info")
+    ]
+    if len(record_files) != 1 or not record_files[0].is_file():
+        raise DriftRefused(RUNTIME_MISMATCH, f"{name} has no single RECORD file")
+    record_bytes = record_files[0].read_bytes()  # the file's own bytes, never normalised text (S4B-5)
     base = Path(str(distribution.locate_file(""))).resolve()
     verified: set[Path] = set()
-    rows = [row for row in csv.reader(io.StringIO(record_text)) if row]
+    rows = [row for row in csv.reader(io.StringIO(record_bytes.decode("utf-8"), newline="")) if row]
     for row in rows:
         path, hash_text = row[0], row[1] if len(row) > 1 else ""
         target = (base / path).resolve()
@@ -853,8 +1017,6 @@ def _distribution_manifest(name: str) -> dict[str, Any]:
         if _record_hash(target.read_bytes()) != expected:
             raise DriftRefused(RUNTIME_RECORD_MISMATCH, f"{name}: {path} differs from its RECORD hash")
         verified.add(target)
-    # every loaded module under the distribution's top-level names, submodules included,
-    # must have been loaded from one of its own files that RECORD lists with a verified hash
     top_level = _top_level_modules([row[0] for row in rows])
     for module_name, module in sorted(list(sys.modules.items()), key=lambda item: item[0]):
         if module_name.split(".", 1)[0] not in top_level:
@@ -864,11 +1026,12 @@ def _distribution_manifest(name: str) -> dict[str, Any]:
             continue  # a namespace package: its submodules carry the files
         if Path(origin).resolve() not in verified:
             raise DriftRefused(RUNTIME_MISMATCH, f"the loaded {module_name} is not one of {name}'s verified files")
-    return {
-        "record_sha256": _sha256(record_text.encode()),
-        "verified_files": len(verified),
-        "version": distribution.version,
-    }
+    manifest = {"record_sha256": _sha256(record_bytes), "verified_files": len(verified), "version": distribution.version}
+    return manifest, frozenset(verified)
+
+
+def _distribution_manifest(name: str) -> dict[str, Any]:
+    return _distribution_record(name)[0]
 
 
 def _tree_sha256(directory: Path, excluded: frozenset[str]) -> str:
@@ -903,21 +1066,31 @@ def _pth_imports(path: Path) -> list[str]:
 
 
 def _decimal_implementation() -> str:
+    """``C`` when ``decimal`` is the C implementation and each of its names is that implementation's own."""
+
     c_module = sys.modules.get("_decimal")
-    if c_module is not None and decimal.Decimal is c_module.Decimal:
-        return "C"
-    return "PYTHON"
+    if c_module is None or decimal.Decimal is not c_module.Decimal:
+        return "PYTHON"
+    for attribute, value in vars(decimal).items():
+        if not attribute.startswith("__") and getattr(c_module, attribute, None) is not value:
+            return f"ALTERED:{attribute}"
+    return "C"
 
 
-def runtime_manifest() -> dict[str, Any]:
-    """The running interpreter, its numerical build and its libraries, as found now."""
+def _site_directories() -> list[Path]:
+    return sorted({Path(sysconfig.get_paths()[key]).resolve() for key in ("purelib", "platlib")})
 
+
+def _stdlib_directory() -> Path:
+    return Path(sysconfig.get_paths()["stdlib"]).resolve()
+
+
+def _runtime_state() -> tuple[dict[str, Any], frozenset[Path]]:
     import sqlite3  # standard library; bound with the interpreter
 
     interpreter = Path(os.path.realpath(sys.executable))
-    site_packages = sorted({Path(sysconfig.get_paths()[key]).resolve() for key in ("purelib", "platlib")})
     hooks = {}
-    for directory in site_packages:
+    for directory in _site_directories():
         for entry in sorted(directory.glob("*.pth")):
             hooks[entry.name] = _sha256(entry.read_bytes())
             for module_name in _pth_imports(entry):
@@ -925,32 +1098,126 @@ def runtime_manifest() -> dict[str, Any]:
                     if candidate.is_file():
                         hooks[str(candidate.relative_to(directory))] = _sha256(candidate.read_bytes())
     customizers = sorted(name for name in ("sitecustomize", "usercustomize") if name in sys.modules)
-    return {
+    distributions = {}
+    verified: set[Path] = set()
+    for name in RUNTIME_DISTRIBUTIONS:
+        distributions[name], files = _distribution_record(name)
+        verified |= files
+    manifest = {
         "decimal": {
             "implementation": _decimal_implementation(),
             "libmpdec_version": getattr(decimal, "__libmpdec_version__", None),
             "module_version": decimal.__version__,
         },
-        "distributions": {name: _distribution_manifest(name) for name in RUNTIME_DISTRIBUTIONS},
+        "distributions": distributions,
         "implementation": sys.implementation.cache_tag,
+        "interpreter_flags": {"int_max_str_digits": sys.flags.int_max_str_digits, "optimize": sys.flags.optimize},
         "interpreter_path": str(interpreter),
         "interpreter_sha256": _sha256(interpreter.read_bytes()),
         "python_version": sys.version,
         "site_customizers": customizers,
         "sqlite_version": sqlite3.sqlite_version,
         "startup_hooks": hooks,
-        "stdlib_sha256": _tree_sha256(Path(sysconfig.get_paths()["stdlib"]).resolve(), frozenset({"__pycache__", "site-packages"})),
+        "stdlib_sha256": _tree_sha256(_stdlib_directory(), frozenset({"__pycache__", "site-packages"})),
     }
+    return manifest, frozenset(verified)
+
+
+def runtime_manifest() -> dict[str, Any]:
+    """The running interpreter, its numerical build and its libraries, as found now."""
+
+    return _runtime_state()[0]
+
+
+def _check_runtime(manifest: Mapping[str, Any]) -> None:
+    for field, expected in FROZEN_RUNTIME.items():
+        if manifest[field] != expected:
+            raise DriftRefused(RUNTIME_MISMATCH, f"the runtime's {field} is {manifest[field]!r}, not {expected!r}")
 
 
 def verify_runtime() -> dict[str, Any]:
     """The runtime manifest, refusing any field that differs from the frozen runtime."""
 
     manifest = runtime_manifest()
-    for field, expected in FROZEN_RUNTIME.items():
-        if manifest[field] != expected:
-            raise DriftRefused(RUNTIME_MISMATCH, f"the runtime's {field} is {manifest[field]!r}, not {expected!r}")
+    _check_runtime(manifest)
     return manifest
+
+
+# ---------------------------------------------------------------------------
+# The process (S4B-1, S4B-6)
+# ---------------------------------------------------------------------------
+
+# file-less modules a bound Cython extension creates for its own runtime
+_CYTHON_RUNTIME = re.compile(r"cython_runtime|_cython_\d+_\d+_\d+")
+
+
+def check_launch(root: Path | None = None) -> None:
+    """The process was started by the launcher, which pinned before any first-party import."""
+
+    root = root or package_root()
+    main = sys.modules.get("__main__")
+    expected = (root / "btc_predictor" / "research" / "prospective_r1_launch.py").resolve()
+    file = getattr(main, "__file__", None)
+    if not file or Path(file).resolve() != expected:
+        raise DriftRefused(LAUNCH_REQUIRED, "the process was not started by the R1 launcher")
+    if LAUNCHER_MODULE in sys.modules:
+        raise DriftRefused(LAUNCH_REQUIRED, "the launcher was imported a second time under its module name")
+    if getattr(main, "FROZEN_DECIMAL_CONTEXT", None) != FROZEN_DECIMAL_CONTEXT:
+        raise DriftRefused(LAUNCH_REQUIRED, "the launcher pins other Decimal parameters than the frozen ones")
+    record = getattr(main, "PIN_RECORD", None)
+    if not isinstance(record, dict) or record.get("first_party_loaded") != []:
+        raise DriftRefused(DECIMAL_PIN_TOO_LATE, "the launcher's pin did not precede every first-party import")
+
+
+def check_process(
+    modules: Mapping[str, Any] | None = None, *, verified: frozenset[Path] | None = None, root: Path | None = None
+) -> None:
+    """Every module the process has loaded comes from a bound file (S4B-1).
+
+    First-party modules must be the closure or R1, each from its own source (checked by
+    ``check_loaded_tree``). A module of a standard-library name must come from the
+    interpreter's own tree, and any other file from that tree, a bound distribution's
+    verified files, or a bound startup hook. A file-less entry must be built in, frozen,
+    a namespace package, a standard-library alias that is no module (``typing.io``), or a
+    bound Cython extension's own runtime module.
+    """
+
+    root = root or package_root()
+    modules = dict(sys.modules) if modules is None else dict(modules)
+    if verified is None:
+        verified = _runtime_state()[1]
+    first_party = (set(CLOSURE_MODULES) | set(R1_MODULES)) - {LAUNCHER_MODULE}
+    stdlib = _stdlib_directory()
+    sites = _site_directories()
+    hooks = {(site / hook).resolve() for site in sites for hook in FROZEN_RUNTIME["startup_hooks"]}
+    for name, module in sorted(modules.items(), key=lambda item: item[0]):
+        if name == "__main__":
+            continue  # the launcher itself (check_launch)
+        if _first_party(name):
+            if name not in first_party:
+                raise DriftRefused(UNBOUND_MODULE, f"{name} is a first-party module outside the closure and R1")
+            continue
+        file = getattr(module, "__file__", None)
+        spec = getattr(module, "__spec__", None)
+        if file is None:
+            origin = getattr(spec, "origin", None)
+            namespace = spec is not None and origin is None and spec.submodule_search_locations is not None
+            # the standard library registers a few non-module aliases (typing.io, typing.re)
+            stdlib_alias = name.split(".", 1)[0] in sys.stdlib_module_names and not isinstance(module, types.ModuleType)
+            if name in sys.builtin_module_names or origin in ("built-in", "frozen") or namespace or stdlib_alias:
+                continue
+            if _CYTHON_RUNTIME.fullmatch(name):
+                continue
+            raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from no bound file")
+        path = Path(file).resolve()
+        in_stdlib = path.is_relative_to(stdlib) and not path.is_relative_to(stdlib / "site-packages")
+        if name.split(".", 1)[0] in sys.stdlib_module_names:
+            if not in_stdlib:
+                raise DriftRefused(UNBOUND_MODULE, f"the standard-library module {name} is loaded from outside the interpreter's tree")
+            continue
+        if in_stdlib or path in verified or path in hooks:
+            continue
+        raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from {path.name}, outside every bound file")
 
 
 # ---------------------------------------------------------------------------
@@ -963,18 +1230,27 @@ def _canonical(value: Any) -> bytes:
 
 
 def verify_environment() -> dict[str, Any]:
-    """Import R1 and verify the drift inventory, the loaded tree, Decimal and the runtime; return the manifest."""
+    """In the launched corpus process, verify everything and return the manifest.
 
+    The launch and its pin; R1 imported; the Decimal default, the owner-local contexts and
+    every pin; the inventory, the closure and the drift table; the runtime; the loaded
+    tree; and every loaded module's file.
+    """
+
+    root = package_root()
+    check_launch(root)
     for name in R1_MODULES:
-        importlib.import_module(name)
+        if name != LAUNCHER_MODULE:
+            importlib.import_module(name)
     check_decimal()
     check_module_contexts()
-    manifest = {
-        "drift": drift_manifest(),
-        "runtime": verify_runtime(),
-        "schema_version": MANIFEST_VERSION,
-    }
-    check_loaded_tree()
+    check_pins(root)
+    drift = drift_manifest(root)
+    runtime, verified = _runtime_state()
+    _check_runtime(runtime)
+    check_loaded_tree(root)
+    check_process(verified=verified, root=root)
+    manifest = {"drift": drift, "runtime": runtime, "schema_version": MANIFEST_VERSION}
     return {**manifest, "manifest_sha256": _sha256(_canonical(manifest))}
 
 
@@ -988,11 +1264,11 @@ def drift_contract() -> dict[str, Any]:
             "bound_files": list(BOUND_FILES),
             "closure_modules": list(CLOSURE_MODULES),
             "drift_table": {path: dict(sorted(entry.items())) for path, entry in sorted(DRIFT_TABLE.items())},
-            "dynamic_import_sites": [list(site) for site in DYNAMIC_IMPORT_SITES],
+            "dynamic_sites": [[module, function, list(expressions)] for (module, function), expressions in sorted(DYNAMIC_SITES.items())],
             "frozen_decimal_context": {key: list(value) if isinstance(value, tuple) else value for key, value in FROZEN_DECIMAL_CONTEXT.items()},
             "frozen_runtime": FROZEN_RUNTIME,
             "mixed_module_rule": MIXED_MODULE_RULE,
-            "pinned_entry_points": list(PINNED_ENTRY_POINTS),
+            "pinned_entry_points": list(pinned_entry_points()),
             "pinning_rule": PINNING_RULE,
             "owner_decimal_contexts": [
                 [module, attribute, {key: list(value) if isinstance(value, tuple) else value for key, value in expected.items()}]
@@ -1514,52 +1790,53 @@ FROZEN_RUNTIME: dict[str, Any] = {
     "decimal": {"implementation": "C", "libmpdec_version": "4.0.0", "module_version": "1.70"},
     "distributions": {
         "Mako": {
-            "record_sha256": "6e7bf078e6fc6b1eb63316d6ca513a7c5572ae4257eb3ba6046eceb579fafd0b",
+            "record_sha256": "1f6152b95cde2c3543732719a29a72d840e2f601d052fd491acc6cf08d038176",
             "verified_files": 40,
             "version": "1.4.1",
         },
         "MarkupSafe": {
-            "record_sha256": "14c899d9ff900fc13a62fa9b6582712153b68648cba88d6a5977b744e342fcb6",
+            "record_sha256": "cf94542b5c0d5a7bb16c08bcd035ef0c71d9bf579a9cd21e4c52626155144b3c",
             "verified_files": 11,
             "version": "3.0.3",
         },
         "Pygments": {
-            "record_sha256": "a778f4d0a0c270e2d0e7c1c353275c1e44595a43617e89c75e7d63f83388f071",
+            "record_sha256": "9de716cadad73441cea36b1f759684e5936694da2e34943ce527a4ee726ffe7e",
             "verified_files": 350,
             "version": "2.21.0",
         },
         "SQLAlchemy": {
-            "record_sha256": "002cb41aa732aa76a688acc512bac50ee1302ec64dc653e09786848bc5f937a5",
+            "record_sha256": "c386ba92b9d4998a846119301af8e71e13c741826ad4e6ad9103bde4b390a5b9",
             "verified_files": 274,
             "version": "2.0.52",
         },
         "alembic": {
-            "record_sha256": "926b3a944f102e0f49b0e2eedd43796f372b6e393cb7d3ceac9ddd33d9d7bca5",
+            "record_sha256": "ebbb23640b1d2a9c5554db547f0af8ce79c36320e268ed25a376851e3c40dbe7",
             "verified_files": 103,
             "version": "1.19.1",
         },
         "greenlet": {
-            "record_sha256": "87b8e541b4b684c0fb35eec2fef650788057d09addcfe90b02472b340cf6fd90",
+            "record_sha256": "f9c312feed0b9d53d65029dd720620ac48866d93d59669fb78530367b954e758",
             "verified_files": 99,
             "version": "3.5.5",
         },
         "numpy": {
-            "record_sha256": "d8d06a799a134da55ca46851b78d120d17d34ab88da1bdb5d63cec9784694f98",
+            "record_sha256": "7cde927bec887ea8c7a9be3d1e5c6719e504b4e11e29bddc66ed328f64dd9faa",
             "verified_files": 928,
             "version": "2.5.2",
         },
         "scipy": {
-            "record_sha256": "d6b3eaac3b4dd2e8015eabd3f360d7dcdd1de46b8168e51ea55607fbe82dd9e5",
+            "record_sha256": "d376f6be3fce626b65090112b4498ae3221a25f6c8cb8d5fe46dd9f31d324858",
             "verified_files": 1432,
             "version": "1.18.1",
         },
         "typing_extensions": {
-            "record_sha256": "a346a921aa5be35b34ced3258614183d152887b954caaae5de2a94be72d5f2ec",
+            "record_sha256": "78f74ed46a377d6e1debed78b3e994ff9cfe02a529d393d7c8ab80989bd25079",
             "verified_files": 5,
             "version": "4.16.0",
         },
     },
     "implementation": "cpython-312",
+    "interpreter_flags": {"int_max_str_digits": 4300, "optimize": 0},
     "interpreter_sha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
     "python_version": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
     "site_customizers": [],

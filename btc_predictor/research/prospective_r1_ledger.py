@@ -39,6 +39,7 @@ from typing import Any
 
 from btc_predictor.research import prospective_source_integrity as _source_integrity
 from btc_predictor.research import us_equity_market_closures_v2 as _t2
+from btc_predictor.research import prospective_r1_drift as D
 
 LEDGER_VERSION = "CLOSURE_TABLE_RELEASE_LEDGER_V1"
 SUCCESSOR_RULE_VERSION = "CLOSURE_TABLE_SUCCESSOR_RULE_V1"
@@ -113,6 +114,7 @@ def _iso(value: date) -> str:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def release_payload(
     *,
     version_id: str,
@@ -147,6 +149,7 @@ def release_payload(
     )
 
 
+@D.pinned
 def review_record(
     *,
     payload: Mapping[str, Any],
@@ -176,6 +179,7 @@ def review_record(
     )
 
 
+@D.pinned
 def ledger_entry(
     *, sequence: int, payload: Mapping[str, Any], review: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -195,6 +199,7 @@ def ledger_entry(
     )
 
 
+@D.pinned
 def ledger_head(entries: Sequence[Mapping[str, Any]]) -> str:
     """The head digest of an ordered entry list (the genesis entry first)."""
 
@@ -208,6 +213,7 @@ def ledger_head(entries: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+@D.pinned
 def genesis_release() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """The frozen genesis (payload, review record, entry) for the closure table V2."""
 
@@ -238,6 +244,7 @@ def genesis_release() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 RowLookup = Callable[[str, date, date], tuple[Mapping[str, Any], ...]]
 
 
+@D.pinned
 def genesis_rows(definition_sha256: str, start: date, end: date) -> tuple[dict[str, Any], ...]:
     """The closure table V2's frozen rows in [start, end], verified by its own loader."""
 
@@ -271,6 +278,7 @@ class VerifiedLedger:
     releases: tuple[Release, ...]
     heads: tuple[str, ...]  # heads[n] is the head of entries[0..n]
 
+    @D.pinned
     def prefix_length(self, head: str) -> int:
         try:
             return self.heads.index(head) + 1
@@ -278,6 +286,7 @@ class VerifiedLedger:
             raise LedgerRefused(f"ledger head {head} is not a prefix of the ledger") from exc
 
 
+@D.pinned
 def verify_ledger(
     entries: Sequence[Mapping[str, Any]],
     *,
@@ -368,6 +377,7 @@ def verify_ledger(
     return VerifiedLedger(releases=tuple(releases), heads=tuple(heads))
 
 
+@D.pinned
 def verify_receipt_ledger_heads(ledger: VerifiedLedger, heads: Sequence[str]) -> tuple[int, ...]:
     """Each receipt's head is a ledger prefix, and no later head regresses or forks."""
 
@@ -380,6 +390,7 @@ def verify_receipt_ledger_heads(ledger: VerifiedLedger, heads: Sequence[str]) ->
     return tuple(lengths)
 
 
+@D.pinned
 def select_version(
     ledger: VerifiedLedger,
     *,
@@ -409,6 +420,7 @@ def select_version(
     )
 
 
+@D.pinned
 def ledger_contract() -> dict[str, Any]:
     """The frozen ledger and successor rules, as a child payload."""
 

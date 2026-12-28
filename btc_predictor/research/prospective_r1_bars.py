@@ -99,12 +99,14 @@ def _hour_payload(bar: OhlcvBar) -> dict[str, Any]:
     }
 
 
+@D.pinned
 def build_ohlcv_hour(bar: OhlcvBar) -> dict[str, Any]:
     """The sealed native record of one captured hourly bar."""
 
     return C._sealed(_hour_payload(bar))
 
 
+@D.pinned
 def ohlcv_bar_from_record(record: Mapping[str, Any]) -> OhlcvBar:
     return OhlcvBar(
         timestamp=record["observation_time"],
@@ -121,6 +123,7 @@ def ohlcv_bar_from_record(record: Mapping[str, Any]) -> OhlcvBar:
     )
 
 
+@D.pinned
 def replay_ohlcv_hour(record_sha256: str, resolver: Any) -> dict[str, Any]:
     """Resolve one hourly record and rebuild it from the owner's bar; any difference refuses."""
 
@@ -136,6 +139,7 @@ def replay_ohlcv_hour(record_sha256: str, resolver: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def ohlcv_scope_times(
     decision_time: datetime,
     *,
@@ -238,6 +242,7 @@ OHLCV_ADAPTER = C.FamilyAdapter(
 COMPANION_ADAPTERS = {C.FAMILY_OHLCV: OHLCV_ADAPTER}  # the census takes no other (S4R2-2)
 
 
+@D.pinned
 def ohlcv_census(
     *,
     plan: Mapping[str, Any],
@@ -265,6 +270,7 @@ def ohlcv_census(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def session_hours(timeframe: str, session_start: datetime) -> tuple[datetime, ...]:
     """The constituent source hours of one canonical session, by the owner's boundaries."""
 
@@ -277,6 +283,7 @@ def session_hours(timeframe: str, session_start: datetime) -> tuple[datetime, ..
     return tuple(start + offset * _HOUR for offset in range(int((end - start) / _HOUR)))
 
 
+@D.pinned
 def session_origin(timeframe: str, session_start: datetime) -> datetime:
     """The one decision at which a session is derived: five minutes after it closes."""
 
@@ -422,6 +429,7 @@ class FixedSessionBars:
     _records_json: tuple[str, ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise C.CaptureRefused("fixed session bars come only from fix_session_bars")
@@ -506,6 +514,7 @@ def read_fixed_session_bars(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def stop_slot_observations(
     *,
     observation_time: datetime,
@@ -608,6 +617,7 @@ EDGE_RULES: tuple[dict[str, Any], ...] = (
 )
 
 
+@D.pinned
 def bars_contract() -> dict[str, Any]:
     return C._sealed(
         {

@@ -42,6 +42,7 @@ from typing import Any
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_source_integrity as _source_integrity
 from btc_predictor.research import reference_composite as _rc
+from btc_predictor.research import prospective_r1_drift as D
 
 CAPTURE_CONTRACT_VERSION = "PROSPECTIVE_CAPTURE_CONTRACT_V1"
 CAPTURE_PLAN_VERSION = "PROSPECTIVE_CAPTURE_PLAN_V1"
@@ -83,12 +84,14 @@ SCHEDULE_PUBLICATION_DAY = "US_EQUITY_PUBLICATION_DAY"
 SCHEDULE_KINDS = (SCHEDULE_DAILY_POLL, SCHEDULE_INTERVAL, SCHEDULE_PUBLICATION_DAY)
 
 
+@D.pinned
 def hourly_schedule() -> dict[str, Any]:
     """A fresh copy of the hourly INTERVAL schedule."""
 
     return {"kind": SCHEDULE_INTERVAL, "period_seconds": 3600, "phase_seconds": 0}
 
 
+@D.pinned
 def market_cap_poll_schedule() -> dict[str, Any]:
     """A fresh copy of V1's market-cap poll clock, built from V1's own constants.
 
@@ -212,6 +215,7 @@ def _validate_schedule(schedule: Any, family: str) -> None:
         raise CaptureRefused(f"{family} {kind} schedule takes no parameters")
 
 
+@D.pinned
 def frozen_plan_facts() -> tuple[dict[str, Any], ...]:
     """The capture facts V1 itself states, which every plan instance must carry."""
 
@@ -276,6 +280,7 @@ USABILITY_PREDICATES: dict[str, str] = {
 FROZEN_FAMILIES = (FAMILY_CVD, FAMILY_LIQUIDATIONS, FAMILY_MARKET_CAP, FAMILY_OHLCV)
 
 
+@D.pinned
 def build_capture_plan(plan_id: str, entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """A sealed plan instance; validated before it is returned."""
 
@@ -290,6 +295,7 @@ def build_capture_plan(plan_id: str, entries: Sequence[Mapping[str, Any]]) -> di
     return validate_capture_plan(plan)
 
 
+@D.pinned
 def validate_capture_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     """Schema, identity fields, cadences, uniqueness, and every V1-stated fact."""
 
@@ -339,10 +345,12 @@ def validate_capture_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     return sealed
 
 
+@D.pinned
 def identity_sha256(family: str, identity: Mapping[str, Any]) -> str:
     return _digest({"family": family, "identity": dict(identity)})
 
 
+@D.pinned
 def key_id(family: str, identity: Mapping[str, Any], observation_time: datetime) -> str:
     """The identity of one expected observation: family, native identity, time."""
 
@@ -355,12 +363,14 @@ def key_id(family: str, identity: Mapping[str, Any], observation_time: datetime)
     )
 
 
+@D.pinned
 def plan_identities(plan: Mapping[str, Any], family: str) -> tuple[dict[str, str], ...]:
     return tuple(
         dict(entry["identity"]) for entry in plan["entries"] if entry["family"] == family
     )
 
 
+@D.pinned
 def expected_keys(
     plan: Mapping[str, Any], family: str, observation_times: Sequence[datetime]
 ) -> dict[str, tuple[dict[str, str], datetime]]:
@@ -426,6 +436,7 @@ def _attempt_envelope_problem(record: Mapping[str, Any]) -> str | None:
     return None
 
 
+@D.pinned
 def build_attempt(
     *,
     attempt_id: str,
@@ -478,6 +489,7 @@ def build_attempt(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def scheduled_cutoff(genesis_cutoff: datetime, sequence: int) -> datetime:
     return _utc(genesis_cutoff, "genesis cutoff") + sequence * RECEIPT_INTERVAL
 
@@ -489,6 +501,7 @@ def _require_decision_instant(value: datetime) -> datetime:
     return instant
 
 
+@D.pinned
 def build_receipt(
     *,
     epoch_id: str,
@@ -532,6 +545,7 @@ class VerifiedReceiptChain:
     _receipts_json: tuple[str, ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise CaptureRefused("a verified receipt chain comes only from verify_receipt_chain")
@@ -544,6 +558,7 @@ class VerifiedReceiptChain:
     def head_sha256(self) -> str:
         return json.loads(self._receipts_json[-1])[DIGEST_FIELD]
 
+    @D.pinned
     def receipt_at(self, cutoff: datetime) -> dict[str, Any]:
         """The receipt at one cutoff, read at its scheduled position: the verified
         chain holds one receipt per hourly cutoff from genesis, with no gap."""
@@ -557,6 +572,7 @@ class VerifiedReceiptChain:
             raise CaptureRefused(f"no receipt in the chain for the cutoff {wanted}")
         return receipt
 
+    @D.pinned
     def admitted_attempts(self, cutoff: datetime) -> tuple[str, ...]:
         """Every attempt committed in the chain up to and including this cutoff's receipt."""
 
@@ -573,6 +589,7 @@ class VerifiedReceiptChain:
         return tuple(receipt["ledger_head_sha256"] for receipt in self.receipts)
 
 
+@D.pinned
 def verify_receipt_chain(
     receipts: Sequence[Mapping[str, Any]],
     *,
@@ -661,9 +678,11 @@ class _NativeRecord:
 
     __slots__ = ("_record",)
 
+    @D.pinned
     def __init__(self, record: Mapping[str, Any]) -> None:
         self._record = copy.deepcopy(dict(record))
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return copy.deepcopy(self._record)
 
@@ -735,6 +754,7 @@ COMPANION_MODULES: dict[str, str] = {
 }
 
 
+@D.pinned
 def companion_adapter(family: str) -> FamilyAdapter | None:
     """The adapter the family's companion module names for it, or None."""
 
@@ -756,6 +776,7 @@ def _refusal(adapter_markers: tuple[str, ...], reason: str) -> ScopeResult:
     )
 
 
+@D.pinned
 def hour_in_epoch(hour: datetime, epoch_genesis: datetime) -> bool:
     """An hour belongs to the epoch when its own origin, its hourly decision, is at or
     after the genesis (Q32). An earlier hour is outside every scope, whenever it is
@@ -770,6 +791,7 @@ def hour_in_epoch(hour: datetime, epoch_genesis: datetime) -> bool:
     return _v1.decision_time_for(start, _v1.STOP_HOURLY_CADENCE) >= genesis
 
 
+@D.pinned
 def cvd_scope_times(
     decision_time: datetime, *, epoch_genesis: datetime, declared_times_list: Sequence[datetime],
     current_observation_time: datetime,
@@ -792,6 +814,7 @@ def cvd_scope_times(
     )
 
 
+@D.pinned
 def market_cap_scope_times(
     decision_time: datetime, *, epoch_genesis: datetime, declared_times_list: Sequence[datetime]
 ) -> tuple[datetime, ...]:
@@ -897,6 +920,7 @@ def _cvd_selector_eligible(native: Mapping[str, Any], decision: datetime) -> boo
     return bool(native.get("interval_complete")) and native.get("available_at") <= decision
 
 
+@D.pinned
 def market_cap_date_in_epoch(observation_date: datetime, epoch_genesis: datetime) -> bool:
     """A market-cap date belongs to the epoch from the epoch's first required date (Q32)."""
 
@@ -919,6 +943,7 @@ def _floor_day(value: datetime) -> datetime:
     return value.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+@D.pinned
 def instant_in_epoch(observation_time: datetime, epoch_genesis: datetime) -> bool:
     """Stage 4: an observation at an instant belongs to the epoch when its origin, the
     first scheduled cutoff at or after it (the first decision whose point-in-time filter
@@ -927,6 +952,7 @@ def instant_in_epoch(observation_time: datetime, epoch_genesis: datetime) -> boo
     return _utc(observation_time, "observation time") > _utc(epoch_genesis, "epoch genesis") - RECEIPT_INTERVAL
 
 
+@D.pinned
 def publication_date_in_epoch(observation_date: datetime, epoch_genesis: datetime) -> bool:
     """Stage 4: a US publication date belongs to the epoch when its origin, the daily
     decision five minutes after the date closes (the first whose endpoint it can be),
@@ -1027,6 +1053,7 @@ class CensusResult:
     out_of_scope_attempts: tuple[str, ...]
     pre_epoch_attempts: tuple[str, ...]
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         """The complete census evidence later replay and acceptance verify (S1-6).
 
@@ -1064,6 +1091,7 @@ def _native_key(family: str, result: VerifiedObservation) -> str:
     return key_id(family, result.identity, result.observation_time)
 
 
+@D.pinned
 def run_census(
     *,
     family: str,
@@ -1564,6 +1592,7 @@ def _key_outcome(
     return OUTCOME_UNATTEMPTED
 
 
+@D.pinned
 def capture_contract() -> dict[str, Any]:
     """The frozen capture contract, as a child payload."""
 

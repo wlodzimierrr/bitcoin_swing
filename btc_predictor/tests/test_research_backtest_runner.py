@@ -348,6 +348,7 @@ _POST_FREEZE_MODULES = (
     "btc_predictor/research/prospective_r1_sql.py",
     # EPIC X POSTP1-001V2R1 stage 4b (the same ruling)
     "btc_predictor/research/prospective_r1_drift.py",
+    "btc_predictor/research/prospective_r1_launch.py",
 )
 # a frozen V1 file changed by an owner ruling, which neither the V1 runner nor the diagnosis loads (tested below): the
 # owner's ruling on RBT-106 (2026-12-12) adds Bitstamp's host to RBT-003's transport allowlist, and nothing else

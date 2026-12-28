@@ -334,14 +334,17 @@ def _jsonable(value: Any) -> Any:
     raise CompositionRefused(f"{type(value).__name__} has no record form")
 
 
+@D.pinned
 def canonical_json(value: Any) -> str:
     return json.dumps(_jsonable(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
 
+@D.pinned
 def digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("ascii")).hexdigest()
 
 
+@D.pinned
 def sealed(payload: Mapping[str, Any]) -> dict[str, Any]:
     body = json.loads(canonical_json(payload))
     if DIGEST_FIELD in body:
@@ -381,6 +384,7 @@ def _utc(value: Any, name: str) -> datetime:
     return value.astimezone(UTC)
 
 
+@D.pinned
 def is_daily_decision_instant(instant: datetime) -> bool:
     """A daily decision runs five minutes after the UTC day closes (R2-5)."""
 
@@ -481,6 +485,7 @@ class SharedInputs:
     spot_bars: tuple[OhlcvBar, ...] = ()
     reference_available: tuple[tuple[str, bool], ...] = ()
 
+    @D.pinned
     def __post_init__(self) -> None:
         decision = _utc(self.decision_time, "decision_time")
         if not is_daily_decision_instant(decision):
@@ -539,6 +544,7 @@ class SharedInputs:
 
         return None if self.liquidation_percentile is None else json.loads(self.liquidation_percentile)
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return sealed(
             {
@@ -590,6 +596,7 @@ class TrackInputs:
     weekly: tuple[OhlcvBar, ...]
     monthly: tuple[OhlcvBar, ...]
 
+    @D.pinned
     def __post_init__(self) -> None:
         object.__setattr__(self, "decision_time", _utc(self.decision_time, "decision_time"))
         for name in ("quality_hours", "daily", "weekly", "monthly"):
@@ -614,6 +621,7 @@ class TrackInputs:
         if any(not start <= item.timestamp < _day_close(decision) or item.timeframe != "1h" for item in self.quality_hours):
             raise CompositionRefused("the quality hours are the last completed UTC day's")
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return sealed(
             {
@@ -662,6 +670,7 @@ class PreSlotState:
     prior_flow: Any | None = None
     armed: Mapping[str, ArmedEntry] = field(default_factory=dict)
 
+    @D.pinned
     def as_record(self) -> dict[str, Any]:
         return sealed(
             {
@@ -722,6 +731,7 @@ class DailyDecision:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def uniform_zscore(series: Sequence[Decimal | None], *, input_id: str) -> tuple[Decimal | None, str | None]:
     """``UNIFORM_ZSCORE_V1``: the last 20 defined prior native observations, minimum 20,
     population SD, an exactly constant history refused before any float conversion."""
@@ -740,6 +750,7 @@ def uniform_zscore(series: Sequence[Decimal | None], *, input_id: str) -> tuple[
     return value, None
 
 
+@D.pinned
 def uniform_percentile(observations: Sequence[tuple[datetime, Decimal | None]], *, input_id: str) -> tuple[Decimal | None, str | None]:
     """``UNIFORM_PERCENTILE_V1``: history selected by time in ``[D - 730 days, D)``, at
     least 365 defined observations, then the owner's helper."""
@@ -760,12 +771,14 @@ def uniform_percentile(observations: Sequence[tuple[datetime, Decimal | None]], 
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def detector_missing_inputs(result: Any) -> tuple[str, ...]:
     return tuple(
         sorted(item.name for item in dataclasses.fields(result.inputs) if getattr(result.inputs, item.name) is None)
     )
 
 
+@D.pinned
 def ratio_resolved_without_value(geometry_item: Mapping[str, Any]) -> bool:
     """Q41: a setup's missing ``risk_reward`` is a resolved geometry outcome when its
     reward owner is complete with no ratio (no reward reference, or an invalid
@@ -788,6 +801,7 @@ def _incompleteness_codes(result: Any) -> set[str]:
     return {code for code in result.reason_codes if code.endswith("_INPUT_MISSING") or code.endswith("_HISTORY_INSUFFICIENT")}
 
 
+@D.pinned
 def detector_evaluable(result: Any, *, ratio_resolved: bool = False) -> bool:
     """``SETUP_DETECTOR_EVALUABLE_V1``. A detector is evaluable when its owner result is
     complete, or when its only incompleteness is its own ``_INPUT_MISSING`` and the
@@ -817,6 +831,7 @@ def detector_evaluable(result: Any, *, ratio_resolved: bool = False) -> bool:
     return bool(missing) and missing <= allowed
 
 
+@D.pinned
 def capitulation_episode(
     flags: Mapping[datetime, bool | None], decision_time: datetime, current: bool | None, *, lag_days: int
 ) -> tuple[bool | None, datetime | None]:
@@ -844,6 +859,7 @@ def capitulation_episode(
     return True, start
 
 
+@D.pinned
 def detector_state(result: Any) -> str:
     return DETECTED if result.detected else NOT_DETECTED
 
@@ -854,6 +870,7 @@ def detector_state(result: Any) -> str:
 
 
 class _DailyRun:
+    @D.pinned
     def __init__(
         self,
         track: TrackInputs,
@@ -898,6 +915,7 @@ class _DailyRun:
 
     # -- run ------------------------------------------------------------------------
 
+    @D.pinned
     def run(self) -> DailyDecision:
         self.quality = self._data_quality()
         trend = self._trend()
@@ -1630,6 +1648,7 @@ class _DailyRun:
             raise CompositionRefused("STRUCTURE_SCORE_V1_2 differs between the long setups' stops")
         return scores.pop()
 
+    @D.pinned
     def support_structure(self, stop_price: Decimal) -> tuple[Any, Any | None, tuple[str, ...]]:
         """The structure owner's own support selection at ``stop_price``, then the level
         inputs and level strength for that support (Q35: level reaction and volume)."""
@@ -1655,6 +1674,7 @@ class _DailyRun:
         )
         return probe, strength, causes
 
+    @D.pinned
     def structure_score_at(self, stop_price: Decimal) -> tuple[Any, Any | None, Any, tuple[str, ...]]:
         probe, strength, causes = self.support_structure(stop_price)
         result = self._structure_score(stop_price, strength)
@@ -1735,6 +1755,7 @@ class _DailyRun:
             return None
         return bool(result.triggered and result.detected_at == self.t)  # fresh at the decision
 
+    @D.pinned
     def latest_higher_low(self) -> Any | None:
         """The higher-low trigger on the latest weekly swing low visible at t (R7-3)."""
 
@@ -2162,6 +2183,7 @@ def _envelope(elements: Sequence[Mapping[str, Any]], *, complete: bool = True, r
 
 
 class _ManagementRun:
+    @D.pinned
     def __init__(self, run: _DailyRun) -> None:
         self.run_ = run
         self.t = run.t
@@ -2186,6 +2208,7 @@ class _ManagementRun:
         if code not in self.causes[component]:
             self.causes[component].append(code)
 
+    @D.pinned
     def run(self) -> tuple[dict[str, Any], BacktestIntent | None, PendingAdd | None]:
         self.gate = apply_data_quality_gate(ADD, self.run_.quality_failures)
         self.gate_codes = tuple(reason.code for reason in self.gate.reason_codes)
@@ -4077,6 +4100,7 @@ CALL_SITES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 )
 
 
+@D.pinned
 def composition_contract() -> dict[str, Any]:
     return sealed(
         {

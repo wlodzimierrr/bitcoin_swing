@@ -100,6 +100,29 @@ def _json_out(result: subprocess.CompletedProcess[str]):
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
+LAUNCHER = "btc_predictor/research/prospective_r1_launch.py"
+
+
+def _launch(root: Path, *, flags: tuple[str, ...] = (), env: dict[str, str] | None = None, before: str | None = None):
+    """The corpus process's launch, ``verify``: its exit code and its last JSON line.
+
+    ``before`` is code a wrapper runs before handing the process to the launcher.
+    """
+
+    clean = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    clean.update(env or {})
+    launcher = str(root / LAUNCHER)
+    if before is None:
+        command = [sys.executable, "-P", *flags, launcher, "verify"]
+    else:
+        program = textwrap.dedent(before) + f"\nimport runpy, sys\nsys.argv = ['launch', 'verify']\nrunpy.run_path({launcher!r}, run_name='__main__')\n"
+        command = [sys.executable, "-P", *flags, "-c", program]
+    result = subprocess.run(command, cwd=root, env=clean, capture_output=True, text=True, timeout=600)
+    lines = result.stdout.strip().splitlines()
+    assert lines, result.stderr
+    return result.returncode, json.loads(lines[-1])
+
+
 # --------------------------------------------------------------------------- #
 # A. The reference inventory (R2-7)
 # --------------------------------------------------------------------------- #
@@ -140,6 +163,19 @@ UNSUPPORTED_FORMS = {
     "dynamic code": "def _probe():\n    return eval('1')\n",
     "a dynamic import outside the frozen site": "import importlib\n\ndef _probe():\n    return importlib.import_module('btc_predictor.features.flow')\n",
     "a module looked up by name": "import sys\n\ndef _probe():\n    return sys.modules['btc_predictor.features.flow']\n",
+    # S4B-2: the import machinery under another name, and modules re-exported through R1
+    "the import machinery from-imported under another name": "from importlib import import_module as _load\n",
+    "importlib under an alias": "import importlib as _machinery\n",
+    "sys under an alias": "import sys as _system\n",
+    "a name from-imported from sys": "from sys import modules as _loaded\n",
+    "the import machinery passed as a value": "import sys\n_HELD = sys\n",
+    "sys read by getattr": "import sys\n\ndef _probe():\n    return getattr(sys, 'modules')\n",
+    "a frame read through sys": "import sys\n\ndef _probe():\n    return sys._getframe(1).f_globals\n",
+    "the namespace of sys": "import sys\n\ndef _probe():\n    return sys.__dict__['modules']\n",
+    "the builtins reached by name": "def _probe():\n    return __builtins__\n",
+    "an owner module re-exported from another R1 module": "from btc_predictor.research.prospective_r1_capture import _v1 as _again\n",
+    "an R1 module passed as a value": "_HELD = C\n",
+    "a machinery module the sites never name": "import runpy\n",
 }
 
 
@@ -150,8 +186,20 @@ def test_a_reference_the_scan_cannot_enumerate_refuses(tmp_path: Path, form: str
     _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
 
 
-def test_the_one_dynamic_import_is_the_census_companion_lookup_and_only_loads_r1_modules(monkeypatch) -> None:
-    assert D.DYNAMIC_IMPORT_SITES == (("btc_predictor.research.prospective_r1_capture", "companion_adapter"),)
+def test_the_import_machinery_is_used_only_at_its_frozen_sites(tmp_path: Path) -> None:
+    sites = D.DYNAMIC_SITES
+    assert {module for module, _ in sites} == {C.__name__, D.VERIFIER_MODULE, D.LAUNCHER_MODULE}
+    assert sites[(C.__name__, "companion_adapter")] == ("importlib.import_module(module_name)",)
+    assert [site for site, expressions in sites.items() if any("import_module" in e for e in expressions)] == [
+        (C.__name__, "companion_adapter"), (D.VERIFIER_MODULE, "verify_environment")]
+    # one more use inside a frozen site refuses: the site is frozen expression for expression
+    root = _bound_tree(tmp_path)
+    _edit(root, "btc_predictor/research/prospective_r1_drift.py", "    check_launch(root)\n",
+          "    check_launch(root)\n    importlib.import_module(\"btc_predictor.quant.arrays\")\n")
+    _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+
+
+def test_the_census_companion_lookup_only_loads_r1_modules(monkeypatch) -> None:
     assert set(C.COMPANION_MODULES.values()) <= set(D.R1_MODULES)
     D.check_loaded_tree()
     monkeypatch.setitem(C.COMPANION_MODULES, C.FAMILY_ETF, "btc_predictor.features.flow")
@@ -324,22 +372,14 @@ def test_a_missing_bound_file_refuses(tmp_path: Path) -> None:
     _refused(D.FILE_MISSING, D.drift_manifest, root)
 
 
-def test_the_etf_lookback_mutation_refuses_the_whole_binding_in_a_fresh_process(tmp_path: Path) -> None:
-    code = """
-        import json
-        from btc_predictor.research import prospective_r1_drift as D
-        try:
-            manifest = D.verify_environment()
-            print(json.dumps({"root": str(D.package_root()), "ok": manifest["manifest_sha256"]}))
-        except D.DriftRefused as refusal:
-            print(json.dumps({"root": str(D.package_root()), "reason": refusal.reason, "detail": refusal.detail}))
-        """
+def test_the_etf_lookback_mutation_refuses_the_whole_binding_in_a_launched_process(tmp_path: Path) -> None:
     root = _package_copy(tmp_path)
-    clean = _json_out(_python(code, cwd=root))
-    assert clean["root"] == str(root.resolve()) and "ok" in clean  # loaded from the copy, and it binds
+    code, clean = _launch(root)
+    assert code == 0 and "manifest_sha256" in clean  # the copy, launched from its own tree, binds
+    assert set(clean["drift"]["r1_files"]) == {D._resolve(ROOT, name) for name in D.R1_MODULES}
     _edit(root, "btc_predictor/features/flow.py", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 5\n", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n")
-    mutated = _json_out(_python(code, cwd=root))
-    assert mutated["reason"] == D.UNLISTED_DIFFERENCE and "btc_predictor/features/flow.py" in mutated["detail"]
+    code, mutated = _launch(root)
+    assert code == 2 and mutated["refused"] == D.UNLISTED_DIFFERENCE and "btc_predictor/features/flow.py" in mutated["detail"]
 
 
 # --------------------------------------------------------------------------- #
@@ -441,6 +481,22 @@ def test_a_call_outside_the_inventory_refuses() -> None:
     assert "decision_greater" in info.detail
     _, calls = D.trace_owner_calls(probe, comparisons.decision_greater_equal, Decimal(2), Decimal(1))
     D.check_trace(calls)  # the inventory's own entry point is inside
+
+
+def test_an_owner_reached_through_an_intervening_frame_is_still_recorded() -> None:
+    import functools
+
+    from btc_predictor.quant import comparisons
+
+    # S4B-3: a standard-library dispatcher between the R1 frame and the owner
+    dispatcher = functools.singledispatch(comparisons.decision_greater)
+    result, calls = D.trace_owner_calls(_r1_frame_probe(), dispatcher, Decimal(2), Decimal(1))
+    assert result is True
+    assert ("btc_predictor.quant.comparisons", "decision_greater") in {(module, name) for module, name, _ in calls}
+    _refused(D.TRACE_OUTSIDE_INVENTORY, D.check_trace, calls)
+    # an owner calling an owner is the closure's, never attributed to R1
+    _, calls = D.trace_owner_calls(_r1_frame_probe(), comparisons.decision_greater_equal, Decimal(2), Decimal(1))
+    assert {(module, name) for module, name, _ in calls} == {("btc_predictor.quant.comparisons", "decision_greater_equal")}
     _refused(D.TRACE_OUTSIDE_INVENTORY, D.check_trace, [("btc_predictor.levels.volume_profile", "build_volume_profile", True)])
     # a method of a class an inventory module defines, and a dataclass-generated method, are inside
     D.check_trace([("btc_predictor.features.flow", "FlowScoreResult.as_record", True)])
@@ -487,99 +543,188 @@ def test_the_frozen_context_is_the_interpreter_default_and_the_owner_contexts_ar
     assert D.context_parameters(v1._CONTEXT) == D.OWNER_DECIMAL_CONTEXTS[(v1.__name__, "_CONTEXT")]
 
 
-def test_the_pinned_entry_points_are_exactly_the_rule() -> None:
+def _rule_callables() -> set[str]:
+    """Every public R1 callable by the pinning rule, read here independently of the verifier."""
+
+    names = set()
+    for module in D.R1_MODULES:
+        if module in (D.VERIFIER_MODULE, D.LAUNCHER_MODULE):
+            continue
+        tree = ast.parse((ROOT / D._resolve(ROOT, module)).read_bytes())
+        for node in tree.body:
+            members = [(node, None)] if isinstance(node, ast.FunctionDef) else (
+                [(member, node.name) for member in node.body if isinstance(member, ast.FunctionDef)] if isinstance(node, ast.ClassDef) else [])
+            for function, owner in members:
+                public = not function.name.startswith("_") or function.name in ("__init__", "__post_init__", "__call__")
+                decorators = {ast.unparse(decorator) for decorator in function.decorator_list}
+                if public and not decorators & {"property", "functools.cached_property", "cached_property"}:
+                    names.add(".".join(part for part in (module, owner, function.name) if part))
+    return names
+
+
+def test_every_public_r1_callable_is_pinned() -> None:
     import importlib
-    import inspect
 
-    expected = set()
-    for module_name in D.PINNED_MODULES:
-        module = importlib.import_module(module_name)
-        for name, value in vars(module).items():
-            if inspect.isfunction(value) and value.__module__ == module_name and name.startswith(D.PINNED_PREFIXES):
-                expected.add(f"{module_name}.{name}")
-    extras = {f"{X.__name__}.chain_engine_bars", *(f"{X.__name__}.ChainInputSource.{name}" for name in ("daily_inputs", "engine_bars", "stage4_record"))}
-    assert set(D.PINNED_ENTRY_POINTS) == expected | extras
-    for qualified in D.PINNED_ENTRY_POINTS:
-        module_name, _, attribute = qualified.removeprefix(D.R1_PREFIX).partition(".")
-        target = importlib.import_module(D.R1_PREFIX + module_name)
-        for part in attribute.split("."):
-            target = getattr(target, part)
+    assert set(D.pinned_entry_points()) == _rule_callables()
+    assert len(D.pinned_entry_points()) > 150
+    # S4B-4: the public census, the SQL and calendar helpers and the stage-1 builders are among them
+    assert {f"{C.__name__}.run_census", f"{C.__name__}.build_receipt", f"{X.__name__}.ChainInputSource.__init__",
+            "btc_predictor.research.prospective_r1_calendar.walk_sessions"} <= set(D.pinned_entry_points())
+    D.check_pins()
+    for qualified in D.pinned_entry_points():
+        module_name = next(module for module in D.R1_MODULES if qualified.startswith(module + "."))
+        target = importlib.import_module(module_name)
+        for part in qualified.removeprefix(module_name + ".").split("."):
+            target = vars(target)[part] if isinstance(target, type) else getattr(target, part)
         assert getattr(target, "__r1_decimal_pinned__", False) is True, qualified
-    public_methods = {name for name, value in vars(X.ChainInputSource).items() if inspect.isfunction(value) and not name.startswith("_")}
-    assert public_methods == {"daily_inputs", "engine_bars", "stage4_record"}
 
 
-IMPORT_STATE = """
-    import decimal, hashlib, importlib, json, sys
-    PERTURB = {perturb!r}
-    PIN = {pin!r}
-    RESTORE_LATE = {restore_late!r}
-    if PERTURB:
-        d = decimal.DefaultContext
-        d.prec, d.rounding, d.Emax, d.Emin, d.capitals, d.clamp = 9, decimal.ROUND_DOWN, 99999, -99999, 0, 1
-        d.traps[decimal.Inexact] = True
-        d.traps[decimal.Rounded] = True
-    from btc_predictor.research import prospective_r1_drift as D
-    if PIN:
-        D.pin_decimal_default()
+def test_an_unpinned_public_callable_refuses_and_a_generator_cannot_be_pinned(monkeypatch) -> None:
+    def unpinned(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(C, "run_census", unpinned)
+    info = _refused(D.DECIMAL_UNPINNED, D.check_pins)
+    assert "run_census" in info.detail
+
+    def generator():
+        yield 1
+
+    with pytest.raises(TypeError, match="generator"):
+        D.pinned(generator)
+
+
+def test_a_drift_refusal_passes_through_ordinary_exception_handling(monkeypatch) -> None:
+    # an owner's or adapter's ``except Exception`` never turns a refusal into a typed result
+    assert not issubclass(D.DriftRefused, Exception)
+    monkeypatch.setattr(decimal.DefaultContext, "prec", 50)
+    with pytest.raises(D.DriftRefused):
+        try:
+            E.derive_etf_decision()
+        except Exception:  # noqa: BLE001 - the point of the test
+            pytest.fail("a drift refusal was caught as an ordinary exception")
+
+
+def test_a_change_to_the_scopes_own_context_inside_it_refuses() -> None:
+    probe = D.pinned(lambda: setattr(decimal.getcontext(), "prec", 10))
+    _refused(D.DECIMAL_SCOPE_CHANGED, probe)
+    assert decimal.getcontext().prec == 28  # the caller's own context is untouched
+
+
+def test_a_nested_pinned_call_runs_on_its_enclosing_scope() -> None:
+    seen = []
+    inner = D.pinned(lambda: seen.append(decimal.getcontext()))
+    outer = D.pinned(lambda: (seen.append(decimal.getcontext()), inner()))
+    outer()
+    assert seen[0] is seen[1] and seen[0] is not decimal.getcontext()
+
+
+STATE_PROGRAM = """
+import decimal, hashlib, importlib, json, runpy, sys
+MODE = {mode!r}
+sys.path.insert(0, {root!r})
+
+def perturb():
+    d = decimal.DefaultContext
+    d.prec, d.rounding, d.Emax, d.Emin, d.capitals, d.clamp = 9, decimal.ROUND_DOWN, 99999, -99999, 0, 1
+    d.traps[decimal.Inexact] = True
+    d.traps[decimal.Rounded] = True
+
+def restore():
+    d = decimal.DefaultContext
+    d.prec, d.rounding, d.Emax, d.Emin, d.capitals, d.clamp = 28, decimal.ROUND_HALF_EVEN, 999999, -999999, 1, 0
+    d.traps[decimal.Inexact] = False
+    d.traps[decimal.Rounded] = False
+
+if MODE != "pristine":
+    perturb()
+launch = None
+if MODE in ("pristine", "launched"):
+    sys.argv = ["launch", "verify"]
+    try:
+        runpy.run_path({launcher!r}, run_name="__main__")
+    except SystemExit as stop:
+        launch = stop.code
+from btc_predictor.research import prospective_r1_drift as D
+if MODE == "restored":
+    # the two owners holding a context, imported under the change, then the default restored
+    importlib.import_module("btc_predictor.research.prospective_integration_corpus")
+    importlib.import_module("btc_predictor.research.prospective_source_integrity")
+    restore()
+try:
     for name in D.R1_MODULES:
-        importlib.import_module(name)
-    if RESTORE_LATE:
-        d = decimal.DefaultContext
-        d.prec, d.rounding, d.Emax, d.Emin, d.capitals, d.clamp = 28, decimal.ROUND_HALF_EVEN, 999999, -999999, 1, 0
-        d.traps[decimal.Inexact] = False
-        d.traps[decimal.Rounded] = False
+        if name != D.LAUNCHER_MODULE:
+            importlib.import_module(name)
+except D.DriftRefused as refusal:
+    print(json.dumps({{"launch": launch, "import": refusal.reason}}))
+    raise SystemExit(0)
 
-    def walk(value, depth=0):
-        if isinstance(value, decimal.Decimal):
-            yield repr(value)
-        elif isinstance(value, decimal.Context):
-            yield json.dumps(D.context_parameters(value), sort_keys=True)
-        elif depth < 4 and isinstance(value, (tuple, list, frozenset, set)):
-            for item in sorted(value, key=repr) if isinstance(value, (frozenset, set)) else value:
-                yield from walk(item, depth + 1)
-        elif depth < 4 and isinstance(value, dict):
-            for key in sorted(value, key=repr):
-                yield from walk(value[key], depth + 1)
+def walk(value, depth=0):
+    if isinstance(value, decimal.Decimal):
+        yield repr(value)
+    elif isinstance(value, decimal.Context):
+        yield json.dumps(D.context_parameters(value), sort_keys=True)
+    elif depth < 4 and isinstance(value, (tuple, list, frozenset, set)):
+        for item in sorted(value, key=repr) if isinstance(value, (frozenset, set)) else value:
+            yield from walk(item, depth + 1)
+    elif depth < 4 and isinstance(value, dict):
+        for key in sorted(value, key=repr):
+            yield from walk(value[key], depth + 1)
 
-    state = []
-    for name in (*D.CLOSURE_MODULES, *D.R1_MODULES):
-        for attribute, value in sorted(vars(sys.modules[name]).items()):
-            state.extend(f"{{name}}.{{attribute}}:{{item}}" for item in walk(value))
-    result = {{"state": hashlib.sha256("\\n".join(state).encode()).hexdigest(), "decimals": len(state)}}
-    try:
-        D.check_decimal()
-        D.check_module_contexts()
-        result["check"] = "ok"
-    except D.DriftRefused as refusal:
-        result["check"] = refusal.reason
-    try:
-        D.pin_decimal_default()
-        result["late_pin"] = "ok"
-    except D.DriftRefused as refusal:
-        result["late_pin"] = refusal.reason
-    print(json.dumps(result))
+state = []
+for name in D.CLOSURE_MODULES + tuple(n for n in D.R1_MODULES if n != D.LAUNCHER_MODULE):
+    for attribute, value in sorted(vars(sys.modules[name]).items()):
+        state.extend(f"{{name}}.{{attribute}}:{{item}}" for item in walk(value))
+result = {{"launch": launch, "import": "ok", "state": hashlib.sha256("\\n".join(state).encode()).hexdigest(), "decimals": len(state)}}
+try:
+    D.check_decimal()
+    D.check_module_contexts()
+    result["check"] = "ok"
+except D.DriftRefused as refusal:
+    result["check"] = refusal.reason
+print(json.dumps(result))
 """
 
 
-def _import_state(*, perturb: bool, pin: bool, restore_late: bool = False) -> dict:
-    return _json_out(_python(IMPORT_STATE.format(perturb=perturb, pin=pin, restore_late=restore_late), cwd=ROOT))
+def _import_state(mode: str) -> dict:
+    program = STATE_PROGRAM.format(mode=mode, root=str(ROOT), launcher=str(ROOT / LAUNCHER))
+    clean = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    result = subprocess.run([sys.executable, "-P", "-c", program], cwd=ROOT, env=clean, capture_output=True, text=True, timeout=600)
+    return _json_out(result)
 
 
-def test_a_pre_import_default_change_is_pinned_away_or_refused() -> None:
-    pristine = _import_state(perturb=False, pin=False)
-    assert pristine["check"] == "ok" and pristine["decimals"] > 0
-    assert pristine["late_pin"] == D.DECIMAL_PIN_TOO_LATE  # once an owner context exists, pinning is too late
-    # the corpus process pins before any owner holding a context is imported: the
-    # import-time Decimal state of the whole loaded tree is then the pristine one
-    pinned = _import_state(perturb=True, pin=True)
-    assert pinned["check"] == "ok" and pinned["state"] == pristine["state"]
-    # unpinned, the changed default refuses
-    unpinned = _import_state(perturb=True, pin=False)
-    assert unpinned["check"] == D.DECIMAL_DEFAULT_CHANGED and unpinned["state"] != pristine["state"]
-    # restoring the default after the owners were imported leaves their contexts built under the change
-    late = _import_state(perturb=True, pin=False, restore_late=True)
-    assert late["check"] == D.DECIMAL_OWNER_CONTEXT_CHANGED
+def test_a_pre_import_default_change_is_pinned_away_by_the_launch_or_refused() -> None:
+    pristine = _import_state("pristine")
+    assert pristine["launch"] == 0 and pristine["check"] == "ok" and pristine["decimals"] > 0
+    # the launcher pins before any first-party import: the import-time Decimal state of
+    # the whole loaded tree is then the pristine one, whatever the default was before
+    launched = _import_state("launched")
+    assert launched["launch"] == 0 and launched["check"] == "ok" and launched["state"] == pristine["state"]
+    # unlaunched, the changed default refuses R1's own import: its import-time calls are pinned
+    unpinned = _import_state("unpinned")
+    assert unpinned == {"launch": None, "import": D.DECIMAL_DEFAULT_CHANGED}
+    # restoring the default after the context-holding owners were imported leaves their
+    # contexts built under the change, and R1's import refuses them
+    restored = _import_state("restored")
+    assert restored == {"launch": None, "import": D.DECIMAL_OWNER_CONTEXT_CHANGED}
+
+
+def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
+    import importlib.util
+
+    # S4B-6: an owner holding no Decimal context, imported first, still makes the pin late
+    code, refused = _launch(ROOT, before=f"import sys\nsys.path.insert(0, {str(ROOT)!r})\nimport btc_predictor.quant.comparisons\n")
+    assert code == 2 and refused["refused"] == D.DECIMAL_PIN_TOO_LATE
+    code, clean = _launch(ROOT, before="import decimal\n")  # the standard library before the pin is fine
+    assert code == 0 and "manifest_sha256" in clean
+    spec = importlib.util.spec_from_file_location("launch_constants", ROOT / LAUNCHER)
+    launch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch)  # a private copy, read for its constants only
+    assert launch.FROZEN_DECIMAL_CONTEXT == D.FROZEN_DECIMAL_CONTEXT and launch.PIN_TOO_LATE == D.DECIMAL_PIN_TOO_LATE
+
+
+def test_verification_outside_the_launched_process_refuses() -> None:
+    _refused(D.LAUNCH_REQUIRED, D.verify_environment)
 
 
 def test_a_post_import_ambient_change_cannot_reach_an_owner_invocation(market, traced) -> None:
@@ -595,6 +740,22 @@ def test_a_post_import_ambient_change_cannot_reach_an_owner_invocation(market, t
             role=T3S.CONTROL, genesis_cutoff=T3S.GENESIS, last_decision=SHORT_LAST, inputs=T3S.F.MarketSource(market), config=T3S.F.CONFIG
         )
     assert unpinned.entries != traced["chronology"].entries
+
+
+def test_a_direct_census_is_pinned_against_an_ambient_change() -> None:
+    world = T4S._etf_world([*T4S._flows(), T4S.RESTATED])
+    calendar = __import__("btc_predictor.research.prospective_r1_calendar", fromlist=["x"]).genesis_calendar()
+
+    def census():
+        return C.run_census(family=C.FAMILY_ETF, cutoff=T4S.ETF_HEAD, scope_arguments={"calendar": calendar, "roster": T4S.ROSTER},
+                            adapter=E.ETF_ADAPTER, **world)
+
+    expected = census().as_record()
+    altered = decimal.Context(prec=6, rounding=decimal.ROUND_DOWN, traps=[])
+    with decimal.localcontext(altered):
+        again, calls = D.trace_owner_calls(census)
+    assert again.as_record() == expected  # S4B-4: the same census digest and windows
+    assert calls and all(pinned for _, _, pinned in calls)
 
 
 @pytest.mark.parametrize("change", ["prec", "rounding", "Emax", "trap", "flag"])
@@ -648,7 +809,7 @@ def test_the_runtime_is_the_frozen_runtime() -> None:
     assert manifest["decimal"]["implementation"] == "C"
 
 
-@pytest.mark.parametrize("field", ["python_version", "interpreter_sha256", "sqlite_version", "stdlib_sha256", "startup_hooks"])
+@pytest.mark.parametrize("field", ["python_version", "interpreter_sha256", "interpreter_flags", "sqlite_version", "stdlib_sha256", "startup_hooks"])
 def test_a_runtime_field_that_differs_refuses(monkeypatch, field: str) -> None:
     frozen = json.loads(json.dumps(D.FROZEN_RUNTIME))
     frozen[field] = "something else"
@@ -675,6 +836,27 @@ def _fake_distribution(base: Path, *, content: bytes = b"VALUE = 1\n", recorded:
     digest = base64.urlsafe_b64encode(hashlib.sha256(recorded if recorded is not None else content).digest()).rstrip(b"=").decode()
     (info / "RECORD").write_text(f"fakemod.py,sha256={digest},{len(content)}\nfakedist-1.0.dist-info/METADATA,,\nfakedist-1.0.dist-info/RECORD,,\n")
     return site
+
+
+def test_each_record_digest_is_its_files_own_bytes(tmp_path: Path, monkeypatch) -> None:
+    import importlib.metadata
+
+    # S4B-5: the digest of each bound distribution's RECORD file is over its bytes
+    for name, entry in D.FROZEN_RUNTIME["distributions"].items():
+        distribution = importlib.metadata.distribution(name)
+        record = next(Path(str(f.locate())) for f in distribution.files if f.name == "RECORD" and f.parent.name.endswith(".dist-info"))
+        assert entry["record_sha256"] == _sha256(record.read_bytes()), name
+    # a RECORD whose line endings change, its text unchanged once read, changes the digest
+    site = _fake_distribution(tmp_path / "lf")
+    monkeypatch.syspath_prepend(str(site))
+    lf = D._distribution_manifest("fakedist")["record_sha256"]
+    monkeypatch.undo()
+    site = _fake_distribution(tmp_path / "crlf")
+    record = site / "fakedist-1.0.dist-info" / "RECORD"
+    record.write_bytes(record.read_bytes().replace(b"\n", b"\r\n"))
+    monkeypatch.syspath_prepend(str(site))
+    crlf = D._distribution_manifest("fakedist")
+    assert crlf["record_sha256"] == _sha256(record.read_bytes()) != lf and crlf["verified_files"] == 1
 
 
 def test_every_file_a_record_lists_with_a_hash_is_verified(tmp_path: Path, monkeypatch) -> None:
@@ -737,6 +919,68 @@ def test_a_loaded_submodule_or_an_unhashed_file_of_a_distribution_refuses(tmp_pa
     _refused(D.RUNTIME_MISMATCH, D._distribution_manifest, "fakepkg")  # listed, but with no hash to verify
 
 
+def test_the_decimal_module_must_be_the_c_implementations_own(monkeypatch) -> None:
+    assert D._decimal_implementation() == "C"
+    original = decimal.localcontext
+    monkeypatch.setattr(decimal, "localcontext", lambda ctx=None, **kwargs: original(ctx, **kwargs))
+    assert D._decimal_implementation() == "ALTERED:localcontext"
+    info = _refused(D.RUNTIME_MISMATCH, D.verify_runtime)
+    assert "decimal" in info.detail
+
+
+def _shadow(tmp_path: Path, name: str, source: Path) -> dict[str, str]:
+    directory = tmp_path / "shadow"
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, directory / name)  # a byte-identical copy, loaded from elsewhere
+    return {"PYTHONPATH": str(directory)}
+
+
+def test_the_launched_process_binds_and_refuses_a_module_from_outside_the_bound_runtime(tmp_path: Path) -> None:
+    import sysconfig
+
+    code, manifest = _launch(ROOT)
+    assert code == 0 and manifest["schema_version"] == D.MANIFEST_VERSION
+    # S4B-1: a standard-library module shadowed through PYTHONPATH, identical in every name
+    stdlib = Path(sysconfig.get_paths()["stdlib"])
+    code, refused = _launch(ROOT, env=_shadow(tmp_path / "decimal", "decimal.py", stdlib / "decimal.py"))
+    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and "decimal" in refused["detail"]
+    # the editable-install finder a startup hook loads, from elsewhere
+    finder = "__editable___bitcoin_swing_predictor_0_1_0_finder.py"
+    site = Path(sysconfig.get_paths()["purelib"])
+    code, refused = _launch(ROOT, env=_shadow(tmp_path / "finder", finder, site / finder))
+    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and finder.removesuffix(".py") in refused["detail"]
+    # an interpreter flag that changes semantics
+    code, refused = _launch(ROOT, flags=("-O",))
+    assert code == 2 and refused["refused"] == D.RUNTIME_MISMATCH and "interpreter_flags" in refused["detail"]
+
+
+def test_the_process_census_admits_only_bound_files(tmp_path: Path) -> None:
+    import sysconfig
+    import types
+
+    def module(name: str, file: str | None, *, spec_origin: str | None = None) -> types.ModuleType:
+        made = types.ModuleType(name)
+        if file is not None:
+            made.__file__ = file
+        made.__spec__ = importlib.machinery.ModuleSpec(name, None, origin=spec_origin)
+        return made
+
+    stdlib = Path(sysconfig.get_paths()["stdlib"])
+    bound = {name: sys.modules[name] for name in ("json", "decimal", "_decimal", "numpy", *D.CLOSURE_MODULES)}
+    D.check_process(bound)  # each from a bound file
+    cases = {
+        "a first-party module outside the closure": {"btc_predictor.quant.review_probe": module("btc_predictor.quant.review_probe", str(ROOT / "x.py"))},
+        "a standard-library name from elsewhere": {"decimal": module("decimal", str(tmp_path / "decimal.py"))},
+        "a file outside every bound one": {"helper": module("helper", str(tmp_path / "helper.py"))},
+        "a file-less module that is not built in": {"helper": module("helper", None)},
+    }
+    for case, extra in cases.items():
+        _refused(D.UNBOUND_MODULE, D.check_process, {**bound, **extra})
+    # a standard-library file under another name, a standard-library alias that is no module, and a Cython runtime pass
+    D.check_process({**bound, "_sysconfigdata_probe": module("_sysconfigdata_probe", str(stdlib / "json" / "__init__.py")),
+                     "typing.io": object(), "cython_runtime": module("cython_runtime", None)})
+
+
 def test_every_file_the_r1_import_loads_is_bound() -> None:
     loaded = _json_out(_python(
         """
@@ -781,9 +1025,8 @@ def test_every_file_the_r1_import_loads_is_bound() -> None:
 
 
 def test_the_environment_manifest_reproduces_and_the_contract_is_sealed() -> None:
-    first = D.verify_environment()
-    second = D.verify_environment()
-    assert first == second and first["schema_version"] == D.MANIFEST_VERSION
+    (code, first), (again, second) = _launch(ROOT), _launch(ROOT)
+    assert code == again == 0 and first == second and first["schema_version"] == D.MANIFEST_VERSION
     body = {key: value for key, value in first.items() if key != "manifest_sha256"}
     assert first["manifest_sha256"] == _sha256(D._canonical(body))
     contract = D.drift_contract()

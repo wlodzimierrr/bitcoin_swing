@@ -86,12 +86,14 @@ _IDENTITY = {
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def hourly_cutoff(observation_time: datetime) -> datetime:
     """The hourly decision's receipt cutoff for one hour: V1's STOP_HOURLY decision."""
 
     return _v1.decision_time_for(C._utc(observation_time, "observation time"), _v1.STOP_HOURLY_CADENCE)
 
 
+@D.pinned
 def build_liquidation_revision(surface: Mapping[str, Any], *, revision: str) -> dict[str, Any]:
     """One captured revision of one hourly surface, named as V1's capture row names it."""
 
@@ -112,6 +114,7 @@ def build_liquidation_revision(surface: Mapping[str, Any], *, revision: str) -> 
     )
 
 
+@D.pinned
 def replay_liquidation_revision(record_sha256: str, resolver: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     """The revision and its hourly surface, replayed from the cited completeness evidence.
 
@@ -137,6 +140,7 @@ def replay_liquidation_revision(record_sha256: str, resolver: Any) -> tuple[dict
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def liquidation_scope_times(
     decision_time: datetime,
     *,
@@ -266,6 +270,7 @@ LIQUIDATION_ADAPTER = C.FamilyAdapter(
 COMPANION_ADAPTERS = {C.FAMILY_LIQUIDATIONS: LIQUIDATION_ADAPTER}  # the census takes no other (S4R2-2)
 
 
+@D.pinned
 def liquidation_census(
     *,
     plan: Mapping[str, Any],
@@ -293,6 +298,7 @@ def liquidation_census(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def hourly_liquidation_output(
     *,
     observation_time: datetime,
@@ -513,10 +519,12 @@ class DailyCutoffResolver:
     _records: tuple[tuple[str, Any], ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _RESOLVER_MINT:
             raise C.CaptureRefused("a daily-cutoff resolver comes only from daily_cutoff_resolver")
 
+    @D.pinned
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
         for sha, record in self._records:
             if sha == record_sha256:
@@ -532,11 +540,13 @@ class _SnapshotRecorder:
     """Serves the re-derived surfaces and the base's other records during
     construction, copying in each record read."""
 
+    @D.pinned
     def __init__(self, base: Any, surfaces: Mapping[str, Mapping[str, Any]]) -> None:
         self._base = base
         self._surfaces = surfaces
         self.read: dict[str, Any] = {}
 
+    @D.pinned
     def resolve(self, record_sha256: str, *, schema_version: str | None = None) -> dict[str, Any]:
         surface = self._surfaces.get(record_sha256)
         if surface is not None:
@@ -554,6 +564,7 @@ class _SnapshotRecorder:
         return copy.deepcopy(record)
 
 
+@D.pinned
 def daily_cutoff_resolver(
     base: Any,
     *,
@@ -589,6 +600,7 @@ def daily_cutoff_resolver(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def day_origin(day: date) -> datetime:
     """A day's origin: V1's STRATEGY_DAILY decision, five minutes after it closes."""
 
@@ -751,6 +763,7 @@ class FixedLiquidationDays:
     _records_json: tuple[str, ...]
     _mint: InitVar[object] = None
 
+    @D.pinned
     def __post_init__(self, _mint: object) -> None:
         if _mint is not _MINT:
             raise C.CaptureRefused("fixed liquidation days come only from fix_liquidation_days")
@@ -783,6 +796,7 @@ def fix_liquidation_days(
     )
 
 
+@D.pinned
 def liquidation_percentile(
     *,
     decision_time: datetime,
@@ -862,6 +876,7 @@ def liquidation_percentile(
     )
 
 
+@D.pinned
 def liquidation_contract() -> dict[str, Any]:
     return C._sealed(
         {

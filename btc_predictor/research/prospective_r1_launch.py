@@ -1,0 +1,118 @@
+"""POSTP1-001V2R1 stage 4b: the corpus process's launch (RR9, S4B-1, S4B-6).
+
+Run as ``python -P <root>/btc_predictor/research/prospective_r1_launch.py verify``.
+
+RR9 has the corpus process set ``decimal.DefaultContext`` to the frozen default before
+any owner is imported. Importing any module of the package runs the package's own
+``__init__``, which imports owners, so the pin cannot live inside an imported module.
+This file is run as the main script instead, and imports only the standard library
+until it has pinned:
+
+1. ``pin()`` sets ``decimal.DefaultContext`` and the current context to the frozen
+   parameters, and records that no first-party module was loaded when it did. A pin
+   with any first-party module already loaded refuses.
+2. Only then is R1 imported, from this file's own tree.
+3. ``verify_environment`` holds the process to its launch. ``__main__`` must be this
+   file, its pin record must show nothing first-party loaded at the pin, and the
+   parameters here must equal the verifier's frozen ones. Every loaded module must then
+   come from a bound file.
+
+Command ``verify`` prints the environment manifest as one JSON line and exits 0. A
+refusal prints ``{"refused": reason, "detail": ...}`` and exits 2.
+"""
+
+import decimal
+import json
+import sys
+from pathlib import Path
+
+PACKAGE = "btc_predictor"
+EXIT_REFUSED = 2
+PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"  # the verifier's DECIMAL_PIN_TOO_LATE, restated likewise
+
+# the verifier's FROZEN_DECIMAL_CONTEXT, restated because nothing first-party may load
+# before the pin; verify_environment refuses unless the two are equal
+FROZEN_DECIMAL_CONTEXT = {
+    "Emax": 999999,
+    "Emin": -999999,
+    "capitals": 1,
+    "clamp": 0,
+    "flags": (),
+    "prec": 28,
+    "rounding": "ROUND_HALF_EVEN",
+    "traps": ("DivisionByZero", "InvalidOperation", "Overflow"),
+}
+
+PIN_RECORD = None
+
+
+class LaunchRefused(RuntimeError):
+    """The pin came after a first-party import, or the command is unknown."""
+
+
+def _first_party_loaded():
+    return sorted(name for name in sys.modules if name == PACKAGE or name.startswith(PACKAGE + "."))
+
+
+def pin():
+    """Pin the Decimal default and the current context before any first-party import."""
+
+    global PIN_RECORD
+    loaded = _first_party_loaded()
+    if loaded:
+        raise LaunchRefused(f"first-party modules were imported before the Decimal pin: {loaded[:5]}")
+    frozen = FROZEN_DECIMAL_CONTEXT
+    traps = [getattr(decimal, name) for name in frozen["traps"]]
+    default = decimal.DefaultContext
+    default.prec = frozen["prec"]
+    default.rounding = frozen["rounding"]
+    default.Emin = frozen["Emin"]
+    default.Emax = frozen["Emax"]
+    default.capitals = frozen["capitals"]
+    default.clamp = frozen["clamp"]
+    default.clear_flags()
+    default.clear_traps()
+    for trap in traps:
+        default.traps[trap] = True
+    decimal.setcontext(
+        decimal.Context(
+            prec=frozen["prec"],
+            rounding=frozen["rounding"],
+            Emin=frozen["Emin"],
+            Emax=frozen["Emax"],
+            capitals=frozen["capitals"],
+            clamp=frozen["clamp"],
+            flags=[],
+            traps=traps,
+        )
+    )
+    PIN_RECORD = {"first_party_loaded": loaded}
+    return PIN_RECORD
+
+
+def main(argv):
+    try:
+        pin()
+    except LaunchRefused as refusal:
+        print(json.dumps({"detail": str(refusal), "refused": PIN_TOO_LATE}, sort_keys=True))
+        return EXIT_REFUSED
+    here = Path(__file__).resolve()
+    script_directory = here.parent
+    # the script's own directory is never an import root; the tree's root is the first
+    sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != script_directory]
+    sys.path.insert(0, str(here.parents[2]))
+    from btc_predictor.research import prospective_r1_drift as D
+
+    if list(argv) != ["verify"]:
+        raise LaunchRefused(f"unknown command {list(argv)}")
+    try:
+        manifest = D.verify_environment()
+    except D.DriftRefused as refusal:
+        print(json.dumps({"detail": refusal.detail, "refused": refusal.reason}, sort_keys=True))
+        return EXIT_REFUSED
+    print(json.dumps(manifest, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
