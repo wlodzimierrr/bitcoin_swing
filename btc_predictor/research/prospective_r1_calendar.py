@@ -146,9 +146,15 @@ class ClosureCalendar:
         first = first_publication_date(genesis)
         last = decision.date() - _DAY  # the endpoint precedes the decision's own date (Q2)
         floor = self._coverage_floor(head)
-        if last < floor or first < floor:  # the endpoint search or the history starts before the coverage (S4R2-4)
-            raise CalendarRefused(REASON_BEYOND_COVERAGE, f"{min(first, last).isoformat()} precedes the admissible coverage {floor.isoformat()}")
-        low = max(floor, min(first, last - _LONGEST * 2 * _DAY))
+        if last < floor:  # the endpoint search starts before the coverage (S4R2-4)
+            raise CalendarRefused(REASON_BEYOND_COVERAGE, f"{last.isoformat()} precedes the admissible coverage {floor.isoformat()}")
+        # the history from the epoch's first date: a weekend before the coverage needs no table and
+        # is never a session; an uncovered weekday refuses (S4R2-4)
+        uncovered = [first + offset * _DAY for offset in range(max(0, (floor - first).days))]
+        if any(day.weekday() < 5 for day in uncovered):
+            raise CalendarRefused(REASON_BEYOND_COVERAGE, f"{first.isoformat()} precedes the admissible coverage {floor.isoformat()}")
+        consult_from = max(first, floor)
+        low = max(floor, min(consult_from, last - _LONGEST * 2 * _DAY))
         while True:
             # walk over a range wide enough to hold the whole 20-session window; a walk
             # reaching below it would read unfetched dates as open, so it widens, but never
@@ -159,7 +165,7 @@ class ClosureCalendar:
             if low <= floor:
                 raise CalendarRefused(REASON_BEYOND_COVERAGE, f"the 20-session window before {last.isoformat()} reaches past {floor.isoformat()}")
             low = max(floor, low - (last - low))
-        consulted_start = min(sessions[0], first)
+        consulted_start = min(sessions[0], consult_from)
         # the exact consulted range binds its own version and must reproduce the walk
         release, rows = self._consult(head, consulted_start, last)
         _refuse_disagreement(rows, sessions[0], last)  # the window walk and the endpoint search only (S4R2-3)

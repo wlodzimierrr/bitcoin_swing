@@ -360,7 +360,10 @@ def _publication_days(
     calendar.check_chain(chain)  # Q51, S4R2-1, S4R3-1
     floor = chain.genesis_cutoff - C.RECEIPT_INTERVAL  # the instant rule's open lower bound (Q32)
     partial = any(
-        sha in publication and slot.date() == floor.date() and C.instant_in_epoch(slot, chain.genesis_cutoff)
+        sha in publication
+        and slot.date() == floor.date()
+        and C.instant_in_epoch(slot, chain.genesis_cutoff)
+        and slot <= decision  # within the scope's examination bound, never a future record (Q52, S4R7-1)
         for sha, slot in declared_slots
     )
     first, last = floor.date() + (timedelta(0) if partial else timedelta(days=1)), decision.date()

@@ -1531,3 +1531,40 @@ def test_s4r6_1_an_empty_partial_first_date_adds_no_coverage_dependence() -> Non
     refused = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=K.genesis_calendar(), **world)
     assert refused.refusal == K.REASON_BEYOND_COVERAGE and refused.census.scope.outcome == C.SCOPE_MISSING_INPUT
     assert set(world["attempts"]) <= set(refused.census.out_of_scope_attempts)
+
+
+def test_s4r7_1_a_future_record_on_the_partial_date_never_widens_the_consultation() -> None:
+    """Genesis and decision at 2022-12-31 08:05: a VIX record dated 09:00, committed now, lies
+    after the decision; it is audited out of scope and the valid SOPR hour is selected."""
+
+    genesis = decision = datetime(2022, 12, 31, 8, 5, tzinfo=UTC)
+    hourly_sopr = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 3600, "phase_seconds": 0}
+    plan = _plan("future-partial", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION), (C.FAMILY_GENERIC, SOPR_ID, hourly_sopr))
+    sopr = S.build_row_record(C.FAMILY_GENERIC, _generic(SOPR_ID, datetime(2022, 12, 31, 8, tzinfo=UTC), "1", available=decision))
+    future = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2022, 12, 31, 9, tzinfo=UTC), "20",
+                                                           available=datetime(2022, 12, 31, 9, tzinfo=UTC)))
+    world = _world(plan, [(C.FAMILY_GENERIC, sopr, decision), (C.FAMILY_GENERIC, future, decision)], genesis=genesis, head=decision)
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=K.genesis_calendar(), **world)
+    assert selection.census.scope.outcome == C.SCOPE_SELECTED and selection.refusal is None
+    assert selection.census.selected_native_sha256s == (sopr["record_sha256"],)
+    attempt = next(a for a, att in world["attempts"].items() if att["native_record_sha256"] == future["record_sha256"])
+    assert attempt in selection.census.out_of_scope_attempts
+
+
+def test_an_epoch_beginning_at_the_coverage_start_walks_without_its_uncovered_weekend() -> None:
+    """A genesis at 2023-01-01 00:05: the epoch's first publication date is 2022-12-31, a
+    Saturday before T2, never a session and needing no table. A walk T2 covers succeeds; a
+    window reaching an uncovered weekday still refuses."""
+
+    genesis = datetime(2023, 1, 1, 0, 5, tzinfo=UTC)
+    decision = datetime(2023, 2, 15, 0, 5, tzinfo=UTC)
+    walk = K.genesis_calendar().walk(_receipt(decision, genesis=genesis), decision)
+    assert walk["history_from"] == "2022-12-31" and walk["consulted_start"] == "2023-01-01"
+    assert K.history_sessions(walk)[0] == date(2023, 1, 3)  # 2023-01-02 is T2's New Year closure
+    early = datetime(2023, 1, 20, 0, 5, tzinfo=UTC)
+    with pytest.raises(K.CalendarRefused):
+        K.genesis_calendar().walk(_receipt(early, genesis=genesis), early)
+    weekday_genesis = datetime(2022, 12, 31, 0, 5, tzinfo=UTC)  # first date 2022-12-30, a Friday before T2
+    with pytest.raises(K.CalendarRefused) as refused:
+        K.genesis_calendar().walk(_receipt(decision, genesis=weekday_genesis), decision)
+    assert refused.value.reason == K.REASON_BEYOND_COVERAGE
