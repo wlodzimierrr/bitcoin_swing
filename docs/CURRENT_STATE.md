@@ -2118,8 +2118,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     146 stage-4b tests, and 652 passed. Re-review 2 FAILED (NR2-1..NR2-2 P1,
     NR2-3 P2, NR2-4 P3): a table's name and module-level callables escape
     the values, and the bootstrap runs before it is verified, with one
-    boundary question. **Next:** the owner's ruling on the bootstrap, then
-    the fixes.
+    boundary question. Owner ruling Q55 (2026-12-28): a named trusted
+    bootstrap, made up of the interpreter and its startup standard library,
+    the launcher's and verifier's early standard-library imports, the
+    launcher and the verifier. Each is bound and checked before any evidence
+    exists. **Next:** the fixes, then re-review 3.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
