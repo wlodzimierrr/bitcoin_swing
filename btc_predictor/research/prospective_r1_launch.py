@@ -14,8 +14,10 @@ until it has pinned:
 1. ``pin()`` sets ``decimal.DefaultContext`` and the current context to the frozen
    parameters, and records that no first-party module was loaded when it did. A pin
    with any first-party module already loaded refuses.
-2. Only then is R1 imported, from this file's own tree, and the import guard installed
-   first on ``sys.meta_path``: every later import is admitted only from a bound file.
+2. Only then is the verifier loaded, by its own file (it imports only the standard library),
+   and its import guard installed first on ``sys.meta_path``, once the runtime matches the
+   frozen one: every later import, the package roots' included, is admitted only from a bound
+   file.
 3. ``verify_environment`` holds the process to its launch. ``__main__`` must be this
    file, its pin record must show nothing first-party loaded at the pin, and the
    parameters here must equal the verifier's frozen ones. Every loaded module must then
@@ -26,6 +28,7 @@ refusal prints ``{"refused": reason, "detail": ...}`` and exits 2.
 """
 
 import decimal
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -33,6 +36,7 @@ from pathlib import Path
 PACKAGE = "btc_predictor"
 EXIT_REFUSED = 2
 PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"  # the verifier's DECIMAL_PIN_TOO_LATE, restated likewise
+NO_BYTECODE = "/dev/null/prospective-r1-no-bytecode"  # a directory that cannot exist
 
 # the verifier's FROZEN_DECIMAL_CONTEXT, restated because nothing first-party may load
 # before the pin; verify_environment refuses unless the two are equal
@@ -100,17 +104,29 @@ def main(argv):
     except LaunchRefused as refusal:
         print(json.dumps({"detail": str(refusal), "refused": PIN_TOO_LATE}, sort_keys=True))
         return EXIT_REFUSED
+    # every module imported from here on compiles from its bound source: no bytecode cache is read,
+    # since a cache whose recorded time and size match a changed source would load its old code
+    sys.pycache_prefix = NO_BYTECODE
     here = Path(__file__).resolve()
     script_directory = here.parent
     # the script's own directory is never an import root; the tree's root is the first
+    # the interpreter's own entries first, so no file in the tree can stand for a standard-library
+    # module, then the tree's root, then the venv's site-packages
     sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != script_directory]
-    sys.path.insert(0, str(here.parents[2]))
+    sys.path.append(str(here.parents[2]))
     # -S ran no site module, so the venv's own site-packages is added here, after the pin, with no
     # .pth file processed; the venv's directory holds the interpreter's link and pyvenv.cfg
     venv = Path(sys.executable).parent.parent
     version = sys.implementation.cache_tag.removeprefix("cpython-")
     sys.path.append(str(venv / "lib" / f"python{version[0]}.{version[1:]}" / "site-packages"))
-    from btc_predictor.research import prospective_r1_drift as D
+    # NR1-3: the verifier imports only the standard library, so it is loaded by its own file,
+    # under its own name, before any package root runs; its guard then stands first on the meta
+    # path before anything first-party or third-party is imported
+    name = "btc_predictor.research.prospective_r1_drift"
+    spec = importlib.util.spec_from_file_location(name, here.parent / "prospective_r1_drift.py")
+    D = importlib.util.module_from_spec(spec)
+    sys.modules[name] = D
+    spec.loader.exec_module(D)
 
     if list(argv) != ["verify"]:
         raise LaunchRefused(f"unknown command {list(argv)}")

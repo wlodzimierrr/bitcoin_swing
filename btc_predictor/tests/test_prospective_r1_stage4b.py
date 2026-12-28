@@ -619,7 +619,7 @@ def test_the_frozen_context_is_the_interpreter_default_and_the_owner_contexts_ar
 def _rule_callables() -> set[str]:
     """Every public R1 callable by the pinning rule, read here independently of the verifier."""
 
-    names = set()
+    names = {f"{D.VERIFIER_MODULE}.drift_contract"}  # the verifier's one owner invocation (NR1-4)
     for module in D.R1_MODULES:
         if module in (D.VERIFIER_MODULE, D.LAUNCHER_MODULE):
             continue
@@ -727,9 +727,18 @@ def test_the_pin_checks_hold_on_an_exceptional_exit_and_at_every_nested_boundary
 
     info = _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(changes_then_raises))
     assert isinstance(info.__context__, ValueError)
-    # a nested call that leaves its scope's context changed refuses at its own exit
+    # a nested call that leaves its scope's context changed refuses at its own exit: the outer body
+    # restores the context before its own exit, so only the inner exit check can refuse (NR1-5)
     leaves_changed = D.pinned(lambda: setattr(decimal.getcontext(), "prec", 9))
-    _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(lambda: leaves_changed()))
+
+    def restores_after_the_nested_call():
+        context = decimal.getcontext()
+        try:
+            leaves_changed()
+        finally:
+            context.prec = 28
+
+    _refused(D.DECIMAL_SCOPE_CHANGED, D.pinned(restores_after_the_nested_call))
     # a nested call entered while the default is changed refuses at its entry
     inner = D.pinned(lambda: "entered")
 
@@ -1175,24 +1184,69 @@ def test_the_guard_is_installed_only_on_the_frozen_runtime_and_checks_its_root(m
         sys.meta_path[:] = original
 
 
-def test_a_refusal_while_installing_the_guard_is_the_launchers_own(tmp_path: Path) -> None:
-    # N7: a runtime refusal at installation is a JSON refusal with exit code 2
+def test_a_refusal_while_installing_the_guard_is_the_launchers_own_and_precedes_any_package_root(tmp_path: Path) -> None:
+    # N7: a runtime refusal at installation is a JSON refusal with exit code 2; N2, NR1-3, NR1-5:
+    # it comes before the package's own root runs, so before anything first- or third-party
     root = _package_copy(tmp_path)
+    marker = tmp_path / "root_ran"
     _edit(root, "btc_predictor/research/prospective_r1_drift.py", '    "sqlite_version": "3.53.1",\n', '    "sqlite_version": "0",\n')
+    (root / "btc_predictor" / "__init__.py").write_text(f"open({str(marker)!r}, 'w').close()\n" + (root / "btc_predictor" / "__init__.py").read_text())
     code, refused = _launch(root)
     assert code == 2 and refused["refused"] == D.RUNTIME_MISMATCH and "sqlite_version" in refused["detail"]
+    assert not marker.exists()
+
+
+def test_the_values_are_checked_before_any_r1_module_is_imported(tmp_path: Path) -> None:
+    # NR1-3: a changed closure value refuses once the closure is imported, before R1's import runs
+    # every bound file is unchanged, so the digests pass; the verifier's frozen value for one
+    # module differs, and an R1 module would leave a marker if it were imported
+    root = _package_copy(tmp_path)
+    marker = tmp_path / "r1_ran"
+    frozen = D.VALUES_SHA256["btc_predictor.signals.trim"]
+    _edit(root, "btc_predictor/research/prospective_r1_drift.py", frozen, "0" * 64)
+    _edit(root, "btc_predictor/research/prospective_r1_sql.py", "SQL_PROJECTION_VERSION = ",
+          f"open({str(marker)!r}, 'w').close()\nSQL_PROJECTION_VERSION = ")
+    code, refused = _launch(root)
+    assert code == 2 and refused["refused"] == D.VALUES_CHANGED and "btc_predictor.signals.trim" in refused["detail"]
+    assert not marker.exists()
+
+
+def test_the_launch_compiles_every_module_from_its_source_never_a_cache(tmp_path: Path) -> None:
+    import importlib._bootstrap_external as bootstrap
+
+    # a cache whose recorded time and size match the source, holding other code: an ordinary
+    # import loads it; the launch, which reads no cache, compiles the source and binds
+    root = _package_copy(tmp_path)
+    source = root / "btc_predictor/signals/trim.py"
+    stat = source.stat()
+    altered = compile(source.read_text().replace('TRIM_ACTION = "TRIM"', 'TRIM_ACTION = "STALE"'), str(source), "exec")
+    cache = source.parent / "__pycache__" / f"trim.{sys.implementation.cache_tag}.pyc"
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_bytes(bootstrap._code_to_timestamp_pyc(altered, int(stat.st_mtime), stat.st_size))
+    site = str(Path(sys.executable).parent.parent / "lib" / f"python{sys.version_info[0]}.{sys.version_info[1]}" / "site-packages")
+    clean = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    control = subprocess.run([sys.executable, "-I", "-S", "-c", f"import sys; sys.path[:0] = [{str(root)!r}, {site!r}]; "
+                              "import btc_predictor.signals.trim as t; print(t.TRIM_ACTION)"],
+                             cwd=root, env=clean, capture_output=True, text=True, timeout=600)
+    assert control.stdout.strip() == "STALE"  # the control: an ordinary import reads the cache
+    code, manifest = _launch(root)
+    assert code == 0 and "manifest_sha256" in manifest  # the launch compiled trim from its source
 
 
 def test_an_unbound_import_in_the_launched_process_is_refused_by_the_installed_guard(tmp_path: Path) -> None:
-    # N8: through the installed guard, not its method alone: an R1 module of the copy imports a
-    # first-party module outside the closure, which the guard refuses before it runs
+    # N8: through the installed guard in a launched process: a file at the tree's root stands for
+    # a third-party module the closure imports; no bound file changed, so only the guard can stop it
     root = _package_copy(tmp_path)
     marker = tmp_path / "ran"
-    (root / "btc_predictor" / "review_probe.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
-    _edit(root, "btc_predictor/research/prospective_r1_sql.py", "SQL_PROJECTION_VERSION = ", "import btc_predictor.review_probe  # noqa\nSQL_PROJECTION_VERSION = ")
+    (root / "typing_extensions.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
     code, refused = _launch(root)
-    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and "btc_predictor.review_probe" in refused["detail"]
+    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and "typing_extensions" in refused["detail"]
     assert not marker.exists()  # refused before it ran
+    # and a file at the root never stands for a standard-library module the verifier imports
+    (root / "typing_extensions.py").unlink()
+    (root / "csv.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    code, manifest = _launch(root)
+    assert code == 0 and not marker.exists()
 
 
 def test_the_guard_is_frozen_and_checked_by_class_method_and_bound_set(monkeypatch) -> None:
@@ -1337,6 +1391,20 @@ def test_the_values_are_bound_in_the_launched_process_and_a_changed_value_refuse
     assert "btc_predictor.features.rolling" in info.detail
 
 
+def test_a_changed_table_definition_in_memory_refuses(monkeypatch) -> None:
+    from btc_predictor.db import raw
+
+    # NR1-1: a table's columns, types, precision and scale are material values
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    column_type = raw.funding_rates.c.funding_rate.type
+    assert (column_type.precision, column_type.scale) == (38, 18)
+    monkeypatch.setattr(column_type, "scale", 6)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+    form = D._canonical_value(raw.funding_rates, ROOT)
+    assert form[0] == "sqlalchemy.Table" and any("scale=6" in column[1] for column in form[3])
+
+
 def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tmp_path: Path) -> None:
     form = D._canonical_value
     assert form(0.1, ROOT) != form(0.1 + 1e-17, ROOT) or 0.1 == 0.1 + 1e-17
@@ -1346,6 +1414,20 @@ def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tm
     assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", "btc_predictor/x.toml"]
     assert form(tmp_path / "btc_predictor" / "x.toml", tmp_path) == form(ROOT / "btc_predictor" / "x.toml", ROOT)
     assert form(object(), ROOT) == ["opaque", "builtins.object"]
+    # NR1-2: independent of the ambient context, exact by kind, and refusing rather than collapsing
+    plain = form(Decimal("1E+5"), ROOT)
+    with decimal.localcontext(decimal.Context(capitals=0)):
+        assert form(Decimal("1E+5"), ROOT) == plain
+    import re
+
+    assert form(re.compile("61"), ROOT) != form(re.compile(b"a"), ROOT)
+    nested: list = []
+    for _ in range(40):
+        nested = [nested]
+    _refused(D.VALUES_CHANGED, form, nested, ROOT)
+    from sqlalchemy.sql.elements import quoted_name
+
+    assert form(quoted_name("x", None), ROOT) != form("x", ROOT)
 
 
 def test_the_environment_manifest_reproduces_and_the_contract_is_sealed() -> None:
