@@ -2088,8 +2088,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     and RECORD byte digests. There are 89 stage-4b tests, and 595 passed across
     stages 1-4b. Re-review 1 FAILED (S4B-R1-1..S4B-R1-3 P1; no owner
     questions): a context replaced inside a pin, a name-trusted Cython
-    exception, and aliased or reflective reference forms. **Next:** the
-    fixes, then re-review 2.
+    exception, and aliased or reflective reference forms. The fixes are
+    `afeba6e`: the pin holds its own context object, the census judges modules
+    by provenance, a launch is the launcher itself, and every dynamic
+    resolution in R1 is a frozen site, with R1's imports frozen. There are 111
+    stage-4b tests, and 617 passed. **Next:** re-review 2.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
