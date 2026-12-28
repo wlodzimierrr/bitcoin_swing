@@ -2070,7 +2070,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Re-review 4 FAILED on one P2 (S4R5-1, the epoch's first partial date).
     The fix is `19545a2` (65 stage-4 tests; 503 passed). Re-review 5 FAILED on
     one P2 regression (S4R6-1, an empty uncovered first date). The fix is
-    `453d2e7` (66 stage-4 tests; 504 passed). **Next:** re-review 6, then
+    `453d2e7` (66 stage-4 tests; 504 passed). Re-review 6 FAILED on one P2
+    (S4R7-1, a future declared slot). **Next:** the fix, re-review 7, then
     stage 4b.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
