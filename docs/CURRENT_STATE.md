@@ -2082,7 +2082,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Its focused review FAILED (S4B-1..S4B-4 P1, S4B-5..S4B-6 P2; no owner
     questions): module origin in the runtime, aliased dynamic imports, the
     trace's immediate-caller rule, the unpinned census, RECORD text digests,
-    and the pin's ordering. **Next:** the fixes, then re-review 1.
+    and the pin's ordering. The fixes are `a6ebcb7`: a launcher for the corpus
+    process with a census of every loaded module, frozen machinery sites, the
+    trace's nearest first-party frame, every public R1 callable pinned (192),
+    and RECORD byte digests. There are 89 stage-4b tests, and 595 passed across
+    stages 1-4b. **Next:** re-review 1.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
