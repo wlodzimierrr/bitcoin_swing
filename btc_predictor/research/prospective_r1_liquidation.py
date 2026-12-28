@@ -48,6 +48,7 @@ from typing import Any, Mapping, Sequence
 from btc_predictor.features import volatility as _volatility
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_source_integrity as _source_integrity
 
 LIQUIDATION_REVISION_VERSION = C.LIQUIDATION_REVISION_SCHEMA_VERSION  # registered in the capture contract
@@ -412,6 +413,7 @@ def _sources_reader(
     return read
 
 
+@D.pinned
 def rederive_daily_cutoff_surface(
     derivation: Mapping[str, Any],
     resolver: Any,
@@ -595,6 +597,7 @@ def day_origin(day: date) -> datetime:
     return _v1.decision_time_for(datetime.combine(day, time.min, tzinfo=UTC), _v1.STRATEGY_DAILY_CADENCE)
 
 
+@D.pinned
 def derive_liquidation_day(
     *,
     day: date,
@@ -679,6 +682,7 @@ def _check_day_receipt(sealed: Mapping[str, Any], origin: datetime, chain: C.Ver
         raise C.CaptureRefused("a liquidation day is not bound to the authorized receipt at its origin")
 
 
+@D.pinned
 def verify_liquidation_day(
     record: Mapping[str, Any],
     *,
@@ -756,6 +760,7 @@ class FixedLiquidationDays:
         return tuple(json.loads(text) for text in self._records_json)
 
 
+@D.pinned
 def fix_liquidation_days(
     records: Sequence[Mapping[str, Any]],
     *,

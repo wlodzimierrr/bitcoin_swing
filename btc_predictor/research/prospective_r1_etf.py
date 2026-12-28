@@ -56,6 +56,7 @@ from btc_predictor.features.flow import EtfFlowFeatureResult
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_calendar as K
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_sql as S
 
 ROSTER_VERSION = "PROSPECTIVE_ETF_ROSTER_V1"
@@ -521,6 +522,7 @@ def origin(session: date) -> datetime:
     return _v1.decision_time_for(_midnight(session), _v1.STRATEGY_DAILY_CADENCE)
 
 
+@D.pinned
 def derive_etf_decision(
     *,
     decision_time: datetime,
@@ -618,6 +620,7 @@ def _check_receipt(sealed: Mapping[str, Any], decision: datetime, chain: C.Verif
         raise C.CaptureRefused("an ETF decision record is not bound to the authorized receipt at its decision")
 
 
+@D.pinned
 def verify_etf_decision(
     record: Mapping[str, Any],
     *,
@@ -664,6 +667,7 @@ class FixedEtfDecisions:
         return tuple(json.loads(text) for text in self._records_json)
 
 
+@D.pinned
 def fix_etf_decisions(
     records: Sequence[Mapping[str, Any]],
     *,
@@ -698,6 +702,7 @@ def _first_daily(genesis: datetime) -> datetime:
     return first if first >= genesis else first + _DAY
 
 
+@D.pinned
 def read_publication_days(
     *,
     decision_time: datetime,

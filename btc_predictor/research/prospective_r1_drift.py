@@ -1,0 +1,1573 @@
+"""POSTP1-001V2R1 stage 4b: the drift inventory, the runtime binding and Decimal pinning.
+
+Design references: Q4 and DR6 (the drift check binds the certified V1 tree ``946e393``
+and the scientific closure), RR7 (the entry points, mixed modules taken whole, the
+mutation controls), R2-7 (an enumerated inventory checked by a trace, and a reviewed
+table of every difference), R3-7 (the runtime binding), and DR8 and RR9 (one frozen
+Decimal context, the owner-local contexts verified at construction and replay).
+
+- **The reference inventory** (R2-7) is the frozen set of first-party names R1's
+  modules reference outside R1: each ``from <owner> import name`` and each attribute of
+  an owner module imported under an alias. A static scan of R1's own modules must find
+  exactly that set. A reference form the scan cannot enumerate (a plain import of a
+  first-party module, a relative or star import, an owner module used other than by
+  attribute, an owner attribute written, an owner module reached through another R1
+  module, or dynamic code) refuses; the one dynamic import, the census's companion
+  lookup, is frozen by site and may only load R1 modules.
+- **The closure** (Q4, RR7) is the static first-party import closure of R1's modules:
+  every ``btc_predictor`` module any of them imports, recursively, at any level of the
+  file, with each package whose ``__init__`` the import runs. R1's own modules are
+  anchored separately, by their own hashes at the freeze. A module is taken whole, so a
+  mixed module (the V1 corpus with its selectors, the raw table definitions) is bound
+  in full. The closure is frozen and the scan must reproduce it.
+- **The drift table** (R2-7): every closure file, and every bound configuration file,
+  is compared with its bytes in ``946e393``. A file that differs, or did not exist
+  there, must be listed in the reviewed table with its current digest, as not material
+  with its reason or as material with the ticket that authorized it. An unlisted
+  difference refuses, and so does a listed file whose digest moved.
+- **The loaded tree**: every loaded closure and R1 module must have been loaded from
+  its bound source file by the standard source loader, and every inventory name must
+  resolve to an object defined in the closure.
+- **The runtime** (R3-7): the interpreter by its real path, its SHA-256, ``sys.version``
+  and its standard library's tree digest; the ``decimal`` implementation; NumPy, SciPy
+  and SQLAlchemy, and every other distribution the closure loads, by version and the
+  digest of its ``RECORD``, with every file ``RECORD`` lists with a hash verified
+  against it and each loaded top-level module served from its own distribution; the
+  site-packages startup hooks; and SQLite's library version. Any mismatch refuses.
+- **Decimal** (DR8, RR9): one frozen context, the interpreter default's own parameters.
+  ``decimal.DefaultContext`` must hold it, because every owner context built at call
+  time (``Context(prec=N)``) takes its other parameters from it. The two owner-local
+  contexts built at import, the V1 corpus's and source integrity's, are verified
+  against their frozen full parameters, and no other context may exist at module level
+  in the loaded tree. R1's construction and replay entry points run inside the frozen
+  context, so an ambient change cannot reach an owner invocation, and they refuse when
+  the default or an owner-local context has changed. The corpus process pins the
+  default before any owner holding a context is imported: this module imports only the
+  standard library, and the package roots it loads hold no Decimal state.
+- **The trace** (R2-7): the acceptance demonstration's calls from R1 into first-party
+  code stay inside the inventory: a function by its inventory name, a method by its
+  class's module, which must be an inventory module.
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import contextlib
+import csv
+import decimal
+import functools
+import hashlib
+import importlib
+import importlib.machinery
+import importlib.metadata
+import inspect
+import io
+import json
+import os
+import sys
+import sysconfig
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any, TypeVar
+
+DRIFT_CONTRACT_VERSION = "PROSPECTIVE_R1_DRIFT_RUNTIME_DECIMAL_V1"
+MANIFEST_VERSION = "PROSPECTIVE_R1_ENVIRONMENT_MANIFEST_V1"
+
+BASELINE_COMMIT = "946e393b9750aa775054ac49316c4e5465152966"
+PACKAGE = "btc_predictor"
+TEST_PACKAGE = "btc_predictor.tests"
+
+CHANGE_MODIFIED = "MODIFIED"
+CHANGE_ADDED = "ADDED"
+NOT_MATERIAL = "NOT_MATERIAL"
+MATERIAL = "MATERIAL"
+
+# refusal reasons (DR8: each refusal test asserts its exact reason)
+R1_MODULE_SET_CHANGED = "DRIFT_R1_MODULE_SET_CHANGED"
+REFERENCE_FORM_UNSUPPORTED = "DRIFT_REFERENCE_FORM_UNSUPPORTED"
+REFERENCE_INVENTORY_CHANGED = "DRIFT_REFERENCE_INVENTORY_CHANGED"
+ENTRY_POINT_UNRESOLVED = "DRIFT_ENTRY_POINT_UNRESOLVED"
+CLOSURE_CHANGED = "DRIFT_CLOSURE_CHANGED"
+FILE_MISSING = "DRIFT_FILE_MISSING"
+UNLISTED_DIFFERENCE = "DRIFT_UNLISTED_DIFFERENCE"
+MODULE_ORIGIN = "DRIFT_MODULE_ORIGIN"
+TRACE_OUTSIDE_INVENTORY = "DRIFT_TRACE_OUTSIDE_INVENTORY"
+RUNTIME_MISMATCH = "RUNTIME_MISMATCH"
+RUNTIME_RECORD_MISMATCH = "RUNTIME_RECORD_FILE_MISMATCH"
+DECIMAL_DEFAULT_CHANGED = "DECIMAL_DEFAULT_CONTEXT_CHANGED"
+DECIMAL_OWNER_CONTEXT_CHANGED = "DECIMAL_OWNER_CONTEXT_CHANGED"
+DECIMAL_PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"
+REFUSAL_REASONS = (
+    R1_MODULE_SET_CHANGED,
+    REFERENCE_FORM_UNSUPPORTED,
+    REFERENCE_INVENTORY_CHANGED,
+    ENTRY_POINT_UNRESOLVED,
+    CLOSURE_CHANGED,
+    FILE_MISSING,
+    UNLISTED_DIFFERENCE,
+    MODULE_ORIGIN,
+    TRACE_OUTSIDE_INVENTORY,
+    RUNTIME_MISMATCH,
+    RUNTIME_RECORD_MISMATCH,
+    DECIMAL_DEFAULT_CHANGED,
+    DECIMAL_OWNER_CONTEXT_CHANGED,
+    DECIMAL_PIN_TOO_LATE,
+)
+
+
+class DriftRefused(ValueError):
+    """The bound environment differs from the frozen one; ``reason`` names how."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        if reason not in REFUSAL_REASONS:
+            raise ValueError(f"unknown drift refusal reason {reason!r}")
+        self.reason = reason
+        self.detail = detail
+        super().__init__(f"{reason}: {detail}")
+
+
+# ---------------------------------------------------------------------------
+# R1's own modules, anchored separately by their own hashes at the freeze
+# ---------------------------------------------------------------------------
+
+R1_PREFIX = "btc_predictor.research.prospective_r1_"
+R1_MODULES: tuple[str, ...] = (
+    "btc_predictor.research.prospective_r1_bars",
+    "btc_predictor.research.prospective_r1_calendar",
+    "btc_predictor.research.prospective_r1_capture",
+    "btc_predictor.research.prospective_r1_chronology",
+    "btc_predictor.research.prospective_r1_composition",
+    "btc_predictor.research.prospective_r1_drift",
+    "btc_predictor.research.prospective_r1_etf",
+    "btc_predictor.research.prospective_r1_ledger",
+    "btc_predictor.research.prospective_r1_liquidation",
+    "btc_predictor.research.prospective_r1_reference",
+    "btc_predictor.research.prospective_r1_sql",
+)
+# the one dynamic import in R1: the census's companion lookup, by its frozen module paths
+DYNAMIC_IMPORT_SITES: tuple[tuple[str, str], ...] = (
+    ("btc_predictor.research.prospective_r1_capture", "companion_adapter"),
+)
+_DYNAMIC_NAMES = frozenset({"__import__", "compile", "eval", "exec", "globals", "vars"})
+# this module is the verifier: it looks modules up by name to inspect them and invokes no
+# owner, so the dynamic-code rules do not apply to it; the import rules do
+VERIFIER_MODULE = "btc_predictor.research.prospective_r1_drift"
+
+MIXED_MODULE_RULE = (
+    "a module is bound whole by its file digest: a module that mixes scientific owners with "
+    "other code, such as the V1 corpus with its selectors or the raw table definitions, is "
+    "taken whole, never split by function"
+)
+TRACE_RULE = (
+    "each call from an R1 frame into first-party code outside R1 and the tests is inside the "
+    "inventory: a function by its inventory name, as written or as defined; a method of an inventory "
+    "class, or of a class an inventory module defines; and a dataclass-generated method in an "
+    "inventory module, an inventory function's or class's defining module counting as one"
+)
+
+
+def package_root() -> Path:
+    """The directory holding the ``btc_predictor`` package this module was loaded from."""
+
+    return Path(__file__).resolve().parents[2]
+
+
+def _first_party(name: str | None) -> bool:
+    return bool(name) and (name == PACKAGE or name.startswith(PACKAGE + "."))  # type: ignore[union-attr]
+
+
+def _resolve(root: Path, name: str) -> str | None:
+    """A first-party module's file, relative to ``root``: a package before a module, as the finder does."""
+
+    base = name.replace(".", "/")
+    if (root / base / "__init__.py").is_file():
+        return f"{base}/__init__.py"
+    if (root / f"{base}.py").is_file():
+        return f"{base}.py"
+    return None
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _file_sha256(root: Path, path: str) -> str:
+    target = root / path
+    if not target.is_file():
+        raise DriftRefused(FILE_MISSING, f"{path} is not a file under {root}")
+    return _sha256(target.read_bytes())
+
+
+def _parse(root: Path, name: str) -> tuple[str, ast.Module]:
+    path = _resolve(root, name)
+    if path is None:
+        raise DriftRefused(FILE_MISSING, f"{name} has no source file under {root}")
+    return path, ast.parse((root / path).read_bytes(), filename=path)
+
+
+def check_r1_modules(root: Path | None = None) -> None:
+    root = root or package_root()
+    found = tuple(
+        sorted(f"btc_predictor.research.{path.stem}" for path in (root / "btc_predictor" / "research").glob("prospective_r1_*.py"))
+    )
+    if found != R1_MODULES:
+        raise DriftRefused(R1_MODULE_SET_CHANGED, f"the R1 modules are {found}, not the frozen {R1_MODULES}")
+
+
+# ---------------------------------------------------------------------------
+# The reference inventory (R2-7)
+# ---------------------------------------------------------------------------
+
+
+def _unsupported(module: str, node: ast.AST, what: str) -> DriftRefused:
+    return DriftRefused(REFERENCE_FORM_UNSUPPORTED, f"{module} line {getattr(node, 'lineno', '?')}: {what}")
+
+
+def _function_spans(tree: ast.Module) -> list[tuple[int, int, str]]:
+    spans = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            spans.append((node.lineno, node.end_lineno or node.lineno, node.name))
+    return spans
+
+
+def _enclosing_function(spans: list[tuple[int, int, str]], line: int) -> str | None:
+    inner = [span for span in spans if span[0] <= line <= span[1]]
+    return min(inner, key=lambda span: span[1] - span[0])[2] if inner else None
+
+
+def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """The first-party names outside R1 that R1's modules reference, by module (R2-7)."""
+
+    root = root or package_root()
+    check_r1_modules(root)
+    r1 = frozenset(R1_MODULES)
+    trees = {name: _parse(root, name)[1] for name in R1_MODULES}
+    references: dict[str, set[str]] = {}
+    owner_aliases: dict[str, dict[str, str]] = {}
+    r1_aliases: dict[str, dict[str, str]] = {}
+    for name, tree in trees.items():
+        owners: dict[str, str] = {}
+        ours: dict[str, str] = {}
+        spans = _function_spans(tree)
+        verifier = name == VERIFIER_MODULE
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if _first_party(alias.name):
+                        raise _unsupported(name, node, f"a plain import of {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    raise _unsupported(name, node, "a relative import")
+                module = node.module or ""
+                if not _first_party(module):
+                    continue
+                for alias in node.names:
+                    if alias.name == "*":
+                        raise _unsupported(name, node, f"a star import from {module}")
+                    full = f"{module}.{alias.name}"
+                    local = alias.asname or alias.name
+                    if full in r1:
+                        ours[local] = full
+                    elif module in r1:
+                        continue  # a name of R1's own
+                    elif _resolve(root, full) is not None:
+                        owners[local] = full
+                    else:
+                        references.setdefault(module, set()).add(alias.name)
+            elif isinstance(node, ast.Call) and not verifier:
+                func = node.func
+                if isinstance(func, ast.Name) and func.id in _DYNAMIC_NAMES:
+                    raise _unsupported(name, node, f"dynamic code ({func.id})")
+                if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "importlib":
+                    site = (name, _enclosing_function(spans, node.lineno))
+                    if func.attr != "import_module" or site not in DYNAMIC_IMPORT_SITES:
+                        raise _unsupported(name, node, f"a dynamic import outside the frozen sites ({func.attr})")
+            elif not verifier and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "sys" and node.attr == "modules":
+                raise _unsupported(name, node, "a module looked up in sys.modules")
+        owner_aliases[name] = owners
+        r1_aliases[name] = ours
+    for name, tree in trees.items():
+        owners = owner_aliases[name]
+        ours = r1_aliases[name]
+        used: set[int] = set()
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
+                continue
+            base = node.value.id
+            if base in owners:
+                if not isinstance(node.ctx, ast.Load):
+                    raise _unsupported(name, node, f"an owner attribute written ({base}.{node.attr})")
+                references.setdefault(owners[base], set()).add(node.attr)
+                used.add(id(node.value))
+            elif base in ours and node.attr in owner_aliases.get(ours[base], {}):
+                raise _unsupported(name, node, f"an owner module reached through {ours[base]} ({base}.{node.attr})")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in owners and id(node) not in used:
+                raise _unsupported(name, node, f"the owner module {owners[node.id]} used other than by attribute")
+    return {module: tuple(sorted(names)) for module, names in sorted(references.items())}
+
+
+def check_inventory(root: Path | None = None) -> None:
+    found = scan_references(root)
+    if found != REFERENCE_INVENTORY:
+        added = sorted((m, n) for m, names in found.items() for n in names if n not in REFERENCE_INVENTORY.get(m, ()))
+        removed = sorted((m, n) for m, names in REFERENCE_INVENTORY.items() for n in names if n not in found.get(m, ()))
+        raise DriftRefused(REFERENCE_INVENTORY_CHANGED, f"the scan adds {added} and drops {removed}")
+
+
+# ---------------------------------------------------------------------------
+# The closure (Q4, RR7)
+# ---------------------------------------------------------------------------
+
+
+_DYNAMIC_IMPORT_MODULES = frozenset({"importlib", "pkgutil", "runpy", "zipimport"})
+
+
+def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, r1: bool = False) -> set[str]:
+    """The first-party modules a file imports, refusing, outside R1, any import the scan cannot see."""
+
+    package = name if path.endswith("/__init__.py") else name.rpartition(".")[0]
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if r1:
+            pass  # R1's own modules follow the reference rules (scan_references)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("__import__", "eval", "exec"):
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} runs code the closure scan cannot see ({node.func.id})")
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            modules = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            dynamic = sorted(module for module in modules if module.split(".")[0] in _DYNAMIC_IMPORT_MODULES)
+            if dynamic:
+                raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} imports {dynamic[0]}, which imports by name")
+        targets: list[str] = []
+        if isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = package.split(".")
+                if node.level - 1 >= len(parts):
+                    raise DriftRefused(CLOSURE_CHANGED, f"{name}: a relative import above the package")
+                parts = parts[: len(parts) - (node.level - 1)]
+                module = ".".join(parts + ([node.module] if node.module else []))
+            else:
+                module = node.module or ""
+            if _first_party(module) and _resolve(root, module) is None:
+                raise DriftRefused(FILE_MISSING, f"{name} imports {module}, which has no source file under {root}")
+            targets = [module] + [f"{module}.{alias.name}" for alias in node.names if alias.name != "*"]
+        if isinstance(node, ast.Import):
+            for target in targets:
+                if _first_party(target) and _resolve(root, target) is None:
+                    raise DriftRefused(FILE_MISSING, f"{name} imports {target}, which has no source file under {root}")
+        for target in targets:
+            if not _first_party(target):
+                continue
+            parts = target.split(".")
+            for end in range(1, len(parts) + 1):
+                candidate = ".".join(parts[:end])
+                if _resolve(root, candidate) is not None:
+                    found.add(candidate)
+    return found
+
+
+def static_closure(root: Path | None = None) -> tuple[str, ...]:
+    """Every first-party module importing R1's modules can run, R1's own excluded.
+
+    The scan is complete because no closure module imports by name: one that calls
+    ``__import__``, ``eval`` or ``exec``, or imports ``importlib``, ``pkgutil``, ``runpy``
+    or ``zipimport``, refuses. R1's own modules follow the stricter reference rules, the
+    census's frozen companion lookup and this verifier aside.
+    """
+
+    root = root or package_root()
+    check_r1_modules(root)
+    r1 = frozenset(R1_MODULES)
+    pending: list[str] = []
+    for name in R1_MODULES:
+        parts = name.split(".")
+        pending.extend(".".join(parts[:end]) for end in range(1, len(parts)))  # the packages the import runs
+        path, tree = _parse(root, name)
+        pending.extend(_first_party_imports(root, name, path, tree, r1=True))
+    closure: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in r1 or name in closure:
+            continue
+        path, tree = _parse(root, name)
+        closure.add(name)
+        pending.extend(_first_party_imports(root, name, path, tree))
+    return tuple(sorted(closure))
+
+
+def check_closure(root: Path | None = None) -> None:
+    found = static_closure(root)
+    if found != CLOSURE_MODULES:
+        added = sorted(set(found) - set(CLOSURE_MODULES))
+        removed = sorted(set(CLOSURE_MODULES) - set(found))
+        raise DriftRefused(CLOSURE_CHANGED, f"the closure adds {added} and drops {removed}")
+
+
+# ---------------------------------------------------------------------------
+# The drift table (R2-7) and the bound files
+# ---------------------------------------------------------------------------
+
+
+def bound_paths(root: Path | None = None) -> tuple[str, ...]:
+    """Every file the drift check compares with the baseline: the closure's and the configuration's."""
+
+    root = root or package_root()
+    paths = []
+    for name in CLOSURE_MODULES:
+        path = _resolve(root, name)
+        if path is None:
+            raise DriftRefused(FILE_MISSING, f"{name} has no source file under {root}")
+        paths.append(path)
+    return tuple(sorted(set(paths) | set(BOUND_FILES)))
+
+
+def drift_manifest(root: Path | None = None) -> dict[str, Any]:
+    """Each bound file's digest, every difference from the baseline being a reviewed entry."""
+
+    root = root or package_root()
+    check_inventory(root)
+    check_closure(root)
+    files = {path: _file_sha256(root, path) for path in bound_paths(root)}
+    stale = sorted(set(DRIFT_TABLE) - set(files))
+    if stale:
+        raise DriftRefused(UNLISTED_DIFFERENCE, f"the drift table lists files outside the bound set: {stale}")
+    for path, sha256 in files.items():
+        baseline = BASELINE_SHA256.get(path)
+        entry = DRIFT_TABLE.get(path)
+        if entry is None:
+            if baseline is None:
+                raise DriftRefused(UNLISTED_DIFFERENCE, f"{path} did not exist at {BASELINE_COMMIT[:7]} and is not listed")
+            if sha256 != baseline:
+                raise DriftRefused(UNLISTED_DIFFERENCE, f"{path} differs from {BASELINE_COMMIT[:7]} and is not listed")
+            continue
+        if sha256 != entry["sha256"]:
+            raise DriftRefused(UNLISTED_DIFFERENCE, f"{path} differs from its reviewed drift entry")
+        if (entry["change"] == CHANGE_ADDED) != (baseline is None):
+            raise DriftRefused(UNLISTED_DIFFERENCE, f"{path}'s drift entry has the wrong change kind")
+    r1_files = {}
+    for name in R1_MODULES:
+        path = _resolve(root, name)
+        assert path is not None  # check_r1_modules found every file
+        r1_files[path] = _file_sha256(root, path)
+    return {
+        "baseline_commit": BASELINE_COMMIT,
+        "bound_files": files,
+        "drift_table_sha256": _sha256(_canonical(DRIFT_TABLE)),
+        "r1_files": r1_files,
+    }
+
+
+def check_loaded_tree(root: Path | None = None) -> None:
+    """Every loaded closure and R1 module came from its bound file; every inventory name resolves in the closure."""
+
+    root = root or package_root()
+    for name in CLOSURE_MODULES + R1_MODULES:
+        module = sys.modules.get(name)
+        if module is None:
+            raise DriftRefused(MODULE_ORIGIN, f"{name} is not loaded")
+        path = _resolve(root, name)
+        expected = (root / path).resolve() if path else None
+        spec = getattr(module, "__spec__", None)
+        origin = getattr(spec, "origin", None)
+        loader = getattr(spec, "loader", None)
+        if (
+            expected is None
+            or not isinstance(origin, str)
+            or Path(origin).resolve() != expected
+            or Path(getattr(module, "__file__", "") or "").resolve() != expected
+            or type(loader) is not importlib.machinery.SourceFileLoader
+        ):
+            raise DriftRefused(MODULE_ORIGIN, f"{name} was not loaded from its bound source {path}")
+    closure_files = {(root / _resolve(root, name)).resolve() for name in CLOSURE_MODULES}  # type: ignore[operator]
+    closure = frozenset(CLOSURE_MODULES)
+    for module_name, names in REFERENCE_INVENTORY.items():
+        module = sys.modules[module_name]
+        for attribute in names:
+            if not hasattr(module, attribute):
+                raise DriftRefused(ENTRY_POINT_UNRESOLVED, f"{module_name}.{attribute} does not resolve")
+            value = getattr(module, attribute)
+            code = getattr(value, "__code__", None)
+            if code is not None and Path(code.co_filename).resolve() not in closure_files:
+                raise DriftRefused(ENTRY_POINT_UNRESOLVED, f"{module_name}.{attribute} is not defined in the closure")
+            if isinstance(value, type) and value.__module__ not in closure:
+                raise DriftRefused(ENTRY_POINT_UNRESOLVED, f"{module_name}.{attribute} is not a class of the closure")
+    capture = sys.modules["btc_predictor.research.prospective_r1_capture"]
+    outside = sorted(set(capture.COMPANION_MODULES.values()) - set(R1_MODULES))
+    if outside:
+        raise DriftRefused(REFERENCE_FORM_UNSUPPORTED, f"the companion lookup names modules outside R1: {outside}")
+
+
+# ---------------------------------------------------------------------------
+# The trace (R2-7)
+# ---------------------------------------------------------------------------
+
+_Result = TypeVar("_Result")
+
+
+def trace_owner_calls(fn: Callable[..., _Result], /, *args: Any, **kwargs: Any) -> tuple[_Result, tuple[tuple[str, str, bool], ...]]:
+    """Run ``fn``, recording each call from an R1 frame into first-party code outside R1 and the tests.
+
+    Each call is ``(module, qualified name, pinned)``, where ``pinned`` says the
+    owner was invoked under the frozen Decimal context.
+    """
+
+    r1 = frozenset(R1_MODULES)
+    calls: set[tuple[str, str, bool]] = set()
+
+    def profile(frame: Any, event: str, arg: Any) -> None:
+        if event != "call":
+            return
+        callee = frame.f_globals.get("__name__")
+        if not isinstance(callee, str) or not _first_party(callee) or callee in r1:
+            return
+        if callee == TEST_PACKAGE or callee.startswith(TEST_PACKAGE + "."):
+            return
+        caller = frame.f_back
+        if caller is None or caller.f_globals.get("__name__") not in r1:
+            return
+        calls.add((callee, frame.f_code.co_qualname, _settings(decimal.getcontext()) == _FROZEN_SETTINGS))
+
+    previous = sys.getprofile()
+    sys.setprofile(profile)
+    try:
+        result = fn(*args, **kwargs)
+    finally:
+        sys.setprofile(previous)
+    return result, tuple(sorted(calls))
+
+
+def resolved_inventory() -> tuple[frozenset[tuple[str, str]], frozenset[str]]:
+    """Each inventory name as written and as defined, and the modules defining them.
+
+    A name R1 imports through a package's re-export (``btc_predictor.data.EtfFlow``)
+    runs in the module that defines it (``btc_predictor.data.etf_flows``), so a
+    function or class counts under both. Every inventory module counts, and so does
+    every module defining an inventory function or class.
+    """
+
+    names = {(module, name) for module, entries in REFERENCE_INVENTORY.items() for name in entries}
+    modules = set(REFERENCE_INVENTORY)
+    for module_name, entries in REFERENCE_INVENTORY.items():
+        module = sys.modules.get(module_name)
+        if module is None:
+            raise DriftRefused(ENTRY_POINT_UNRESOLVED, f"{module_name} is not loaded")
+        for entry in entries:
+            value = getattr(module, entry, None)
+            if isinstance(value, type) or inspect.isfunction(value):
+                names.add((value.__module__, value.__qualname__))
+                modules.add(value.__module__)
+    return frozenset(names), frozenset(modules)
+
+
+def check_trace(calls: Sequence[tuple[str, str, bool]] | Sequence[tuple[str, str]]) -> None:
+    names, modules = resolved_inventory()
+    outside = []
+    for call in calls:
+        module, qualname = call[0], call[1]
+        if module not in modules:
+            outside.append(f"{module}.{qualname}")
+            continue
+        head, _, rest = qualname.partition(".")
+        if (module, head) in names:
+            continue  # an inventory function by name, or a method of an inventory class
+        last = qualname.rsplit(".", 1)[-1]
+        if head == "__create_fn__" and last.startswith("__") and last.endswith("__"):
+            continue  # a dataclass-generated method, run in its class's module
+        owner = getattr(sys.modules.get(module), head, None)
+        if rest and isinstance(owner, type) and owner.__module__ == module:
+            continue  # a method of a class the module defines, on an object an owner returned
+        outside.append(f"{module}.{qualname}")
+    if outside:
+        raise DriftRefused(TRACE_OUTSIDE_INVENTORY, f"calls outside the inventory: {sorted(set(outside))}")
+
+
+# ---------------------------------------------------------------------------
+# Decimal (DR8, RR9)
+# ---------------------------------------------------------------------------
+
+_SIGNALS = (
+    decimal.Clamped,
+    decimal.DivisionByZero,
+    decimal.FloatOperation,
+    decimal.Inexact,
+    decimal.InvalidOperation,
+    decimal.Overflow,
+    decimal.Rounded,
+    decimal.Subnormal,
+    decimal.Underflow,
+)
+FROZEN_DECIMAL_CONTEXT: dict[str, Any] = {
+    "Emax": 999999,
+    "Emin": -999999,
+    "capitals": 1,
+    "clamp": 0,
+    "flags": (),
+    "prec": 28,
+    "rounding": "ROUND_HALF_EVEN",
+    "traps": ("DivisionByZero", "InvalidOperation", "Overflow"),
+}
+# the owner-local contexts built at import, each a Context(prec=60) over the frozen default
+OWNER_DECIMAL_CONTEXTS: dict[tuple[str, str], dict[str, Any]] = {
+    ("btc_predictor.research.prospective_integration_corpus", "_CONTEXT"): {**FROZEN_DECIMAL_CONTEXT, "prec": 60},
+    ("btc_predictor.research.prospective_source_integrity", "DECIMAL_CONTEXT"): {**FROZEN_DECIMAL_CONTEXT, "prec": 60},
+}
+
+
+def context_parameters(context: decimal.Context) -> dict[str, Any]:
+    """A context's full parameters: precision, rounding, exponent limits, clamping, capitals, traps and flags."""
+
+    return {
+        "Emax": context.Emax,
+        "Emin": context.Emin,
+        "capitals": context.capitals,
+        "clamp": context.clamp,
+        "flags": tuple(sorted(signal.__name__ for signal in _SIGNALS if context.flags[signal])),
+        "prec": context.prec,
+        "rounding": context.rounding,
+        "traps": tuple(sorted(signal.__name__ for signal in _SIGNALS if context.traps[signal])),
+    }
+
+
+def _settings(context: decimal.Context) -> dict[str, Any]:
+    """A context's parameters but its flags, which arithmetic inside the context sets."""
+
+    return {key: value for key, value in context_parameters(context).items() if key != "flags"}
+
+
+_FROZEN_SETTINGS = {key: value for key, value in FROZEN_DECIMAL_CONTEXT.items() if key != "flags"}
+
+
+def frozen_context() -> decimal.Context:
+    """A fresh context holding the frozen parameters, none of them inherited from the default."""
+
+    frozen = FROZEN_DECIMAL_CONTEXT
+    return decimal.Context(
+        prec=frozen["prec"],
+        rounding=frozen["rounding"],
+        Emin=frozen["Emin"],
+        Emax=frozen["Emax"],
+        capitals=frozen["capitals"],
+        clamp=frozen["clamp"],
+        flags=[],
+        traps=[getattr(decimal, name) for name in frozen["traps"]],
+    )
+
+
+def check_decimal() -> None:
+    """The default and every owner-local context hold their frozen parameters."""
+
+    default = context_parameters(decimal.DefaultContext)
+    if default != FROZEN_DECIMAL_CONTEXT:
+        raise DriftRefused(DECIMAL_DEFAULT_CHANGED, f"decimal.DefaultContext is {default}")
+    for (module_name, attribute), expected in OWNER_DECIMAL_CONTEXTS.items():
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue  # not imported: built later, under the default just checked
+        context = getattr(module, attribute, None)
+        if type(context) is not decimal.Context or context_parameters(context) != expected:
+            raise DriftRefused(DECIMAL_OWNER_CONTEXT_CHANGED, f"{module_name}.{attribute} is not its frozen context")
+
+
+def check_module_contexts() -> None:
+    """No module-level Decimal context in the loaded tree beyond the frozen owner-local ones."""
+
+    found = set()
+    for name in CLOSURE_MODULES + R1_MODULES:
+        module = sys.modules.get(name)
+        if module is None:
+            continue
+        for attribute, value in vars(module).items():
+            if isinstance(value, decimal.Context):
+                found.add((name, attribute))
+    if found != set(OWNER_DECIMAL_CONTEXTS):
+        raise DriftRefused(DECIMAL_OWNER_CONTEXT_CHANGED, f"the module-level contexts are {sorted(found)}")
+
+
+@contextlib.contextmanager
+def decimal_scope() -> Iterator[None]:
+    """Run inside the frozen context, refusing a changed default or owner-local context."""
+
+    check_decimal()
+    with decimal.localcontext(frozen_context()):
+        yield
+    check_decimal()
+
+
+_Function = TypeVar("_Function", bound=Callable[..., Any])
+
+# R1's construction and replay entry points: in the family modules, the composition and the
+# chronology, every public function named for composing, deriving, fixing, reading,
+# re-deriving, resolving, re-timing, running, selecting or verifying, with the chronology's
+# chain bars and its chain source's methods
+PINNED_MODULES: tuple[str, ...] = (
+    "btc_predictor.research.prospective_r1_bars",
+    "btc_predictor.research.prospective_r1_chronology",
+    "btc_predictor.research.prospective_r1_composition",
+    "btc_predictor.research.prospective_r1_etf",
+    "btc_predictor.research.prospective_r1_liquidation",
+    "btc_predictor.research.prospective_r1_reference",
+    "btc_predictor.research.prospective_r1_sql",
+)
+PINNED_PREFIXES: tuple[str, ...] = (
+    "compose_",
+    "derive_",
+    "fix_",
+    "read_",
+    "rederive_",
+    "resolve_",
+    "retime_",
+    "run_",
+    "select_",
+    "verify_",
+)
+PINNED_ENTRY_POINTS: tuple[str, ...] = (
+    "btc_predictor.research.prospective_r1_bars.derive_session_bars",
+    "btc_predictor.research.prospective_r1_bars.fix_session_bars",
+    "btc_predictor.research.prospective_r1_bars.read_fixed_session_bars",
+    "btc_predictor.research.prospective_r1_bars.verify_session_derivation",
+    "btc_predictor.research.prospective_r1_chronology.ChainInputSource.daily_inputs",
+    "btc_predictor.research.prospective_r1_chronology.ChainInputSource.engine_bars",
+    "btc_predictor.research.prospective_r1_chronology.ChainInputSource.stage4_record",
+    "btc_predictor.research.prospective_r1_chronology.chain_engine_bars",
+    "btc_predictor.research.prospective_r1_chronology.run_track_chronology",
+    "btc_predictor.research.prospective_r1_chronology.verify_track_chronology",
+    "btc_predictor.research.prospective_r1_composition.compose_daily_decision",
+    "btc_predictor.research.prospective_r1_composition.resolve_pending_add",
+    "btc_predictor.research.prospective_r1_composition.retime_trail",
+    "btc_predictor.research.prospective_r1_etf.derive_etf_decision",
+    "btc_predictor.research.prospective_r1_etf.fix_etf_decisions",
+    "btc_predictor.research.prospective_r1_etf.read_publication_days",
+    "btc_predictor.research.prospective_r1_etf.verify_etf_decision",
+    "btc_predictor.research.prospective_r1_liquidation.derive_liquidation_day",
+    "btc_predictor.research.prospective_r1_liquidation.fix_liquidation_days",
+    "btc_predictor.research.prospective_r1_liquidation.rederive_daily_cutoff_surface",
+    "btc_predictor.research.prospective_r1_liquidation.verify_liquidation_day",
+    "btc_predictor.research.prospective_r1_reference.derive_reference_sessions",
+    "btc_predictor.research.prospective_r1_reference.fix_reference_sessions",
+    "btc_predictor.research.prospective_r1_reference.read_fixed_reference_sessions",
+    "btc_predictor.research.prospective_r1_reference.verify_reference_session_derivation",
+    "btc_predictor.research.prospective_r1_sql.select_family",
+)
+PINNING_RULE = (
+    "R1's construction and replay entry points run inside the frozen Decimal context and refuse a changed "
+    "default or owner-local context: in the family modules, the composition and the chronology, every "
+    "public function named for composing, deriving, fixing, reading, re-deriving, resolving, re-timing, "
+    "running, selecting or verifying, with the chronology's chain bars and its chain source's public "
+    "methods; the corpus pins the default before any owner holding a context is imported"
+)
+
+
+def pinned(fn: _Function) -> _Function:
+    """An R1 construction or replay entry point, run inside :func:`decimal_scope`."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with decimal_scope():
+            return fn(*args, **kwargs)
+
+    wrapper.__r1_decimal_pinned__ = True  # type: ignore[attr-defined]
+    return wrapper  # type: ignore[return-value]
+
+
+def pin_decimal_default() -> None:
+    """Set ``decimal.DefaultContext`` and the current context to the frozen parameters.
+
+    The corpus process calls this before any owner holding a Decimal context is
+    imported; afterwards the contexts those owners build at import would already hold
+    whatever default they found, so a late pin refuses.
+    """
+
+    loaded = sorted({module for module, _ in OWNER_DECIMAL_CONTEXTS} & set(sys.modules))
+    if loaded:
+        raise DriftRefused(DECIMAL_PIN_TOO_LATE, f"owners holding a Decimal context are already imported: {loaded}")
+    default = decimal.DefaultContext
+    frozen = FROZEN_DECIMAL_CONTEXT
+    default.prec = frozen["prec"]
+    default.rounding = frozen["rounding"]
+    default.Emin = frozen["Emin"]
+    default.Emax = frozen["Emax"]
+    default.capitals = frozen["capitals"]
+    default.clamp = frozen["clamp"]
+    default.clear_flags()
+    default.clear_traps()
+    for name in frozen["traps"]:
+        default.traps[getattr(decimal, name)] = True
+    decimal.setcontext(frozen_context())
+
+
+# ---------------------------------------------------------------------------
+# The runtime (R3-7)
+# ---------------------------------------------------------------------------
+
+
+def _record_hash(data: bytes) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+
+
+def _top_level_modules(paths: Sequence[str]) -> set[str]:
+    """The importable top-level names a distribution's RECORD installs inside site-packages."""
+
+    names = set()
+    for path in paths:
+        parts = Path(path).parts
+        if not parts or parts[0] == ".." or parts[0].endswith((".dist-info", ".data", ".libs", ".pth")):
+            continue
+        head = parts[0]
+        if len(parts) == 1:
+            if head.endswith(".py"):
+                head = head.removesuffix(".py")
+            elif head.endswith((".so", ".pyd")):
+                head = head.split(".", 1)[0]  # an extension module, name.cpython-312-...so
+            else:
+                continue
+        if head.isidentifier():
+            names.add(head)
+    return names
+
+
+def _distribution_manifest(name: str) -> dict[str, Any]:
+    try:
+        distribution = importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        raise DriftRefused(RUNTIME_MISMATCH, f"the distribution {name} is not installed") from None
+    record_text = distribution.read_text("RECORD")
+    if record_text is None:
+        raise DriftRefused(RUNTIME_MISMATCH, f"{name} has no RECORD")
+    base = Path(str(distribution.locate_file(""))).resolve()
+    verified: set[Path] = set()
+    rows = [row for row in csv.reader(io.StringIO(record_text)) if row]
+    for row in rows:
+        path, hash_text = row[0], row[1] if len(row) > 1 else ""
+        target = (base / path).resolve()
+        if not hash_text:
+            continue
+        algorithm, _, expected = hash_text.partition("=")
+        if algorithm != "sha256":
+            raise DriftRefused(RUNTIME_RECORD_MISMATCH, f"{name}: {path} is listed under {algorithm}")
+        if not target.is_file():
+            raise DriftRefused(RUNTIME_RECORD_MISMATCH, f"{name}: {path} is missing")
+        if _record_hash(target.read_bytes()) != expected:
+            raise DriftRefused(RUNTIME_RECORD_MISMATCH, f"{name}: {path} differs from its RECORD hash")
+        verified.add(target)
+    # every loaded module under the distribution's top-level names, submodules included,
+    # must have been loaded from one of its own files that RECORD lists with a verified hash
+    top_level = _top_level_modules([row[0] for row in rows])
+    for module_name, module in sorted(list(sys.modules.items()), key=lambda item: item[0]):
+        if module_name.split(".", 1)[0] not in top_level:
+            continue
+        origin = getattr(module, "__file__", None)
+        if origin is None:
+            continue  # a namespace package: its submodules carry the files
+        if Path(origin).resolve() not in verified:
+            raise DriftRefused(RUNTIME_MISMATCH, f"the loaded {module_name} is not one of {name}'s verified files")
+    return {
+        "record_sha256": _sha256(record_text.encode()),
+        "verified_files": len(verified),
+        "version": distribution.version,
+    }
+
+
+def _tree_sha256(directory: Path, excluded: frozenset[str]) -> str:
+    entries = []
+    for current, dirs, files in os.walk(directory):
+        dirs[:] = sorted(entry for entry in dirs if entry not in excluded)
+        for file_name in sorted(files):
+            full = Path(current) / file_name
+            if full.is_symlink():
+                entries.append([str(full.relative_to(directory)), "symlink", os.readlink(full)])
+            else:
+                entries.append([str(full.relative_to(directory)), "file", _sha256(full.read_bytes())])
+    return _sha256(_canonical(sorted(entries)))
+
+
+def _pth_imports(path: Path) -> list[str]:
+    """The top-level modules a startup ``.pth`` file's import lines load, as the site module runs them."""
+
+    names = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.startswith(("import ", "import\t")):
+            continue
+        try:
+            tree = ast.parse(line)
+        except SyntaxError:
+            names.append(line)  # bound by the .pth file's own digest; never resolves to a file
+            continue
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                names.extend(alias.name.split(".")[0] for alias in node.names)
+    return names
+
+
+def _decimal_implementation() -> str:
+    c_module = sys.modules.get("_decimal")
+    if c_module is not None and decimal.Decimal is c_module.Decimal:
+        return "C"
+    return "PYTHON"
+
+
+def runtime_manifest() -> dict[str, Any]:
+    """The running interpreter, its numerical build and its libraries, as found now."""
+
+    import sqlite3  # standard library; bound with the interpreter
+
+    interpreter = Path(os.path.realpath(sys.executable))
+    site_packages = sorted({Path(sysconfig.get_paths()[key]).resolve() for key in ("purelib", "platlib")})
+    hooks = {}
+    for directory in site_packages:
+        for entry in sorted(directory.glob("*.pth")):
+            hooks[entry.name] = _sha256(entry.read_bytes())
+            for module_name in _pth_imports(entry):
+                for candidate in (directory / f"{module_name}.py", directory / module_name / "__init__.py"):
+                    if candidate.is_file():
+                        hooks[str(candidate.relative_to(directory))] = _sha256(candidate.read_bytes())
+    customizers = sorted(name for name in ("sitecustomize", "usercustomize") if name in sys.modules)
+    return {
+        "decimal": {
+            "implementation": _decimal_implementation(),
+            "libmpdec_version": getattr(decimal, "__libmpdec_version__", None),
+            "module_version": decimal.__version__,
+        },
+        "distributions": {name: _distribution_manifest(name) for name in RUNTIME_DISTRIBUTIONS},
+        "implementation": sys.implementation.cache_tag,
+        "interpreter_path": str(interpreter),
+        "interpreter_sha256": _sha256(interpreter.read_bytes()),
+        "python_version": sys.version,
+        "site_customizers": customizers,
+        "sqlite_version": sqlite3.sqlite_version,
+        "startup_hooks": hooks,
+        "stdlib_sha256": _tree_sha256(Path(sysconfig.get_paths()["stdlib"]).resolve(), frozenset({"__pycache__", "site-packages"})),
+    }
+
+
+def verify_runtime() -> dict[str, Any]:
+    """The runtime manifest, refusing any field that differs from the frozen runtime."""
+
+    manifest = runtime_manifest()
+    for field, expected in FROZEN_RUNTIME.items():
+        if manifest[field] != expected:
+            raise DriftRefused(RUNTIME_MISMATCH, f"the runtime's {field} is {manifest[field]!r}, not {expected!r}")
+    return manifest
+
+
+# ---------------------------------------------------------------------------
+# The whole binding, at construction and at replay
+# ---------------------------------------------------------------------------
+
+
+def _canonical(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def verify_environment() -> dict[str, Any]:
+    """Import R1 and verify the drift inventory, the loaded tree, Decimal and the runtime; return the manifest."""
+
+    for name in R1_MODULES:
+        importlib.import_module(name)
+    check_decimal()
+    check_module_contexts()
+    manifest = {
+        "drift": drift_manifest(),
+        "runtime": verify_runtime(),
+        "schema_version": MANIFEST_VERSION,
+    }
+    check_loaded_tree()
+    return {**manifest, "manifest_sha256": _sha256(_canonical(manifest))}
+
+
+def drift_contract() -> dict[str, Any]:
+    from btc_predictor.research import prospective_r1_capture as C  # by the time a contract is sealed R1 is loaded
+
+    return C._sealed(
+        {
+            "baseline_commit": BASELINE_COMMIT,
+            "baseline_sha256": dict(sorted(BASELINE_SHA256.items())),
+            "bound_files": list(BOUND_FILES),
+            "closure_modules": list(CLOSURE_MODULES),
+            "drift_table": {path: dict(sorted(entry.items())) for path, entry in sorted(DRIFT_TABLE.items())},
+            "dynamic_import_sites": [list(site) for site in DYNAMIC_IMPORT_SITES],
+            "frozen_decimal_context": {key: list(value) if isinstance(value, tuple) else value for key, value in FROZEN_DECIMAL_CONTEXT.items()},
+            "frozen_runtime": FROZEN_RUNTIME,
+            "mixed_module_rule": MIXED_MODULE_RULE,
+            "pinned_entry_points": list(PINNED_ENTRY_POINTS),
+            "pinning_rule": PINNING_RULE,
+            "owner_decimal_contexts": [
+                [module, attribute, {key: list(value) if isinstance(value, tuple) else value for key, value in expected.items()}]
+                for (module, attribute), expected in sorted(OWNER_DECIMAL_CONTEXTS.items())
+            ],
+            "r1_modules": list(R1_MODULES),
+            "reference_inventory": {module: list(names) for module, names in REFERENCE_INVENTORY.items()},
+            "refusal_reasons": list(REFUSAL_REASONS),
+            "runtime_distributions": list(RUNTIME_DISTRIBUTIONS),
+            "schema_version": DRIFT_CONTRACT_VERSION,
+            "trace_rule": TRACE_RULE,
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# The frozen tables
+# ---------------------------------------------------------------------------
+
+# the configuration and data files the closure reads: the strategy configuration the
+# owners consume, and T2's frozen tables, which its loader also binds by their own hashes
+BOUND_FILES: tuple[str, ...] = (
+    "btc_predictor/config/strategy/default.toml",
+    "prospective_evidence/us_equity_market_closure_table_v2/closure_table.json",
+    "prospective_evidence/us_equity_market_closure_table_v2/source_index.json",
+    "prospective_evidence/us_equity_market_closure_table_v2/us_equity_market_closure_table_v2_definition.json",
+)
+
+REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
+    "btc_predictor.backtest.engine": (
+        "ADD_ACTION", "ARM_ENTRY_ACTION", "BacktestContext", "BacktestIntent", "EXIT_ACTION", "TRAIL_ACTION",
+        "TRIM_ACTION", "UNEXECUTED", "run_backtest",
+    ),
+    "btc_predictor.config.strategy": (
+        "STRUCTURE_SCORE_CONTRACT_VERSION", "StrategyConfig",
+    ),
+    "btc_predictor.data": (
+        "EtfFlow", "FundingRate", "FuturesBasis", "OhlcvBar", "OpenInterest", "PerpVolume",
+    ),
+    "btc_predictor.data.derivatives": (
+        "FundingRate", "FuturesBasis", "OpenInterest", "PerpVolume", "latest_derivatives_available_at",
+    ),
+    "btc_predictor.data.generic_series": (
+        "GenericSeriesObservation", "latest_generic_series_available_at",
+    ),
+    "btc_predictor.data.ohlcv": (
+        "CANONICAL_BTC_MARKET_BAR_SESSION", "CANONICAL_MARKET_BAR_TIMEFRAMES", "OhlcvBar", "_bucket_start",
+        "_source_bar_is_point_in_time_available", "_validate_single_source_series",
+        "_validate_unique_source_hours", "build_canonical_market_bars", "next_bar_timestamp",
+    ),
+    "btc_predictor.data.quality": (
+        "validate_derivatives_quality", "validate_ohlcv_quality",
+    ),
+    "btc_predictor.db.raw": (
+        "ETF_FLOWS_PRIMARY_KEY", "FUNDING_RATES_PRIMARY_KEY", "FUTURES_BASIS_PRIMARY_KEY",
+        "GENERIC_SERIES_PRIMARY_KEY", "OPEN_INTEREST_PRIMARY_KEY", "PERP_VOLUME_PRIMARY_KEY", "RAW_SCHEMA",
+        "etf_flows", "funding_rates", "futures_basis", "generic_series", "open_interest", "perp_volume",
+    ),
+    "btc_predictor.features.add": (
+        "AddScoreInput", "calculate_add_score", "risk_improvement_component_score",
+    ),
+    "btc_predictor.features.entry": (
+        "EntryConvictionInput", "calculate_entry_conviction", "classify_entry_action",
+    ),
+    "btc_predictor.features.flow": (
+        "CvdObservation", "EtfFlowFeatureResult", "FIVE_DAY_ETF_FLOW_FEATURE_ID",
+        "FIVE_DAY_ETF_FLOW_WINDOW_DAYS", "FIVE_DAY_ETF_NORM_FEATURE_ID", "FlowScoreInput",
+        "TWENTY_DAY_ETF_FLOW_FEATURE_ID", "TWENTY_DAY_ETF_FLOW_WINDOW_DAYS", "TWENTY_DAY_ETF_NORM_FEATURE_ID",
+        "_flow_revision_sort_key", "_latest_aum_by_fund", "_latest_available_flows_by_fund_date",
+        "_trailing_publication_dates", "calculate_flow_score", "etf_flow_acceleration",
+        "spot_perp_cvd_spread", "spot_perp_participation_from_rows",
+    ),
+    "btc_predictor.features.hold": (
+        "HoldScoreInput", "calculate_hold_score",
+    ),
+    "btc_predictor.features.momentum": (
+        "four_week_momentum_from_daily_bars", "price_momentum_from_daily_bars",
+        "twelve_week_momentum_from_daily_bars",
+    ),
+    "btc_predictor.features.positioning": (
+        "CrowdingFlagInput", "MarketCapObservation", "PositioningScoreInput",
+        "_aggregate_open_interest_by_time", "_funding_average_history", "_funding_averages_by_time",
+        "_futures_basis_averages_by_time", "_futures_basis_history", "_oi_growth_history",
+        "_open_interest_growth_by_time", "calculate_crowding_flag", "calculate_positioning_score",
+        "funding_health", "futures_basis_health", "open_interest_growth_health", "open_interest_intensity",
+    ),
+    "btc_predictor.features.regime": (
+        "RegimeScoreInput", "RegimeSmoothingInput", "calculate_regime_classification",
+        "calculate_regime_score", "calculate_regime_smoothing",
+    ),
+    "btc_predictor.features.rolling": (
+        "rolling_percentile", "rolling_zscore", "true_ranges",
+    ),
+    "btc_predictor.features.setup": (
+        "BEARISH_DISTRIBUTION_SETUP", "BULLISH_RESET_SETUP", "BULL_TREND_CONTINUATION_SETUP",
+        "BearishDistributionInput", "BullTrendContinuationInput", "BullishResetInput",
+        "CAPITULATION_REVERSAL_SETUP", "CapitulationReversalInput", "detect_bearish_distribution",
+        "detect_bull_trend_continuation", "detect_bullish_reset", "detect_capitulation_reversal",
+    ),
+    "btc_predictor.features.structure": (
+        "calculate_structure_score_from_clusters",
+    ),
+    "btc_predictor.features.trend": (
+        "TrendScoreInput", "calculate_trend_score", "classify_weekly_structure_from_weekly_bars",
+        "fifty_two_week_high_distance_from_weekly_bars", "twenty_week_ma_distance_from_weekly_bars",
+    ),
+    "btc_predictor.features.volatility": (
+        "CapitulationFlagInput", "DEFAULT_VOLATILITY_PERCENTILE_WINDOW_DAYS", "EuphoriaFlagInput",
+        "OrderlinessScoreInput", "StressFlagInput", "VolatilityScoreInput", "_percentile_rank",
+        "calculate_capitulation_flag", "calculate_euphoria_flag", "calculate_orderliness_score",
+        "calculate_stress_flag", "calculate_volatility_score", "realized_volatility_from_daily_bars",
+        "volatility_compression_ratio_from_results", "volatility_percentile",
+    ),
+    "btc_predictor.levels.breakout": (
+        "RECLAIM_LEVEL_TYPE", "detect_breakout_reclaim_levels",
+    ),
+    "btc_predictor.levels.clustering": (
+        "cluster_price_levels",
+    ),
+    "btc_predictor.levels.strength": (
+        "calculate_level_strength_from_cluster",
+    ),
+    "btc_predictor.levels.swing": (
+        "MONTHLY_SWING_HIGH", "MONTHLY_SWING_LEVEL_FEATURE_ID", "WEEKLY_SWING_HIGH",
+        "WEEKLY_SWING_LEVEL_FEATURE_ID", "WEEKLY_SWING_LOW", "detect_monthly_swing_levels",
+        "detect_weekly_swing_levels",
+    ),
+    "btc_predictor.portfolio.state_machine": (
+        "ADD", "ENTER", "EXIT", "PositionLifecycle", "STOP_MOVE",
+    ),
+    "btc_predictor.quant.comparisons": (
+        "decision_greater_equal",
+    ),
+    "btc_predictor.quant.transforms": (
+        "normal_cdf_score",
+    ),
+    "btc_predictor.research.feature_matrix": (
+        "INITIAL_FEATURE_NAMES",
+    ),
+    "btc_predictor.research.prospective_integration_corpus": (
+        "CANDIDATE_REFERENCE_ROLE", "CANDIDATE_TRACK", "CONTROL_REFERENCE_ROLE", "CONTROL_TRACK",
+        "CVD_INSTRUMENT_BY_MARKET_TYPE", "CVD_PROVIDER_BY_MARKET_TYPE", "CVD_REQUIRED_CONTIGUOUS_HOURS",
+        "DECISION_DELAY", "INITIAL_PORTFOLIO_STATE", "LIQUIDATION_INSTRUMENT",
+        "LIQUIDATION_OBSERVED_FEED_STATUSES", "LIQUIDATION_PERCENTILE_MIN_OBSERVATIONS",
+        "LIQUIDATION_PERCENTILE_WINDOW_DAYS", "LIQUIDATION_PROVIDER_ID", "LIQUIDATION_TIMEFRAME",
+        "MARKET_CAP_POLL_ATTEMPT_OFFSETS_MINUTES", "MARKET_CAP_POLL_HARD_CUTOFF_MINUTE",
+        "MARKET_CAP_POLL_HOUR", "MARKET_CAP_POLL_MINUTE", "MARKET_CAP_POLL_RESPONSE_TIMEOUT_SECONDS",
+        "MARKET_CAP_PROVIDER_ID", "MARKET_CAP_SERIES_ID", "MARKET_CAP_SERIES_TYPE", "NON_PRICE_INPUT_SOURCES",
+        "PRICE_INPUT_SOURCES", "PRIOR_OBSERVABLE_MAXIMUM_GAP",
+        "PROSPECTIVE_CVD_AGGREGATE_OBSERVATION_VERSION", "PROSPECTIVE_MARKET_CAP_OBSERVATION_VERSION",
+        "ProspectiveCorpusError", "ProviderObservation", "REFERENCE_IDENTITY_REQUIREMENTS", "REFERENCE_ROLES",
+        "STOP_HOURLY_CADENCE", "STRATEGY_DAILY_CADENCE", "TRADE_ACTION_COMPARISON_OWNER_VERSION",
+        "TRADE_ACTION_VOCABULARY", "TRADE_ELIGIBILITY_COMPOSITE_CONTRACT",
+        "TRADE_ELIGIBILITY_COMPOSITE_OWNER_VERSION", "decision_time_for",
+        "prospective_liquidation_percentile_adapter_contract", "replay_prospective_cvd_aggregate_observation",
+        "replay_prospective_market_cap_observation", "required_market_cap_observation_time",
+        "scheduled_decision_slots", "select_contiguous_cvd_window",
+        "select_market_cap_revisions_for_decision",
+    ),
+    "btc_predictor.research.prospective_source_integrity": (
+        "PersistedEvidenceResolver", "ProspectiveSourceIntegrityError", "VERIFIED_LIQUIDATION_HOUR_VERSION",
+        "aggregate_liquidation_utc_day", "canonical_json", "classify_liquidation_interval", "digest",
+        "liquidation_utc_day_census_contract", "replay_stream_interval_completeness",
+        "replay_verified_liquidation_hour",
+    ),
+    "btc_predictor.research.reference_composite": (
+        "REQUIRED_COMPOSITE_PROVIDER_IDS",
+    ),
+    "btc_predictor.research.us_equity_market_closures_v2": (
+        "AGREEMENTS", "ALL_VENUES_CLOSED", "TABLE_VERSION", "VENUE_DISAGREEMENT", "_verified_table",
+    ),
+    "btc_predictor.risk.budget": (
+        "calculate_risk_budget",
+    ),
+    "btc_predictor.risk.buffer": (
+        "atr_from_daily_bars", "volatility_buffer_for_invalidation",
+    ),
+    "btc_predictor.risk.exposure": (
+        "calculate_risk_at_stop",
+    ),
+    "btc_predictor.risk.invalidation": (
+        "select_structural_invalidation",
+    ),
+    "btc_predictor.risk.reward": (
+        "MAJOR_REWARD_TIMEFRAMES", "reward_risk_for_stop",
+    ),
+    "btc_predictor.risk.sizing": (
+        "initial_position_size_for_trade",
+    ),
+    "btc_predictor.risk.stop": (
+        "initial_stop_for_setup",
+    ),
+    "btc_predictor.risk.trailing": (
+        "ConfirmedTrailingStructure", "HIGHER_LOW", "trail_stop_for_position",
+    ),
+    "btc_predictor.risk.tranches": (
+        "calculate_tranche_size", "next_tranche_for_position",
+    ),
+    "btc_predictor.signals.add_requirements": (
+        "add_requirements_from_results",
+    ),
+    "btc_predictor.signals.data_quality": (
+        "apply_data_quality_gate", "failures_from_quality_reports",
+    ),
+    "btc_predictor.signals.exit_rules": (
+        "exit_rules_for_position",
+    ),
+    "btc_predictor.signals.hard_veto": (
+        "HardVetoInput", "evaluate_hard_veto",
+    ),
+    "btc_predictor.signals.higher_low": (
+        "evaluate_higher_low_trigger",
+    ),
+    "btc_predictor.signals.no_chase": (
+        "apply_no_chase_filter",
+    ),
+    "btc_predictor.signals.reclaim": (
+        "evaluate_reclaim_trigger",
+    ),
+    "btc_predictor.signals.trim": (
+        "trim_rules_from_results",
+    ),
+}
+
+CLOSURE_MODULES: tuple[str, ...] = (
+    "btc_predictor",
+    "btc_predictor.backtest",
+    "btc_predictor.backtest.costs",
+    "btc_predictor.backtest.engine",
+    "btc_predictor.backtest.parameter_surfaces",
+    "btc_predictor.backtest.regime_performance",
+    "btc_predictor.backtest.setup_performance",
+    "btc_predictor.backtest.threshold_sweeps",
+    "btc_predictor.backtest.walk_forward",
+    "btc_predictor.config",
+    "btc_predictor.config.application",
+    "btc_predictor.config.runtime",
+    "btc_predictor.config.strategy",
+    "btc_predictor.data",
+    "btc_predictor.data.audit",
+    "btc_predictor.data.bitfinex",
+    "btc_predictor.data.bitstamp",
+    "btc_predictor.data.coinbase",
+    "btc_predictor.data.derivatives",
+    "btc_predictor.data.etf_flows",
+    "btc_predictor.data.generic_series",
+    "btc_predictor.data.ohlcv",
+    "btc_predictor.data.quality",
+    "btc_predictor.db",
+    "btc_predictor.db.alembic",
+    "btc_predictor.db.base",
+    "btc_predictor.db.connections",
+    "btc_predictor.db.derived",
+    "btc_predictor.db.portfolio",
+    "btc_predictor.db.raw",
+    "btc_predictor.db.research",
+    "btc_predictor.db.signals",
+    "btc_predictor.db.system",
+    "btc_predictor.features",
+    "btc_predictor.features._scoring",
+    "btc_predictor.features.add",
+    "btc_predictor.features.entry",
+    "btc_predictor.features.flow",
+    "btc_predictor.features.hold",
+    "btc_predictor.features.momentum",
+    "btc_predictor.features.positioning",
+    "btc_predictor.features.regime",
+    "btc_predictor.features.rolling",
+    "btc_predictor.features.scoring_contracts",
+    "btc_predictor.features.setup",
+    "btc_predictor.features.structure",
+    "btc_predictor.features.trend",
+    "btc_predictor.features.volatility",
+    "btc_predictor.levels",
+    "btc_predictor.levels.anchored_vwap",
+    "btc_predictor.levels.breakout",
+    "btc_predictor.levels.clustering",
+    "btc_predictor.levels.strength",
+    "btc_predictor.levels.swing",
+    "btc_predictor.levels.volume_profile",
+    "btc_predictor.logging",
+    "btc_predictor.portfolio",
+    "btc_predictor.portfolio.account",
+    "btc_predictor.portfolio.accounting",
+    "btc_predictor.portfolio.add_execution",
+    "btc_predictor.portfolio.entry_execution",
+    "btc_predictor.portfolio.exit_execution",
+    "btc_predictor.portfolio.lifecycle_persistence",
+    "btc_predictor.portfolio.state_machine",
+    "btc_predictor.portfolio.stop_execution",
+    "btc_predictor.portfolio.trim_execution",
+    "btc_predictor.quant",
+    "btc_predictor.quant.arrays",
+    "btc_predictor.quant.comparisons",
+    "btc_predictor.quant.distances",
+    "btc_predictor.quant.portfolio",
+    "btc_predictor.quant.risk",
+    "btc_predictor.quant.rolling",
+    "btc_predictor.quant.scoring",
+    "btc_predictor.quant.simulation",
+    "btc_predictor.quant.transforms",
+    "btc_predictor.research",
+    "btc_predictor.research.component_ablation",
+    "btc_predictor.research.decision_state",
+    "btc_predictor.research.feature_interactions",
+    "btc_predictor.research.feature_matrix",
+    "btc_predictor.research.monte_carlo_risk",
+    "btc_predictor.research.paper_trade_outcomes",
+    "btc_predictor.research.predictor_diagnostics",
+    "btc_predictor.research.price_source_policy",
+    "btc_predictor.research.prospective_integration_corpus",
+    "btc_predictor.research.prospective_source_integrity",
+    "btc_predictor.research.reference_composite",
+    "btc_predictor.research.reference_composite_v2",
+    "btc_predictor.research.strategy_comparison",
+    "btc_predictor.research.strategy_promotion",
+    "btc_predictor.research.us_equity_market_closures_v2",
+    "btc_predictor.risk",
+    "btc_predictor.risk.budget",
+    "btc_predictor.risk.buffer",
+    "btc_predictor.risk.exposure",
+    "btc_predictor.risk.invalidation",
+    "btc_predictor.risk.reward",
+    "btc_predictor.risk.sizing",
+    "btc_predictor.risk.stop",
+    "btc_predictor.risk.trailing",
+    "btc_predictor.risk.tranches",
+    "btc_predictor.signals",
+    "btc_predictor.signals.add_requirements",
+    "btc_predictor.signals.breakout_retest",
+    "btc_predictor.signals.data_quality",
+    "btc_predictor.signals.exit_rules",
+    "btc_predictor.signals.hard_veto",
+    "btc_predictor.signals.higher_low",
+    "btc_predictor.signals.no_chase",
+    "btc_predictor.signals.reason_codes",
+    "btc_predictor.signals.reclaim",
+    "btc_predictor.signals.trim",
+)
+
+BASELINE_SHA256: dict[str, str] = {
+    "btc_predictor/__init__.py": "4574cd41603677a2418e647c98ce52782039067681c61e381858b9e1ae2210ab",
+    "btc_predictor/backtest/__init__.py": "8621121925a11b1ca0a6eea3010946774bf8f0dd614d53e166c67debe2dfc475",
+    "btc_predictor/backtest/costs.py": "856e44c8925b4bd5a04c44085edc33700e03b6b4595826c78441e2b180330d9f",
+    "btc_predictor/backtest/engine.py": "7d6425746023204e30af783339ce65341839e392ddb27291ad72c8287a8be44d",
+    "btc_predictor/backtest/parameter_surfaces.py": "8c83788876bcc345dc84fe27b6979eb1f0b23804dfbfded0c4ffd58f08711922",
+    "btc_predictor/backtest/regime_performance.py": "d8cc62f2ae5b33884d7f0a4586b5ff54909e47a34812b0c7e1f210458c3301be",
+    "btc_predictor/backtest/setup_performance.py": "95a2fe69f5d394cd500bf71922e85e850857400065e0070a2e86737b08c7be99",
+    "btc_predictor/backtest/threshold_sweeps.py": "d4fcd2608ef38c9ef03da363f13f5a0e336c95a73270b33e582bef6e0ee91a7f",
+    "btc_predictor/backtest/walk_forward.py": "b360ad15c6f5417fe90d7c4f322ce566c42c9fb6dc923b920570ef5afedf910b",
+    "btc_predictor/config/__init__.py": "5415c0338107654a4200594230648c1cb19cf7715914e3a6116b6fcc3a769bb5",
+    "btc_predictor/config/application.py": "724fe645a6dafd0454763f0457f1bfc20ec867ee310f8e7cbc8600c681ac7e70",
+    "btc_predictor/config/runtime.py": "c54e48ae49f9e0943ca9fc0d21045ae9541941ac660b361016275b6828103cf4",
+    "btc_predictor/config/strategy.py": "c83eee0e50648967f0a3cab18224c96411d7e6b42c6377896fa1c20ba00dc963",
+    "btc_predictor/config/strategy/default.toml": "fcd08f28a8f20091b4913e4ad195634bb25b7dd75fadafaac1697e296783a968",
+    "btc_predictor/data/__init__.py": "b111d53703dab75eeeb75165b93945879ffc025363ec694acc25cc34f8277386",
+    "btc_predictor/data/audit.py": "9255003cf3824757ce9a50f1153ff26d4d56b853006bf8f129114c0b997ea0d7",
+    "btc_predictor/data/bitfinex.py": "0aa6bfc7ff54cf420f3e87e81a99a26a82cc95a7959707f11ce246459f158a80",
+    "btc_predictor/data/bitstamp.py": "866fb37f26f1a6eb6ea1b714202ebaae2f02ed56442fd3dee11b1404743c3c93",
+    "btc_predictor/data/coinbase.py": "4003ab14e7a4c0565c4fa105d307798463281bff5d269448fed9ee9c1cd047bc",
+    "btc_predictor/data/derivatives.py": "f347e2d62a3bbdc6a54dc00f810a5f06cf912bc357fa41dc16d8b038e2e3f931",
+    "btc_predictor/data/etf_flows.py": "3446c0b1901985abb00c0b051c32f2f2e400ac290f5d61f17fa9e66ba44b2d92",
+    "btc_predictor/data/generic_series.py": "92246cffe41a9c2e4b58111863b86b425fbf0e1dd258f33198875a4151211054",
+    "btc_predictor/data/ohlcv.py": "5b5e19a9f61509ff4ce7b99f4e8b8c970348e59096bc8423a79176b0141e56e3",
+    "btc_predictor/data/quality.py": "abd4d422c78a13d9ce512dcd09537f9690ae60f115deffae84d8c27389958a57",
+    "btc_predictor/db/__init__.py": "7f0d3dbe87600a622d576d90c196caac920dbb9a7e61d1158a4331c95d991cdc",
+    "btc_predictor/db/alembic.py": "752d3690799a76dfab9e716d360cdb404cbaa6a0629f373eddb458b50ba0fcb2",
+    "btc_predictor/db/base.py": "a8104d0955d029fd15391f3ac49bf1b1052eda8ace0e51d6b3de2800c531ad85",
+    "btc_predictor/db/connections.py": "cf75324fadbbaaecc5b9e49237648e0d3f7c9a2c395d65f3c392efeec8682903",
+    "btc_predictor/db/derived.py": "fbe1713fe4231cce2f73fcc57bfd53976fd2eee34d6d8f1119a797c23e91ef29",
+    "btc_predictor/db/portfolio.py": "a535ae721cf5b2576bf28d51497e002430e9a28a2d6a90008f1fe35bf0cd0823",
+    "btc_predictor/db/raw.py": "43781548ed3d6675a24deb35003e8fbf5873b3a78ff9ba19ef52fcb089755d84",
+    "btc_predictor/db/signals.py": "088cd0d66ef30c6866a2c0941f3444df56a8340e6f1f1363244358b9b355f3c2",
+    "btc_predictor/db/system.py": "acc206c7a16adde26eb6174eecff3c2c30f540fc9f3a9ccc3bdfc8108dc8d129",
+    "btc_predictor/features/__init__.py": "3ad251b84af1751ba11ccb38f016217bcda7287d821c47ce3e1195d02ad29050",
+    "btc_predictor/features/_scoring.py": "895cef905e6292dd36e2d584e9c41cb00530728b472eace6f2c8626ff1e6ec06",
+    "btc_predictor/features/add.py": "996adc4ba9648c0122bcaa439a4e607b6178e1731e731a5a0329b99d885290f8",
+    "btc_predictor/features/entry.py": "061975dbf8a1c18efd6d36da9812215309fa4a7bd8ef0d9ac65555510f270f1e",
+    "btc_predictor/features/flow.py": "8a05e6861ba39b19acbbb736407f497a2490d2aff4128acdfc403ed5dffcb558",
+    "btc_predictor/features/hold.py": "f7724f8a6b436d2223ad3071ad221604bcc0251ac317dd38de4338b563dfafc7",
+    "btc_predictor/features/momentum.py": "9681b7093c5bd6fa7377f61b131911b5393b18d7f2c9b23799ea079ca52638b4",
+    "btc_predictor/features/positioning.py": "b23ce0f240d82f180e24c74eb552e5e46bbd2b6fc6e6af8faa1cfa430436700e",
+    "btc_predictor/features/regime.py": "0e86be6a3d0f472e686d3e6086817384488f7c24b1399581ebf3d8a05ccdb7d4",
+    "btc_predictor/features/rolling.py": "2f4b8ea3330d72ad50414e558b26434ff04203082d658cd0ac93e460c948a85c",
+    "btc_predictor/features/scoring_contracts.py": "ab5ff4c4ed35a974b3c7f183c076d01a2292976329a3dc6c8a9c9c2798495257",
+    "btc_predictor/features/setup.py": "bef4346343ff5a3bd0d105d1604a8fbce8709aa61e3cda6189e2d51a293fd49e",
+    "btc_predictor/features/structure.py": "35576215f66ae07b43c75638b4b29abd30b2fe6a868a0607664a5d54209d76b6",
+    "btc_predictor/features/trend.py": "041050e9ada0c2ce1cbcff1af602fe3e4b3f22aee4289362465607068f0fe634",
+    "btc_predictor/features/volatility.py": "bd81be840d70ee2266ba8d7003509c0ae771ecca8d0a083f39d2d47d6f37d27b",
+    "btc_predictor/levels/__init__.py": "99e7508f39aff33e329a3245fff6b505c07cfda60589750fb67d70ebb0d22817",
+    "btc_predictor/levels/anchored_vwap.py": "1e51daa94a4291b6ebee424056c1836e0c920ac845896d2a0265faa84c7952f1",
+    "btc_predictor/levels/breakout.py": "d19d388ba1f2912b0efcefb11783334a9b2088d84d2eda465ee559bbae2b3d1c",
+    "btc_predictor/levels/clustering.py": "4c2c35203e4dd520bcff53aea1e5a218f119de1e937e2f6f0906929f0d273ed4",
+    "btc_predictor/levels/strength.py": "5d74ad41159c086c37754bdd661c8e5b01d5327ee04987a0ea636cfad97a0ab2",
+    "btc_predictor/levels/swing.py": "ae7cd9ff611bfbb0d883937de69be7c050f812df7551fa254d77bdc7f9ab56eb",
+    "btc_predictor/levels/volume_profile.py": "84e524f6f2b251fba9b738f6b5d5af0bbfd602518de349b4cb687ba9f5141fb3",
+    "btc_predictor/logging.py": "559908e00e333c2487636fd3f54da3c5d5ffe0973b60bf183d6f390cced4af39",
+    "btc_predictor/portfolio/__init__.py": "1fff3db1b4620954fa2752933d41e07a3e3b44f44ae1446ff999d27b31f6af60",
+    "btc_predictor/portfolio/account.py": "6acb770d1399042d5dd214deac6b95c99842ce3f2270259d0791afa401c2d865",
+    "btc_predictor/portfolio/accounting.py": "e9f007fec30d0ba5c589d47942ccacf76c51db12cc3870c970805970e5dfe219",
+    "btc_predictor/portfolio/add_execution.py": "1482827a43f5f67ff74343e9a98acd688785a12ec3827fab6f4fa745ab1f84b6",
+    "btc_predictor/portfolio/entry_execution.py": "87eac95a5ef4ca5fb694314d7d09d6b61d0c1eaeafc862b2da12385cdbdced73",
+    "btc_predictor/portfolio/exit_execution.py": "90297cf3ef36e80f09289e5922e268a9322bd65e227c60f490797221f7925ed2",
+    "btc_predictor/portfolio/lifecycle_persistence.py": "ba285de8bc9260f9f7701249cb55100e0dcfb77c953d7eaa29fa22e742acbc10",
+    "btc_predictor/portfolio/state_machine.py": "88cb80d55756dfba7235d786d589c3489f38c815c23801ffc9da94903f45b09f",
+    "btc_predictor/portfolio/stop_execution.py": "6c7613adbf74942405dab5a676b97c8e022500a6a069bb0537ed7eca7be92bf2",
+    "btc_predictor/portfolio/trim_execution.py": "24287629714c548f40171b3b5202e9e6c510b95d5a02f2969f2393b5f9dac12e",
+    "btc_predictor/quant/__init__.py": "3e731c565e559e66678a37d899da6ca9c079f99d1083438ab1b9ab8befbda230",
+    "btc_predictor/quant/arrays.py": "645db15444aaec585a9a568da66fc90e0f17aa8bffce0d9a0d6245f2eaa81de5",
+    "btc_predictor/quant/comparisons.py": "55aa8e923819766a6ce0c3135c9e97fdbc11611fb677d1d0289b802487bf3faf",
+    "btc_predictor/quant/distances.py": "197557c355ca35674e41f40e0389217ffdcedc384a0df8035d6768a493a4a99a",
+    "btc_predictor/quant/portfolio.py": "3a47d5c50741451149e9f27911b34d363d6c54d2823b2b5d4c59ada3869a5060",
+    "btc_predictor/quant/risk.py": "7c0055648346de42fb221b1ab82f40189377f74904ecc11bc191449ebf57c004",
+    "btc_predictor/quant/rolling.py": "a051263bb2b0b019cb75f76a2487c0b13fdd6182e1ce4c92c30382515b2c7448",
+    "btc_predictor/quant/scoring.py": "2fa354c30c753fc4b402d3876502db17f153f9b19d54a5d3e4c0d608546c0780",
+    "btc_predictor/quant/simulation.py": "ecd22cef06d34b9a7b6a8f13767e1a07f1dd48664c79f5dbbd6b938beb123831",
+    "btc_predictor/quant/transforms.py": "ce56b842a5ca1f16fa2331b40fa2d5e3c9d94199ab6b3604f460417972d6b089",
+    "btc_predictor/research/__init__.py": "7ed16cc01be76004ddbd728f6c547c04393ac97787c24b1192384f193f210059",
+    "btc_predictor/research/component_ablation.py": "02f7d7e13b861c6b00cdce6cee6e5efc6e9922aaddafcc45344a6b35467f463b",
+    "btc_predictor/research/decision_state.py": "ec8f5de75ca1e98aab74c802f81b0817d674d067a49e6a64dac169ee8493ac87",
+    "btc_predictor/research/feature_interactions.py": "a5da8956ca4dd261c7095a5077cbc70e5910a3b3ea614a1d8dca52b3dbaa91a2",
+    "btc_predictor/research/feature_matrix.py": "e67a43becd823dbcbe36f15127454774ca00a3302beb97ac6a56d87cf8940a49",
+    "btc_predictor/research/monte_carlo_risk.py": "d69aa5bd3313eec51fac6569507249cb0325de16acbe384451d4fd3cf129b6a7",
+    "btc_predictor/research/paper_trade_outcomes.py": "05bd7a790a17d223def02ea408e8c87c62571d0816fd35c0e64249ddc753f733",
+    "btc_predictor/research/predictor_diagnostics.py": "4b23d3da3aeb2eb70ea8540f357922d28007e4727a68f5d7329ea5f319a7d72b",
+    "btc_predictor/research/price_source_policy.py": "71137e8dba309a229dcc157e3df1ad29f3f9cc350c58a37c3290b8d4b0df07a0",
+    "btc_predictor/research/prospective_integration_corpus.py": "03b6f19622f146b30962641cd1644fba2390012eb958d171c0cb1a6d4cc936c1",
+    "btc_predictor/research/prospective_source_integrity.py": "ed5bb51c78d23a93793ecf17e5362c9cc5d2448534d5c44d40cef7da83ded6a0",
+    "btc_predictor/research/reference_composite.py": "6e4ab5d0c2ce970636728cd11e964184468e684ae0da09ec84baf2e72413a7b7",
+    "btc_predictor/research/reference_composite_v2.py": "cf5d534a46a989c451785da7d4d598bad8eea9824c5b1dc7cedc5912d29a4b15",
+    "btc_predictor/research/strategy_comparison.py": "44636078d1371d87ac3aef0b87b367b3520e21ba4d4190674f45250b5d33ca77",
+    "btc_predictor/research/strategy_promotion.py": "82c9d1fe1f3df5ff20d8f76dab0170a0a4a701a0346e42f753d37536d1f55e7d",
+    "btc_predictor/risk/__init__.py": "e8f10cb1e433c4b8d7b93558a7041182e699a92cc4bf9a5b136e6bd600906976",
+    "btc_predictor/risk/budget.py": "f16cafdda0515732e7a878af89a18450fbc40cedc908b7e8eb6fc7c1a1b342a9",
+    "btc_predictor/risk/buffer.py": "28adc5d5e19dbdacf5c89e843bab501034035bd94d144e076e16a73059ec4c28",
+    "btc_predictor/risk/exposure.py": "63b566aa6b421507268eb343245bc161c0c6e7ce5be9d492949bfef45bbad00a",
+    "btc_predictor/risk/invalidation.py": "182d62c17500c0527de82fb5e6ec76b0d53ca57678440fc973b33cf4f40f2d9d",
+    "btc_predictor/risk/reward.py": "490ff52e8a387a1150ca96b944fe2a25b704bb5252c42f6174b16e2fa7516aac",
+    "btc_predictor/risk/sizing.py": "8c637f6d2b25e97cc98ac94188efecba3ff2875e70bf44682feca53adc8a1b3f",
+    "btc_predictor/risk/stop.py": "ac65d1b90d691454ed3abb38a392e85fdb9c073bfe30a14bd6f42e7c9d7d79c6",
+    "btc_predictor/risk/trailing.py": "9bdd924c6d326f38cbddd3bd0310ff6dfa9ff5287389ab58498dea149971d795",
+    "btc_predictor/risk/tranches.py": "e522bf575529e00d95482efd7cbc5c34a9888821ff326b3c4eb5f34db2ceb9fa",
+    "btc_predictor/signals/__init__.py": "4cec6de171f26b3420adc4e33dcf68e1da339aef5a0afc68b21b5835d5dc4869",
+    "btc_predictor/signals/add_requirements.py": "3f4767d5f6308870a448cb84d96d3c95b259dbaa3f4e5218ed3362cfe3acebb8",
+    "btc_predictor/signals/breakout_retest.py": "28e8649803a9d2e6502d5e38ad8570073d67d8faf6a7ad52bd442a4dedf4f999",
+    "btc_predictor/signals/data_quality.py": "36eda24a209dbfc13c21cb30682efb20a0ec77b221e52fe9852f175f0caed1c7",
+    "btc_predictor/signals/exit_rules.py": "d76483f348ada1cf61dfdb1c4a038c41aad4254810b176c44dc8dabcd5301fff",
+    "btc_predictor/signals/hard_veto.py": "b1a9d2fae0f88a2553557e3de44d3dad172c35bf32090ef4dfc4affbeb13c5ef",
+    "btc_predictor/signals/higher_low.py": "f0fac06e0a77cde3f5f258b994969e34247f76517020c77c12687d9356bd222b",
+    "btc_predictor/signals/no_chase.py": "c00773594032044920e9d547f096fb3878f965085c11ab7e0be314c810432b18",
+    "btc_predictor/signals/reason_codes.py": "0a8d8f374bca3d7cf0cf57c48a1c55c7b1bebb237527698bdc553483027cc850",
+    "btc_predictor/signals/reclaim.py": "c95ec5ad2a75e13f7ef3937fd934bd11aedc8d3ff6d340d09570a8f95319331c",
+    "btc_predictor/signals/trim.py": "11f92d0452835d760169055504c8e0b6a3c0f90257edc76e7093c9abd1b4db2d",
+}
+
+DRIFT_TABLE: dict[str, dict[str, str]] = {
+    "btc_predictor/db/__init__.py": {
+        "change": CHANGE_MODIFIED,
+        "classification": NOT_MATERIAL,
+        "reason": "re-exports the research schema's trusted-acquisition table (TRUSTED_ACQUISITION_PRIMARY_KEY, "
+        "etf_calendar_trusted_acquisitions, research_metadata); no raw table, row type or query changes",
+        "sha256": "727888bddc13417f2f89d400ad63205f9d9fb0e50b23940cc9487350551e25b4",
+        "ticket": "POSTP1-001V2B",
+    },
+    "btc_predictor/db/research.py": {
+        "change": CHANGE_ADDED,
+        "classification": NOT_MATERIAL,
+        "reason": "the research schema's own MetaData and its one ETF-calendar acquisition table; R1 reads only "
+        "raw tables, each created alone from the raw MetaData, so nothing R1 derives reads it",
+        "sha256": "b49c080102aea7ba04ae1f1ff02892179c2d366a1bc6d696206217f93660dfa0",
+        "ticket": "POSTP1-001V2B",
+    },
+    "btc_predictor/research/us_equity_market_closures_v2.py": {
+        "change": CHANGE_ADDED,
+        "classification": MATERIAL,
+        "reason": "the closure table T2 (Q15), the genesis of R1's release ledger, reviewed by POSTP1-002V2A-T2",
+        "sha256": "63dc14f09f655516c70291fbe6e95683e51cec3be93a72aeb5b8cc3a41e8405b",
+        "ticket": "POSTP1-001V2A-T2",
+    },
+    "prospective_evidence/us_equity_market_closure_table_v2/closure_table.json": {
+        "change": CHANGE_ADDED,
+        "classification": MATERIAL,
+        "reason": "T2's frozen closure rows, read through its loader's own hash binding",
+        "sha256": "6b547e2951537211d78f335de2b56962f117311ea48c411d53d2cba166376277",
+        "ticket": "POSTP1-001V2A-T2",
+    },
+    "prospective_evidence/us_equity_market_closure_table_v2/source_index.json": {
+        "change": CHANGE_ADDED,
+        "classification": MATERIAL,
+        "reason": "T2's frozen source index, read through its loader's own hash binding",
+        "sha256": "250bbf9ef8e048ee057b9d6a4eb6a2008a6b56565323ae73fa9315305d1f9372",
+        "ticket": "POSTP1-001V2A-T2",
+    },
+    "prospective_evidence/us_equity_market_closure_table_v2/us_equity_market_closure_table_v2_definition.json": {
+        "change": CHANGE_ADDED,
+        "classification": MATERIAL,
+        "reason": "T2's frozen definition, read through its loader's own hash binding",
+        "sha256": "c6a4b268612e5707ec1f7352766f0f3fe0a3586bba6a86ca45d61922221ae7fd",
+        "ticket": "POSTP1-001V2A-T2",
+    },
+}
+
+# every distribution a module the R1 import loads comes from: NumPy, SciPy and SQLAlchemy
+# (R3-7), alembic (the closure's migrations module), and what those load in turn
+RUNTIME_DISTRIBUTIONS: tuple[str, ...] = (
+    "Mako",
+    "MarkupSafe",
+    "Pygments",
+    "SQLAlchemy",
+    "alembic",
+    "greenlet",
+    "numpy",
+    "scipy",
+    "typing_extensions",
+)
+
+# the owner's .venv312; the interpreter's real path is recorded in each manifest, not frozen
+FROZEN_RUNTIME: dict[str, Any] = {
+    "decimal": {"implementation": "C", "libmpdec_version": "4.0.0", "module_version": "1.70"},
+    "distributions": {
+        "Mako": {
+            "record_sha256": "6e7bf078e6fc6b1eb63316d6ca513a7c5572ae4257eb3ba6046eceb579fafd0b",
+            "verified_files": 40,
+            "version": "1.4.1",
+        },
+        "MarkupSafe": {
+            "record_sha256": "14c899d9ff900fc13a62fa9b6582712153b68648cba88d6a5977b744e342fcb6",
+            "verified_files": 11,
+            "version": "3.0.3",
+        },
+        "Pygments": {
+            "record_sha256": "a778f4d0a0c270e2d0e7c1c353275c1e44595a43617e89c75e7d63f83388f071",
+            "verified_files": 350,
+            "version": "2.21.0",
+        },
+        "SQLAlchemy": {
+            "record_sha256": "002cb41aa732aa76a688acc512bac50ee1302ec64dc653e09786848bc5f937a5",
+            "verified_files": 274,
+            "version": "2.0.52",
+        },
+        "alembic": {
+            "record_sha256": "926b3a944f102e0f49b0e2eedd43796f372b6e393cb7d3ceac9ddd33d9d7bca5",
+            "verified_files": 103,
+            "version": "1.19.1",
+        },
+        "greenlet": {
+            "record_sha256": "87b8e541b4b684c0fb35eec2fef650788057d09addcfe90b02472b340cf6fd90",
+            "verified_files": 99,
+            "version": "3.5.5",
+        },
+        "numpy": {
+            "record_sha256": "d8d06a799a134da55ca46851b78d120d17d34ab88da1bdb5d63cec9784694f98",
+            "verified_files": 928,
+            "version": "2.5.2",
+        },
+        "scipy": {
+            "record_sha256": "d6b3eaac3b4dd2e8015eabd3f360d7dcdd1de46b8168e51ea55607fbe82dd9e5",
+            "verified_files": 1432,
+            "version": "1.18.1",
+        },
+        "typing_extensions": {
+            "record_sha256": "a346a921aa5be35b34ced3258614183d152887b954caaae5de2a94be72d5f2ec",
+            "verified_files": 5,
+            "version": "4.16.0",
+        },
+    },
+    "implementation": "cpython-312",
+    "interpreter_sha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+    "python_version": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+    "site_customizers": [],
+    "sqlite_version": "3.53.1",
+    "startup_hooks": {
+        "__editable__.bitcoin_swing_predictor-0.1.0.pth": "729bcfac740e04d0ab62e2d5cff675f2da8491369c7fd328a4d12df15298acff",
+        "__editable___bitcoin_swing_predictor_0_1_0_finder.py": "31caeb8e2b1cad778d8923078526cdbb578466821b03a9c5bbe5b74f6c0ffeaf",
+        "a1_coverage.pth": "ef2ed06d19867ec669c09a804060666a9cd5e383af0a9d11aa2de79b77d448e8",
+    },
+    "stdlib_sha256": "f9f3ba98bd0ad66f480b2fa16d2207e16b07d34e129ac5b44acd6151cebf8e3d",
+}

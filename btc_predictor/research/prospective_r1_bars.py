@@ -44,6 +44,7 @@ from btc_predictor.data import ohlcv as _ohlcv
 from btc_predictor.data.ohlcv import OhlcvBar
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_drift as D
 
 OHLCV_HOUR_VERSION = C.OHLCV_HOUR_SCHEMA_VERSION  # registered with its family in the capture contract
 SESSION_DERIVATION_VERSION = "PROSPECTIVE_CANONICAL_SESSION_DERIVATION_V1"
@@ -290,6 +291,7 @@ def _bar_record(bar: OhlcvBar) -> dict[str, Any]:
     return C._jsonable_output(bar.as_record())
 
 
+@D.pinned
 def derive_session_bars(
     *,
     timeframe: str,
@@ -377,6 +379,7 @@ def _check_receipt(sealed: Mapping[str, Any], origin: datetime, chain: C.Verifie
         raise C.CaptureRefused("a session derivation is not bound to the authorized receipt at its origin")
 
 
+@D.pinned
 def verify_session_derivation(
     record: Mapping[str, Any],
     *,
@@ -428,6 +431,7 @@ class FixedSessionBars:
         return tuple(json.loads(text) for text in self._records_json)
 
 
+@D.pinned
 def fix_session_bars(
     derivations: Sequence[Mapping[str, Any]],
     *,
@@ -455,6 +459,7 @@ def fix_session_bars(
     )
 
 
+@D.pinned
 def read_fixed_session_bars(
     fixed: FixedSessionBars,
     *,

@@ -56,6 +56,7 @@ from btc_predictor.data import generic_series as _generic
 from btc_predictor.db import raw as _raw
 from btc_predictor.research import prospective_r1_calendar as K
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_drift as D
 
 SQL_PROJECTION_VERSION = "PROSPECTIVE_R1_SQL_KEY_PROJECTION_V1"
 
@@ -618,6 +619,7 @@ class FamilySelection:
         )
 
 
+@D.pinned
 def select_family(
     family: str,
     *,

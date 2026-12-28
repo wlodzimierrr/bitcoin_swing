@@ -47,6 +47,7 @@ from btc_predictor.data.ohlcv import OhlcvBar
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_bars as B
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_drift as D
 
 REFERENCE_INTERFACE_VERSION = "PROSPECTIVE_R1_REFERENCE_INTERFACE_V1"
 REFERENCE_IDENTITY_VERSION = "PROSPECTIVE_REFERENCE_IDENTITY_V1"
@@ -509,6 +510,7 @@ def engine_hour(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def derive_reference_sessions(
     identities: Sequence[ReferenceIdentity],
     *,
@@ -591,6 +593,7 @@ def _check_receipt(sealed: Mapping[str, Any], origin: datetime, chain: C.Verifie
         raise ReferenceRefused("a reference session derivation is not bound to the authorized receipt at its origin")
 
 
+@D.pinned
 def verify_reference_session_derivation(
     record: Mapping[str, Any],
     identities: Sequence[ReferenceIdentity],
@@ -645,6 +648,7 @@ class FixedReferenceSessions:
         return tuple(json.loads(text) for text in self._records_json)
 
 
+@D.pinned
 def fix_reference_sessions(
     derivations: Sequence[Mapping[str, Any]],
     identities: Sequence[ReferenceIdentity],
@@ -678,6 +682,7 @@ def fix_reference_sessions(
     )
 
 
+@D.pinned
 def read_fixed_reference_sessions(
     fixed: FixedReferenceSessions,
     *,

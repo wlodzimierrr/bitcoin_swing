@@ -170,6 +170,7 @@ from btc_predictor.portfolio.state_machine import ADD, ENTER, STOP_MOVE, Positio
 from btc_predictor.quant.comparisons import decision_greater_equal
 from btc_predictor.quant.transforms import normal_cdf_score
 from btc_predictor.research import prospective_integration_corpus as _v1
+from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research.feature_matrix import INITIAL_FEATURE_NAMES
 from btc_predictor.risk.budget import calculate_risk_budget
 from btc_predictor.risk.buffer import atr_from_daily_bars, volatility_buffer_for_invalidation
@@ -2578,6 +2579,7 @@ def _next_hour_boundary(instant: datetime) -> datetime:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def compose_daily_decision(
     track: TrackInputs,
     shared: SharedInputs,
@@ -2595,6 +2597,7 @@ def compose_daily_decision(
     return _DailyRun(track, shared, state, config, rv20_cache).run()
 
 
+@D.pinned
 def resolve_pending_add(
     pending: PendingAdd,
     *,
@@ -2663,6 +2666,7 @@ def resolve_pending_add(
     return _followup(pending, as_of, FOLLOWUP_ADD_EMITTED, (), pending.intent, recheck), pending.intent, False
 
 
+@D.pinned
 def retime_trail(intent: BacktestIntent, trail_inputs: tuple[Any, Any, Decimal], lifecycle: PositionLifecycle, *, as_of: datetime) -> BacktestIntent | None:
     """The decided TRAIL, re-evaluated by the trailing owner at the engine's queue time.
 

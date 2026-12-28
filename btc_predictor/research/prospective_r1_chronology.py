@@ -48,6 +48,7 @@ from btc_predictor.research import prospective_r1_bars as B
 from btc_predictor.research import prospective_r1_calendar as K
 from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_etf as E
 from btc_predictor.research import prospective_r1_liquidation as Q
 from btc_predictor.research import prospective_r1_reference as R
@@ -260,6 +261,7 @@ class TrackChronology:
         )
 
 
+@D.pinned
 def run_track_chronology(
     *,
     role: str,
@@ -467,6 +469,7 @@ def _daily_slot_id(decision_time: datetime) -> str:
     return slot["slot_id"]
 
 
+@D.pinned
 def verify_track_chronology(
     presented: Sequence[Mapping[str, Any]],
     *,
@@ -540,6 +543,7 @@ def stop_in_force(chronology: TrackChronology, bar_start: datetime) -> dict[str,
 BITSTAMP_PROVIDER = "bitstamp"  # Q36 level volume and Q38 SPOT_DOMINANCE's spot side
 
 
+@D.pinned
 def chain_engine_bars(
     identities: Sequence[R.ReferenceIdentity],
     role: str,
@@ -971,6 +975,7 @@ class ChainInputSource:
     def _kwargs(self) -> dict[str, Any]:
         return {"plan": self.plan, "chain": self._chain, "attempts": self._attempts, "resolver": self._evidence, "registry": self._registry}
 
+    @D.pinned
     def engine_bars(self, role: str, *, genesis_cutoff: datetime, last_decision: datetime) -> tuple[OhlcvBar, ...]:
         if M._utc(genesis_cutoff, "genesis") != self._chain.genesis_cutoff:
             raise ChronologyRefused("a chain-bound chronology starts at the chain's genesis")
@@ -1008,6 +1013,7 @@ class ChainInputSource:
             )
         return self._decision_hours[decision]
 
+    @D.pinned
     def daily_inputs(self, decision_time: datetime, role: str) -> tuple[M.TrackInputs, M.SharedInputs]:
         decision = C._require_decision_instant(decision_time)
         if not M.is_daily_decision_instant(decision):
@@ -1106,6 +1112,7 @@ class ChainInputSource:
             }
         return self._stage4[decision]
 
+    @D.pinned
     def stage4_record(self, decision_time: datetime) -> dict[str, Any]:
         """Stage 4a's evidence at one daily decision: each family's census and selection,
         the generic series' included, and the ETF windows' records (census step 4)."""

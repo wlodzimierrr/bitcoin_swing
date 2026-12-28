@@ -1,0 +1,793 @@
+"""POSTP1-001V2R1 stage 4b: the drift inventory, the runtime binding and Decimal pinning.
+
+Sections:
+A. the reference inventory (R2-7)
+B. the closure (Q4, RR7)
+C. the baseline, the drift table and the mutation controls (R2-7, RR7)
+D. the loaded tree
+E. the acceptance trace (R2-7)
+F. Decimal (DR8, RR9)
+G. the runtime (R3-7)
+H. the manifest and the contract
+"""
+
+from __future__ import annotations
+
+import ast
+import decimal
+import hashlib
+import importlib.machinery
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from btc_predictor.features import flow as flow_owner
+from btc_predictor.research import prospective_integration_corpus as v1
+from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_chronology as X
+from btc_predictor.research import prospective_r1_drift as D
+from btc_predictor.research import prospective_r1_etf as E
+from btc_predictor.research import prospective_source_integrity as source_integrity
+from btc_predictor.signals import trim as trim_owner
+from btc_predictor.tests import test_prospective_r1_stage3 as T3S
+from btc_predictor.tests import test_prospective_r1_stage4 as T4S
+
+ROOT = D.package_root()
+T2_NAMESPACE = "prospective_evidence/us_equity_market_closure_table_v2"
+
+
+def _refused(reason: str, fn, *args, **kwargs) -> D.DriftRefused:
+    with pytest.raises(D.DriftRefused) as info:
+        fn(*args, **kwargs)
+    assert info.value.reason == reason, info.value
+    return info.value
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _bound_tree(tmp_path: Path) -> Path:
+    """A fresh root holding a copy of every bound file and every R1 module."""
+
+    root = tmp_path / "root"
+    for path in [*D.bound_paths(), *(D._resolve(ROOT, name) for name in D.R1_MODULES)]:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, target)
+    return root
+
+
+def _package_copy(tmp_path: Path) -> Path:
+    """A whole importable copy of the package and T2's tables, without the tests."""
+
+    root = tmp_path / "package"
+    shutil.copytree(ROOT / "btc_predictor", root / "btc_predictor", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copytree(ROOT / T2_NAMESPACE, root / T2_NAMESPACE)
+    return root
+
+
+def _edit(root: Path, path: str, old: str, new: str) -> None:
+    target = root / path
+    text = target.read_text()
+    assert text.count(old) == 1, (path, old)
+    target.write_text(text.replace(old, new))
+
+
+def _append(root: Path, path: str, text: str) -> None:
+    target = root / path
+    target.write_text(target.read_text() + "\n" + textwrap.dedent(text))
+
+
+def _python(code: str, *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    """A fresh interpreter importing the package found from ``cwd``."""
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    return subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)], cwd=cwd, env=env, capture_output=True, text=True, timeout=600
+    )
+
+
+def _json_out(result: subprocess.CompletedProcess[str]):
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+# --------------------------------------------------------------------------- #
+# A. The reference inventory (R2-7)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_scan_of_r1s_modules_finds_exactly_the_frozen_inventory() -> None:
+    D.check_r1_modules()
+    assert D.scan_references() == D.REFERENCE_INVENTORY
+    D.check_inventory()
+    assert sorted(D.REFERENCE_INVENTORY) == list(D.REFERENCE_INVENTORY)
+    assert all(names == tuple(sorted(set(names))) for names in D.REFERENCE_INVENTORY.values())
+    # the owners named in the design are inventory entry points
+    assert "trim_rules_from_results" in D.REFERENCE_INVENTORY["btc_predictor.signals.trim"]
+    assert "select_contiguous_cvd_window" in D.REFERENCE_INVENTORY["btc_predictor.research.prospective_integration_corpus"]
+    assert "FIVE_DAY_ETF_FLOW_WINDOW_DAYS" in D.REFERENCE_INVENTORY["btc_predictor.features.flow"]
+    assert "initial_position_size_for_trade" in D.REFERENCE_INVENTORY["btc_predictor.risk.sizing"]
+    # no EPIC Y module, no test module and no R1 module is an owner
+    assert not [module for module in D.REFERENCE_INVENTORY if module.startswith(("btc_predictor.research_backtest", "btc_predictor.tests", D.R1_PREFIX))]
+
+
+def test_an_r1_module_added_or_removed_refuses(tmp_path: Path) -> None:
+    root = _bound_tree(tmp_path)
+    (root / "btc_predictor/research/prospective_r1_extra.py").write_text('"""An unlisted R1 module."""\n')
+    _refused(D.R1_MODULE_SET_CHANGED, D.scan_references, root)
+    (root / "btc_predictor/research/prospective_r1_extra.py").unlink()
+    (root / "btc_predictor/research/prospective_r1_sql.py").unlink()
+    _refused(D.R1_MODULE_SET_CHANGED, D.check_r1_modules, root)
+
+
+UNSUPPORTED_FORMS = {
+    "a plain import": "import btc_predictor.features.flow\n",
+    "a relative import": "from . import prospective_r1_sql as _again\n",
+    "a star import": "from btc_predictor.features.flow import *\n",
+    "an owner module passed as a value": "_HELD = _flow\n",
+    "an owner module read by getattr": "def _probe():\n    return getattr(_flow, 'calculate_flow_score')\n",
+    "an owner attribute written": "def _probe():\n    _flow.FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n",
+    "an owner module reached through another R1 module": "def _probe():\n    return C._v1.DECISION_DELAY\n",
+    "dynamic code": "def _probe():\n    return eval('1')\n",
+    "a dynamic import outside the frozen site": "import importlib\n\ndef _probe():\n    return importlib.import_module('btc_predictor.features.flow')\n",
+    "a module looked up by name": "import sys\n\ndef _probe():\n    return sys.modules['btc_predictor.features.flow']\n",
+}
+
+
+@pytest.mark.parametrize("form", sorted(UNSUPPORTED_FORMS))
+def test_a_reference_the_scan_cannot_enumerate_refuses(tmp_path: Path, form: str) -> None:
+    root = _bound_tree(tmp_path)
+    _append(root, "btc_predictor/research/prospective_r1_etf.py", UNSUPPORTED_FORMS[form])
+    _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+
+
+def test_the_one_dynamic_import_is_the_census_companion_lookup_and_only_loads_r1_modules(monkeypatch) -> None:
+    assert D.DYNAMIC_IMPORT_SITES == (("btc_predictor.research.prospective_r1_capture", "companion_adapter"),)
+    assert set(C.COMPANION_MODULES.values()) <= set(D.R1_MODULES)
+    D.check_loaded_tree()
+    monkeypatch.setitem(C.COMPANION_MODULES, C.FAMILY_ETF, "btc_predictor.features.flow")
+    _refused(D.REFERENCE_FORM_UNSUPPORTED, D.check_loaded_tree)
+
+
+def test_a_new_owner_reference_or_a_dropped_one_changes_the_inventory(tmp_path: Path) -> None:
+    root = _bound_tree(tmp_path)
+    _append(root, "btc_predictor/research/prospective_r1_etf.py", "def _probe():\n    return _flow.a_name_r1_never_used\n")
+    info = _refused(D.REFERENCE_INVENTORY_CHANGED, D.check_inventory, root)
+    assert "a_name_r1_never_used" in info.detail
+    root = _bound_tree(tmp_path / "again")
+    _edit(root, "btc_predictor/research/prospective_r1_composition.py", "from btc_predictor.signals.trim import trim_rules_from_results\n", "")
+    info = _refused(D.REFERENCE_INVENTORY_CHANGED, D.check_inventory, root)
+    assert "trim_rules_from_results" in info.detail
+
+
+# --------------------------------------------------------------------------- #
+# B. The closure (Q4, RR7)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_static_closure_is_the_frozen_closure_and_exactly_what_a_fresh_import_loads() -> None:
+    assert D.static_closure() == D.CLOSURE_MODULES
+    D.check_closure()
+    loaded = _json_out(_python(
+        """
+        import importlib, json, sys
+        from btc_predictor.research import prospective_r1_drift as D
+        for name in D.R1_MODULES:
+            importlib.import_module(name)
+        print(json.dumps(sorted(m for m in sys.modules if m.startswith("btc_predictor") and m not in D.R1_MODULES)))
+        """,
+        cwd=ROOT,
+    ))
+    assert tuple(loaded) == D.CLOSURE_MODULES
+    # mixed modules are taken whole, the V1 corpus and the raw table definitions among them
+    assert {"btc_predictor.research.prospective_integration_corpus", "btc_predictor.db.raw", "btc_predictor.quant.arrays"} <= set(D.CLOSURE_MODULES)
+    assert not set(D.CLOSURE_MODULES) & set(D.R1_MODULES)
+
+
+def test_an_import_added_anywhere_in_the_closure_changes_it(tmp_path: Path) -> None:
+    root = _bound_tree(tmp_path)
+    (root / "btc_predictor/signals/extra.py").write_text('"""A module the closure never held."""\n')
+    _append(root, "btc_predictor/signals/trim.py", "def _later():\n    from btc_predictor.signals import extra  # a function-level import counts\n    return extra\n")
+    info = _refused(D.CLOSURE_CHANGED, D.check_closure, root)
+    assert "btc_predictor.signals.extra" in info.detail
+
+
+@pytest.mark.parametrize("line", [
+    "import importlib\n",
+    "from importlib import import_module\n",
+    "import pkgutil\n",
+    "def _later():\n    return __import__('btc_predictor.signals.extra')\n",
+    "def _later():\n    return eval('1')\n",
+])
+def test_a_closure_module_importing_by_name_refuses_since_the_scan_could_not_see_it(tmp_path: Path, line: str) -> None:
+    root = _bound_tree(tmp_path)
+    _append(root, "btc_predictor/signals/trim.py", line)
+    _refused(D.CLOSURE_CHANGED, D.static_closure, root)
+
+
+def test_every_third_party_module_the_closure_or_r1_imports_is_a_bound_distributions() -> None:
+    import importlib.metadata
+
+    tops = set()
+    for name in (*D.CLOSURE_MODULES, *D.R1_MODULES):
+        for node in ast.walk(ast.parse((ROOT / D._resolve(ROOT, name)).read_bytes())):
+            if isinstance(node, ast.Import):
+                tops.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                tops.add(node.module.split(".")[0])
+    third = {top for top in tops if top not in sys.stdlib_module_names and top != "btc_predictor"}
+    owners = importlib.metadata.packages_distributions()
+    assert third == {"alembic", "numpy", "scipy", "sqlalchemy"}
+    assert {distribution for top in third for distribution in owners[top]} <= set(D.RUNTIME_DISTRIBUTIONS)
+
+
+def test_an_import_of_a_missing_first_party_module_refuses(tmp_path: Path) -> None:
+    root = _bound_tree(tmp_path)
+    _append(root, "btc_predictor/signals/trim.py", "import btc_predictor.signals.never_written\n")
+    _refused(D.FILE_MISSING, D.static_closure, root)
+
+
+# --------------------------------------------------------------------------- #
+# C. The baseline, the drift table and the mutation controls (R2-7, RR7)
+# --------------------------------------------------------------------------- #
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=120)
+
+
+def test_the_baseline_digests_are_the_certified_trees_own() -> None:
+    assert _git("rev-parse", "946e393").stdout.decode().strip() == D.BASELINE_COMMIT
+    for path in D.bound_paths():
+        shown = _git("show", f"{D.BASELINE_COMMIT}:{path}")
+        if path in D.BASELINE_SHA256:
+            assert shown.returncode == 0 and _sha256(shown.stdout) == D.BASELINE_SHA256[path], path
+        else:
+            assert shown.returncode != 0, f"{path} exists at the baseline but has no baseline digest"
+    assert set(D.BASELINE_SHA256) <= set(D.bound_paths())
+
+
+def test_the_drift_table_lists_exactly_the_differences_each_reviewed() -> None:
+    current = {path: _sha256((ROOT / path).read_bytes()) for path in D.bound_paths()}
+    differing = {path for path, sha256 in current.items() if D.BASELINE_SHA256.get(path) != sha256}
+    assert differing == set(D.DRIFT_TABLE)
+    for path, entry in D.DRIFT_TABLE.items():
+        assert set(entry) == {"change", "classification", "reason", "sha256", "ticket"}
+        assert entry["sha256"] == current[path]
+        assert entry["change"] == (D.CHANGE_ADDED if path not in D.BASELINE_SHA256 else D.CHANGE_MODIFIED)
+        assert entry["classification"] in (D.MATERIAL, D.NOT_MATERIAL) and entry["reason"] and entry["ticket"]
+    material = {path for path, entry in D.DRIFT_TABLE.items() if entry["classification"] == D.MATERIAL}
+    assert material == {"btc_predictor/research/us_equity_market_closures_v2.py", *(f"{T2_NAMESPACE}/{name}" for name in (
+        "closure_table.json", "source_index.json", "us_equity_market_closure_table_v2_definition.json"))}
+    assert {D.DRIFT_TABLE[path]["ticket"] for path in material} == {"POSTP1-001V2A-T2"}
+    # every bound data file is one the closure reads: the configuration and T2's tables
+    assert set(D.BOUND_FILES) == {"btc_predictor/config/strategy/default.toml", *(f"{T2_NAMESPACE}/{name}" for name in (
+        "closure_table.json", "source_index.json", "us_equity_market_closure_table_v2_definition.json"))}
+
+
+def test_the_drift_manifest_binds_every_bound_and_r1_file(tmp_path: Path) -> None:
+    manifest = D.drift_manifest()
+    assert manifest["baseline_commit"] == D.BASELINE_COMMIT
+    assert manifest["bound_files"] == {path: _sha256((ROOT / path).read_bytes()) for path in D.bound_paths()}
+    assert sorted(manifest["r1_files"]) == sorted(D._resolve(ROOT, name) for name in D.R1_MODULES)
+    assert D.drift_manifest(_bound_tree(tmp_path)) == manifest  # a byte-identical tree elsewhere binds identically
+
+
+MUTATIONS = {
+    "a V1 selector": (
+        "btc_predictor/research/prospective_integration_corpus.py",
+        "    if current.minute or current.second or current.microsecond:\n",
+        "    if current.second or current.microsecond:\n",
+    ),
+    "a transitive tolerance": ("btc_predictor/quant/arrays.py", "    absolute: float = 1e-12\n", "    absolute: float = 1e-9\n"),
+    "the ETF lookback": ("btc_predictor/features/flow.py", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 5\n", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n"),
+    "the trim owner's crowding branch": (
+        "btc_predictor/signals/trim.py",
+        '    if values["crowding_active"] is True:\n',
+        '    if values["crowding_active"] is not False:\n',
+    ),
+    "a configuration byte": ("btc_predictor/config/strategy/default.toml", "watch_min = 70\n", "watch_min = 71\n"),
+    "a reviewed not-material file": (
+        "btc_predictor/db/research.py",
+        'RESEARCH_SCHEMA = "research"\n',
+        'RESEARCH_SCHEMA = "research"  # moved\n',
+    ),
+    "T2's closure rows": (f"{T2_NAMESPACE}/closure_table.json", "{", "{ "),
+}
+
+
+@pytest.mark.parametrize("mutation", sorted(MUTATIONS))
+def test_each_mutation_control_refuses_naming_its_file(tmp_path: Path, mutation: str) -> None:
+    path, old, new = MUTATIONS[mutation]
+    root = _bound_tree(tmp_path)
+    D.drift_manifest(root)  # the unmutated copy passes
+    target = root / path
+    text = target.read_text()
+    assert text.count(old) >= 1, (path, old)
+    target.write_text(text.replace(old, new, 1))
+    info = _refused(D.UNLISTED_DIFFERENCE, D.drift_manifest, root)
+    assert path in info.detail
+
+
+def test_a_missing_bound_file_refuses(tmp_path: Path) -> None:
+    root = _bound_tree(tmp_path)
+    (root / f"{T2_NAMESPACE}/source_index.json").unlink()
+    _refused(D.FILE_MISSING, D.drift_manifest, root)
+
+
+def test_the_etf_lookback_mutation_refuses_the_whole_binding_in_a_fresh_process(tmp_path: Path) -> None:
+    code = """
+        import json
+        from btc_predictor.research import prospective_r1_drift as D
+        try:
+            manifest = D.verify_environment()
+            print(json.dumps({"root": str(D.package_root()), "ok": manifest["manifest_sha256"]}))
+        except D.DriftRefused as refusal:
+            print(json.dumps({"root": str(D.package_root()), "reason": refusal.reason, "detail": refusal.detail}))
+        """
+    root = _package_copy(tmp_path)
+    clean = _json_out(_python(code, cwd=root))
+    assert clean["root"] == str(root.resolve()) and "ok" in clean  # loaded from the copy, and it binds
+    _edit(root, "btc_predictor/features/flow.py", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 5\n", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n")
+    mutated = _json_out(_python(code, cwd=root))
+    assert mutated["reason"] == D.UNLISTED_DIFFERENCE and "btc_predictor/features/flow.py" in mutated["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# D. The loaded tree
+# --------------------------------------------------------------------------- #
+
+
+def test_every_loaded_module_came_from_its_bound_file_and_every_entry_point_resolves_in_the_closure() -> None:
+    D.check_loaded_tree()
+
+
+def test_a_module_not_loaded_from_its_bound_source_refuses(monkeypatch) -> None:
+    monkeypatch.setattr(trim_owner, "__file__", "/elsewhere/trim.py")
+    _refused(D.MODULE_ORIGIN, D.check_loaded_tree)
+    monkeypatch.undo()
+    monkeypatch.setattr(trim_owner.__spec__, "origin", "/elsewhere/trim.py")
+    _refused(D.MODULE_ORIGIN, D.check_loaded_tree)
+    monkeypatch.undo()
+    sourceless = importlib.machinery.SourcelessFileLoader(trim_owner.__name__, trim_owner.__file__)
+    monkeypatch.setattr(trim_owner.__spec__, "loader", sourceless)
+    _refused(D.MODULE_ORIGIN, D.check_loaded_tree)
+
+
+def test_an_entry_point_replaced_from_outside_the_closure_refuses(monkeypatch) -> None:
+    monkeypatch.setattr(flow_owner, "calculate_flow_score", lambda *args, **kwargs: None)
+    _refused(D.ENTRY_POINT_UNRESOLVED, D.check_loaded_tree)
+    monkeypatch.undo()
+
+    class Outsider:
+        pass
+
+    monkeypatch.setattr(flow_owner, "EtfFlowFeatureResult", Outsider)
+    _refused(D.ENTRY_POINT_UNRESOLVED, D.check_loaded_tree)
+    monkeypatch.undo()
+    monkeypatch.delattr(trim_owner, "trim_rules_from_results")
+    _refused(D.ENTRY_POINT_UNRESOLVED, D.check_loaded_tree)
+
+
+# --------------------------------------------------------------------------- #
+# E. The acceptance trace (R2-7)
+# --------------------------------------------------------------------------- #
+
+SHORT_LAST = T3S.GENESIS + 6 * T3S.DAY
+
+
+@pytest.fixture(scope="module")
+def market():
+    return T3S.F.Market(flow_phase=4.0)
+
+
+@pytest.fixture(scope="module")
+def traced(market):
+    """The synthetic success paths traced: the market's chronology, the stage-4 world's construction and its chain."""
+
+    chronology, market_calls = D.trace_owner_calls(T3S._run, market, last=SHORT_LAST)
+    (world, calendar, etf, _rows), world_calls = D.trace_owner_calls(T4S._stage4_world)
+    source = T4S._source(world, calendar, etf)
+    _, chain_calls = D.trace_owner_calls(
+        X.run_track_chronology, role=T3S.CONTROL, genesis_cutoff=T3S.CHAIN_GENESIS, last_decision=T3S.CHAIN_HEAD,
+        inputs=source, config=T3S.F.CONFIG,
+    )
+    return {"chronology": chronology, "calls": (*market_calls, *world_calls, *chain_calls)}
+
+
+def test_the_acceptance_trace_stays_inside_the_inventory(traced) -> None:
+    calls = traced["calls"]
+    D.check_trace(calls)
+    modules = {module for module, _, _ in calls}
+    # the traced paths reach the scientific owners across the closure, not a corner of it
+    assert {
+        "btc_predictor.backtest.engine", "btc_predictor.data.derivatives", "btc_predictor.data.etf_flows",
+        "btc_predictor.features.flow", "btc_predictor.features.positioning", "btc_predictor.features.setup",
+        "btc_predictor.research.prospective_integration_corpus", "btc_predictor.risk.stop", "btc_predictor.signals.data_quality",
+    } <= modules
+    assert ("btc_predictor.features.flow", "_latest_aum_by_fund", True) in calls  # the ETF window adapter's owner helper
+    # a re-exported entry point runs in its defining module, which the resolved inventory counts
+    assert ("btc_predictor.data.etf_flows", "EtfFlow.as_record", True) in calls
+    assert "btc_predictor.data.etf_flows" not in D.REFERENCE_INVENTORY
+    assert all(pinned for _, _, pinned in calls)
+
+
+def _r1_frame_probe():
+    """A function whose frames belong to an R1 module, calling what it is given."""
+
+    namespace = {"__name__": "btc_predictor.research.prospective_r1_etf", "__builtins__": __builtins__}
+    exec("def probe(fn, *args):\n    return fn(*args)\n", namespace)  # noqa: S102 (a test probe)
+    return namespace["probe"]
+
+
+def test_a_call_outside_the_inventory_refuses() -> None:
+    from btc_predictor.quant import comparisons
+
+    assert D.REFERENCE_INVENTORY["btc_predictor.quant.comparisons"] == ("decision_greater_equal",)
+    probe = _r1_frame_probe()
+    result, calls = D.trace_owner_calls(probe, comparisons.decision_greater, Decimal(2), Decimal(1))
+    assert result is True
+    assert [(module, name) for module, name, _ in calls] == [("btc_predictor.quant.comparisons", "decision_greater")]
+    info = _refused(D.TRACE_OUTSIDE_INVENTORY, D.check_trace, calls)
+    assert "decision_greater" in info.detail
+    _, calls = D.trace_owner_calls(probe, comparisons.decision_greater_equal, Decimal(2), Decimal(1))
+    D.check_trace(calls)  # the inventory's own entry point is inside
+    _refused(D.TRACE_OUTSIDE_INVENTORY, D.check_trace, [("btc_predictor.levels.volume_profile", "build_volume_profile", True)])
+    # a method of a class an inventory module defines, and a dataclass-generated method, are inside
+    D.check_trace([("btc_predictor.features.flow", "FlowScoreResult.as_record", True)])
+    D.check_trace([("btc_predictor.features.flow", "__create_fn__.<locals>.__init__", True)])
+    _refused(D.TRACE_OUTSIDE_INVENTORY, D.check_trace, [("btc_predictor.features.flow", "__create_fn__.<locals>.helper", True)])
+
+
+# --------------------------------------------------------------------------- #
+# F. Decimal (DR8, RR9)
+# --------------------------------------------------------------------------- #
+
+
+def _module_level_contexts(root: Path) -> set[tuple[str, str]]:
+    found = set()
+    for name in (*D.CLOSURE_MODULES, *D.R1_MODULES):
+        tree = ast.parse((root / D._resolve(root, name)).read_bytes())
+        for node in tree.body:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+            value = getattr(node, "value", None)
+            if isinstance(value, ast.Call) and ast.unparse(value.func) in ("Context", "decimal.Context", "_decimal_module.Context"):
+                found.update((name, target.id) for target in targets if isinstance(target, ast.Name))
+    return found
+
+
+def test_the_frozen_context_is_the_interpreter_default_and_the_owner_contexts_are_the_scanned_ones() -> None:
+    fresh = _json_out(_python(
+        """
+        import decimal, json
+        signals = [s for s in vars(decimal).values() if isinstance(s, type) and issubclass(s, decimal.DecimalException)]
+        d = decimal.DefaultContext
+        print(json.dumps({"Emax": d.Emax, "Emin": d.Emin, "capitals": d.capitals, "clamp": d.clamp, "prec": d.prec,
+                          "rounding": d.rounding, "flags": sorted({s.__name__ for s in signals if d.flags.get(s)}),
+                          "traps": sorted({s.__name__ for s in signals if d.traps.get(s)})}))
+        """,
+        cwd=ROOT,
+    ))
+    frozen = {key: list(value) if isinstance(value, tuple) else value for key, value in D.FROZEN_DECIMAL_CONTEXT.items()}
+    assert fresh == frozen
+    assert D.context_parameters(D.frozen_context()) == D.FROZEN_DECIMAL_CONTEXT
+    assert _module_level_contexts(ROOT) == set(D.OWNER_DECIMAL_CONTEXTS)
+    D.check_decimal()
+    D.check_module_contexts()
+    assert D.context_parameters(source_integrity.DECIMAL_CONTEXT) == D.OWNER_DECIMAL_CONTEXTS[(source_integrity.__name__, "DECIMAL_CONTEXT")]
+    assert D.context_parameters(v1._CONTEXT) == D.OWNER_DECIMAL_CONTEXTS[(v1.__name__, "_CONTEXT")]
+
+
+def test_the_pinned_entry_points_are_exactly_the_rule() -> None:
+    import importlib
+    import inspect
+
+    expected = set()
+    for module_name in D.PINNED_MODULES:
+        module = importlib.import_module(module_name)
+        for name, value in vars(module).items():
+            if inspect.isfunction(value) and value.__module__ == module_name and name.startswith(D.PINNED_PREFIXES):
+                expected.add(f"{module_name}.{name}")
+    extras = {f"{X.__name__}.chain_engine_bars", *(f"{X.__name__}.ChainInputSource.{name}" for name in ("daily_inputs", "engine_bars", "stage4_record"))}
+    assert set(D.PINNED_ENTRY_POINTS) == expected | extras
+    for qualified in D.PINNED_ENTRY_POINTS:
+        module_name, _, attribute = qualified.removeprefix(D.R1_PREFIX).partition(".")
+        target = importlib.import_module(D.R1_PREFIX + module_name)
+        for part in attribute.split("."):
+            target = getattr(target, part)
+        assert getattr(target, "__r1_decimal_pinned__", False) is True, qualified
+    public_methods = {name for name, value in vars(X.ChainInputSource).items() if inspect.isfunction(value) and not name.startswith("_")}
+    assert public_methods == {"daily_inputs", "engine_bars", "stage4_record"}
+
+
+IMPORT_STATE = """
+    import decimal, hashlib, importlib, json, sys
+    PERTURB = {perturb!r}
+    PIN = {pin!r}
+    RESTORE_LATE = {restore_late!r}
+    if PERTURB:
+        d = decimal.DefaultContext
+        d.prec, d.rounding, d.Emax, d.Emin, d.capitals, d.clamp = 9, decimal.ROUND_DOWN, 99999, -99999, 0, 1
+        d.traps[decimal.Inexact] = True
+        d.traps[decimal.Rounded] = True
+    from btc_predictor.research import prospective_r1_drift as D
+    if PIN:
+        D.pin_decimal_default()
+    for name in D.R1_MODULES:
+        importlib.import_module(name)
+    if RESTORE_LATE:
+        d = decimal.DefaultContext
+        d.prec, d.rounding, d.Emax, d.Emin, d.capitals, d.clamp = 28, decimal.ROUND_HALF_EVEN, 999999, -999999, 1, 0
+        d.traps[decimal.Inexact] = False
+        d.traps[decimal.Rounded] = False
+
+    def walk(value, depth=0):
+        if isinstance(value, decimal.Decimal):
+            yield repr(value)
+        elif isinstance(value, decimal.Context):
+            yield json.dumps(D.context_parameters(value), sort_keys=True)
+        elif depth < 4 and isinstance(value, (tuple, list, frozenset, set)):
+            for item in sorted(value, key=repr) if isinstance(value, (frozenset, set)) else value:
+                yield from walk(item, depth + 1)
+        elif depth < 4 and isinstance(value, dict):
+            for key in sorted(value, key=repr):
+                yield from walk(value[key], depth + 1)
+
+    state = []
+    for name in (*D.CLOSURE_MODULES, *D.R1_MODULES):
+        for attribute, value in sorted(vars(sys.modules[name]).items()):
+            state.extend(f"{{name}}.{{attribute}}:{{item}}" for item in walk(value))
+    result = {{"state": hashlib.sha256("\\n".join(state).encode()).hexdigest(), "decimals": len(state)}}
+    try:
+        D.check_decimal()
+        D.check_module_contexts()
+        result["check"] = "ok"
+    except D.DriftRefused as refusal:
+        result["check"] = refusal.reason
+    try:
+        D.pin_decimal_default()
+        result["late_pin"] = "ok"
+    except D.DriftRefused as refusal:
+        result["late_pin"] = refusal.reason
+    print(json.dumps(result))
+"""
+
+
+def _import_state(*, perturb: bool, pin: bool, restore_late: bool = False) -> dict:
+    return _json_out(_python(IMPORT_STATE.format(perturb=perturb, pin=pin, restore_late=restore_late), cwd=ROOT))
+
+
+def test_a_pre_import_default_change_is_pinned_away_or_refused() -> None:
+    pristine = _import_state(perturb=False, pin=False)
+    assert pristine["check"] == "ok" and pristine["decimals"] > 0
+    assert pristine["late_pin"] == D.DECIMAL_PIN_TOO_LATE  # once an owner context exists, pinning is too late
+    # the corpus process pins before any owner holding a context is imported: the
+    # import-time Decimal state of the whole loaded tree is then the pristine one
+    pinned = _import_state(perturb=True, pin=True)
+    assert pinned["check"] == "ok" and pinned["state"] == pristine["state"]
+    # unpinned, the changed default refuses
+    unpinned = _import_state(perturb=True, pin=False)
+    assert unpinned["check"] == D.DECIMAL_DEFAULT_CHANGED and unpinned["state"] != pristine["state"]
+    # restoring the default after the owners were imported leaves their contexts built under the change
+    late = _import_state(perturb=True, pin=False, restore_late=True)
+    assert late["check"] == D.DECIMAL_OWNER_CONTEXT_CHANGED
+
+
+def test_a_post_import_ambient_change_cannot_reach_an_owner_invocation(market, traced) -> None:
+    altered = decimal.Context(prec=6, rounding=decimal.ROUND_DOWN, traps=[])
+    with decimal.localcontext(altered):
+        again, calls = D.trace_owner_calls(T3S._run, market, last=SHORT_LAST)
+        assert decimal.getcontext().prec == 6  # the caller's context is restored after each pinned call
+    assert again.entries == traced["chronology"].entries
+    assert calls and all(pinned for _, _, pinned in calls)
+    # the alteration is real: the same chronology without its pin follows the ambient context
+    with decimal.localcontext(altered):
+        unpinned = X.run_track_chronology.__wrapped__(
+            role=T3S.CONTROL, genesis_cutoff=T3S.GENESIS, last_decision=SHORT_LAST, inputs=T3S.F.MarketSource(market), config=T3S.F.CONFIG
+        )
+    assert unpinned.entries != traced["chronology"].entries
+
+
+@pytest.mark.parametrize("change", ["prec", "rounding", "Emax", "trap", "flag"])
+def test_a_post_import_default_change_refuses_every_pinned_entry_point(monkeypatch, change: str) -> None:
+    default = decimal.DefaultContext
+    if change == "prec":
+        monkeypatch.setattr(default, "prec", 50)
+    elif change == "rounding":
+        monkeypatch.setattr(default, "rounding", decimal.ROUND_HALF_UP)
+    elif change == "Emax":
+        monkeypatch.setattr(default, "Emax", 99999)
+    elif change == "trap":
+        monkeypatch.setitem(default.traps, decimal.Inexact, True)
+    else:
+        monkeypatch.setitem(default.flags, decimal.Inexact, True)
+    # the check precedes any work, so the entry point's own arguments are never reached
+    _refused(D.DECIMAL_DEFAULT_CHANGED, E.derive_etf_decision)
+    _refused(D.DECIMAL_DEFAULT_CHANGED, X.run_track_chronology)
+
+
+def test_an_owner_local_context_change_refuses(monkeypatch) -> None:
+    monkeypatch.setattr(source_integrity.DECIMAL_CONTEXT, "prec", 61)
+    _refused(D.DECIMAL_OWNER_CONTEXT_CHANGED, X.verify_track_chronology)
+    monkeypatch.undo()
+    monkeypatch.setitem(v1._CONTEXT.flags, decimal.Inexact, True)
+    _refused(D.DECIMAL_OWNER_CONTEXT_CHANGED, E.fix_etf_decisions)
+    monkeypatch.undo()
+    monkeypatch.setattr(source_integrity, "DECIMAL_CONTEXT", decimal.Context(prec=60, rounding=decimal.ROUND_DOWN))
+    _refused(D.DECIMAL_OWNER_CONTEXT_CHANGED, E.read_publication_days)
+    monkeypatch.undo()
+    monkeypatch.setattr(flow_owner, "_A_LATER_CONTEXT", decimal.Context(), raising=False)
+    _refused(D.DECIMAL_OWNER_CONTEXT_CHANGED, D.check_module_contexts)
+
+
+def test_an_unknown_refusal_reason_is_a_programming_error() -> None:
+    with pytest.raises(ValueError, match="unknown drift refusal reason"):
+        D.DriftRefused("NOT_A_REASON", "x")
+
+
+# --------------------------------------------------------------------------- #
+# G. The runtime (R3-7)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_runtime_is_the_frozen_runtime() -> None:
+    manifest = D.verify_runtime()
+    assert manifest["interpreter_path"] == os.path.realpath(sys.executable)
+    assert {field: manifest[field] for field in D.FROZEN_RUNTIME} == D.FROZEN_RUNTIME
+    assert {"numpy", "scipy", "SQLAlchemy"} <= set(manifest["distributions"])
+    assert manifest["sqlite_version"] == __import__("sqlite3").sqlite_version
+    assert manifest["decimal"]["implementation"] == "C"
+
+
+@pytest.mark.parametrize("field", ["python_version", "interpreter_sha256", "sqlite_version", "stdlib_sha256", "startup_hooks"])
+def test_a_runtime_field_that_differs_refuses(monkeypatch, field: str) -> None:
+    frozen = json.loads(json.dumps(D.FROZEN_RUNTIME))
+    frozen[field] = "something else"
+    monkeypatch.setattr(D, "FROZEN_RUNTIME", frozen)
+    info = _refused(D.RUNTIME_MISMATCH, D.verify_runtime)
+    assert field in info.detail
+
+
+def test_a_distribution_version_or_record_that_differs_refuses(monkeypatch) -> None:
+    frozen = json.loads(json.dumps(D.FROZEN_RUNTIME))
+    frozen["distributions"]["numpy"]["record_sha256"] = "0" * 64
+    monkeypatch.setattr(D, "FROZEN_RUNTIME", frozen)
+    _refused(D.RUNTIME_MISMATCH, D.verify_runtime)
+
+
+def _fake_distribution(base: Path, *, content: bytes = b"VALUE = 1\n", recorded: bytes | None = None) -> Path:
+    import base64
+
+    site = base / "site"
+    info = site / "fakedist-1.0.dist-info"
+    info.mkdir(parents=True)
+    (site / "fakemod.py").write_bytes(content)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: fakedist\nVersion: 1.0\n")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(recorded if recorded is not None else content).digest()).rstrip(b"=").decode()
+    (info / "RECORD").write_text(f"fakemod.py,sha256={digest},{len(content)}\nfakedist-1.0.dist-info/METADATA,,\nfakedist-1.0.dist-info/RECORD,,\n")
+    return site
+
+
+def test_every_file_a_record_lists_with_a_hash_is_verified(tmp_path: Path, monkeypatch) -> None:
+    site = _fake_distribution(tmp_path / "good")
+    monkeypatch.syspath_prepend(str(site))
+    assert D._distribution_manifest("fakedist")["verified_files"] == 1
+    monkeypatch.undo()
+    site = _fake_distribution(tmp_path / "bad", recorded=b"VALUE = 2\n")
+    monkeypatch.syspath_prepend(str(site))
+    info = _refused(D.RUNTIME_RECORD_MISMATCH, D._distribution_manifest, "fakedist")
+    assert "fakemod.py" in info.detail
+    (site / "fakemod.py").unlink()
+    _refused(D.RUNTIME_RECORD_MISMATCH, D._distribution_manifest, "fakedist")
+
+
+def test_a_loaded_module_must_be_its_distributions_own_file(tmp_path: Path, monkeypatch) -> None:
+    import types
+
+    site = _fake_distribution(tmp_path / "dist")
+    monkeypatch.syspath_prepend(str(site))
+    impostor = types.ModuleType("fakemod")
+    impostor.__file__ = str(tmp_path / "elsewhere" / "fakemod.py")
+    monkeypatch.setitem(sys.modules, "fakemod", impostor)
+    _refused(D.RUNTIME_MISMATCH, D._distribution_manifest, "fakedist")
+
+
+def test_a_loaded_submodule_or_an_unhashed_file_of_a_distribution_refuses(tmp_path: Path, monkeypatch) -> None:
+    import base64
+    import types
+
+    site = tmp_path / "site"
+    package = site / "fakepkg"
+    info = site / "fakepkg-1.0.dist-info"
+    package.mkdir(parents=True)
+    info.mkdir()
+    (package / "__init__.py").write_bytes(b"")
+    (package / "sub.py").write_bytes(b"VALUE = 1\n")
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: fakepkg\nVersion: 1.0\n")
+
+    def entry(path: str) -> str:
+        data = (site / path).read_bytes()
+        return f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}"
+
+    (info / "RECORD").write_text("\n".join([entry("fakepkg/__init__.py"), entry("fakepkg/sub.py"), "fakepkg/unhashed.py,,", "fakepkg-1.0.dist-info/RECORD,,"]) + "\n")
+    (package / "unhashed.py").write_bytes(b"VALUE = 2\n")
+    monkeypatch.syspath_prepend(str(site))
+    for name in ("fakepkg", "fakepkg.sub"):
+        module = types.ModuleType(name)
+        module.__file__ = str(site / (name.replace(".", "/") + (".py" if "." in name else "/__init__.py")))
+        monkeypatch.setitem(sys.modules, name, module)
+    assert D._distribution_manifest("fakepkg")["verified_files"] == 2
+    impostor = types.ModuleType("fakepkg.sub")
+    impostor.__file__ = str(tmp_path / "elsewhere" / "sub.py")
+    monkeypatch.setitem(sys.modules, "fakepkg.sub", impostor)
+    _refused(D.RUNTIME_MISMATCH, D._distribution_manifest, "fakepkg")  # a submodule from elsewhere
+    unhashed = types.ModuleType("fakepkg.unhashed")
+    unhashed.__file__ = str(package / "unhashed.py")
+    monkeypatch.setitem(sys.modules, "fakepkg.sub", types.ModuleType("fakepkg.sub"))  # no file: skipped
+    monkeypatch.setitem(sys.modules, "fakepkg.unhashed", unhashed)
+    _refused(D.RUNTIME_MISMATCH, D._distribution_manifest, "fakepkg")  # listed, but with no hash to verify
+
+
+def test_every_file_the_r1_import_loads_is_bound() -> None:
+    loaded = _json_out(_python(
+        """
+        import importlib, importlib.metadata, json, sys, sysconfig
+        from pathlib import Path
+        from btc_predictor.research import prospective_r1_drift as D
+        for name in D.R1_MODULES:
+            importlib.import_module(name)
+        stdlib = Path(sysconfig.get_paths()["stdlib"]).resolve()
+        package = (D.package_root() / "btc_predictor").resolve()
+        owners = {}
+        for distribution in importlib.metadata.distributions():
+            base = Path(str(distribution.locate_file(""))).resolve()
+            for listed in distribution.files or ():
+                owners.setdefault(str((base / listed).resolve()), set()).add(distribution.metadata["Name"])
+        found, hooks, unbound = set(), set(), []
+        for name, module in sorted(sys.modules.items()):
+            file = getattr(module, "__file__", None)
+            if not file:
+                continue  # a built-in, or a Cython runtime module living in its extension's own file
+            path = Path(file).resolve()
+            if path.is_relative_to(package) or (path.is_relative_to(stdlib) and "site-packages" not in path.parts):
+                continue  # the bound first-party tree, or the standard library under its tree digest
+            if path.name in D.FROZEN_RUNTIME["startup_hooks"]:
+                hooks.add(path.name)
+                continue
+            if str(path) not in owners:
+                unbound.append(name)
+            found |= owners.get(str(path), set())
+        print(json.dumps({"found": sorted(found), "hooks": sorted(hooks), "unbound": unbound}))
+        """,
+        cwd=ROOT,
+    ))
+    assert loaded["unbound"] == []
+    assert tuple(loaded["found"]) == D.RUNTIME_DISTRIBUTIONS  # each a loaded file's own distribution
+    assert set(loaded["hooks"]) <= set(D.FROZEN_RUNTIME["startup_hooks"])
+
+
+# --------------------------------------------------------------------------- #
+# H. The manifest and the contract
+# --------------------------------------------------------------------------- #
+
+
+def test_the_environment_manifest_reproduces_and_the_contract_is_sealed() -> None:
+    first = D.verify_environment()
+    second = D.verify_environment()
+    assert first == second and first["schema_version"] == D.MANIFEST_VERSION
+    body = {key: value for key, value in first.items() if key != "manifest_sha256"}
+    assert first["manifest_sha256"] == _sha256(D._canonical(body))
+    contract = D.drift_contract()
+    assert contract == C._sealed({key: value for key, value in contract.items() if key != C.DIGEST_FIELD})
+    assert contract["schema_version"] == D.DRIFT_CONTRACT_VERSION
+    assert contract["reference_inventory"] == {module: list(names) for module, names in D.REFERENCE_INVENTORY.items()}
+    assert contract["baseline_commit"] == D.BASELINE_COMMIT and len(contract["drift_table"]) == len(D.DRIFT_TABLE)
