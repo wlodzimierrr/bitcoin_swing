@@ -331,24 +331,39 @@ def _entries(plan: Mapping[str, Any], family: str) -> list[dict[str, Any]]:
     return [entry for entry in plan["entries"] if entry["family"] == family]
 
 
+def _publication_identities(plan: Mapping[str, Any], family: str) -> set[str]:
+    return {
+        C.identity_sha256(family, entry["identity"])
+        for entry in _entries(plan, family)
+        if entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY
+    }
+
+
 def _publication_days(
     family: str, plan: Mapping[str, Any], *, decision: datetime, chain: C.VerifiedReceiptChain, calendar: Any,
-    receipt: Mapping[str, Any],
+    receipt: Mapping[str, Any], declared_slots: Sequence[tuple[str, datetime]],
 ) -> tuple[frozenset[date], frozenset[date]] | None:
     """The epoch's sessions and unsettled dates through the decision's own date, for a family
     with publication-day entries, in one consultation under the decision's receipt; None
     when the family has none. The chain's epoch is checked from its genesis first (S4R3-1);
-    a refusal is the calendar's own, raised typed (S4R3-2)."""
+    a refusal is the calendar's own, raised typed (S4R3-2).
 
-    if not any(entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY for entry in _entries(plan, family)):
+    The consultation starts on the epoch's first date whose midnight is in the epoch, or on
+    the date holding the epoch's lower bound when a publication-day record of the epoch is
+    declared on it (S4R5-1); an empty partial date adds no dependence on coverage (S4R6-1)."""
+
+    publication = _publication_identities(plan, family)
+    if not publication:
         return None
     if not isinstance(calendar, K.ClosureCalendar):
         raise C.CaptureRefused(f"a {family} entry on US publication days needs the closure calendar")
     calendar.check_chain(chain)  # Q51, S4R2-1, S4R3-1
     floor = chain.genesis_cutoff - C.RECEIPT_INTERVAL  # the instant rule's open lower bound (Q32)
-    # from the date holding that bound, so every date an in-epoch record can bear is consulted
-    # (S4R5-1); expected keys still follow the instant rule, so that date's midnight is not one
-    first, last = floor.date(), decision.date()
+    partial = any(
+        sha in publication and slot.date() == floor.date() and C.instant_in_epoch(slot, chain.genesis_cutoff)
+        for sha, slot in declared_slots
+    )
+    first, last = floor.date() + (timedelta(0) if partial else timedelta(days=1)), decision.date()
     if first > last:
         return frozenset(), frozenset()
     _, sessions, unsettled = calendar.settled_sessions(calendar.head_of(receipt), first, last)
@@ -386,15 +401,18 @@ def _scope_times(family: str) -> Callable[..., dict[str, tuple[datetime, ...]]]:
         chain: C.VerifiedReceiptChain,
         epoch_genesis: datetime,
         declared_times_list: Sequence[datetime],
+        declared_slots: Sequence[tuple[str, datetime]],
         calendar: Any = None,
     ) -> C.IdentityScope:
         check_plan(plan)
         try:
-            days = _publication_days(family, plan, decision=decision_time, chain=chain, calendar=calendar, receipt=receipt)
-        except K.CalendarRefused:
+            days = _publication_days(
+                family, plan, decision=decision_time, chain=chain, calendar=calendar, receipt=receipt, declared_slots=declared_slots
+            )
+        except K.CalendarRefused as exc:
             # S4R2-5: the calendar itself refused; nothing is expected or examined, and every
             # attempt of the family, unplanned ones included, is audited out of scope (Q52)
-            return C.IdentityScope(times={}, examined_through=epoch_genesis - C.RECEIPT_INTERVAL)
+            return C.IdentityScope(times={}, examined_through=epoch_genesis - C.RECEIPT_INTERVAL, consultation={"refusal": exc.reason})
         return C.IdentityScope(
             times={
                 C.identity_sha256(family, entry["identity"]): _identity_times(
@@ -410,6 +428,7 @@ def _scope_times(family: str) -> Callable[..., dict[str, tuple[datetime, ...]]]:
                 for entry in _entries(plan, family)
                 if days is not None and entry["schedule"]["kind"] == C.SCHEDULE_PUBLICATION_DAY
             },
+            consultation={"days": days, "refusal": None},
         )
 
     return scope_times
@@ -487,14 +506,19 @@ def _run_scope(family: str) -> Callable[..., C.ScopeResult]:
         plan: Mapping[str, Any],
         receipt: Mapping[str, Any],
         chain: C.VerifiedReceiptChain,
+        scope: C.IdentityScope,
         calendar: Any = None,
     ) -> C.ScopeResult:
-        try:
-            days = _publication_days(family, plan, decision=decision_time, chain=chain, calendar=calendar, receipt=receipt)
-        except K.CalendarRefused as exc:
+        # the census hands back this family's own scope, so the selector reads the very
+        # consultation that fixed it and never consults again (S4R6-1)
+        if type(scope) is not C.IdentityScope or not isinstance(scope.consultation, dict):
+            raise C.CaptureRefused(f"a {family} selector reads its own scope's consultation")
+        refusal = scope.consultation.get("refusal")
+        if refusal is not None:
             if natives:
-                raise C.CaptureRefused(f"a {family} record reached a scope the calendar refused") from exc
-            return C.ScopeResult(C.SCOPE_MISSING_INPUT, f"{exc.reason}: the closure table cannot answer this scope", (), (), ())
+                raise C.CaptureRefused(f"a {family} record reached a scope the calendar refused")
+            return C.ScopeResult(C.SCOPE_MISSING_INPUT, f"{refusal}: the closure table cannot answer this scope", (), (), ())
+        days = scope.consultation.get("days")
         sessions = frozenset() if days is None else days[0]
         distinct = {native[C.DIGEST_FIELD]: native for native in natives}  # one record named twice is one row
         by_identity = {C.identity_sha256(family, entry["identity"]): entry for entry in _entries(plan, family)}

@@ -716,6 +716,9 @@ class IdentityScope:
     # identity on one is outside the scope whatever key it claims, so it is audited, never
     # judged and never a source of values (Q53, S4R3-3, S4R4-1..S4R4-3)
     unsettled: Mapping[str, Sequence[date]] = dataclasses.field(default_factory=dict)
+    # the adapter's own consultation, handed back to its selector by the census, so the
+    # selector reads exactly what fixed the scope and never consults again (S4R6-1)
+    consultation: Any = None
 
 
 # stage 4: each family a companion module wires, and that module. The census takes only
@@ -1107,7 +1110,7 @@ def run_census(
         raise CaptureRefused("the census plan is not the plan the receipt chain binds")
     decision = _require_decision_instant(cutoff)
     arguments = dict(scope_arguments)
-    if adapter.per_identity and {"chain", "plan", "receipt"} & set(arguments):
+    if adapter.per_identity and {"chain", "declared_slots", "plan", "receipt", "scope"} & set(arguments):
         raise CaptureRefused("a per-identity scope reads the census's own plan, chain and receipt, never supplied ones")
     own = {"plan": plan, "receipt": chain.receipt_at(decision)} if adapter.per_identity else {}
 
@@ -1148,9 +1151,15 @@ def run_census(
     if adapter.per_identity:
         # stage 4: each identity's own expected times, from the census's own plan and receipt
         try:
+            # each planned identity's declared slots, so a scope consults only the dates its
+            # own records bear (S4R6-1)
+            declared_slots = tuple(sorted(
+                (identity_sha256(family, declared[sha][0]), slot)
+                for sha in declared if (slot := declared_slot(sha)) is not None
+            ))
             raw_scope = adapter.scope_times(
                 decision, epoch_genesis=chain.genesis_cutoff, declared_times_list=declared_times_list,
-                **own_copy(), **arguments,
+                declared_slots=declared_slots, **own_copy(), **arguments,
             )
         except TypeError as exc:
             raise CaptureRefused(f"the scope arguments do not fit the {family} scope: {exc}") from exc
@@ -1299,7 +1308,8 @@ def run_census(
     else:
         natives.sort(key=lambda native: native[DIGEST_FIELD])
         try:
-            scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **own_copy(), **arguments)
+            handed = {"scope": raw_scope} if adapter.per_identity else {}  # the census's own scope (S4R6-1)
+            scope = adapter.run_scope(natives, decision_time=decision, resolver=resolver, **own_copy(), **handed, **arguments)
         except _NATIVE_FAILURES as exc:
             owner_error = isinstance(
                 exc, (_v1.ProspectiveCorpusError, _source_integrity.ProspectiveSourceIntegrityError)

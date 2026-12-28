@@ -1509,3 +1509,25 @@ def test_s4r5_1_the_epochs_first_partial_date_is_consulted_and_its_unsettled_rec
     assert attempt in selection.census.out_of_scope_attempts
     keys = {C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime(2028, 1, day, tzinfo=UTC)) for day in (11, 12)}
     assert set(selection.census.scope_keys) == keys  # the first partial date's midnight is before the epoch
+
+
+def test_s4r6_1_an_empty_partial_first_date_adds_no_coverage_dependence() -> None:
+    """A genesis at 2023-01-01 00:05: the epoch's lower bound falls on 2022-12-31, before T2.
+    With no record on that date the covered VIX scope selects; a record of the epoch on it
+    still refuses, typed, with its audit."""
+
+    genesis = datetime(2023, 1, 1, 0, 5, tzinfo=UTC)
+    decision = datetime(2023, 1, 4, 0, 5, tzinfo=UTC)
+    plan = _plan("vix-2023", (C.FAMILY_GENERIC, VIX_ID, PUBLICATION))
+    covered = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2023, 1, 3, tzinfo=UTC), "20"))
+    world = _world(plan, [(C.FAMILY_GENERIC, covered)], genesis=genesis, head=decision)
+    selection = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=K.genesis_calendar(), **world)
+    assert selection.census.scope.outcome == C.SCOPE_SELECTED and selection.refusal is None
+    assert selection.rows == (_generic(VIX_ID, datetime(2023, 1, 3, tzinfo=UTC), "20"),)
+    assert set(selection.census.scope_keys) == {C.key_id(C.FAMILY_GENERIC, VIX_ID, datetime(2023, 1, d, tzinfo=UTC)) for d in (3, 4)}
+    late_evening = S.build_row_record(C.FAMILY_GENERIC, _generic(VIX_ID, datetime(2022, 12, 31, 23, 30, tzinfo=UTC), "19", available=genesis))
+    assert C.instant_in_epoch(late_evening["observation_time"], genesis)
+    world = _world(plan, [(C.FAMILY_GENERIC, covered), (C.FAMILY_GENERIC, late_evening, genesis)], genesis=genesis, head=decision)
+    refused = S.select_family(C.FAMILY_GENERIC, decision_time=decision, calendar=K.genesis_calendar(), **world)
+    assert refused.refusal == K.REASON_BEYOND_COVERAGE and refused.census.scope.outcome == C.SCOPE_MISSING_INPUT
+    assert set(world["attempts"]) <= set(refused.census.out_of_scope_attempts)

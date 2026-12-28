@@ -368,6 +368,7 @@ def _scope_times(
     chain: Any,
     epoch_genesis: datetime,
     declared_times_list: Sequence[datetime],
+    declared_slots: Sequence[tuple[str, datetime]],
     roster: Any = None,
     calendar: Any = None,
 ) -> C.IdentityScope:
@@ -427,6 +428,7 @@ def _run_scope(
     plan: Mapping[str, Any],
     receipt: Mapping[str, Any],
     chain: Any,
+    scope: C.IdentityScope,
     roster: Any = None,
     calendar: Any = None,
 ) -> C.ScopeResult:
