@@ -2132,8 +2132,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     bound by its whole code and every reference given a form. There are 150
     stage-4b tests, and 656 passed. Re-review 4 FAILED (NR4-1 P1, NR4-2..NR4-3
     P2, NR4-4 P3; no owner questions): property getters, the exception table,
-    bound methods and partials, and the sentinel exception. **Next:** the
-    fixes, then re-review 5.
+    bound methods and partials, and the sentinel exception. The fixes are
+    `8fb0ca7`: every class member bound, the exception table, receivers and
+    partials, and exact sentinels. There are 152 stage-4b tests, and 658
+    passed. **Next:** re-review 5.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
