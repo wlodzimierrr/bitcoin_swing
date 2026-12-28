@@ -197,11 +197,13 @@ _PLAIN_MACHINERY = {
 _DYNAMIC_NAMES = frozenset({"__import__", "compile", "eval", "exec", "globals", "locals", "vars"})
 # getattr and its kin are plain with a constant, non-reflective name; otherwise a site (S4B-R1-3)
 _ATTRIBUTE_FUNCTIONS = frozenset({"delattr", "getattr", "hasattr", "setattr"})
+_ATTRIBUTE_WRITERS = frozenset({"delattr", "setattr"})  # always a site, whatever the name (S4B-R2-3)
 _ATTRIBUTE_FACTORIES = frozenset({"attrgetter", "methodcaller"})
 # attributes that reach a namespace, a frame, code, or a function a pin wraps (S4B-R1-3)
 _REFLECTION_ATTRIBUTES = frozenset({
-    "__builtins__", "__closure__", "__code__", "__dict__", "__func__", "__getattribute__", "__globals__",
-    "__loader__", "__self__", "__spec__", "__subclasses__", "__wrapped__", "ag_frame", "cr_frame", "f_back",
+    "__builtins__", "__closure__", "__code__", "__delattr__", "__dict__", "__func__", "__getattribute__",
+    "__globals__", "__loader__", "__self__", "__setattr__", "__spec__", "__subclasses__", "__wrapped__", "ag_frame",
+    "cr_frame", "f_back",
     "f_builtins", "f_code", "f_globals", "f_locals", "gi_frame", "tb_frame", "tb_next",
 })
 # what writes a Decimal context (S4B-R1-1): only the launcher's pin and the verifier's scope may
@@ -424,6 +426,13 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_capture", "companion_adapter"): (
         "importlib.import_module(module_name)",
     ),
+    ("btc_predictor.research.prospective_r1_chronology", "__init__"): (
+        "object.__setattr__(self, '_items', _index(items, attempt=True))",
+        "object.__setattr__(self, '_records', _UNHOLDABLE if records is _UNHOLDABLE else _index(records))",
+    ),
+    ("btc_predictor.research.prospective_r1_chronology", "__setattr__"): (
+        "object.__setattr__(self, name, value)",
+    ),
     ("btc_predictor.research.prospective_r1_chronology", "_convert"): (
         "gc.get_referents(value)",
     ),
@@ -436,12 +445,24 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_composition", "__post_init__"): (
         "getattr(self, name)",
         "getattr(self, name)",
+        "object.__setattr__(self, 'bitstamp_hourly_volume', volumes)",
+        "object.__setattr__(self, 'decision_bar', _immutable_row(self.decision_bar, OhlcvBar))",
+        "object.__setattr__(self, 'decision_time', _utc(self.decision_time, 'decision_time'))",
+        "object.__setattr__(self, 'decision_time', decision)",
+        "object.__setattr__(self, 'etf_days', days)",
+        "object.__setattr__(self, 'liquidation_percentile', text)",
+        "object.__setattr__(self, 'reference_available', available)",
+        "object.__setattr__(self, name, bars)",
+        "object.__setattr__(self, name, rows)",
     ),
     ("btc_predictor.research.prospective_r1_composition", "_immutable_row"): (
         "getattr(row, item.name)",
     ),
     ("btc_predictor.research.prospective_r1_composition", "detector_missing_inputs"): (
         "getattr(result.inputs, item.name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_admit_spec"): (
+        "module.__spec__",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_decimal_implementation"): (
         "getattr(c_module, attribute, None)",
@@ -471,6 +492,8 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.modules.get(module_name)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_launch"): (
+        "sys.meta_path",
+        "sys.meta_path[0]",
         "sys.modules",
         "sys.modules.get('__main__')",
         "sys.orig_argv",
@@ -504,8 +527,14 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_drift", "decimal_scope"): (
         "decimal.localcontext(frozen_context())",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "find_spec"): (
+        "sys.meta_path",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "frozen_context"): (
         "getattr(decimal, name)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "install_import_guard"): (
+        "sys.meta_path.insert(0, _GUARD)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "profile"): (
         "caller.f_back",
@@ -698,11 +727,19 @@ def _scan_machinery(name: str, tree: ast.Module) -> dict[tuple[str, str], list[s
         if isinstance(node, ast.Name) and node.id in callables:
             if not (isinstance(parent, ast.Call) and parent.func is node):
                 raise _unsupported(name, node, f"{node.id} used as a value")
-            if node.id in _ATTRIBUTE_FUNCTIONS:
+            if node.id in _ATTRIBUTE_FUNCTIONS and node.id not in _ATTRIBUTE_WRITERS:
                 attribute = parent.args[1] if len(parent.args) > 1 else None
                 if isinstance(attribute, ast.Constant) and isinstance(attribute.value, str) and attribute.value not in _REFLECTION_ATTRIBUTES:
                     continue  # a constant, plain attribute name
             found.setdefault(site, []).append(ast.unparse(parent))
+        if isinstance(node, ast.Attribute) and node.attr in _MACHINERY_MODULES and not (
+            isinstance(node.value, ast.Name) and node.value.id in imported
+        ):
+            raise _unsupported(name, node, f"the import machinery reached as an attribute ({ast.unparse(node)})")
+        if isinstance(node, ast.Attribute) and node.attr == "__init__" and not (
+            isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == "super"
+        ):
+            found.setdefault(site, []).append(_machinery_expression(node, parents))  # a re-initialised object
         if isinstance(node, ast.Attribute):
             if node.attr in _REFLECTION_ATTRIBUTES or node.attr in _ATTRIBUTE_FACTORIES or (
                 node.attr in _DECIMAL_WRITERS and isinstance(node.ctx, ast.Load)
@@ -750,12 +787,15 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
     r1_aliases: dict[str, dict[str, str]] = {}
     r1_imports: dict[str, list[tuple[ast.ImportFrom, str, str]]] = {}
     machinery: dict[tuple[str, str], tuple[str, ...]] = {}
+    bound_modules: dict[str, set[str]] = {}
     for name, tree in trees.items():
         owners: dict[str, str] = {}
         ours: dict[str, str] = {}
         from_r1: list[tuple[ast.ImportFrom, str, str]] = []
+        imported_modules: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
+                imported_modules.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
                 for alias in node.names:
                     if _first_party(alias.name):
                         raise _unsupported(name, node, f"a plain import of {alias.name}")
@@ -781,6 +821,7 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
         owner_aliases[name] = owners
         r1_aliases[name] = ours
         r1_imports[name] = from_r1
+        bound_modules[name] = imported_modules | set(owners) | set(ours)
         machinery.update({site: tuple(expressions) for site, expressions in _scan_machinery(name, tree).items()})
         if module_imports(tree) != R1_IMPORTS.get(name):
             added = sorted(set(module_imports(tree)) - set(R1_IMPORTS.get(name, ())))
@@ -792,7 +833,7 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
         owners = owner_aliases[name]
         ours = r1_aliases[name]
         for node, module, imported in r1_imports[name]:
-            if imported in owner_aliases[module] or imported in r1_aliases[module]:
+            if imported in bound_modules[module]:
                 raise _unsupported(name, node, f"a module re-exported from {module} ({imported})")
         used: set[int] = set()
         for node in ast.walk(tree):
@@ -806,7 +847,7 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
                 used.add(id(node.value))
             elif base in ours:
                 target = ours[base]
-                if node.attr in owner_aliases.get(target, {}) or node.attr in r1_aliases.get(target, {}):
+                if node.attr in bound_modules.get(target, set()):
                     raise _unsupported(name, node, f"a module reached through {target} ({base}.{node.attr})")
                 used.add(id(node.value))
         for node in ast.walk(tree):
@@ -829,7 +870,12 @@ def check_inventory(root: Path | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-_DYNAMIC_IMPORT_MODULES = frozenset({"builtins", "imp", "importlib", "pkgutil", "runpy", "zipimport"})
+_DYNAMIC_IMPORT_MODULES = frozenset({"builtins", "imp", "importlib", "pkgutil", "runpy", "sys", "zipimport"})
+# attribute names through which a closure module could reach the import machinery or a context writer
+_CLOSURE_REFUSED_ATTRIBUTES = frozenset({
+    "__import__", "builtins", "import_module", "importlib", "meta_path", "modules", "path_hooks",
+    "path_importer_cache", "setcontext", "sys",
+})
 
 
 def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, r1: bool = False) -> set[str]:
@@ -842,8 +888,12 @@ def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, 
             pass  # R1's own modules follow the reference rules (scan_references)
         elif isinstance(node, ast.Name) and node.id in ("__import__", "compile", "eval", "exec"):
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches code the closure scan cannot see ({node.id})")
-        elif isinstance(node, ast.Attribute) and node.attr in ("__import__", "setcontext", "clear_traps", "clear_flags"):
+        elif isinstance(node, ast.Attribute) and (node.attr in _CLOSURE_REFUSED_ATTRIBUTES or node.attr in ("clear_traps", "clear_flags")):
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches {node.attr}, which the closure may not use")
+        elif isinstance(node, ast.ImportFrom) and any(alias.name == "setcontext" for alias in node.names):
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} imports setcontext, under whatever name")
+        elif isinstance(node, ast.Call) and _closure_constant_attribute(node) is not None:
+            raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches {_closure_constant_attribute(node)} by name")
         elif isinstance(node, ast.Name) and node.id == "setcontext":
             raise DriftRefused(CLOSURE_CHANGED, f"{name} line {node.lineno} reaches setcontext, which the closure may not use")
         elif isinstance(node, ast.Attribute) and node.attr in _CONTEXT_FIELDS and not isinstance(node.ctx, ast.Load) and node.attr != "flags":
@@ -885,6 +935,25 @@ def _first_party_imports(root: Path, name: str, path: str, tree: ast.Module, *, 
                 if _resolve(root, candidate) is not None:
                     found.add(candidate)
     return found
+
+
+def _closure_constant_attribute(call: ast.Call) -> str | None:
+    """The refused attribute a getattr-like call or setter names by a constant, if any."""
+
+    func = call.func
+    named = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+    if named not in ("delattr", "getattr", "hasattr", "setattr", "__setattr__", "__delattr__", "__getattribute__"):
+        return None
+    index = 1 if named in ("delattr", "getattr", "hasattr", "setattr", "__setattr__", "__delattr__") else 0
+    if named in ("__setattr__", "__delattr__", "__getattribute__") and isinstance(func, ast.Attribute):
+        index = 1 if isinstance(func.value, ast.Name) and func.value.id == "object" else 0
+    if index >= len(call.args) or not isinstance(call.args[index], ast.Constant) or not isinstance(call.args[index].value, str):
+        return None
+    attribute = call.args[index].value
+    writes = named in ("setattr", "__setattr__", "delattr", "__delattr__")
+    if attribute in _CLOSURE_REFUSED_ATTRIBUTES or (writes and attribute in _CONTEXT_FIELDS):
+        return attribute
+    return None
 
 
 def static_closure(root: Path | None = None) -> tuple[str, ...]:
@@ -1466,6 +1535,12 @@ def _runtime_state() -> tuple[dict[str, Any], frozenset[Path]]:
                     if candidate.is_file():
                         hooks[str(candidate.relative_to(directory))] = _sha256(candidate.read_bytes())
     customizers = sorted(name for name in ("sitecustomize", "usercustomize") if name in sys.modules)
+    customizer_files = sorted(
+        str(candidate)
+        for directory in [*_site_directories(), _stdlib_directory()]
+        for candidate in (directory / f"{stem}{suffix}" for stem in ("sitecustomize", "usercustomize") for suffix in (".py", ".pyc", "/__init__.py"))
+        if candidate.exists()
+    )
     distributions = {}
     verified: set[Path] = set()
     for name in RUNTIME_DISTRIBUTIONS:
@@ -1483,6 +1558,7 @@ def _runtime_state() -> tuple[dict[str, Any], frozenset[Path]]:
         "interpreter_path": str(interpreter),
         "interpreter_sha256": _sha256(interpreter.read_bytes()),
         "python_version": sys.version,
+        "site_customizer_files": customizer_files,
         "site_customizers": customizers,
         "sqlite_version": sqlite3.sqlite_version,
         "startup_hooks": hooks,
@@ -1518,33 +1594,20 @@ def verify_runtime() -> dict[str, Any]:
 # the file-less, spec-less modules the bound SciPy build's Cython extensions create for their
 # own runtime, by exact name (S4B-R1-2)
 CYTHON_RUNTIME_MODULES: tuple[str, ...] = ("_cython_3_2_9", "cython_runtime")
-# interpreter options that take the next argument as their value
-_OPTIONS_WITH_VALUES = frozenset({"-W", "-X", "--check-hash-based-pycs"})
+# the launch is exactly ``python -I [-B] <launcher> verify`` (S4B-R2-1): isolated mode ignores
+# every PYTHON* variable (PYTHONPATH, PYTHONWARNINGS, PYTHONSTARTUP) and the script's own
+# directory, and no option may import a module, as -W and -X can, before the launcher runs
+_LAUNCH_OPTIONS = frozenset({"-I", "-IB", "-BI", "-B"})
 
 
 def _launched_directly(argv: Sequence[str], launcher: Path) -> bool:
-    """The command line runs the launcher file itself as the script: no ``-c``, ``-m``, ``-i`` or wrapper."""
+    """The command line runs the launcher file itself, isolated, with no option that imports anything."""
 
     arguments = list(argv)[1:]
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        if argument in _OPTIONS_WITH_VALUES:
-            index += 2
-            continue
-        if argument.startswith("--"):
-            return False  # no long option but the hash-check one, which takes a value
-        if argument.startswith("-") and len(argument) > 1:
-            letters = argument[1:]
-            if letters[0] in "WX":
-                index += 1  # -Xvalue, -Wvalue
-                continue
-            if set(letters) & set("cmi") or not set(letters) <= set("BEIOPRSbdqsuv"):
-                return False
-            index += 1
-            continue
-        return Path(argument).resolve() == launcher and arguments[index + 1 :] == ["verify"]
-    return False
+    if len(arguments) < 2 or arguments[-1] != "verify" or Path(arguments[-2]).resolve() != launcher:
+        return False
+    options = arguments[:-2]
+    return bool(options) and all(option in _LAUNCH_OPTIONS for option in options) and any("I" in option for option in options)
 
 
 def check_launch(root: Path | None = None) -> None:
@@ -1556,9 +1619,10 @@ def check_launch(root: Path | None = None) -> None:
     file = getattr(main, "__file__", None)
     if not file or Path(file).resolve() != expected:
         raise DriftRefused(LAUNCH_REQUIRED, "the process was not started by the R1 launcher")
-    if not _launched_directly(sys.orig_argv, expected):
-        # S4B-R1-2: a wrapper (-c, -m, runpy) would run unbound code before the launcher
-        raise DriftRefused(LAUNCH_REQUIRED, "the launcher was not the process's own script")
+    if not _launched_directly(sys.orig_argv, expected) or sys.flags.isolated != 1:
+        # S4B-R1-2, S4B-R2-1: a wrapper, an importing option or the environment would run
+        # unbound code before the launcher, where no later census could see it
+        raise DriftRefused(LAUNCH_REQUIRED, "the launch is not the isolated launcher itself (python -I <launcher> verify)")
     if LAUNCHER_MODULE in sys.modules:
         raise DriftRefused(LAUNCH_REQUIRED, "the launcher was imported a second time under its module name")
     if getattr(main, "FROZEN_DECIMAL_CONTEXT", None) != FROZEN_DECIMAL_CONTEXT:
@@ -1566,6 +1630,73 @@ def check_launch(root: Path | None = None) -> None:
     record = getattr(main, "PIN_RECORD", None)
     if not isinstance(record, dict) or record.get("first_party_loaded") != []:
         raise DriftRefused(DECIMAL_PIN_TOO_LATE, "the launcher's pin did not precede every first-party import")
+    if _GUARD is None or not sys.meta_path or sys.meta_path[0] is not _GUARD:
+        raise DriftRefused(LAUNCH_REQUIRED, "the import guard is not the first finder on the meta path")
+
+
+class BoundImportGuard:
+    """A meta-path finder admitting an import only from a bound file, before any of its code runs.
+
+    It stands first on ``sys.meta_path`` from just after the launcher's pin. Every import
+    after that point passes through it, whether a statement, ``importlib`` or ``__import__``,
+    and whether it succeeds or fails (S4B-R2-1, S4B-R2-2). It finds the module's spec with
+    the finders behind it and admits the spec only when it names a bound file:
+    - a closure or R1 module from its own source;
+    - a standard-library name from the interpreter's own tree;
+    - a bound distribution's verified file or a bound startup hook;
+    - a built-in, frozen or bound namespace module.
+
+    Anything else refuses before the module is executed.
+    """
+
+    def __init__(self, root: Path, verified: frozenset[Path]) -> None:
+        self.root = root
+        self.verified = verified
+
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+        spec = None
+        for finder in list(sys.meta_path):
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(fullname, path, target)
+            if spec is not None:
+                break
+        if spec is None:
+            return None
+        _admit_spec(fullname, spec, root=self.root, verified=self.verified)
+        return spec
+
+
+_GUARD: BoundImportGuard | None = None
+
+
+def install_import_guard(root: Path | None = None) -> None:
+    """Put the import guard first on the meta path; the launcher calls this right after its pin."""
+
+    global _GUARD
+    if _GUARD is not None:
+        raise DriftRefused(LAUNCH_REQUIRED, "the import guard is already installed")
+    _GUARD = BoundImportGuard((root or package_root()).resolve(), _runtime_state()[1])
+    sys.meta_path.insert(0, _GUARD)
+
+
+def _admit_spec(fullname: str, spec: Any, *, root: Path, verified: frozenset[Path]) -> None:
+    origin = getattr(spec, "origin", None)
+    location = Path(origin).resolve() if getattr(spec, "has_location", False) and isinstance(origin, str) else None
+    if _first_party(fullname):
+        allowed = (set(CLOSURE_MODULES) | set(R1_MODULES)) - {LAUNCHER_MODULE}
+        path = _resolve(root, fullname) if fullname in allowed else None
+        if path is None or location != (root / path).resolve():
+            raise DriftRefused(UNBOUND_MODULE, f"the import of {fullname} is refused: a first-party module outside its bound files")
+        return
+    stdlib = _stdlib_directory()
+    if location is None:
+        module = types.ModuleType(fullname)
+        module.__spec__ = spec
+        if not _fileless_admitted(fullname, module, stdlib, verified):
+            raise DriftRefused(UNBOUND_MODULE, f"the import of {fullname} is refused: it names no bound file")
+        return
+    _check_location(fullname, location, stdlib, verified)
 
 
 def check_process(
@@ -1587,8 +1718,6 @@ def check_process(
         verified = _runtime_state()[1]
     first_party = (set(CLOSURE_MODULES) | set(R1_MODULES)) - {LAUNCHER_MODULE}
     stdlib = _stdlib_directory()
-    sites = _site_directories()
-    hooks = {(site / hook).resolve() for site in sites for hook in FROZEN_RUNTIME["startup_hooks"]}
     for name, module in sorted(modules.items(), key=lambda item: item[0]):
         if name == "__main__":
             continue  # the launcher itself (check_launch)
@@ -1601,14 +1730,19 @@ def check_process(
             if not _fileless_admitted(name, module, stdlib, verified):
                 raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from no bound file")
             continue
-        in_stdlib = location.is_relative_to(stdlib) and not location.is_relative_to(stdlib / "site-packages")
-        if name.split(".", 1)[0] in sys.stdlib_module_names:
-            if not in_stdlib:
-                raise DriftRefused(UNBOUND_MODULE, f"the standard-library module {name} is loaded from outside the interpreter's tree")
-            continue
-        if in_stdlib or location in verified or location in hooks:
-            continue
-        raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from {location.name}, outside every bound file")
+        _check_location(name, location, stdlib, verified)
+
+
+def _check_location(name: str, location: Path, stdlib: Path, verified: frozenset[Path]) -> None:
+    hooks = {(site / hook).resolve() for site in _site_directories() for hook in FROZEN_RUNTIME["startup_hooks"]}
+    in_stdlib = location.is_relative_to(stdlib) and not location.is_relative_to(stdlib / "site-packages")
+    if name.split(".", 1)[0] in sys.stdlib_module_names:
+        if not in_stdlib:
+            raise DriftRefused(UNBOUND_MODULE, f"the standard-library module {name} is loaded from outside the interpreter's tree")
+        return
+    if in_stdlib or location in verified or location in hooks:
+        return
+    raise DriftRefused(UNBOUND_MODULE, f"{name} is loaded from {location.name}, outside every bound file")
 
 
 def _module_location(name: str, module: Any) -> Path | None:
@@ -2269,6 +2403,7 @@ FROZEN_RUNTIME: dict[str, Any] = {
     "interpreter_flags": {"int_max_str_digits": 4300, "optimize": 0},
     "interpreter_sha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
     "python_version": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+    "site_customizer_files": [],
     "site_customizers": [],
     "sqlite_version": "3.53.1",
     "startup_hooks": {

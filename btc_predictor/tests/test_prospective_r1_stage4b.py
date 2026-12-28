@@ -103,7 +103,7 @@ def _json_out(result: subprocess.CompletedProcess[str]):
 LAUNCHER = "btc_predictor/research/prospective_r1_launch.py"
 
 
-def _launch(root: Path, *, flags: tuple[str, ...] = (), env: dict[str, str] | None = None, before: str | None = None):
+def _launch(root: Path, *, flags: tuple[str, ...] = ("-I",), env: dict[str, str] | None = None, before: str | None = None):
     """The corpus process's launch, ``verify``: its exit code and its last JSON line.
 
     ``before`` is code a wrapper runs before handing the process to the launcher.
@@ -113,10 +113,10 @@ def _launch(root: Path, *, flags: tuple[str, ...] = (), env: dict[str, str] | No
     clean.update(env or {})
     launcher = str(root / LAUNCHER)
     if before is None:
-        command = [sys.executable, "-P", *flags, launcher, "verify"]
+        command = [sys.executable, *flags, launcher, "verify"]
     else:
         program = textwrap.dedent(before) + f"\nimport runpy, sys\nsys.argv = ['launch', 'verify']\nrunpy.run_path({launcher!r}, run_name='__main__')\n"
-        command = [sys.executable, "-P", *flags, "-c", program]
+        command = [sys.executable, *flags, "-c", program]
     result = subprocess.run(command, cwd=root, env=clean, capture_output=True, text=True, timeout=600)
     lines = result.stdout.strip().splitlines()
     assert lines, result.stderr
@@ -191,6 +191,12 @@ UNSUPPORTED_FORMS = {
     "a local context": "import decimal\n\ndef _probe():\n    with decimal.localcontext(prec=6):\n        return None\n",
     "a context writer imported by name": "from decimal import setcontext\n",
     # each R1 module's own imports are frozen, and reflective modules are machinery
+    # S4B-R2-2, S4B-R2-3: machinery through another R1 module, and setters
+    "the import machinery through another R1 module": "def _probe():\n    return D.importlib\n",
+    "a module another R1 module imports": "def _probe():\n    return C.json.dumps({})\n",
+    "a context field set by setattr": "def _probe(context):\n    setattr(context, 'prec', 6)\n",
+    "a field set through object": "def _probe(context):\n    object.__setattr__(context, 'prec', 6)\n",
+    "an object re-initialised": "def _probe(context):\n    context.__init__(prec=6)\n",
     "a new standard-library import": "import struct\n",
     "a reflective module": "import pickle\n",
     "a function made from code": "from types import FunctionType\n",
@@ -208,13 +214,15 @@ def test_the_import_machinery_is_used_only_at_its_frozen_sites(tmp_path: Path) -
     sites = D.DYNAMIC_SITES
     machinery = {module for (module, _), expressions in sites.items() if any(e.startswith(("importlib", "sys.")) for e in expressions)}
     assert machinery == {C.__name__, D.VERIFIER_MODULE, D.LAUNCHER_MODULE}
-    # elsewhere R1's sites are attribute reads by computed name on its own records, and the
-    # chronology's isolated reads of an object's own state and referents (Q45)
+    # elsewhere R1's sites are attribute reads by computed name on its own records, frozen
+    # records setting their own fields, and the chronology's isolated reads (Q45)
     elsewhere = {site: expressions for site, expressions in sites.items() if site[0] not in machinery}
-    assert {expression for expressions in elsewhere.values() for expression in expressions} == {
+    expressions = {expression for values in elsewhere.values() for expression in values}
+    assert {e for e in expressions if not e.startswith("object.__setattr__(self, ")} == {
         "getattr(self, name)", "getattr(row, item.name)", "getattr(result.inputs, item.name)",
         "getattr(value, field.name)", "getattr(builder, member, None)", "object.__getattribute__(value, '__dict__')",
         "gc.get_referents(value)", "gc.get_referents(items)"}
+    assert any(e.startswith("object.__setattr__(self, ") for e in expressions)
     assert sites[(C.__name__, "companion_adapter")] == ("importlib.import_module(module_name)",)
     assert [site for site, expressions in sites.items() if any("import_module" in e for e in expressions)] == [
         (C.__name__, "companion_adapter"), (D.VERIFIER_MODULE, "verify_environment")]
@@ -282,6 +290,11 @@ def test_an_import_added_anywhere_in_the_closure_changes_it(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("line", [
     "_load = __import__\n",  # S4B-R1-3: taken as a value
+    "import os\n\ndef _later():\n    return os.sys.modules['importlib']\n",  # S4B-R2-2
+    "import sys\n",
+    "def _later(holder):\n    return getattr(holder, 'import_module')\n",
+    "from decimal import getcontext\n\ndef _later():\n    setattr(getcontext(), 'prec', 6)\n",  # S4B-R2-3
+    "from decimal import setcontext as _install\n",
     "import builtins\n",
     "import decimal\n\ndef _later():\n    decimal.setcontext(decimal.Context(prec=6))\n",  # S4B-R1-1
     "import decimal\n\ndef _later():\n    decimal.getcontext().prec = 6\n",
@@ -650,8 +663,9 @@ def test_a_change_to_the_scopes_own_context_inside_it_refuses() -> None:
 def test_an_input_source_replacing_the_context_inside_the_chronology_refuses(market) -> None:
     class Replacing(T3S.F.MarketSource):
         def engine_bars(self, role, *, genesis_cutoff, last_decision):
-            decimal.setcontext(decimal.Context(prec=6, rounding=decimal.ROUND_DOWN))
-            return super().engine_bars(role, genesis_cutoff=genesis_cutoff, last_decision=last_decision)
+            bars = super().engine_bars(role, genesis_cutoff=genesis_cutoff, last_decision=last_decision)
+            decimal.setcontext(decimal.Context(prec=6, rounding=decimal.ROUND_DOWN))  # S4B-R2-4: after the bars exist
+            return bars
 
     caller = decimal.getcontext()
     _refused(D.DECIMAL_SCOPE_CHANGED, X.run_track_chronology, role=T3S.CONTROL, genesis_cutoff=T3S.GENESIS,
@@ -785,11 +799,15 @@ def test_the_launch_refuses_a_pin_after_any_first_party_import() -> None:
     assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED
     code, refused = _launch(ROOT, before="import sys\nsys.modules['_cython_1_2_3'] = type(sys)('_cython_1_2_3')\n")
     assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED
-    for flags in (("-B",), ("-P", "-X", "pycache_prefix=/tmp/x"), ("-Wignore",)):
-        assert D._launched_directly([sys.executable, *flags, str(ROOT / LAUNCHER), "verify"], (ROOT / LAUNCHER).resolve())
-    for argv in (("-c", "x"), ("-m", "runpy", str(ROOT / LAUNCHER), "verify"), ("-i", str(ROOT / LAUNCHER), "verify"),
-                 (str(ROOT / LAUNCHER), "verify", "extra"), ("-Bc", "x")):
-        assert not D._launched_directly([sys.executable, *argv], (ROOT / LAUNCHER).resolve())
+    launcher = str(ROOT / LAUNCHER)
+    for flags in (("-I",), ("-I", "-B"), ("-IB",), ("-B", "-I")):
+        assert D._launched_directly([sys.executable, *flags, launcher, "verify"], (ROOT / LAUNCHER).resolve())
+    # S4B-R2-1: only isolated, and no option that can import a module before the launcher
+    for argv in (("-B", launcher, "verify"), ("-P", launcher, "verify"), (launcher, "verify"),
+                 ("-I", "-X", "pycache_prefix=/tmp/x", launcher, "verify"), ("-I", "-Wignore", launcher, "verify"),
+                 ("-I", "-W", "ignore::probe.Category", launcher, "verify"), ("-I", "-O", launcher, "verify"),
+                 ("-I", "-c", "x"), ("-I", "-m", "runpy", launcher, "verify"), ("-I", launcher, "verify", "extra")):
+        assert not D._launched_directly([sys.executable, *argv], (ROOT / LAUNCHER).resolve()), argv
     spec = importlib.util.spec_from_file_location("launch_constants", ROOT / LAUNCHER)
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)  # a private copy, read for its constants only
@@ -1001,11 +1019,14 @@ def test_the_decimal_module_must_be_the_c_implementations_own(monkeypatch) -> No
     assert "decimal" in info.detail
 
 
-def _shadow(tmp_path: Path, name: str, source: Path) -> dict[str, str]:
+def _shadow(tmp_path: Path, name: str, source: Path) -> tuple[dict[str, str], Path]:
+    """A copy of ``source`` on PYTHONPATH that leaves a marker if it ever runs."""
+
     directory = tmp_path / "shadow"
     directory.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, directory / name)  # a byte-identical copy, loaded from elsewhere
-    return {"PYTHONPATH": str(directory)}
+    marker = tmp_path / "ran"
+    (directory / name).write_text(source.read_text() + f"\nopen({str(marker)!r}, 'w').close()\n")
+    return {"PYTHONPATH": str(directory)}, marker
 
 
 def test_the_launched_process_binds_and_refuses_a_module_from_outside_the_bound_runtime(tmp_path: Path) -> None:
@@ -1013,18 +1034,46 @@ def test_the_launched_process_binds_and_refuses_a_module_from_outside_the_bound_
 
     code, manifest = _launch(ROOT)
     assert code == 0 and manifest["schema_version"] == D.MANIFEST_VERSION
-    # S4B-1: a standard-library module shadowed through PYTHONPATH, identical in every name
+    # S4B-1, S4B-R2-1: a standard-library module and the startup finder shadowed through
+    # PYTHONPATH never run in the isolated launch, and a launch that is not isolated refuses
     stdlib = Path(sysconfig.get_paths()["stdlib"])
-    code, refused = _launch(ROOT, env=_shadow(tmp_path / "decimal", "decimal.py", stdlib / "decimal.py"))
-    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and "decimal" in refused["detail"]
-    # the editable-install finder a startup hook loads, from elsewhere
     finder = "__editable___bitcoin_swing_predictor_0_1_0_finder.py"
     site = Path(sysconfig.get_paths()["purelib"])
-    code, refused = _launch(ROOT, env=_shadow(tmp_path / "finder", finder, site / finder))
-    assert code == 2 and refused["refused"] == D.UNBOUND_MODULE and finder.removesuffix(".py") in refused["detail"]
-    # an interpreter flag that changes semantics
-    code, refused = _launch(ROOT, flags=("-O",))
-    assert code == 2 and refused["refused"] == D.RUNTIME_MISMATCH and "interpreter_flags" in refused["detail"]
+    for case, name, source in (("decimal", "decimal.py", stdlib / "decimal.py"), ("finder", finder, site / finder)):
+        env, marker = _shadow(tmp_path / case, name, source)
+        code, clean = _launch(ROOT, env=env)
+        assert code == 0 and clean["manifest_sha256"] == manifest["manifest_sha256"] and not marker.exists(), case
+        code, refused = _launch(ROOT, flags=("-P",), env=env)
+        assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED, case
+    # an option that changes semantics, or can import a module first, is no launch
+    for flags in (("-I", "-O"), ("-I", "-Wignore")):
+        code, refused = _launch(ROOT, flags=flags)
+        assert code == 2 and refused["refused"] == D.LAUNCH_REQUIRED, flags
+
+
+def test_the_import_guard_admits_only_bound_files_before_they_run(tmp_path: Path, monkeypatch) -> None:
+    guard = D.BoundImportGuard(ROOT, D._runtime_state()[1])
+
+    def path_of(package):
+        return sys.modules[package].__path__
+
+    trim = guard.find_spec("btc_predictor.signals.trim", path_of("btc_predictor.signals"))
+    assert trim.origin == str((ROOT / "btc_predictor/signals/trim.py").resolve())
+    assert guard.find_spec("json").name == "json" and guard.find_spec("numpy") is not None
+    assert guard.find_spec("no_such_module_anywhere") is None  # nothing to admit: the import fails as usual
+    # S4B-R2-2: whatever route reaches the import, a module from no bound file refuses before it runs
+    for name, package in (("btc_predictor.research.etf_publication_calendar", "btc_predictor.research"),
+                          ("btc_predictor.tests.r1_stage3_fixtures", "btc_predictor.tests"), ("pytest", None)):
+        _refused(D.UNBOUND_MODULE, guard.find_spec, name, path_of(package) if package else None)
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    # both files exist before the first lookup, so the path finder's directory cache holds them
+    (shadow / "antigravity.py").write_text("raise SystemExit('ran')\n")
+    (shadow / "review_probe.py").write_text("raise SystemExit('ran')\n")
+    monkeypatch.syspath_prepend(str(shadow))
+    _refused(D.UNBOUND_MODULE, guard.find_spec, "antigravity")  # a standard-library name from elsewhere
+    _refused(D.UNBOUND_MODULE, guard.find_spec, "review_probe")
+    _refused(D.LAUNCH_REQUIRED, D.check_launch)  # this process is not the launch, nor guarded
 
 
 def test_the_process_census_admits_only_bound_files(tmp_path: Path) -> None:

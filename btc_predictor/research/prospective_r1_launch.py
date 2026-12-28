@@ -1,6 +1,8 @@
 """POSTP1-001V2R1 stage 4b: the corpus process's launch (RR9, S4B-1, S4B-6).
 
-Run as ``python -P <root>/btc_predictor/research/prospective_r1_launch.py verify``.
+Run as ``python -I <root>/btc_predictor/research/prospective_r1_launch.py verify``
+(``-B`` may be added). Isolated mode ignores every ``PYTHON*`` variable and the script's own
+directory, so nothing outside the interpreter's tree and site-packages runs before it.
 
 RR9 has the corpus process set ``decimal.DefaultContext`` to the frozen default before
 any owner is imported. Importing any module of the package runs the package's own
@@ -11,7 +13,8 @@ until it has pinned:
 1. ``pin()`` sets ``decimal.DefaultContext`` and the current context to the frozen
    parameters, and records that no first-party module was loaded when it did. A pin
    with any first-party module already loaded refuses.
-2. Only then is R1 imported, from this file's own tree.
+2. Only then is R1 imported, from this file's own tree, and the import guard installed
+   first on ``sys.meta_path``: every later import is admitted only from a bound file.
 3. ``verify_environment`` holds the process to its launch. ``__main__`` must be this
    file, its pin record must show nothing first-party loaded at the pin, and the
    parameters here must equal the verifier's frozen ones. Every loaded module must then
@@ -103,6 +106,7 @@ def main(argv):
     sys.path.insert(0, str(here.parents[2]))
     from btc_predictor.research import prospective_r1_drift as D
 
+    D.install_import_guard()  # every later import is admitted only from a bound file
     if list(argv) != ["verify"]:
         raise LaunchRefused(f"unknown command {list(argv)}")
     try:
