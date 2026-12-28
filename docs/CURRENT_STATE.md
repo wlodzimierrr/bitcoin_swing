@@ -2110,7 +2110,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     fixes are `adfdb97`: every pin boundary checked, a `python -I -S` launch
     running no startup code, a guard installed only on the frozen runtime,
     and the values bound per module. There are 143 stage-4b tests, and 649
-    passed. **Next:** the re-review in the new session.
+    passed. Its re-review 1 FAILED (NR1-1 P1, NR1-2..NR1-3 P2, NR1-4..NR1-5
+    P3; no owner questions): SQL tables bound by type alone, a
+    context-dependent Decimal form, and the check order. The fixes are
+    `5d941b1`: material forms, digests before execution, the guard before any
+    package root, values before R1's import, and no bytecode read. There are
+    146 stage-4b tests, and 652 passed. **Next:** re-review 2.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
