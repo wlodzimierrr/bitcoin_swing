@@ -8072,7 +8072,7 @@ showing S3R16-1..S3R16-2 (P1); fixed (7a93060); new-session independent review F
 (S3N1-1 P1, S3N1-2..3 P2, S3N1-4 P3; Q46 invariant PASS; no owner questions); fixed
 (3eea944); focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard),
 ruling Q50, fixed (0556f28); rulings Q47-Q49 (synthetic roster; stage 4 split 4a/4b; ETF windows
-fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); focused review FAIL (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2); owner rulings Q51-Q52 (one shared epoch id; unplanned records audited); fixed (6c464a7); re-review 1 FAIL (S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2; no owner questions); fixed (bf72b8e); re-review 2 FAIL (S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2); owner ruling Q53 (an unsettled date's record is audited and supplies no values); fixed (c5522c4); re-review 3 FAIL (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner questions); fixed (945a18c); re-review 4 FAIL (S4R5-1 P2; no owner questions); fixed (19545a2); re-review 5 FAIL (S4R6-1 P2; no owner questions); fixed (453d2e7); re-review 6 FAIL (S4R7-1 P2; no owner questions); fixed (45894ce); re-review 7 next`
+fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); focused review FAIL (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2); owner rulings Q51-Q52 (one shared epoch id; unplanned records audited); fixed (6c464a7); re-review 1 FAIL (S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2; no owner questions); fixed (bf72b8e); re-review 2 FAIL (S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2); owner ruling Q53 (an unsettled date's record is audited and supplies no values); fixed (c5522c4); re-review 3 FAIL (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner questions); fixed (945a18c); re-review 4 FAIL (S4R5-1 P2; no owner questions); fixed (19545a2); re-review 5 FAIL (S4R6-1 P2; no owner questions); fixed (453d2e7); re-review 6 FAIL (S4R7-1 P2; no owner questions); fixed (45894ce); re-review 7 PASS: stage 4a CLOSED 2026-12-28; stage 4b next`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -11868,6 +11868,60 @@ previous code. The other covers the epoch starting at the coverage start.
 
 **Next:** focused re-review 7 in session `01a2b2ec`.
 
+### POSTP1-001V2R1 stage 4a focused re-review 7 (2026-12-28): PASS — stage 4a closed
+
+In the session `01a2b2ec`, at `00a49cc` (fix `45894ce`). Codex's 284 stage 1-4 tests and the
+three guard tests passed. Both new regression tests failed on the previous code, as
+expected. No P0-P3 finding remains.
+
+Codex's own probes agreed with the certified owners:
+- the generic-series query, to the microsecond at the decision bound;
+- T2's walk and `etf_flow_window` from T2's coverage start. The 20-session window equalled
+  `etf_flow_window` field for field, and the reader kept all 30 covered sessions, 19 of them
+  refused origins carrying no windows.
+
+**Stage 4a is CLOSED (2026-12-28).** Its review history:
+
+| Round | At | Verdict | Findings | Fix |
+| --- | --- | --- | --- | --- |
+| Focused review | `2656221` | FAIL | S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2; rulings Q51-Q52 | `6c464a7` |
+| Re-review 1 | `6d0d7e8` | FAIL | S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2 | `bf72b8e` |
+| Re-review 2 | `1d6ffb7` | FAIL | S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2; ruling Q53 | `c5522c4` |
+| Re-review 3 | `c3a59c1` | FAIL | S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3 | `945a18c` |
+| Re-review 4 | `2c106a0` | FAIL | S4R5-1 P2 | `19545a2` |
+| Re-review 5 | `4378bb5` | FAIL | S4R6-1 P2 | `453d2e7` |
+| Re-review 6 | `8148a17` | FAIL | S4R7-1 P2 | `45894ce` |
+| Re-review 7 | `00a49cc` | **PASS** | none | — |
+
+**The rules 4a adds, for the exact-hash review:**
+- **The certified queries,** run unchanged on in-memory SQLite. Primary keys only are read;
+  UTC is rebuilt; values come from the admitted originals.
+- **Q7's roster and R2-2's window adapter,** with Q10's per-window cohort.
+- **Each daily decision's ETF windows fixed under its own receipt (Q49).** The history reads
+  each day's origin record across any refusal.
+- **The closure calendar through the ledger,** in the chain's own epoch, open from its genesis
+  (Q51).
+- **Census authority:**
+  - the census's own plan, chain, receipt and scope;
+  - each companion module's own adapter by a fixed path;
+  - exact output binding.
+- **Q52:** planned identities are examined at every observable record, and unplanned ones are
+  audited.
+- **Q53:** an unsettled date's record is audited, per identity and by date, and supplies no
+  values.
+
+**Residual risks:**
+- **O(n^2) censuses.** Each decision's derivative and ETF census runs over the epoch's
+  history, as the chain replay does. The calendar checks the chain at each consultation.
+- **Calendar authenticity.** Genesis rows are T2's own. A successor's rows rest on stage 1's
+  authenticated-lookup contract.
+- **Children reviewed separately.** The real roster and the plan instance (Q47, Q31).
+- **Unsettled dates are inert.** A date the table cannot settle, outside the current window,
+  contributes nothing. T2 has none.
+
+**Next:** stage 4b, the drift inventory (Q4, R2-7), the runtime binding (R3-7) and Decimal
+pinning (RR9), each with its focused review; then stage 5.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -11943,5 +11997,5 @@ previous code. The other covers the epoch starting at the coverage start.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), focused review FAIL (S4R1-1..S4R1-9), owner rulings Q51-Q52, fixed (6c464a7), re-review 1 FAIL (S4R2-1..S4R2-6), fixed (bf72b8e), re-review 2 FAIL (S4R3-1..S4R3-5), owner ruling Q53, fixed (c5522c4), re-review 3 FAIL (S4R4-1..S4R4-4), fixed (945a18c), re-review 4 FAIL (S4R5-1), fixed (19545a2), re-review 5 FAIL (S4R6-1), fixed (453d2e7), re-review 6 FAIL (S4R7-1), fixed (45894ce), re-review 7 next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), focused review FAIL (S4R1-1..S4R1-9), owner rulings Q51-Q52, fixed (6c464a7), re-review 1 FAIL (S4R2-1..S4R2-6), fixed (bf72b8e), re-review 2 FAIL (S4R3-1..S4R3-5), owner ruling Q53, fixed (c5522c4), re-review 3 FAIL (S4R4-1..S4R4-4), fixed (945a18c), re-review 4 FAIL (S4R5-1), fixed (19545a2), re-review 5 FAIL (S4R6-1), fixed (453d2e7), re-review 6 FAIL (S4R7-1), fixed (45894ce), re-review 7 PASS: stage 4a CLOSED 2026-12-28; stage 4b next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |
