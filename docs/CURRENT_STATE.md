@@ -2106,8 +2106,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     FAILED (N1-N2 P1, N3-N7 P2, N8 P3) with one owner question: whether
     R2-7's digests supersede DR6's and RR7's extracted constants and
     defaults. Owner ruling Q54 (2026-12-28): the constants and defaults are
-    bound by value too, extracted and verified in the launched process.
-    **Next:** the fixes, then a re-review.
+    bound by value too, extracted and verified in the launched process. The
+    fixes are `adfdb97`: every pin boundary checked, a `python -I -S` launch
+    running no startup code, a guard installed only on the frozen runtime,
+    and the values bound per module. There are 143 stage-4b tests, and 649
+    passed. **Next:** the re-review in the new session.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
