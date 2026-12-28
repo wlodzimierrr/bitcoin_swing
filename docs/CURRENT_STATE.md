@@ -2098,8 +2098,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     setter. The fixes are `7384453`: an isolated launch, an import guard that
     admits every later import only from a bound file before it runs, and
     setters treated as writes. There are 122 stage-4b tests; the regression
-    gave 627 passed and 1 test-side race, fixed and re-run. **Next:**
-    re-review 3.
+    gave 627 passed and 1 test-side race, fixed and re-run. Re-review 3
+    stopped, first at the reviewer's usage limit, then on a content flag. Its
+    log showed two gaps (S4B-R3-1, the guard's method replaceable through
+    another module; S4B-R3-2, the coverage hook's environment). The fixes are
+    `3e0660e`: 129 stage-4b tests, 635 passed. **Next:** a new-session review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
