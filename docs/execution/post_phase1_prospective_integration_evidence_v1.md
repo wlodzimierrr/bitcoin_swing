@@ -11919,6 +11919,9 @@ Codex's own probes agreed with the certified owners:
 - **Unsettled dates are inert.** A date the table cannot settle, outside the current window,
   contributes nothing. T2 has none.
 
+**Full suite 26,** at the closure record (`be08f56`): 10,281 passed, 3 skipped, 1 xfailed,
+0 failed.
+
 **Next:** stage 4b, the drift inventory (Q4, R2-7), the runtime binding (R3-7) and Decimal
 pinning (RR9), each with its focused review; then stage 5.
 
