@@ -2167,8 +2167,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     altered by no bound code are outside it. The fixes are `09fbf58`. There
     are 174 stage-4b tests, and 680 passed. Re-review 11 FAILED (NS2R1R3-1
     P2, NS2R1R3-2 P3; no owner questions): a dtype's metadata, and the rule's
-    module-name claim. It found no variation between launches. **Next:**
-    the fixes.
+    module-name claim. It found no variation between launches. The fixes
+    are `4798f01`: dtypes in full, and the double-underscore names. There are
+    176 stage-4b tests, and 682 passed. **Next:** re-review 12.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
