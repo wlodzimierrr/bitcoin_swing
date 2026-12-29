@@ -85,7 +85,7 @@ import sysconfig
 import types
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_args, get_origin
 
 DRIFT_CONTRACT_VERSION = "PROSPECTIVE_R1_DRIFT_RUNTIME_DECIMAL_V1"
 MANIFEST_VERSION = "PROSPECTIVE_R1_ENVIRONMENT_MANIFEST_V1"
@@ -219,119 +219,119 @@ _CONTEXT_FIELDS = frozenset({"Emax", "Emin", "capitals", "clamp", "flags", "prec
 # expressions (S4B-2): the census's companion lookup, the launcher's pin and import root,
 # and the verifier's inspection of what is loaded
 VALUES_SHA256: dict[str, str] = {
-    "btc_predictor": "1da485167cb06ae15a584c02c83f1e8c9c93c6e687bfa226d2b4f03e41dad2a3",
-    "btc_predictor.backtest": "c3c86926e398f85a8ebc9a9e8d28421c451fe47178736eb4756211b338edf4a6",
-    "btc_predictor.backtest.costs": "83812e3025265405929f90ae65335e8736bb8d56e2c8a6d425f8cf091a230892",
-    "btc_predictor.backtest.engine": "926bff2e326fb44e0ef56c1653868191e0483252fa8272acf780d0c323c35e10",
-    "btc_predictor.backtest.parameter_surfaces": "19048344847a9b27d10f983230090017ff33c1249a3036dd4acc6e7ac6c3298b",
-    "btc_predictor.backtest.regime_performance": "dd1f8495efebcc479a2c866833d82964372a2a7d6db2057b5c94b0c87bcc85fc",
-    "btc_predictor.backtest.setup_performance": "d8eeb7235403236176afcd63d0cacc777cd95fd2569309673c948c6d6979f5f0",
-    "btc_predictor.backtest.threshold_sweeps": "8a442d0a5c039d69d895fa345f2aa81ed726661d02ede3974cecdb518a218e4c",
-    "btc_predictor.backtest.walk_forward": "12af236dddc8fe282e41fa4168b4f5ceed7929f1fd27cb675fe152aa1e69f3ff",
-    "btc_predictor.config": "3959a0e57c42fff98a3401d6d0772de8f8f61c2b3cb3d4a4afead1100cd304ab",
-    "btc_predictor.config.application": "9ddab36a35a68103f98589b0831cb7bd286dd4816c5f7e6f7a57acc3b77d0edf",
-    "btc_predictor.config.runtime": "358af8739773618e1bbe1ebceb8da36ee0535f99dd0d1b325916b54ddc17accf",
-    "btc_predictor.config.strategy": "9445abf3400fddc71c8757cf8eefc8e90758138b0da6944e44ec9bc2bfc32c3f",
-    "btc_predictor.data": "233438e527658bc3338ef3c2b14975444dc216a3dd04dc34488da2fcb242b6a6",
-    "btc_predictor.data.audit": "85e43615a6ecd89eda2e5ef184b6122ee6b51b11d0a0af67e657fe690b97d382",
-    "btc_predictor.data.bitfinex": "8f01e258dc6c6c46bfd9c58614d2f5503e2d6f3b3af564ee5c7f9509d809626d",
-    "btc_predictor.data.bitstamp": "8c200acda02b7426d41b6f43907d095b9167957a7012c69ebaa56c55c59a75e7",
-    "btc_predictor.data.coinbase": "69a73397181118054c84a8b716a279256b37c715b1168441dd62a41f1dc38a1b",
-    "btc_predictor.data.derivatives": "a5f0849c1b979211b964599541349cc7dcd297db48d0a545cb0e3f2f7a749627",
-    "btc_predictor.data.etf_flows": "727f823a20738c759fb727178e9d951572c578a13ac3719018e18fdc1052705d",
-    "btc_predictor.data.generic_series": "31f9b537dc4051060b284ddfefbec5538ba59d381850b5094a0bd830f8c64a6c",
-    "btc_predictor.data.ohlcv": "3d2e52e0b20955486d4f2aa798bb85d473619b58fe679e8c5713c0116ae9cd38",
-    "btc_predictor.data.quality": "69c07ba7ce534afcbda35184a8f787a79cb8d42dfce56c7bbdce0ec74b40bd1e",
-    "btc_predictor.db": "f6e914f65f21b3c81f09025706f2dcd2e48e7900747a504cda0b9fdebe5328f1",
-    "btc_predictor.db.alembic": "8a3a45d1b6592196b09f51ef0d570fbd7fc940334806a6d4df1578047c553c13",
-    "btc_predictor.db.base": "6bdfcaf47710d12d1513b8b80a13e472c4bca4ec6867d6783d5aa6c747616bf1",
-    "btc_predictor.db.connections": "30155721b51c8891725d172e084f10190e493680cd96517a15c1b110347eae31",
-    "btc_predictor.db.derived": "ecb9f81ddfb67c7fe8e88fe96ae0afea3a59d0c6cb5d3251c1fc70d2a3baef16",
-    "btc_predictor.db.portfolio": "0309946bbbab84e54c837a20cb09154b84c05336c0000ce6c26ba708c47edf31",
-    "btc_predictor.db.raw": "e63c9f034d3e14082a2a906f0ce4d8d1596c46ebc7f8badd2559a5faa72ef261",
-    "btc_predictor.db.research": "48228c2fe3043474583b9841c4ab37f7581637615f0d9376eb0cbd1240b97c29",
-    "btc_predictor.db.signals": "eb14e5ba54165106cf8e70f093136bfb3725a55813b31deac5a395aa6798c214",
-    "btc_predictor.db.system": "decd834088c234ddb627da1aa0685b498557b35f9da4f4b68e238610df97b9f5",
-    "btc_predictor.features": "b8218a2d294d63ececaeeb504011b8c2648ab7f0d383bba3fe6364b161ca08b0",
-    "btc_predictor.features._scoring": "7f42b651bd96a0daa7a8352d8858b3e17ea6ca6d07571bcbb23d7ad32834d3d8",
-    "btc_predictor.features.add": "cc0d5b3a3dad5ae944849fe3e3240c15e3db343b3c9db9430bf3a5231f6ea84f",
-    "btc_predictor.features.entry": "3bbc132618f16f6f9768e542f51b79c6969657a97483bc9547ef36f8de96f4eb",
-    "btc_predictor.features.flow": "c2a11762725507499c625f1faca6ae1abdd06b1c962f443c6012dc757eeb2b59",
-    "btc_predictor.features.hold": "1ddcaf1243fd9a321119926ecb91c57261d02744bca10f143a21e01c3e76c2b2",
-    "btc_predictor.features.momentum": "95ea7679bd83208cd63c9753f88f4b9379bb4c8b61347d62b06c0301c5f2e005",
-    "btc_predictor.features.positioning": "54f42ef4e2f6602b238ed6dc3527731e75e725efd7afb40e54d78c5df2bf1c89",
-    "btc_predictor.features.regime": "582d3c3069587d5d7d1af5f395800ae9ae3fa196da41a2255b574a4380e09da2",
-    "btc_predictor.features.rolling": "e57fc76eff23e8c0a9ad250178b81191ac71d60a9b6865e3e111dcbb06367841",
-    "btc_predictor.features.scoring_contracts": "dda11045358dab9f42fb09cded39120941a965c9b63262e4b9c3af5f9a6a7364",
-    "btc_predictor.features.setup": "f0e2d85e518f5ddead898cfa0332ce3c868e9552a475bc6887c1d88b2afd0808",
-    "btc_predictor.features.structure": "4083572a6621c81ad36980b911b8a8bb5d59e765bd04990fe2b3d5dd80bf236c",
-    "btc_predictor.features.trend": "39e31b239d02c557d6a649b9d3216352e90fcd9a4ffd9cf735554de117b04cd7",
-    "btc_predictor.features.volatility": "8ae3308530f14e05ae8d3b75679f7e1012be87c2447f66fef8546e5a43785c5d",
-    "btc_predictor.levels": "47b739c4feb09e47ab8ba5f49b8fcd32550963dbc0f08cb95c7a19e18e18f79e",
-    "btc_predictor.levels.anchored_vwap": "cbe131d611f60b732353184ba40e0b6d4d8052168b5e6c567a360ef8ea705e07",
-    "btc_predictor.levels.breakout": "6645d65a7a8a994b8b253346651ffd3f96e74819ff05a73285216e510e1453d3",
-    "btc_predictor.levels.clustering": "d6502216de674b41ba3851e899fec505f1215fe40071ed90f3811fb5541b757d",
-    "btc_predictor.levels.strength": "c10e6149af4ee4ab10f63acb406231cf78b113557ac9bcd983dc059b2009cfdd",
-    "btc_predictor.levels.swing": "99e0bf028174dd4a96986ed724e1e630cee3a20bf21fa17ce75c227065dd8aab",
-    "btc_predictor.levels.volume_profile": "242a641d956d49e1fcc3005b6037f1477f98c45eedfaf1ff6dac33d48981b77e",
-    "btc_predictor.logging": "baf36e4eaedfc2ee969f4bec9437c9486b2013a1d0d0e50bb345a0a4eac73b28",
-    "btc_predictor.portfolio": "101a6a9a03c6f22ca7b7225404447442c042515519ab274c2bd25da2abbcff4c",
-    "btc_predictor.portfolio.account": "4139e7e71754fad69c44fc69db400105c320548e224875f1f1c53614d1e9aca1",
-    "btc_predictor.portfolio.accounting": "eecea9a0c728fb92ba0e030db251fbd398f4e63719239889050b91e140254ec8",
-    "btc_predictor.portfolio.add_execution": "23cd5738fe605da06c94ddd4ea503b2e20a56e44646fa987a738493efabad296",
-    "btc_predictor.portfolio.entry_execution": "afe8fa1a65e8e7b4ea5e72fd21fbaa414062306aa5525ed94df1b3e5482e20d3",
-    "btc_predictor.portfolio.exit_execution": "99b78be1994b9f81fdb55e52cac62602fc11afa9a0fdfa3b10d226ee72974bb0",
-    "btc_predictor.portfolio.lifecycle_persistence": "20bcc143742fbf18d5d6366cd16bdaede2ad6d7cbf3b9a495ffe7d93b40cc328",
-    "btc_predictor.portfolio.state_machine": "980c65b9ab473ab83009a8272c4aac5241082943039a4dbf70fe816dd60a206f",
-    "btc_predictor.portfolio.stop_execution": "4ef4459d510d7b3c158513f109130d707fb5cdce3448411256b8e564b5cee011",
-    "btc_predictor.portfolio.trim_execution": "b5d2aa8e893844608cec8af7a83d32deabd3ef308b03ca3f8984b7c8e73b6a18",
-    "btc_predictor.quant": "32e2d18d9103a400e610853734e0ba8f4963552ae57f50a32cafd8be270782a8",
-    "btc_predictor.quant.arrays": "edc829cf604c56faa2393b528f3bc20a2d8cb75ea38403890fcb4d3884ae4e8d",
-    "btc_predictor.quant.comparisons": "71c2b5c3752fc2f16178ef1e1ca7718192e3b567fabf507611971c177b0e78d7",
-    "btc_predictor.quant.distances": "68a4f2e060cdb23cf3ca16c0fdd6f5e74fd7c92f8c5895c75bad8d66da05abd8",
-    "btc_predictor.quant.portfolio": "f64dcdf6d5bf88c6b4ec47ae8bc4d5900fa63fa647290f1e9bc1dc9ae21b375d",
-    "btc_predictor.quant.risk": "0a45d63117f4087c90b4ae5a2b9161b42e7cf9b1cb960de94559283cbd45e40c",
-    "btc_predictor.quant.rolling": "356b5b6274a2ac4d50539eef65c170c1e1d3659a8a7906b182619e884bc84de1",
-    "btc_predictor.quant.scoring": "3d22144e470706bc3e738e92fdb3622d36e308b58f79185a2977fbcaedee4453",
-    "btc_predictor.quant.simulation": "5cc6460b13cafbeb8af120eedafdea6e66ea1a4cb3b1a9a8b7436f3d4d629a25",
-    "btc_predictor.quant.transforms": "a088054bfcbe129b6bab8ae8efcff1c4f7387b8e36cec2c40ad3139ec25e6953",
-    "btc_predictor.research": "ab61da30b3162b7de040445b478063892997d87fe9d2d3678a1dbb0005498492",
-    "btc_predictor.research.component_ablation": "f6634ab4fb7e1c8194728b328c4d49857efb720e5330458ded0f56071a57cdea",
-    "btc_predictor.research.decision_state": "b2a61acab4c6ac6c62d1efa1c308e01dce2969a029bac3703dc2d26d1e01cc4d",
-    "btc_predictor.research.feature_interactions": "a23324bc0da5efe53037559c6367062bfab791d7b8edce0551618da1cfaa861d",
-    "btc_predictor.research.feature_matrix": "03b8f413c5e9ab11034a993acddfe926430ab6100ebb2d83c60d2344440b24ea",
-    "btc_predictor.research.monte_carlo_risk": "e3e050fbbae37f4e4a2b0664baf75f51e1857efa62f3efc5378073d695c69ebe",
-    "btc_predictor.research.paper_trade_outcomes": "820c8a5eb96af9831d4c1fc5b6539a9c67668db3257935c9e5730b8747f4f861",
-    "btc_predictor.research.predictor_diagnostics": "31463e6f1cb44d75b4c47f073ffe41be0620b5381f2d017484ce203c5ad6fc7d",
-    "btc_predictor.research.price_source_policy": "7e26c3c0873cca4ee63d41109760d03b9bd324f8276bfa4371dd44a10c380365",
-    "btc_predictor.research.prospective_integration_corpus": "b7702495421abf6ef86539801b7d75ae91372cc470620bf5498a78d38e346441",
-    "btc_predictor.research.prospective_source_integrity": "81cfc4a47c59e8231706463c07c4ae900a594df446983704737604e86c564c34",
-    "btc_predictor.research.reference_composite": "b41bef260d97f956fa724260e59f2f00375004de88acb99c3c72f581cd5925a1",
-    "btc_predictor.research.reference_composite_v2": "3783459d66d11576e4442b39bf7c9beb60f96ab25d06b023274f04ca5c582597",
-    "btc_predictor.research.strategy_comparison": "c7be53ece37036aeb596ec8bf5a87e88cb110095ef141fb391f12f20540082d7",
-    "btc_predictor.research.strategy_promotion": "98f81b02687575a31cec21c5891cec92a38a499a188a2cb7bd8453ac764d7237",
-    "btc_predictor.research.us_equity_market_closures_v2": "68840bd7c6128966bd49e616436f42314525ed8767c968e2002ef091ca1e74a7",
-    "btc_predictor.risk": "de622cd7c0bc36d2e06654a11b78bbd72b5d6753d7b4426eef2ee9ca8ab8d6de",
-    "btc_predictor.risk.budget": "08bdfdc5a84ec42a63fcbfa1f22221188440f3e0cd87a4bb287e59027d0b4c9a",
-    "btc_predictor.risk.buffer": "d7e87065e11ad3241781c92d265f63c198e1dbb70ab10ac15463b7f8b1cac42a",
-    "btc_predictor.risk.exposure": "5b12bbb558c9d15de8726f68665382681dd07f91abaa2328e2988f2448c2c296",
-    "btc_predictor.risk.invalidation": "c260d76ea76a15a0eefd91bc8fc7df5a7e33d1b38c1e00ecb91ddb0d3118ef65",
-    "btc_predictor.risk.reward": "b7e6ca514deeb6a4c3fe44ba686938f52177554543c26bff8087dcbc40608707",
-    "btc_predictor.risk.sizing": "19109ea62251d60f2b0ca14dc10aa5e42046864a86c551f5b9149cbef72c0c48",
-    "btc_predictor.risk.stop": "bd9a64c1174be0c88d8c771c90cfe047f363a8503808877d24e7effd7a53c5c6",
-    "btc_predictor.risk.trailing": "1b5ef09ba9ed9a90a98041ecaaa44a3b21a251a97f7d91ad8c0f2f65d76a9597",
-    "btc_predictor.risk.tranches": "fa94fa6bcf0ca1182bd8203bffa1ae2d0ff2e714e68ecfcff2b52bbd41194868",
-    "btc_predictor.signals": "955bdcd77489e1a31f901a5662ce75553531f9cd01bcb7f43c24d44cc1d5f9e4",
-    "btc_predictor.signals.add_requirements": "ec6875454e62a17a0e392ac59ff6f50ba89d1f950776be7566a715c485c60bd2",
-    "btc_predictor.signals.breakout_retest": "82c6ad8616fb348acc334a5b749f08c3bd8ad77f3d0cac85119532d044548911",
-    "btc_predictor.signals.data_quality": "1d9e18c0ec47fed662d4d2fa8e297234ef0d27ea1e00039291261ac178b42450",
-    "btc_predictor.signals.exit_rules": "fb4bfa553e86b81408aa5129f2fe9195d7139a0c16d5131bdec5aa33ecfe3d2c",
-    "btc_predictor.signals.hard_veto": "9aec3a5f69af083465832a48b186a06d61cb691881babbdc3465a6f3843afec0",
-    "btc_predictor.signals.higher_low": "46bb81c4a8938aaebd363d27471728385f254f152923ebd4109de3fd94721891",
-    "btc_predictor.signals.no_chase": "95f1e7c44a63798450c2d1c04783d93019e0245279f4bb7cdd7a7251a28b6e75",
-    "btc_predictor.signals.reason_codes": "2e44d30808617a74b307bcc85cfa872e457101605c8fa16fcbd99d9500c80486",
-    "btc_predictor.signals.reclaim": "13c305845417cb4e386a2610de8c9951442986c04d505f5ccad90f6b69f1cea7",
-    "btc_predictor.signals.trim": "165807ad6c6bdc820ef86b84cb34b873c0c127e15296cd68274ab152f5cba150",
+    "btc_predictor": "dbd240e9533de19fe43c392808bec03fd12623505bed787ee56063326fd7ea8c",
+    "btc_predictor.backtest": "10b1a540ebf52ca762ec50bac0df23485978937c4cfce4f3b65ebf4d327fab18",
+    "btc_predictor.backtest.costs": "cc16eb6399ace9b85df8119e5714cf779ba2974e8bfd2f55f287d8d14f8e5d6a",
+    "btc_predictor.backtest.engine": "c6e039cf2022c5b75d31213f9d2b2d425818f5a140a681e2ff9d916568278b6c",
+    "btc_predictor.backtest.parameter_surfaces": "7e4c108969ec4fcc1a076d9139e3567009a4d5c95ef6e197506e8e532c88b779",
+    "btc_predictor.backtest.regime_performance": "7e8cef9157fdd7e8e69245bf84975b2f1b829340971a20e675546435b790557d",
+    "btc_predictor.backtest.setup_performance": "5ccbeaa913e1abaecf500018a61ed268625b824d60e815a9c92fe28325e7c917",
+    "btc_predictor.backtest.threshold_sweeps": "8f130570b508e53a5ada200f7b71e855fafca370fe60079086e4fded84cef215",
+    "btc_predictor.backtest.walk_forward": "1ec8b1241dbaf9bbad03662a8ed587bbc796bf6421c1ab3e0104d92bd58ae7c5",
+    "btc_predictor.config": "519522cac17a880a23602bc20aad6cbdc9c41b3095d11a50092bd01bdc35204c",
+    "btc_predictor.config.application": "22325f316f9c5604a756800d786b72d8a2e0750508b9f837a46dcd49337386b4",
+    "btc_predictor.config.runtime": "19151630d97689df29faf641f9ba43912cec4b1d6ae5fd71f7cb7c0384835581",
+    "btc_predictor.config.strategy": "5408e555184249da1f8ae971ed1ace7fc4cc802ddf1779840f5a1d8cc9aad0fb",
+    "btc_predictor.data": "9712614df48fa2e37ba899c2cde28caa3ed3bb18c4c4d87440356946b7329835",
+    "btc_predictor.data.audit": "b6edd49215d95b3f4b0f778c4c0877189c9e914ed022c6fea4b8e6b8725891d9",
+    "btc_predictor.data.bitfinex": "d38e909bc67840b1e04a14510d9a755d7a764782ed6db85d704fecd7456e53a5",
+    "btc_predictor.data.bitstamp": "21ab5b45036f036302d091b20b305996bd1556408f232061628628757d03eeb1",
+    "btc_predictor.data.coinbase": "5c70cdb4949de2962e848638836cbba165dcaddf5451cd67e068580203cc64b0",
+    "btc_predictor.data.derivatives": "6577f3245b3a3bba0aed6911fa702091bc98e0abf5adc7465dfafd25baa2de02",
+    "btc_predictor.data.etf_flows": "817f6cec4b2d50ead9010cc7f3c62468826e90894b773f8578257bba04cfa158",
+    "btc_predictor.data.generic_series": "0598ba88ee75df4b67d6a8903b5787742415fcfe66adbb3c395863c834d0a685",
+    "btc_predictor.data.ohlcv": "6ac4411918879e69989f0695ed5f492a13535f2060cd290f663b87e8c8c8b94e",
+    "btc_predictor.data.quality": "2939fa2c69a359f8873b697585a9832ef347c4b871a8b10c5d183ce2ad2cc22d",
+    "btc_predictor.db": "d921c10125e2b130c884d4ea278a2fff431c1d008cabd6bf0ab5a43a76cb12d8",
+    "btc_predictor.db.alembic": "6ed5d46b849d8ef2de35f07e4a8edcb0ad5193b1cc3d3f659741fbcdf4bae02e",
+    "btc_predictor.db.base": "95de8f2cba03285c118a40bb1511cdc6fbecff88db08361206d6a0d62f8f4fa7",
+    "btc_predictor.db.connections": "af33718ab3afb012bbf0f5f31fcca16c4d0f34bb9d3c2306c5d9192c35bf7cae",
+    "btc_predictor.db.derived": "f51094a4735a9fbaffa4304ca776068fa5b50df2fddf9d737fdf9146181c5362",
+    "btc_predictor.db.portfolio": "189f5be680a7b67fec7ebb1e14e713b02dfd0cad94398557331b7bbb62df7acf",
+    "btc_predictor.db.raw": "aa0c4df9b027081ec2b96fd5e1c8f793f424e624c716189e17e56c44dbfdc1ed",
+    "btc_predictor.db.research": "61abb38ad4fe08000f163d556145f9b8129fba4ddaa4950868acdcb650eb765d",
+    "btc_predictor.db.signals": "6dcbf567bddde862c4cc3bb581a6ae666334e25db7d43900efc07823519f4dde",
+    "btc_predictor.db.system": "c1b4c144139dd1901d207827e6f1d263d077735e92175e18277626854f141a62",
+    "btc_predictor.features": "1f7308600a5bb09ac578da2c8126854027e865acfb533a574b253d4d4cfa69df",
+    "btc_predictor.features._scoring": "4574fed1146172a16016dfe06b0eb65b7e3fd24ecc750f4f75174f3848e1310b",
+    "btc_predictor.features.add": "8c8867b6a5706dc175eaaf4094ae8a907c704bf67416a1cf9b24d0c95b487f21",
+    "btc_predictor.features.entry": "0585645436dc25835533dd4b4181947187ee64f7f08a278671594bc793b27375",
+    "btc_predictor.features.flow": "93633f654c53dbe5b6596abbf45e29475756b8358e2ef63d00dd596fa437ae4e",
+    "btc_predictor.features.hold": "8b4b44470c10bf4ab0f76cd2dd48e7c458509d4365e4f1abec6e0fe938be62a2",
+    "btc_predictor.features.momentum": "f64cb3089fe48c83244a14744f4fe35bb9108723ddfa2622b2d9a33e27075997",
+    "btc_predictor.features.positioning": "2adbe38ec82c2cba0523754ef232ed32556f5b2e55eed43b9463e4a1bd4ff326",
+    "btc_predictor.features.regime": "f4fa6e8b43eac842c2de430c769a98296537ff08ee992e5a40813fde40684afb",
+    "btc_predictor.features.rolling": "4cb95d3a18b171ac543d2cabc1cf2b41bf94352a7f2e92c90ae626645a6cce58",
+    "btc_predictor.features.scoring_contracts": "ea377ff66c2ab49e7b418ba71f46f072a7f723a32421e052b3ac950034879682",
+    "btc_predictor.features.setup": "6a9af270ae901a0264f1b9dfcfb11dd7618348e5f97bcc4602ca8464644b39ba",
+    "btc_predictor.features.structure": "89b29331640d5573c7af9ae8c07d0b00adce598fdac93b32eb50ebf258d58700",
+    "btc_predictor.features.trend": "aa618af35de1b74d6250ee6e81a07a8228552a9e1d8eac5087e207207d5593b8",
+    "btc_predictor.features.volatility": "5975b5a8f600d51fffd719f44d939ab96d07436b80d7b70e18c4d0429b55c42d",
+    "btc_predictor.levels": "43bf790927d2d68fc8437694b2a4512e318a98db9abba07a1840241bc97e7ab6",
+    "btc_predictor.levels.anchored_vwap": "c359a58a4a7e5f8e2c18b72b2a6dd2caaec6dfee97c03df7ef12d62c9c494b75",
+    "btc_predictor.levels.breakout": "667b6b747afcdf8eb866afe384e37c8a8cb07f8dc801bdb7ff31a9e592ca7fa2",
+    "btc_predictor.levels.clustering": "9660eaa1f1e7144c697b0f21fda466f0ac0d9c98e18f7dc6e0a50a70b1e69213",
+    "btc_predictor.levels.strength": "d79fa872629a24d1718b8e0917865119c41db1eef5ec0153c9b817f07e45e369",
+    "btc_predictor.levels.swing": "9ae00d69896a702a2d3d93b1f151f3f20a6adae93d71827546333378cd9cea65",
+    "btc_predictor.levels.volume_profile": "5cec6627064f3b649ad768a5ea361b31253ea06baf1039ec25c5eb55ad0eae29",
+    "btc_predictor.logging": "03723c67c52e999667d0a5a4b8f8ba35699411b99993caf4413fa09ac691b806",
+    "btc_predictor.portfolio": "6ee0936264a0372304878462e5b88928aebd815c8cbab84ce9e40c243cf69dbf",
+    "btc_predictor.portfolio.account": "2ea4e2de23b57d88c74594e619cf5485dcef8aa01b455cd704e4e124620344ce",
+    "btc_predictor.portfolio.accounting": "442320aedbf6c6aedc62b8a3c2cafd0e2daeb95deb420f7f388967d5075d0dc9",
+    "btc_predictor.portfolio.add_execution": "690d51173171a658f190942ede4304c9dd4b8555d209807dd1d4878005f6fc5a",
+    "btc_predictor.portfolio.entry_execution": "8ce8e28e606c898b63fbf6ffd1d9a1ee03687144690a0a5cbf4af29f181439a3",
+    "btc_predictor.portfolio.exit_execution": "f50c589abde79f68c7e8483ef9be826466104e4f02a589c9d22500bdf0d9bac7",
+    "btc_predictor.portfolio.lifecycle_persistence": "522850f93fa1c29939e9682d0a40f755e224ee1f5cc13dcda87bacd9131db339",
+    "btc_predictor.portfolio.state_machine": "9c01fa260e7df8b3f618bb11c620fbca59f57e609faa65a1d4a39c8c1cddfecc",
+    "btc_predictor.portfolio.stop_execution": "2082270b81458cc78c9c5b8754c6dfb6d19f890e793c877887460bb38c571418",
+    "btc_predictor.portfolio.trim_execution": "100a6b8dc12f81505152be04859f73b0a72dc43356cab97f9195948dda392250",
+    "btc_predictor.quant": "9a0e9fc9020a76507feb0da2decd627accd8a8e5c15e49754ea39e21d294ed02",
+    "btc_predictor.quant.arrays": "ecf0e1791ce88b2a0109c6ee3aae1266b034fe04719881add3fecb58d8a1adb2",
+    "btc_predictor.quant.comparisons": "16f92d5e70a9b9be8bdb570a810e481fedcb80438835a8e475bbb33f16eb99e5",
+    "btc_predictor.quant.distances": "b624181466dcf467163f8d1af2ed4ab51316bbc7f1f67e2ecbc5af5b330d23c3",
+    "btc_predictor.quant.portfolio": "c6f4a86e7bca1096e85a1b5bfdcaff2311cccc351fc19b68271b6d82328f68ad",
+    "btc_predictor.quant.risk": "ee87e67349670040e93996b523be8ebd676159de75ed7dfee5a7deddd19900a5",
+    "btc_predictor.quant.rolling": "b3cc3b393d00efb1f2643b9f30186aae7cabf9cfa82455896db7b0625e3e69dd",
+    "btc_predictor.quant.scoring": "7b358f3b482395d76ab883690056258825e8b3a049a3a7f9ced0404c25b00b98",
+    "btc_predictor.quant.simulation": "10a94c375c89220707f41c7c35dc43a2dafe87ffe60692927963b1e6203eb8ff",
+    "btc_predictor.quant.transforms": "e33f4477d7a2199ca68ef4adce728f0345179f2001cf11dab5039fb4a3fb7056",
+    "btc_predictor.research": "410b0f3eb3bc3e34c016fb323df6a9dd79c498fad5ab9dd262e6f0e93ae5f1c8",
+    "btc_predictor.research.component_ablation": "a00532988d5b122b38c43851c486cb7972415c967ce1b4f746e303204e49f9be",
+    "btc_predictor.research.decision_state": "6502b9e851c6beaa068b77eb873c0d5f2d7ba464bddbfd298c9f63484a496a34",
+    "btc_predictor.research.feature_interactions": "4112d6f480a62431aa619926460ebbab8a3b82cb67ca96e3aa5ab75343c6e263",
+    "btc_predictor.research.feature_matrix": "8a19ee0a2edf56b7d2de898d2ac8f6498afb160aad4e063a2d17ac5359f5bae6",
+    "btc_predictor.research.monte_carlo_risk": "4def3836fb736a1cf2878a4dee66dffb098739e630e953ed39b4ce30470e2d8b",
+    "btc_predictor.research.paper_trade_outcomes": "927cbd50f0b20b4e5536e3611b21216936d6722eb30fe2cecbf3e3b04355c889",
+    "btc_predictor.research.predictor_diagnostics": "c869aa1c13fa497fbe9c992738e26eb570f9d6f7e55c1a96efc7663b5690cf7d",
+    "btc_predictor.research.price_source_policy": "0d0f8e99343092083f31bf596d03da50bfa29538e62b0f0327f10cfd5054f9b2",
+    "btc_predictor.research.prospective_integration_corpus": "6250b36f7e2c23edce4d90cfda8dfec4c60505d09c4ed42a2cc30d08357956f2",
+    "btc_predictor.research.prospective_source_integrity": "27c3e9e7b8770ce3c523d0cc506dac73cad397fc59c7cfa391f0c4ea860438c8",
+    "btc_predictor.research.reference_composite": "547141ab7246fa7831024cbd7b736f4f59ee49ac4ab06fcbc179defd3688fbba",
+    "btc_predictor.research.reference_composite_v2": "4287663df7a1d99715202cf2cc3a337b9f1cf34081d8e44b1060252547e7d5a6",
+    "btc_predictor.research.strategy_comparison": "a1dc4c0d19f7becf1888f83acd2c542fa3ae1640f981748a79ed5c45419a7255",
+    "btc_predictor.research.strategy_promotion": "b08285a1c2d5fa17d7b2fbc3aee9cd7dead3db5f7e29c777b040b30976f8fd96",
+    "btc_predictor.research.us_equity_market_closures_v2": "519c52af72a09d6888a651ccd805ac6915ce65ae959aed43f5cda557aba7936e",
+    "btc_predictor.risk": "f68c79d02bea04a8c293df961328b835ef24e8ac469f99326b873378c8dfb4f7",
+    "btc_predictor.risk.budget": "177b3cb41dfaa00f16f750c621f7ef03d65a1928c8a73d0a02403a8113a254e6",
+    "btc_predictor.risk.buffer": "eeace812cd545580979635c793aaf55bfc5501c5150ac24cd2220375fd051565",
+    "btc_predictor.risk.exposure": "04d7d9f8b6734cd881c34150a4e1433697851f5ac918cfe2b3e2aa4e67f197da",
+    "btc_predictor.risk.invalidation": "6314163f35bdfc06d6aa198e6c9a36ca2698ed2e6d7f3d72e76b20487b974c33",
+    "btc_predictor.risk.reward": "a93d291c2ca7cafdc749103265a5813411b03a999ab3a0398bd63d457e1fd296",
+    "btc_predictor.risk.sizing": "5225bef1eb01786c029473626f1b242b573c87c7c520d16711ee01498c8f911a",
+    "btc_predictor.risk.stop": "e56cd60e37a7955b42a6c03a73bd50a17b77020174086e6424329653aca96447",
+    "btc_predictor.risk.trailing": "19c32e14d47fb4b6e7ce7dc27cdf0635d57769c34c6a0c629162705c22c260e4",
+    "btc_predictor.risk.tranches": "2feaadd02a08fe91f04dee211f0fbe8ff5e0b1d674c3c666dcb069460d5d2249",
+    "btc_predictor.signals": "8a411f60a10c67bcbd78c2594edd3d8af0441f71dbe12b587b03a9359b1999a9",
+    "btc_predictor.signals.add_requirements": "11afbf2ef19ba28e39f77e57ac96b6ccd6b5a87775b5b2c0489978ef5ecaa402",
+    "btc_predictor.signals.breakout_retest": "cdba69ec797ddda4a21f43a3d5e9f521860454ca90cf58acf1315b7e4f71e606",
+    "btc_predictor.signals.data_quality": "7a29459b90cb1d8feb78467ad97858715c53ccb32c04fd0e080c1fcdc100c82c",
+    "btc_predictor.signals.exit_rules": "c42cae6a25f68c4fe7d9d623476948259fd605464915756830529073fcf34263",
+    "btc_predictor.signals.hard_veto": "82b5a333c80dd04781e035000743ea05aa8fb3218aa281732d663c917c806b33",
+    "btc_predictor.signals.higher_low": "0b5f69e891c4af082f428d333174df75b33f1913703b85ce83d6194fd67f9ef1",
+    "btc_predictor.signals.no_chase": "2a0c5a88bf3a1d5bd4c9c39df0b397f695a6510ce80cb3dc342edc7b69062a72",
+    "btc_predictor.signals.reason_codes": "211f8adf5d3490f1eb5755469d2b93fb81409f73b2fd7b35db5fe87228dfe27f",
+    "btc_predictor.signals.reclaim": "8ef49c3d31f1aa1dc28251058cf50a33dcfd6c75e658328ebb4b98b1846003bb",
+    "btc_predictor.signals.trim": "fe7804a89f6fc48e4e9e7098eb72a58e6092daf7b8eb3ecc67355c605b143218",
 }
 
 # each R1 module's imports from outside the package, frozen: a new standard-library or
@@ -452,6 +452,8 @@ R1_IMPORTS: dict[str, tuple[str, ...]] = {
         "types",
         "typing:Any",
         "typing:TypeVar",
+        "typing:get_args",
+        "typing:get_origin",
     ),
     "btc_predictor.research.prospective_r1_etf": (
         "__future__:annotations",
@@ -587,6 +589,28 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "getattr(result.inputs, item.name)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "<module>"): (
+        "types.AsyncGeneratorType",
+        "types.BuiltinFunctionType",
+        "types.CellType",
+        "types.ClassMethodDescriptorType",
+        "types.CodeType",
+        "types.CoroutineType",
+        "types.EllipsisType",
+        "types.FrameType",
+        "types.FunctionType",
+        "types.GeneratorType",
+        "types.GenericAlias",
+        "types.GetSetDescriptorType",
+        "types.MemberDescriptorType",
+        "types.MethodDescriptorType",
+        "types.MethodType",
+        "types.MethodWrapperType",
+        "types.NoneType",
+        "types.NotImplementedType",
+        "types.SimpleNamespace",
+        "types.TracebackType",
+        "types.UnionType",
+        "types.WrapperDescriptorType",
         "vars(BoundImportGuard)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_admit_spec"): (
@@ -627,6 +651,13 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.modules.get('_decimal')",
         "vars(decimal)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_derived"): (
+        "sys.modules.get(module_name)",
+        "vars(module)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_dispatch_form"): (
+        "getattr(dispatch, event)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_distribution_record"): (
         "importlib.metadata.PackageNotFoundError",
         "importlib.metadata.distribution(name)",
@@ -651,6 +682,11 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     ("btc_predictor.research.prospective_r1_drift", "_member_form"): (
         "held.__func__",
+        "types.GetSetDescriptorType",
+        "types.MemberDescriptorType",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_module_form"): (
+        "sys.modules.get(name)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_module_location"): (
         "getattr(module, '__spec__', None)",
@@ -661,16 +697,33 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "getattr(value, '__globals__', None)",
         "getattr(value, '__self__', None)",
         "getattr(value, '__wrapped__', None)",
+        "sys.modules",
+        "sys.modules[home]",
         "types.CodeType",
+        "types.FunctionType",
         "types.MethodType",
         "value.__func__",
         "value.__self__",
+        "vars(sys.modules[home])",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_runtime_state"): (
         "sys.modules",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_default"): (
+        "getattr(value, option)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_form"): (
         "vars(value)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_type"): (
+        "vars(value)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_typing_form"): (
+        "getattr(value, part, None)",
+        "sys.modules.get(value.__module__)",
+        "sys.modules['typing']",
+        "vars(module)",
+        "vars(sys.modules['typing'])",
     ),
     ("btc_predictor.research.prospective_r1_drift", "check_decimal"): (
         "getattr(module, attribute, None)",
@@ -707,6 +760,12 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "getattr(sys.modules.get(module), head, None)",
         "sys.modules.get(module)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "column"): (
+        "getattr(item, part)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "constraint"): (
+        "getattr(item, option, None)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "decimal_scope"): (
         "decimal.localcontext(frozen_context())",
     ),
@@ -720,6 +779,7 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.meta_path.insert(0, _GUARD)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "module_values"): (
+        "sys.modules.get(value.__name__)",
         "types.FunctionType",
         "vars(module)",
     ),
@@ -1311,7 +1371,11 @@ VALUES_RULE = (
     "ABC caches are left out) and dataclass fields; every reference, and the class of every instance, enum "
     "member, base and registered subclass, is marked by whether it is the very object its module and qualified "
     "name resolve to; a function's globals are marked by whether they are its own module's namespace, and "
-    "otherwise bound by every name its code reads. Values are "
+    "otherwise bound by every name its code reads. Every value whose form is chosen by its class is bound "
+    "with its exact class, marked by identity (containers by exact type only); a SQLAlchemy object by its "
+    "exact class and full definition, its column types by every attribute and its event listeners; a typing "
+    "construct by its origin and arguments, a type alias by its value; an imported module as the very module "
+    "loaded under its name. Values are "
     "read in a typed canonical form, "
     "independent of the process, the ambient Decimal context and the tree: exact for numbers, text and "
     "their subclasses, dates, Decimal by its tuple, Decimal contexts, enums, paths relative to the tree, "
@@ -1334,49 +1398,126 @@ _CLASS_BOOKKEEPING = frozenset({"_abc_impl"})
 
 
 def _sqlalchemy_form(value: Any, root: Path, depth: int) -> Any | None:
-    """A SQLAlchemy schema object by its material definition (NR1-1), or ``None`` for another object."""
+    """A SQLAlchemy schema object by its material definition (NR1-1), or ``None`` for another object.
+
+    Every object, and every column type, default, constraint, index and event listener in it, is bound by its
+    exact class, marked by its identity, and its state; a column type by every attribute, never by its repr
+    (NR7-1). Another SQLAlchemy object refuses.
+    """
 
     kind = type(value)
     if not kind.__module__.startswith("sqlalchemy"):
         return None
 
+    def form(item: Any) -> Any:
+        return _canonical_value(item, root, depth + 1)
+
     def column(item: Any) -> Any:
-        default = getattr(getattr(item, "default", None), "arg", None)
-        server = getattr(getattr(item, "server_default", None), "arg", None)
+        keys = sorted([str(key.target_fullname), key.ondelete, key.onupdate] for key in item.foreign_keys)
         return [
-            str(item.name), str(item.key), repr(item.type), bool(item.nullable), bool(item.primary_key), str(item.autoincrement),
-            _canonical_value(default, root, depth + 1) if not callable(default) else ["callable", getattr(default, "__qualname__", "?")],
-            None if server is None else str(server), item.comment,
-            sorted(str(key.target_fullname) for key in item.foreign_keys),
+            "sqlalchemy.Column", _kind(item), str(item.name), str(item.key), _sqlalchemy_type(item.type, root, depth + 1),
+            bool(item.nullable), bool(item.primary_key), str(item.autoincrement), item.comment, keys,
+            [_sqlalchemy_default(getattr(item, part), root, depth + 1) for part in ("default", "server_default", "onupdate", "server_onupdate")],
+            [item.index, item.unique, item.doc, item.system, item.is_literal],
+            _sqlalchemy_default(item.computed, root, depth + 1), _sqlalchemy_default(item.identity, root, depth + 1),
+            _dispatch_form(item.dispatch, item, root, depth + 1),
         ]
 
     def constraint(item: Any) -> Any:
         text = getattr(item, "sqltext", None)
-        columns = sorted(str(name) for name in getattr(item, "columns", {}).keys()) if hasattr(item, "columns") else []
-        return [type(item).__name__, str(item.name) if item.name is not None else None, None if text is None else str(text), columns]
+        columns = sorted(str(name) for name in item.columns.keys()) if hasattr(item, "columns") else []
+        targets = sorted([str(element.target_fullname)] for element in getattr(item, "elements", ()))
+        options = [getattr(item, option, None) for option in ("ondelete", "onupdate", "match", "deferrable", "initially")]
+        return [_kind(item), None if item.name is None else str(item.name), None if text is None else str(text), columns, targets, options]
+
+    def index(item: Any) -> Any:
+        return [_kind(item), str(item.name), sorted(str(c.name) for c in item.columns), [str(e) for e in item.expressions], bool(item.unique)]
 
     # by exact class: some SQLAlchemy objects answer any attribute (func), so no duck typing
     if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Table":
         return [
-            "sqlalchemy.Table", str(value.name), None if value.schema is None else str(value.schema), str(value.key),
-            str(value.fullname), value.comment,
+            "sqlalchemy.Table", _kind(value), str(value.name), None if value.schema is None else str(value.schema), str(value.key),
+            str(value.fullname), value.comment, bool(value.implicit_returning), [str(prefix) for prefix in value._prefixes],
             [column(item) for item in value.columns],
             sorted((constraint(item) for item in value.constraints), key=_canonical_text),
-            sorted([str(index.name), sorted(str(c.name) for c in index.columns), bool(index.unique)] for index in value.indexes),
+            sorted((index(item) for item in value.indexes), key=_canonical_text),
+            _dispatch_form(value.dispatch, value, root, depth + 1),
         ]
     if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "MetaData":
-        return ["sqlalchemy.MetaData", value.schema, _canonical_value(dict(value.naming_convention), root, depth + 1), sorted(value.tables)]
+        tables = sorted([str(name), form(table)] for name, table in value.tables.items())  # each table in full
+        return ["sqlalchemy.MetaData", _kind(value), value.schema, form(dict(value.naming_convention)), tables,
+                _dispatch_form(value.dispatch, value, root, depth + 1)]
     if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Column":
-        return ["sqlalchemy.Column", column(value)]
+        return column(value)
     if kind.__module__.startswith("sqlalchemy.sql.sqltypes") or kind.__module__.startswith("sqlalchemy.types"):
-        return ["sqlalchemy.type", repr(value)]
+        return _sqlalchemy_type(value, root, depth)
     if kind.__module__ == "sqlalchemy.orm.decl_api" and kind.__name__ == "registry":
-        # a declarative registry, by its metadata and the classes it maps
-        mapped = sorted(f"{mapper.class_.__module__}.{mapper.class_.__qualname__}" for mapper in value.mappers)
-        return ["sqlalchemy.registry", _canonical_value(value.metadata, root, depth + 1), mapped]
+        # a declarative registry, by its metadata and the classes it maps, each marked by its identity
+        mapped = sorted([f"{m.class_.__module__}.{m.class_.__qualname__}", _identity(m.class_)] for m in value.mappers)
+        return ["sqlalchemy.registry", _kind(value), form(value.metadata), mapped]
     if kind.__module__ == "sqlalchemy.sql.functions" and kind.__name__ == "_FunctionGenerator":
-        return ["sqlalchemy.func", _canonical_value(dict(vars(value)), root, depth + 1)]  # NR3-2: its names and options
+        return ["sqlalchemy.func", _kind(value), form(dict(vars(value)))]  # NR3-2: its names and options
+    if kind.__module__ == "sqlalchemy.sql.elements" and kind.__name__ == "TextClause":
+        return ["sqlalchemy.text", _kind(value), str(value)]
     raise DriftRefused(VALUES_CHANGED, f"the SQLAlchemy object {kind.__qualname__} has no canonical form")
+
+
+def _sqlalchemy_type(value: Any, root: Path, depth: int) -> Any:
+    """A column type by its exact class and every attribute it holds, its event listeners by their forms (NR7-1)."""
+
+    kind = type(value)
+    if not (kind.__module__.startswith("sqlalchemy.sql.sqltypes") or kind.__module__.startswith("sqlalchemy.types")):
+        raise DriftRefused(VALUES_CHANGED, f"the column type {kind.__module__}.{kind.__qualname__} is not a SQLAlchemy type")
+    state = [
+        [name, _dispatch_form(held, value, root, depth + 1) if name == "dispatch" else _canonical_value(held, root, depth + 1)]
+        for name, held in sorted(vars(value).items())
+    ]
+    return ["sqlalchemy.type", _kind(value), state]
+
+
+_SQLALCHEMY_IDENTITY_OPTIONS = (
+    "always", "on_null", "start", "increment", "minvalue", "maxvalue", "nominvalue", "nomaxvalue", "cycle", "cache", "order",
+)
+
+
+def _sqlalchemy_default(value: Any, root: Path, depth: int) -> Any:
+    """A column default, server default, computed column or identity, by its exact class and its definition."""
+
+    if value is None:
+        return None
+    kind = type(value)
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Identity":
+        return [_kind(value), [[option, _canonical_value(getattr(value, option), root, depth + 1)] for option in _SQLALCHEMY_IDENTITY_OPTIONS]]
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ in ("ScalarElementColumnDefault", "CallableColumnDefault", "ColumnDefault"):
+        arg = value.arg
+        return [_kind(value), _reference_form(arg, root, depth + 1) if callable(arg) else _canonical_value(arg, root, depth + 1)]
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ in ("DefaultClause", "Computed"):
+        text = getattr(value, "arg", None) if kind.__name__ == "DefaultClause" else getattr(value, "sqltext", None)
+        return [_kind(value), str(text), getattr(value, "persisted", None), getattr(value, "for_update", None)]
+    raise DriftRefused(VALUES_CHANGED, f"the SQLAlchemy default {kind.__qualname__} has no canonical form")
+
+
+def _dispatch_form(dispatch: Any, owner: Any, root: Path, depth: int) -> Any:
+    """A SQLAlchemy event dispatcher by every listener of every event (NR7-1). Its class, which SQLAlchemy makes
+    and no name resolves to, must be the very class of its owner's class-level dispatcher."""
+
+    kind = type(dispatch)
+    if type(getattr(type(owner), "dispatch", None)) is not kind:
+        raise DriftRefused(VALUES_CHANGED, f"the {type(owner).__qualname__} dispatcher is not its class's own")
+    events = []
+    for event in dispatch._event_names:
+        listeners = [_listener_form(listener, root, depth + 1) for listener in getattr(dispatch, event)]
+        if listeners:
+            events.append([event, listeners])
+    return ["sqlalchemy.dispatch", f"{kind.__module__}.{kind.__qualname__}", events]
+
+
+def _listener_form(listener: Any, root: Path, depth: int) -> Any:
+    kind = type(listener)
+    if kind.__module__ == "sqlalchemy.util.langhelpers" and kind.__name__ == "portable_instancemethod":
+        # a method of a schema object, by its name and its target's exact class
+        return [_kind(listener), str(listener.name), _kind(listener.target), _canonical_value(dict(listener.kwargs), root, depth + 1)]
+    return _reference_form(listener, root, depth + 1)
 
 
 def _code_form(code: types.CodeType, root: Path, depth: int) -> Any:
@@ -1417,10 +1558,10 @@ def _reference_form(value: Any, root: Path | None = None, depth: int = 0) -> Any
     token = _REFERENCE_PATH.set(path + (id(value),))
     try:
         kind = type(value)
-        if isinstance(value, types.MethodType):  # NR4-3: its function and its receiver
+        if kind is types.MethodType:  # NR4-3: its function and its receiver
             return ["bound", name, _reference_form(value.__func__, root, depth + 1), _canonical_value(value.__self__, root, depth + 1)]
-        code = getattr(value, "__code__", None)
-        if isinstance(code, types.CodeType) and not isinstance(value, type):
+        code = getattr(value, "__code__", None) if kind is types.FunctionType else None  # NR7-1: a function, exactly
+        if isinstance(code, types.CodeType):
             identity = [_identity(value), _globals_identity(value)]  # NR6-1: its own module's namespace, or marked
             cells = [
                 ["empty"] if _cell_empty(cell) else _canonical_value(cell.cell_contents, root, depth + 1)
@@ -1432,30 +1573,33 @@ def _reference_form(value: Any, root: Path | None = None, depth: int = 0) -> Any
                 foreign = [[global_name, _canonical_value(namespace[global_name], root, depth + 1)]
                            for global_name in sorted(_code_names(code)) if global_name in namespace]
             return [
-                "reference", name, identity, foreign, _code_form(code, root, depth + 1),
+                "reference", name, identity, foreign, _code_form(code, root, depth + 1),  # a function, exactly
                 _canonical_value(tuple(getattr(value, "__defaults__", None) or ()), root, depth + 1),
                 _canonical_value(dict(getattr(value, "__kwdefaults__", None) or {}), root, depth + 1), cells,
             ]
         if kind.__module__ == "numpy" and kind.__name__ == "ufunc":
-            # a ufunc carries no module or qualified name to resolve: it is bound by its name, arity and loops
-            return ["ufunc", value.__name__, value.nin, value.nout, list(getattr(value, "types"))]
+            # a ufunc carries no qualified name: it is bound by its name, arity and loops, and by the module of
+            # _UFUNC_HOMES that holds this very ufunc under its name, or marked as held by none
+            homes = [home for home in _UFUNC_HOMES if home in sys.modules and vars(sys.modules[home]).get(value.__name__) is value]
+            held = homes[0] if homes else "unnamed"
+            return ["ufunc", _kind(value), value.__name__, held, value.nin, value.nout, list(getattr(value, "types"))]
         wrapped = getattr(value, "__wrapped__", None) if not isinstance(value, type) else None
         if wrapped is None and kind.__module__.startswith("numpy") and not isinstance(value, type):
             wrapped = getattr(value, "_implementation", None)
         if wrapped is not None and wrapped is not value:
-            return ["wrapper", name, _identity(value), _reference_form(wrapped, root, depth + 1)]
+            return ["wrapper", name, _identity(value), _kind(value), _reference_form(wrapped, root, depth + 1)]
         if kind is functools.partial:
             return ["partial", _reference_form(value.func, root, depth + 1), _canonical_value(value.args, root, depth + 1),
                     _canonical_value(dict(value.keywords), root, depth + 1)]
         bound = getattr(value, "__self__", None)
         if bound is not None and not isinstance(bound, types.ModuleType) and not isinstance(value, type):
-            return ["bound", name, _canonical_value(bound, root, depth + 1)]
+            return ["bound", name, _kind(value), _canonical_value(bound, root, depth + 1)]
         if isinstance(value, type):
             identity = _identity(value)
             if identity == "local" and _first_party(getattr(value, "__module__", None)):
-                return ["class", name, identity, _class_form(value, root, depth + 1)]  # a class made in a function, in full
-            return ["class", name, identity]  # NR5-2: the very class its name names, or marked as not
-        return ["reference", name, _identity(value)]
+                return ["class", name, identity, _kind(value), _class_form(value, root, depth + 1)]  # made in a function
+            return ["class", name, identity, _kind(value)]  # NR5-2: the very class its name names; its metaclass
+        return ["reference", name, _identity(value), _kind(value)]
     finally:
         _REFERENCE_PATH.reset(token)
 
@@ -1474,19 +1618,57 @@ def _identity(value: Any) -> str:
     if "<locals>" in qualname:
         return "local"
     target: Any = sys.modules.get(module_name)
+    if isinstance(value, type) and value in _INTERPRETER_TYPES and not isinstance(target, types.ModuleType):
+        return "interpreter"
     for part in qualname.split("."):
         if isinstance(target, (type, types.ModuleType)):
             target = vars(target).get(part)
         else:
-            return "unnamed"
+            return _derived(value)
     candidates = [target]
+    if target is not value and isinstance(value, type) and value in _INTERPRETER_TYPES:
+        return "interpreter"  # NR7-1: one of the interpreter's own types, which no name resolves to
     if isinstance(target, property):
         candidates = [target.fget, target.fset, target.fdel]
     elif isinstance(target, (staticmethod, classmethod)):
         candidates = [target.__func__]
     elif isinstance(target, functools.cached_property):
         candidates = [target.func]
-    return "named" if any(candidate is value for candidate in candidates) else "unnamed"
+    return "named" if any(candidate is value for candidate in candidates) else _derived(value)
+
+
+# the modules a ufunc in the closure is held by: numpy's own, and scipy's special functions
+_UFUNC_HOMES = ("numpy", "scipy.special")
+# the types reached only as the type of an object a module holds, which no name resolves to: numpy's dtype
+# metaclass and its array-function dispatcher
+_DERIVED_TYPES = (("numpy", "dtype"), ("numpy", "concatenate"))
+# the interpreter's own types, which no module and qualified name resolve to (``builtins.function``)
+_INTERPRETER_TYPES = frozenset((
+    types.FunctionType, types.CodeType, types.MappingProxyType, types.SimpleNamespace, types.CellType,
+    types.GeneratorType, types.CoroutineType, types.AsyncGeneratorType, types.MethodType, types.BuiltinFunctionType,
+    types.WrapperDescriptorType, types.MethodWrapperType, types.MethodDescriptorType, types.ClassMethodDescriptorType,
+    types.ModuleType, types.TracebackType, types.FrameType, types.GetSetDescriptorType, types.MemberDescriptorType,
+    types.GenericAlias, types.UnionType, types.EllipsisType, types.NoneType, types.NotImplementedType,
+))
+
+
+def _kind(value: Any) -> list[str]:
+    """An object's exact class, by its qualified name and its identity: a value whose form is chosen by its
+    class's name, or by an ``isinstance`` test, is never bound as one of a class borrowing that name (NR7-1)."""
+
+    kind = type(value)
+    return [f"{kind.__module__}.{kind.__qualname__}", _identity(kind)]
+
+
+def _derived(value: Any) -> str:
+    """``derived`` for a type of _DERIVED_TYPES, the type of the very object its module holds; ``unnamed`` otherwise."""
+
+    if isinstance(value, type):
+        for module_name, attribute in _DERIVED_TYPES:
+            module = sys.modules.get(module_name)
+            if module is not None and type(vars(module).get(attribute)) is value:
+                return "derived"
+    return "unnamed"
 
 
 def _code_names(code: types.CodeType) -> set[str]:
@@ -1538,9 +1720,9 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
     if kind is decimal.Context:
         return ["Context", _canonical_value(context_parameters(value), root, depth + 1)]
     if kind.__module__ == "fractions" and kind.__name__ == "Fraction":
-        return ["Fraction", str(value.numerator), str(value.denominator)]
+        return ["Fraction", _kind(value), str(value.numerator), str(value.denominator)]
     if kind.__module__ == "datetime":
-        return [kind.__name__, repr(value)]
+        return [kind.__name__, _kind(value), repr(value)]
     if kind.__module__ == "enum" or any(base.__module__ == "enum" and base.__name__ == "Enum" for base in kind.__mro__):
         if hasattr(value, "name") and hasattr(value, "value"):
             return ["enum", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), value.name, _canonical_value(value.value, root, depth + 1)]
@@ -1549,14 +1731,17 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         return ["subclass", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), _canonical_value(plain(value), root, depth + 1)]
     if isinstance(value, os.PathLike):
         path = Path(os.fspath(value))
-        return ["path", str(path.relative_to(root)) if path.is_absolute() and path.is_relative_to(root) else str(path)]
-    if isinstance(value, (tuple, list)):
+        return ["path", _kind(value), str(path.relative_to(root)) if path.is_absolute() and path.is_relative_to(root) else str(path)]
+    # NR7-1: containers by their exact type; a subclass, which may hold other state, has no form here
+    if kind is tuple or kind is list:
         return [kind.__name__, [_canonical_value(item, root, depth + 1) for item in value]]
-    if isinstance(value, (frozenset, set)):
+    if kind is frozenset or kind is set:
         return [kind.__name__, sorted((_canonical_value(item, root, depth + 1) for item in value), key=_canonical_text)]
-    if isinstance(value, (dict, types.MappingProxyType)):
+    if kind is dict or kind is types.MappingProxyType:
         items = [[_canonical_value(key, root, depth + 1), _canonical_value(item, root, depth + 1)] for key, item in value.items()]
         return [kind.__name__, sorted(items, key=_canonical_text)]
+    if isinstance(value, (tuple, list, frozenset, set, dict, types.MappingProxyType)):
+        raise DriftRefused(VALUES_CHANGED, f"the container subclass {kind.__module__}.{kind.__qualname__} has no canonical form")
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         fields = [[field.name, _canonical_value(getattr(value, field.name), root, depth + 1)] for field in dataclasses.fields(value)]
         return ["dataclass", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), fields]  # NR6-2: the very class
@@ -1564,22 +1749,22 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
     if form is not None:
         return form
     if kind.__module__ == "numpy" and kind.__name__ == "ndarray":
-        return ["ndarray", str(value.dtype), list(value.shape), _sha256(value.tobytes())]
+        return ["ndarray", _kind(value), str(value.dtype), list(value.shape), _sha256(value.tobytes())]
     if kind.__module__.startswith("numpy") and kind.__name__.endswith("DType"):
-        return ["dtype", str(value)]
+        return ["dtype", _kind(value), str(value)]
     if kind.__module__ == "numpy" and hasattr(value, "item") and hasattr(value, "dtype"):
-        return ["numpy", str(value.dtype), _canonical_value(value.item(), root, depth + 1)]
+        return ["numpy", _kind(value), str(value.dtype), _canonical_value(value.item(), root, depth + 1)]
     if kind.__module__ == "numpy" and kind.__name__ == "ufunc":
         return _reference_form(value, root, depth + 1)  # NR3-2: a ufunc has no __qualname__
     if kind.__module__ == "re" and kind.__name__ == "Pattern":
         if isinstance(value.pattern, str):
-            return ["pattern", "str", value.pattern, value.flags]  # NR1-2: a text and a bytes pattern never collide
-        return ["pattern", "bytes", value.pattern.hex(), value.flags]
+            return ["pattern", _kind(value), "str", value.pattern, value.flags]  # NR1-2: text and bytes never collide
+        return ["pattern", _kind(value), "bytes", value.pattern.hex(), value.flags]
     if isinstance(value, types.ModuleType):
-        return ["module", value.__name__]
+        return _module_form(value)
     if kind.__module__ in ("types", "typing", "collections.abc") or kind.__name__ in ("UnionType", "TypeAliasType", "GenericAlias"):
         if not isinstance(value, (types.FunctionType, types.BuiltinFunctionType, type)):
-            return ["typing", kind.__name__, repr(value)]
+            return _typing_form(value, root, depth)
     if isinstance(value, (types.FunctionType, types.BuiltinFunctionType, types.MethodType, type, functools.partial)) or (
         callable(value) and hasattr(value, "__qualname__")
     ):
@@ -1588,21 +1773,67 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         state = [[key, _canonical_value(item, root, depth + 1)] for key, item in sorted(vars(value).items())]
         return ["object", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), state]
     if kind.__module__ == "__future__" and kind.__name__ == "_Feature":
-        return ["future", repr(value)]
+        return ["future", _kind(value), repr(value)]
     if kind.__module__ == "dataclasses" and kind.__name__ == "Field":  # NR5-1: every slot of a field
-        return ["dataclass field", [[slot, _canonical_value(getattr(value, slot), root, depth + 1)] for slot in kind.__slots__]]
+        return ["dataclass field", _kind(value), [[slot, _canonical_value(getattr(value, slot), root, depth + 1)] for slot in kind.__slots__]]
     if kind.__module__ == "dataclasses" and kind.__name__ == "_DataclassParams":
-        return ["dataclass params", [[slot, _canonical_value(getattr(value, slot), root, depth + 1)] for slot in kind.__slots__]]
+        return ["dataclass params", _kind(value), [[slot, _canonical_value(getattr(value, slot), root, depth + 1)] for slot in kind.__slots__]]
     if kind.__module__ == "dataclasses" and kind.__name__ == "_FIELD_BASE":
-        return ["dataclass field kind", value.name]
+        return ["dataclass field kind", _kind(value), value.name]
     if kind is object or (kind.__module__ == "dataclasses" and kind.__name__ in _DATACLASS_SENTINELS):
-        return ["sentinel", f"{kind.__module__}.{kind.__qualname__}"]  # a stateless singleton marker, by its type
+        return ["sentinel", *_kind(value)]  # a stateless singleton marker, by its exact type
     if kind is range:
         return ["range", value.start, value.stop, value.step]
     if value is Ellipsis:
         return ["ellipsis"]
     # NR3-2: no value is bound by its type alone; one with no canonical form refuses until it has one
     raise DriftRefused(VALUES_CHANGED, f"a value of type {kind.__module__}.{kind.__qualname__} has no canonical form")
+
+
+def _module_form(module: types.ModuleType) -> Any:
+    """A module by its name, marked by whether it is the module the interpreter loaded under that name (NR7-1)."""
+
+    name = getattr(module, "__name__", None)
+    loaded = isinstance(name, str) and sys.modules.get(name) is module
+    return ["module", name if isinstance(name, str) else None, "loaded" if loaded else "unloaded", _kind(module)]
+
+
+def _typing_form(value: Any, root: Path, depth: int) -> Any:
+    """A typing construct by its exact class and what it is made of, every class in it by its identity, and never
+    by its repr (NR7-1): a type alias by its value, a special form by whether ``typing`` holds it under its name,
+    a type variable by its bound and constraints, and any other construct by its origin and its arguments."""
+
+    if depth > _VALUE_DEPTH:
+        raise DriftRefused(VALUES_CHANGED, "a typing construct nests too deeply to be bound exactly")
+    kind = type(value)
+    path = _REFERENCE_PATH.get()
+    if id(value) in path:
+        return ["cycle", _kind(value), getattr(value, "__name__", None)]
+    token = _REFERENCE_PATH.set(path + (id(value),))
+    try:
+        if kind.__name__ == "TypeAliasType":
+            parameters = [_canonical_value(parameter, root, depth + 1) for parameter in value.__type_params__]
+            module = sys.modules.get(value.__module__)
+            held = "named" if module is not None and vars(module).get(value.__name__) is value else "unnamed"
+            return ["type alias", _kind(value), value.__module__, value.__name__, held, parameters,
+                    _canonical_value(value.__value__, root, depth + 1)]
+        if kind.__name__ in ("_SpecialForm", "_LiteralSpecialForm"):
+            name = getattr(value, "_name", None)
+            held = "named" if isinstance(name, str) and vars(sys.modules["typing"]).get(name) is value else "unnamed"
+            return ["special form", _kind(value), name, held]
+        if kind.__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple"):
+            bound = getattr(value, "__bound__", None)
+            constraints = getattr(value, "__constraints__", ())
+            variance = [getattr(value, part, None) for part in ("__covariant__", "__contravariant__", "__infer_variance__")]
+            return ["type variable", _kind(value), value.__name__, _canonical_value(bound, root, depth + 1),
+                    _canonical_value(tuple(constraints), root, depth + 1), variance]
+        origin, arguments = get_origin(value), get_args(value)
+        if origin is None:
+            raise DriftRefused(VALUES_CHANGED, f"the typing construct {kind.__module__}.{kind.__qualname__} has no canonical form")
+        return ["typing", _kind(value), _canonical_value(origin, root, depth + 1),
+                [_canonical_value(argument, root, depth + 1) for argument in arguments]]
+    finally:
+        _REFERENCE_PATH.reset(token)
 
 
 def _canonical_text(form: Any) -> str:
@@ -1612,17 +1843,18 @@ def _canonical_text(form: Any) -> str:
 def _member_form(held: Any, owner: type, root: Path, depth: int) -> Any:
     """A class member by what it does: a method's or a property's code, a slot, a nested class, or its value (NR4-1)."""
 
+    # NR7-1: every member form carries the member's exact class, so a subclass of property is not a property
     if isinstance(held, (staticmethod, classmethod)):
-        return [type(held).__name__, _reference_form(held.__func__, root, depth + 1)]
+        return [type(held).__name__, _kind(held), _reference_form(held.__func__, root, depth + 1)]
     if isinstance(held, property):
-        return ["property", *(None if part is None else _reference_form(part, root, depth + 1) for part in (held.fget, held.fset, held.fdel))]
+        return ["property", _kind(held), *(None if part is None else _reference_form(part, root, depth + 1) for part in (held.fget, held.fset, held.fdel))]
     if isinstance(held, functools.cached_property):
-        return ["cached_property", _reference_form(held.func, root, depth + 1)]
+        return ["cached_property", _kind(held), _reference_form(held.func, root, depth + 1)]
     kind = type(held)
-    if kind.__name__ in ("member_descriptor", "getset_descriptor"):
-        return ["descriptor", kind.__name__, held.__name__]
+    if kind is types.MemberDescriptorType or kind is types.GetSetDescriptorType:
+        return ["descriptor", _kind(held), held.__name__, held.__objclass__ is owner]  # a slot of this very class
     if kind.__module__ == "collections" and kind.__name__ == "_tuplegetter":
-        return ["tuplegetter", _canonical_value(held.__reduce__()[1], root, depth + 1)]
+        return ["tuplegetter", _kind(held), _canonical_value(held.__reduce__()[1], root, depth + 1)]
     if isinstance(held, type) and held.__module__ == owner.__module__ and held.__qualname__.startswith(owner.__qualname__ + "."):
         return _class_form(held, root, depth + 1)  # a nested class, in full
     return _canonical_value(held, root, depth + 1)  # a method, a constant, an enum member: fail-closed
@@ -1648,7 +1880,7 @@ def _class_form(cls: type, root: Path, depth: int = 0) -> Any:
             factory = None if field.default_factory is dataclasses.MISSING else _reference_form(field.default_factory, root, depth + 1)
             fields.append([field.name, default, factory, field.init, field.compare, field.kw_only is True])
     bases = [[f"{base.__module__}.{base.__qualname__}", _identity(base)] for base in cls.__bases__]
-    return ["class", cls.__qualname__, bases, f"{type(cls).__module__}.{type(cls).__qualname__}", members, fields]
+    return ["class", cls.__qualname__, bases, _kind(cls), members, fields]  # its metaclass, by identity (NR7-1)
 
 
 def module_values(module: Any, root: Path | None = None) -> list[Any]:
@@ -1658,7 +1890,12 @@ def module_values(module: Any, root: Path | None = None) -> list[Any]:
     name = module.__name__
     entries: list[Any] = []
     for attribute, value in sorted(vars(module).items()):
-        if (attribute.startswith("__") and attribute.endswith("__")) or isinstance(value, types.ModuleType):
+        if attribute.startswith("__") and attribute.endswith("__"):
+            continue
+        if isinstance(value, types.ModuleType):  # NR7-1: an imported module, the very one loaded under its name
+            if value.__name__ == f"{name}.{attribute}" and sys.modules.get(value.__name__) is value:
+                continue  # the import system's record of a loaded submodule, present as import order has it
+            entries.append([attribute, "module", _module_form(value)])
             continue
         if isinstance(value, types.FunctionType):
             kind = "function" if value.__module__ == name else "reference"  # NR2-2: an imported function too

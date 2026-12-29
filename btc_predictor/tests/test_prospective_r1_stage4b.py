@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import decimal
 import hashlib
+import importlib
 import importlib.machinery
 import json
 import os
@@ -1424,7 +1425,10 @@ def test_a_changed_table_definition_in_memory_refuses(monkeypatch) -> None:
     info = _refused(D.VALUES_CHANGED, D.check_values)
     assert "btc_predictor.db.raw" in info.detail
     form = D._canonical_value(raw.funding_rates, ROOT)
-    assert form[0] == "sqlalchemy.Table" and any("scale=6" in column[2] for column in form[6])
+    # the column's type form holds the changed scale (NR7-1: by every attribute, not by its repr)
+    columns = {column[2]: column for column in form[9]}
+    assert form[0] == "sqlalchemy.Table" and columns["funding_rate"][4][0] == "sqlalchemy.type"
+    assert ["scale", ["int", "6"]] in columns["funding_rate"][4][2]
     monkeypatch.undo()
     # NR2-1: the table's current name, which admission reads, though SQLAlchemy keeps its fullname
     monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
@@ -1577,6 +1581,129 @@ def dataclasses_like(fake_class, real):
     return made(**{name: getattr(real, name) for name in names})
 
 
+def test_a_column_type_of_a_class_borrowing_its_name_refuses(monkeypatch) -> None:
+    from sqlalchemy.sql.type_api import TypeEngine
+
+    from btc_predictor.db import raw
+
+    # NR7-1: the same module, name and repr as the column's own Numeric type, another class
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    column = raw.funding_rates.c.funding_rate
+    real = column.type
+
+    class Numeric(TypeEngine):
+        def __init__(self, precision=None, scale=None):
+            self.precision, self.scale = precision, scale
+
+    Numeric.__module__ = type(real).__module__
+    substitute = Numeric(precision=real.precision, scale=real.scale)
+    assert repr(substitute) == repr(real)
+    monkeypatch.setattr(column, "type", substitute)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+    monkeypatch.undo()
+    # and the type's every attribute: a changed scale under the same class
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(real, "asdecimal", not real.asdecimal)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+
+
+def test_a_table_event_listener_added_in_memory_refuses(monkeypatch) -> None:
+    from sqlalchemy import event
+
+    from btc_predictor.db import raw
+
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+
+    def listener(target, connection, **kwargs):
+        return None
+
+    event.listen(raw.funding_rates, "after_create", listener)
+    try:
+        info = _refused(D.VALUES_CHANGED, D.check_values)
+        assert "btc_predictor.db.raw" in info.detail
+    finally:
+        event.remove(raw.funding_rates, "after_create", listener)
+    assert D.values_manifest() == D.VALUES_SHA256
+
+
+def test_every_form_chosen_by_class_carries_the_exact_class() -> None:
+    import types
+
+    from btc_predictor.portfolio import state_machine
+    from btc_predictor.quant import arrays
+
+    form = D._canonical_value
+    # a function-like object carrying a real function's code is not the function
+    real = arrays.as_float64_array
+    imitation = type("function", (), {"__call__": lambda self, *args: None})()
+    for part in ("__code__", "__defaults__", "__kwdefaults__", "__closure__", "__globals__", "__module__", "__qualname__"):
+        setattr(imitation, part, getattr(real, part))
+    assert form(imitation, ROOT) != form(real, ROOT)
+    # a subclass of property is not a property
+    getter = vars(state_machine.PositionLifecycle)["is_open"]
+    other = type("property", (property,), {})(getter.fget)
+    assert D._member_form(other, state_machine.PositionLifecycle, ROOT, 0) != D._member_form(getter, state_machine.PositionLifecycle, ROOT, 0)
+    # a container subclass has no form here, a first-party one included; a module stand-in is not the loaded module
+    _refused(D.VALUES_CHANGED, form, type("tuple", (tuple,), {})((1,)), ROOT)
+    _refused(D.VALUES_CHANGED, form, type("Pair", (tuple,), {"__module__": arrays.__name__})((1, 2)), ROOT)
+    stand_in = types.ModuleType(arrays.__name__)
+    assert form(stand_in, ROOT) != form(arrays, ROOT)
+    # a union of a class borrowing a name, and a type alias, by what they are made of
+    lookalike = type("Decimal", (), {})
+    lookalike.__module__ = "decimal"
+    import decimal
+
+    assert form(decimal.Decimal | int, ROOT) != form(lookalike | int, ROOT)
+    namespace: dict = {}
+    exec("type Alias = int | str", namespace)
+    first = form(namespace["Alias"], ROOT)
+    exec("type Alias = int | bytes", namespace)
+    assert first != form(namespace["Alias"], ROOT)
+
+
+def test_an_imported_module_replaced_in_memory_refuses(monkeypatch) -> None:
+    import types
+
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    owner, attribute = next(
+        (name, attribute) for name in D.CLOSURE_MODULES for attribute, value in sorted(vars(importlib.import_module(name)).items())
+        if isinstance(value, types.ModuleType) and value.__name__ != f"{name}.{attribute}"
+    )
+    module = importlib.import_module(owner)
+    monkeypatch.setattr(module, attribute, types.ModuleType(getattr(module, attribute).__name__))
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert owner in info.detail
+    monkeypatch.undo()
+    # a package's record of a loaded submodule is the import system's; a stand-in under its name is bound
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    package = importlib.import_module("btc_predictor.quant")
+    submodule = next(attribute for attribute, value in vars(package).items() if isinstance(value, types.ModuleType))
+    monkeypatch.setattr(package, submodule, types.ModuleType(f"btc_predictor.quant.{submodule}"))
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "'btc_predictor.quant'" in info.detail
+
+
+def test_no_class_marker_in_the_closure_values_is_unresolved() -> None:
+    # every exact-class marker of the current closure resolves: by name, as an interpreter type or as a
+    # derived type; none is unnamed or local, so a class borrowing a name always changes the form
+    markers = {"named", "local", "unnamed", "interpreter", "derived"}
+    found: dict[str, int] = {}
+
+    def walk(form) -> None:
+        if isinstance(form, list):
+            if len(form) == 2 and all(isinstance(part, str) for part in form) and form[1] in markers and "." in form[0]:
+                found[form[1]] = found.get(form[1], 0) + 1
+            for part in form:
+                walk(part)
+
+    for name in D.CLOSURE_MODULES:
+        walk(D.module_values(importlib.import_module(name)))
+    assert found.get("named", 0) > 0
+    assert not found.get("unnamed") and not found.get("local")
+
+
 def test_references_resolve_through_class_member_descriptors() -> None:
     # NR6-3: a property's getter, a static method's function and a generated method
     from btc_predictor.portfolio import state_machine
@@ -1628,7 +1755,7 @@ def test_bound_methods_partials_and_sentinels_have_exact_forms() -> None:
     assert form(partial, ROOT)[0] == "partial"
     # NR4-4: only the stateless dataclass singletons are sentinels; a Field is bound by its state
     # (NR5-1), and another stateful dataclasses object refuses
-    assert form(dataclasses.MISSING, ROOT) == ["sentinel", "dataclasses._MISSING_TYPE"]
+    assert form(dataclasses.MISSING, ROOT) == ["sentinel", "dataclasses._MISSING_TYPE", "named"]
     assert form(dataclasses.field(default=1), ROOT)[0] == "dataclass field"
     assert form(dataclasses.field(default=1), ROOT) != form(dataclasses.field(default=2), ROOT)
     _refused(D.VALUES_CHANGED, form, dataclasses.InitVar(int), ROOT)
@@ -1667,9 +1794,9 @@ def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tm
     assert form(0.1, ROOT) != form(0.30000000000000004 - 0.2, ROOT)
     assert form(Decimal("1.0"), ROOT) != form(Decimal("1.00"), ROOT) and form(1, ROOT) != form(True, ROOT)
     assert form(frozenset({"b", "a"}), ROOT) == form(frozenset({"a", "b"}), ROOT)
-    assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", "btc_predictor/x.toml"]
+    assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", ["pathlib.PosixPath", "named"], "btc_predictor/x.toml"]
     assert form(tmp_path / "btc_predictor" / "x.toml", tmp_path) == form(ROOT / "btc_predictor" / "x.toml", ROOT)
-    assert form(object(), ROOT) == ["sentinel", "builtins.object"]
+    assert form(object(), ROOT) == ["sentinel", "builtins.object", "named"]
     # NR3-2: a value with no canonical form refuses; nothing is bound by its type alone
     import threading
 
