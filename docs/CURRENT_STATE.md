@@ -2174,7 +2174,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     function annotations, and the rule's import-record claim. The fixes are
     `c0d8908`: every public attribute of functions, classes and members, and
     the package path checked. There are 178 stage-4b tests, and 684 passed.
-    **Next:** re-review 13.
+    Re-review 13 FAILED (NS2R1R5-1 P2, NS2R1R5-2 P3; no owner questions): a
+    function's metadata copied before binding, and the package-path entry
+    class. **Next:** the fixes.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
