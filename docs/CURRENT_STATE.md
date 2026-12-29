@@ -2151,7 +2151,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     667 passed. Fresh-session re-review 8 FAILED (NS2-1..NS2-2 P1, NS2-3
     P2, NS2-4..NS2-5 P3; no owner questions): absolute and relative paths,
     conditional DDL, the static write rule, the census and test isolation.
-    **Next:** the fixes, then re-review 9.
+    The fixes are `87e5086`: path forms, schema objects by every attribute,
+    the wider write rule, the census frozen in a test, and isolating scan
+    cases. There are 167 stage-4b tests, and 673 passed. **Next:** re-review
+    9.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
