@@ -1528,6 +1528,68 @@ def test_a_dataclass_field_mapping_or_an_imported_class_changed_in_memory_refuse
     assert D._identity(original) == "named" and D._identity(substitute) == "unnamed"
 
 
+def test_a_function_s_globals_or_an_instance_s_class_changed_in_memory_refuses(monkeypatch) -> None:
+    import types
+
+    from btc_predictor.features import flow
+    from btc_predictor.quant import comparisons
+
+    # NR6-1: the same code, name and defaults, reading another namespace
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    original = flow._flow_score_interpretation
+    namespace = dict(vars(flow))
+    substitute = types.FunctionType(original.__code__, namespace, original.__name__, original.__defaults__, original.__closure__)
+    substitute.__qualname__, substitute.__module__, substitute.__kwdefaults__ = original.__qualname__, original.__module__, original.__kwdefaults__
+    monkeypatch.setattr(flow, "_flow_score_interpretation", substitute)
+    assert D._identity(substitute) == "named" and D._globals_identity(substitute) == "foreign"
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.features.flow" in info.detail
+    monkeypatch.undo()
+    # ... and a foreign namespace is bound by the names the code reads
+    form = D._reference_form
+    namespace = dict(vars(flow))
+    first = types.FunctionType(original.__code__, namespace, original.__name__)
+    before = form(first, ROOT)
+    read = sorted(name for name in D._code_names(original.__code__) if name in namespace and callable(namespace[name]))
+    assert read
+    namespace[read[0]] = lambda *args, **kwargs: None
+    assert form(first, ROOT) != before
+    # NR6-2: a default that is an instance of a distinct class under the same qualified name
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    real = comparisons.DEFAULT_DECISION_TOLERANCE
+    fake_class = type("DecisionTolerance", (), {"__slots__": ()})
+    fake_class.__module__, fake_class.__qualname__ = type(real).__module__, type(real).__qualname__
+    fake = dataclasses_like(fake_class, real)
+    assert D._canonical_value(fake, ROOT) != D._canonical_value(real, ROOT)
+    monkeypatch.setitem(comparisons.decision_compare.__kwdefaults__, "tolerance", fake)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.comparisons" in info.detail
+
+
+def dataclasses_like(fake_class, real):
+    """A frozen dataclass instance of ``fake_class`` carrying ``real``'s field values."""
+
+    import dataclasses
+
+    names = [field.name for field in dataclasses.fields(real)]
+    made = dataclasses.make_dataclass(fake_class.__name__, names, frozen=True)
+    made.__module__, made.__qualname__ = fake_class.__module__, fake_class.__qualname__
+    return made(**{name: getattr(real, name) for name in names})
+
+
+def test_references_resolve_through_class_member_descriptors() -> None:
+    # NR6-3: a property's getter, a static method's function and a generated method
+    from btc_predictor.portfolio import state_machine
+
+    getter = vars(state_machine.PositionLifecycle)["is_open"].fget
+    assert D._identity(getter) == "named"
+    assert D._identity(state_machine.PositionLifecycle.__init__) in {"named", "local"}
+    assert D._identity(lambda: None) == "local"
+    stray = type("PositionLifecycle", (), {})
+    stray.__module__ = state_machine.__name__
+    assert D._identity(stray) == "unnamed"
+
+
 def test_the_abc_registry_is_bound() -> None:
     # NR5-1: a subclass registered with an owner's ABC changes what isinstance answers; a fresh
     # process, since a registration cannot be undone
