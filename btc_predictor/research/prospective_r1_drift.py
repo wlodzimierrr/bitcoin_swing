@@ -1430,7 +1430,9 @@ VALUES_RULE = (
     "check, __builtins__ checked as the interpreter's, __loader__ as the spec's, __path__ as the package's own "
     "directory of text entries, present exactly when its spec makes it a package and naming the spec's search "
     "locations, and __cached__, which no load reads, since the launch reads no bytecode; every name written as "
-    "text into a form (module, class, function, member, field, attribute and code names) as exact text; every "
+    "text into a form as exact text: module names, imported modules' included, class, function, member, "
+    "field, attribute, code, enum-member, type-alias, type-variable, special-form and descriptor names, and "
+    "a pattern's text; every "
     "public attribute read as it is, never copied first, so a container of another class refuses; every function by "
     "its whole code (constants, nested code, names and exception table), its defaults, its closure cells, "
     "its globals, marked as its own module's namespace or else bound by every name its code reads, its "
@@ -2073,6 +2075,7 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         return [kind.__name__, _kind(value), repr(value)]
     if kind.__module__ == "enum" or any(base.__module__ == "enum" and base.__name__ == "Enum" for base in kind.__mro__):
         if hasattr(value, "name") and hasattr(value, "value"):
+            _exact_text(value.name)
             return ["enum", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), value.name, _canonical_value(value.value, root, depth + 1)]
     if isinstance(value, (str, int, float, bytes)):  # a subclass, by its type and its plain value (quoted_name)
         plain = (str, int, float, bytes)[[isinstance(value, base) for base in (str, int, float, bytes)].index(True)]
@@ -2111,6 +2114,7 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         return _reference_form(value, root, depth + 1)  # NR3-2: a ufunc has no __qualname__
     if kind.__module__ == "re" and kind.__name__ == "Pattern":
         if isinstance(value.pattern, str):
+            _exact_text(value.pattern)
             return ["pattern", _kind(value), "str", value.pattern, value.flags]  # NR1-2: text and bytes never collide
         return ["pattern", _kind(value), "bytes", value.pattern.hex(), value.flags]
     if isinstance(value, types.ModuleType):
@@ -2132,6 +2136,7 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
     if kind.__module__ == "dataclasses" and kind.__name__ == "_DataclassParams":
         return ["dataclass params", _kind(value), [[slot, _canonical_value(getattr(value, slot), root, depth + 1)] for slot in kind.__slots__]]
     if kind.__module__ == "dataclasses" and kind.__name__ == "_FIELD_BASE":
+        _exact_text(value.name)
         return ["dataclass field kind", _kind(value), value.name]
     if kind is object or (kind.__module__ == "dataclasses" and kind.__name__ in _DATACLASS_SENTINELS):
         return ["sentinel", *_kind(value)]  # a stateless singleton marker, by its exact type
@@ -2169,6 +2174,7 @@ def _module_form(module: types.ModuleType) -> Any:
     """A module by its name, marked by whether it is the module the interpreter loaded under that name (NR7-1)."""
 
     name = getattr(module, "__name__", None)
+    _exact_names(module)  # NS2R1R7-1: an imported module's name as exact text too
     loaded = isinstance(name, str) and sys.modules.get(name) is module
     return ["module", name if isinstance(name, str) else None, "loaded" if loaded else "unloaded", _kind(module)]
 
@@ -2186,6 +2192,7 @@ def _typing_form(value: Any, root: Path, depth: int) -> Any:
         return ["cycle", _kind(value), getattr(value, "__name__", None)]
     token = _REFERENCE_PATH.set(path + (id(value),))
     try:
+        _exact_names(value)  # a type alias's and a type variable's names as exact text
         if kind.__name__ == "TypeAliasType":
             parameters = [_canonical_value(parameter, root, depth + 1) for parameter in value.__type_params__]
             module = sys.modules.get(value.__module__)
@@ -2194,6 +2201,8 @@ def _typing_form(value: Any, root: Path, depth: int) -> Any:
                     _canonical_value(value.__value__, root, depth + 1)]
         if kind.__name__ in ("_SpecialForm", "_LiteralSpecialForm"):
             name = getattr(value, "_name", None)
+            if name is not None:
+                _exact_text(name)
             held = "named" if isinstance(name, str) and vars(sys.modules["typing"]).get(name) is value else "unnamed"
             return ["special form", _kind(value), name, held]
         if kind.__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple"):
@@ -2230,6 +2239,7 @@ def _member_form(held: Any, owner: type, root: Path, depth: int) -> Any:
                 _canonical_value(held.__doc__, root, depth + 1), _canonical_value(vars(held), root, depth + 1)]
     kind = type(held)
     if kind is types.MemberDescriptorType or kind is types.GetSetDescriptorType:
+        _exact_text(held.__name__)
         return ["descriptor", _kind(held), held.__name__, held.__objclass__ is owner]  # a slot of this very class
     if kind.__module__ == "collections" and kind.__name__ == "_tuplegetter":
         return ["tuplegetter", _kind(held), _canonical_value(held.__reduce__()[1], root, depth + 1)]

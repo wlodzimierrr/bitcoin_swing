@@ -1873,6 +1873,21 @@ def test_a_name_of_another_text_class_refuses(monkeypatch) -> None:
     monkeypatch.setitem(vars(arrays), Text("an_attribute"), 1)
     info = _refused(D.VALUES_CHANGED, D.values_manifest)
     assert "text of another class" in info.detail
+    monkeypatch.undo()
+    # NS2R1R7-1: an imported module's name, the module itself unchanged
+    held = next(value for value in vars(arrays).values() if isinstance(value, type(arrays)) and not value.__name__.startswith("btc_predictor"))
+    monkeypatch.setattr(held, "__name__", Text(held.__name__))
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "text of another class" in info.detail
+    monkeypatch.undo()
+    # and the other names a form writes as text: an enum member's and a pattern's
+    import enum
+    import re
+
+    member = enum.Enum("Kind", ["ONE"]).ONE
+    monkeypatch.setattr(member, "_name_", Text("ONE"))
+    _refused(D.VALUES_CHANGED, D._canonical_value, member, ROOT)
+    _refused(D.VALUES_CHANGED, D._canonical_value, re.compile(Text("a")), ROOT)
 
 
 def test_a_package_path_present_exactly_for_a_package(monkeypatch) -> None:
