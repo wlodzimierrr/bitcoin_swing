@@ -1713,6 +1713,90 @@ def test_a_column_collection_disagreeing_with_its_entries_refuses(monkeypatch) -
     assert "disagrees with its entries" in info.detail
 
 
+def test_a_comparator_cache_alone_refuses() -> None:
+    # NS2R1R2-4: only the comparator, isolated from the record SQLAlchemy keeps of its caches
+    result = _json_out(_python(
+        """
+        import importlib, json
+        from btc_predictor.research import prospective_r1_drift as D
+        for name in D.CLOSURE_MODULES:
+            importlib.import_module(name)
+        from btc_predictor.db import raw
+        column = raw.funding_rates.c.available_at
+        before = set(vars(column))
+        column.comparator
+        added = sorted(set(vars(column)) - before)
+        del vars(column)["_memoized_keys"]  # the record of caches restored, the comparator kept
+        with_comparator = D.values_manifest()["btc_predictor.db.raw"] != D.VALUES_SHA256["btc_predictor.db.raw"]
+        del vars(column)["comparator"]
+        restored = D.values_manifest() == D.VALUES_SHA256
+        print(json.dumps({"added": added, "with_comparator": with_comparator, "restored": restored}))
+        """,
+        cwd=ROOT,
+    ))
+    assert result == {"added": ["_memoized_keys", "comparator"], "with_comparator": True, "restored": True}
+
+
+def test_a_collection_key_or_a_partial_proxy_index_refuses(monkeypatch) -> None:
+    from btc_predictor.db import raw
+
+    table = raw.funding_rates
+    collection = table._columns
+    # NS2R1R2-1: an entry under another key, its keyed lookup made consistent with it
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    position, (key, column, metrics) = next((i, entry) for i, entry in enumerate(collection._collection) if entry[0] == "available_at")
+    original = collection._collection[position]
+    collection._collection[position] = ("renamed", column, metrics)  # a list: restored by hand below
+    try:
+        monkeypatch.delitem(collection._index, key)
+        monkeypatch.setitem(collection._index, "renamed", ("renamed", column))
+        monkeypatch.setitem(collection._index, position, ("renamed", column))
+        info = _refused(D.VALUES_CHANGED, D.values_manifest)
+        assert "holds available_at under renamed" in info.detail
+    finally:
+        collection._collection[position] = original
+        monkeypatch.undo()
+    # a proxy index filled, then partly emptied
+    assert table.corresponding_column(table.alias().c.available_at) is table.c.available_at  # fills the proxy index
+    assert len(collection._proxy_index) == len(collection._collection)
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.delitem(collection._proxy_index, table.c.available_at)
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "disagrees with its entries" in info.detail
+
+
+def test_dialect_options_made_by_another_factory_refuse(monkeypatch) -> None:
+    from btc_predictor.db import raw
+
+    # NS2R1R2-2: the empty options' factory, which makes a dialect's defaults on first read
+    column = raw.funding_rates.c.funding_rate
+    options = column.dialect_options
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(options, "creator", lambda dialect: options.creator(dialect))
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "dialect options are not made by its class" in info.detail
+
+
+def test_a_foreign_key_resolved_outside_its_metadata_refuses(monkeypatch) -> None:
+    import sqlalchemy
+
+    # NS2R1R2-3: a separately built table with the same names, another SQL column name
+    key = next(
+        element for name in D.CLOSURE_MODULES for value in vars(importlib.import_module(name)).values()
+        if type(value) is sqlalchemy.Table for constraint in value.constraints for element in getattr(constraint, "elements", ())
+        if "column" in vars(element)
+    )
+    target = vars(key)["column"]
+    lookalike = sqlalchemy.Table(
+        target.table.name, sqlalchemy.MetaData(), sqlalchemy.Column("another_name", target.type, key=target.key),
+        schema=target.table.schema,
+    )
+    assert lookalike.fullname == target.table.fullname and lookalike.c[target.key].name != target.name
+    monkeypatch.setitem(vars(key), "column", lookalike.c[target.key])
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "column disagrees with its source" in info.detail
+
+
 def test_dialect_options_are_bound_with_their_effective_defaults(monkeypatch) -> None:
     from btc_predictor.db import raw
 

@@ -655,6 +655,9 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.modules.get(module_name)",
         "vars(module)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_dialect_options_form"): (
+        "vars(options)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_dispatch_form"): (
         "getattr(dispatch, event)",
     ),
@@ -1393,34 +1396,34 @@ def check_loaded_tree(root: Path | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 VALUES_RULE = (
-    "each closure module's values are bound by value (Q54): every module-level name it defines, other than "
-    "a module, each as its runtime value after import; every function's effective defaults; and every "
-    "class's every member (methods, static and class methods, properties, cached properties, slots, nested "
-    "classes, class constants, the dataclass field mapping and parameters, and the ABC registry; only the "
-    "ABC caches are left out) and dataclass fields; every reference, and the class of every instance, enum "
-    "member, base and registered subclass, is marked by whether it is the very object its module and qualified "
-    "name resolve to; a function's globals are marked by whether they are its own module's namespace, and "
-    "otherwise bound by every name its code reads. Every value whose form is chosen by its class is bound "
-    "with its exact class, marked by identity (containers by exact type only); a SQLAlchemy object by its "
-    "exact class and every attribute it holds (column types, conditional DDL rules, dialect options, event "
-    "listeners, dialect options with their effective defaults); a cache SQLAlchemy fills as an object is used "
-    "by its presence, so one filled before the check refuses; each cache filled as the tables are built, and "
-    "each column collection's structures, agreeing with their source; a path as in the tree, absolute or "
-    "relative; a typing "
-    "construct by its origin and arguments, a type alias by its value; an imported module as the very module "
-    "loaded under its name. Values are "
-    "read in a typed canonical form, "
-    "independent of the process, the ambient Decimal context and the tree: exact for numbers, text and "
-    "their subclasses, dates, Decimal by its tuple, Decimal contexts, enums, paths relative to the tree, "
-    "containers, dataclass instances, first-party objects by their state, SQLAlchemy tables, metadata, "
-    "columns and types by their definitions (a table by its current name, schema and key as well), arrays, "
-    "dtypes, patterns by kind, functions and classes, imported ones included, by their identity (a Python "
-    "function by its whole code, constants, nested code and names included, with its defaults and closure), "
-    "ufuncs by their name, arity and loops, wrappers by what they wrap, SQLAlchemy's function generator by its "
-    "state, and typing constructs by their text; a value with no canonical form refuses, so nothing is bound "
-    "by its type alone; a value nested too deeply refuses. A "
+    "each closure module's values are bound by value (Q54). Its boundary (Q56): every value that can differ "
+    "between two launches with identical bound files and runtime, that is whatever import-time code takes "
+    "from outside the bound set (the environment, the working directory, files, the clock, randomness, "
+    "import order), and the definitional state of every closure value, third-party objects included, every "
+    "attribute by its exact class; an alteration of a third-party object's private internal state that no "
+    "bound code performs is outside it, as the trusted bootstrap of Q55 is. Bound: every module-level name a "
+    "module holds, as its runtime value after import, an imported module as the very module loaded under its "
+    "name (a package's record of a loaded submodule, which follows import order, aside); every function by "
+    "its whole code (constants, nested code, names and exception table), its defaults, its closure cells and "
+    "its globals, marked as its own module's namespace or else bound by every name its code reads; every "
+    "class by its every member (methods, static and class methods, properties, cached properties, slots of "
+    "its own, nested classes, class constants, the dataclass field mapping and parameters, the ABC registry; "
+    "only the ABC caches are left out), its bases and metaclass. Every reference, and every value whose form "
+    "is chosen by its class, carries its exact class, marked by whether it is the object its module and "
+    "qualified name resolve to, one of the interpreter's own types, or a derived type. Values are read in a "
+    "typed canonical form, independent of the process, the ambient Decimal context and the tree: numbers, "
+    "text and bytes exactly, their subclasses by their attributes and set slots too, Decimal by its tuple, "
+    "Decimal contexts, dates, enums, a path as in the tree, absolute or relative, containers by their exact "
+    "type only, dataclass instances and first-party objects by their state, arrays, dtypes and numpy scalars, "
+    "patterns by kind, ufuncs by their name, arity, loops and the module holding them, typing constructs by "
+    "their origin and arguments and a type alias by its value; a SQLAlchemy schema object by its exact class "
+    "and every attribute it holds (column types by every attribute, defaults, conditional DDL rules, dialect "
+    "options with their effective defaults and factory, SQL text, event listeners), a cache SQLAlchemy fills "
+    "as an object is used by its presence, and each cache filled as the tables are built, each column "
+    "collection's structures and each resolved foreign key agreeing with their source. A value with no "
+    "canonical form refuses, so nothing is bound by its type alone; a value nested too deeply refuses. A "
     "digest per module is frozen and verified in the launched corpus process once the closure is imported, "
-    "before any R1 module is imported or any owner is invoked from R1"
+    "before any R1 module is imported, any table is used or any owner is invoked from R1"
 )
 _VALUE_DEPTH = 32
 # the dataclasses module's stateless singletons (MISSING, KW_ONLY, the default-factory marker)
@@ -1587,7 +1590,7 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
     if attribute == "sqltext":
         return _text_form(held, root, depth)
     if attribute == "dialect_options":
-        return _dialect_options_form(held, root, depth)  # NS2R1-3: every dialect's set and effective default values
+        return _dialect_options_form(held, item, root, depth)  # NS2R1-3: every dialect's set and effective defaults
     if attribute in ("_proxies", "base_columns", "proxy_set") and kind == "Column":
         expected = [] if attribute == "_proxies" else frozenset({item})
         return _agrees(item, attribute, held == expected)  # a table column proxies only itself
@@ -1595,6 +1598,10 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
         # resolved from the bound column spec: it must be the very column the spec names
         table = getattr(held, "table", None)
         agreed = table is not None and f"{table.fullname}.{held.key}" == item.target_fullname and table.c.get(held.key) is held
+        # NS2R1R2-3: and its table the very one the foreign key's own metadata holds under that name
+        parent_table = getattr(item.parent, "table", None)
+        metadata = getattr(parent_table, "metadata", None)
+        agreed = agreed and metadata is not None and metadata.tables.get(table.key) is table
         return _agrees(item, attribute, agreed)
     if attribute == "_column_tokens" and kind == "ForeignKey":
         source = vars(type(item)).get("_column_tokens")
@@ -1636,6 +1643,8 @@ def _check_column_collection(owner: Any, collection: Any) -> None:
     entries = collection._collection
     expected: dict[Any, Any] = {}
     for position, (key, column, _metrics) in enumerate(entries):
+        if key != column.key:  # NS2R1R2-1: each entry under its column's own key
+            raise DriftRefused(VALUES_CHANGED, f"the {type(owner).__qualname__} column collection holds {column.key} under {key}")
         expected[position] = (key, column)
         expected.setdefault(key, (key, column))
     index = collection._index
@@ -1644,23 +1653,28 @@ def _check_column_collection(owner: Any, collection: Any) -> None:
         for name in expected
     )
     agreed = agreed and {id(column) for column in collection._colset} == {id(entry[1]) for entry in entries}
-    proxies = collection._proxy_index  # filled as the collection is searched: each column by its own metrics only
-    agreed = agreed and all(
-        any(entry[1] is column for entry in entries)
-        and {id(metric) for metric in metrics} == {id(entry[2]) for entry in entries if entry[1] is column}
-        for column, metrics in proxies.items()
-    )
+    # the proxy index, filled all at once as the collection is first searched: empty, or every entry's column
+    # by its own metrics only (NS2R1R2-1: never partly)
+    proxies = collection._proxy_index
+    agreed = agreed and (not proxies or (
+        {id(column) for column in proxies} == {id(entry[1]) for entry in entries}
+        and all({id(metric) for metric in metrics} == {id(entry[2]) for entry in entries if entry[1] is column}
+                for column, metrics in proxies.items())
+    ))
     if not agreed:
         raise DriftRefused(VALUES_CHANGED, f"the {type(owner).__qualname__} column collection disagrees with its entries")
 
 
-def _dialect_options_form(options: Any, root: Path, depth: int) -> Any:
+def _dialect_options_form(options: Any, owner: Any, root: Path, depth: int) -> Any:
     """Every dialect's options, set and effective default, by dialect (NS2R1-3). With no dialect read yet it is
     SQLAlchemy's lazy default, left out as an empty info is."""
 
     kind = type(options)
     if not (kind.__module__ == "sqlalchemy.util._collections" and kind.__name__ == "PopulateDict"):
         raise DriftRefused(VALUES_CHANGED, f"the dialect options {kind.__qualname__} are not SQLAlchemy's")
+    # NS2R1R2-2: the factory that makes a dialect's entry on first read must be the owner class's own
+    if set(vars(options)) != {"creator"} or options.creator != type(owner)._kw_reg_for_dialect_cls:
+        raise DriftRefused(VALUES_CHANGED, f"the {type(owner).__qualname__} dialect options are not made by its class")
     if not options:
         return _OMIT
     dialects = []
