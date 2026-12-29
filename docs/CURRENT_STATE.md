@@ -2153,8 +2153,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     conditional DDL, the static write rule, the census and test isolation.
     The fixes are `87e5086`: path forms, schema objects by every attribute,
     the wider write rule, the census frozen in a test, and isolating scan
-    cases. There are 167 stage-4b tests, and 673 passed. **Next:** re-review
-    9.
+    cases. There are 167 stage-4b tests, and 673 passed. Re-review 9 FAILED
+    (NS2R1-1..NS2R1-3 P1, NS2R1-4 P2; no owner questions): SQLAlchemy caches,
+    the keyed column lookup, effective dialect defaults and primary-key
+    identity. **Next:** the fixes, then re-review 10.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
