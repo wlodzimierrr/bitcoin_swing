@@ -2158,7 +2158,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     the keyed column lookup, effective dialect defaults and primary-key
     identity. The fixes are `580a9f2`: used caches bound by presence, column
     collections agreeing, dialect options in full and the one primary key.
-    There are 170 stage-4b tests, and 676 passed. **Next:** re-review 10.
+    There are 170 stage-4b tests, and 676 passed. Re-review 10 FAILED
+    (NS2R1R2-1..NS2R1R2-2 P1, NS2R1R2-3 P2, NS2R1R2-4 P3; no owner questions):
+    SQLAlchemy's collection keys and proxy index, the dialect-options factory,
+    a foreign key's target metadata, and the cache test. **Next:** the fixes.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
