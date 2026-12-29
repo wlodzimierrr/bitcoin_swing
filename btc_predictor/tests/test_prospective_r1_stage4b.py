@@ -14,6 +14,7 @@ H. the manifest and the contract
 from __future__ import annotations
 
 import ast
+import contextlib
 import decimal
 import hashlib
 import importlib
@@ -154,63 +155,78 @@ def test_an_r1_module_added_or_removed_refuses(tmp_path: Path) -> None:
 
 
 UNSUPPORTED_FORMS = {
-    "a plain import": "import btc_predictor.features.flow\n",
-    "a relative import": "from . import prospective_r1_sql as _again\n",
-    "a star import": "from btc_predictor.features.flow import *\n",
-    "an owner module passed as a value": "_HELD = _flow\n",
-    "an owner module read by getattr": "def _probe():\n    return getattr(_flow, 'calculate_flow_score')\n",
-    "an owner attribute written": "def _probe():\n    _flow.FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n",
-    "an owner module reached through another R1 module": "def _probe():\n    return C._v1.DECISION_DELAY\n",
-    "dynamic code": "def _probe():\n    return eval('1')\n",
-    "a dynamic import outside the frozen site": "import importlib\n\ndef _probe():\n    return importlib.import_module('btc_predictor.features.flow')\n",
-    "a module looked up by name": "import sys\n\ndef _probe():\n    return sys.modules['btc_predictor.features.flow']\n",
+    "a plain import": ("import btc_predictor.features.flow\n", "a plain import of"),
+    "a relative import": ("from . import prospective_r1_sql as _again\n", "a relative import"),
+    "a star import": ("from btc_predictor.features.flow import *\n", "a star import from"),
+    "an owner module passed as a value": ("_HELD = _flow\n", "used other than by attribute"),
+    "an owner module read by getattr": ("def _probe():\n    return getattr(_flow, 'calculate_flow_score')\n", "used other than by attribute"),
+    "an owner attribute written": ("def _probe():\n    _flow.FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n", "a write into imported state"),
+    "an owner module reached through another R1 module": ("def _probe():\n    return C._v1.DECISION_DELAY\n", "a module reached through"),
+    "dynamic code": ("def _probe():\n    return eval('1')\n", "used outside its frozen sites"),
+    "a dynamic import outside the frozen site": ("import importlib\n\ndef _probe():\n    return importlib.import_module('btc_predictor.features.flow')\n", "used outside its frozen sites"),
+    "a module looked up by name": ("import sys\n\ndef _probe():\n    return sys.modules['btc_predictor.features.flow']\n", "used outside its frozen sites"),
     # S4B-2: the import machinery under another name, and modules re-exported through R1
-    "the import machinery from-imported under another name": "from importlib import import_module as _load\n",
-    "importlib under an alias": "import importlib as _machinery\n",
-    "sys under an alias": "import sys as _system\n",
-    "a name from-imported from sys": "from sys import modules as _loaded\n",
-    "the import machinery passed as a value": "import sys\n_HELD = sys\n",
-    "sys read by getattr": "import sys\n\ndef _probe():\n    return getattr(sys, 'modules')\n",
-    "a frame read through sys": "import sys\n\ndef _probe():\n    return sys._getframe(1).f_globals\n",
-    "the namespace of sys": "import sys\n\ndef _probe():\n    return sys.__dict__['modules']\n",
-    "the builtins reached by name": "def _probe():\n    return __builtins__\n",
-    "an owner module re-exported from another R1 module": "from btc_predictor.research.prospective_r1_capture import _v1 as _again\n",
-    "an R1 module passed as a value": "_HELD = C\n",
-    "a machinery module the sites never name": "import runpy\n",
+    "the import machinery from-imported under another name": ("from importlib import import_module as _load\n", "from-imported from the import machinery"),
+    "importlib under an alias": ("import importlib as _machinery\n", "the import machinery imported as importlib under"),
+    "sys under an alias": ("import sys as _system\n", "the import machinery imported as sys under"),
+    "a name from-imported from sys": ("from sys import modules as _loaded\n", "from-imported from the import machinery"),
+    "the import machinery passed as a value": ("import sys\n_HELD = sys\n", "the module sys used other than by its attributes"),
+    "sys read by getattr": ("import sys\n\ndef _probe():\n    return getattr(sys, 'modules')\n", "the module sys used other than by its attributes"),
+    "a frame read through sys": ("import sys\n\ndef _probe():\n    return sys._getframe(1).f_globals\n", "used outside its frozen sites"),
+    "the namespace of sys": ("import sys\n\ndef _probe():\n    return sys.__dict__['modules']\n", "used outside its frozen sites"),
+    "the builtins reached by name": ("def _probe():\n    return __builtins__\n", "the builtins reached by name"),
+    "an owner module re-exported from another R1 module": ("from btc_predictor.research.prospective_r1_capture import _v1 as _again\n", "a module re-exported from"),
+    "an R1 module passed as a value": ("_HELD = C\n", "used other than by attribute"),
+    "a machinery module the sites never name": ("import runpy\n", "the import machinery imported as runpy"),
     # S4B-R1-3: dynamic builtins taken as values, and reflection
-    "__import__ taken as a value": "_load = __import__\n\ndef _probe():\n    return _load('btc_predictor.quant.arrays')\n",
-    "__import__ passed as an argument": "def _probe(call=__import__):\n    return call('btc_predictor.quant.arrays')\n",
-    "an owner reached through a function's globals": "def _probe():\n    return S.select_family.__globals__['_raw']\n",
-    "getattr by a reflective name": "def _probe():\n    return getattr(S.select_family, '__globals__')\n",
-    "getattr by a computed name": "def _probe(holder, name):\n    return getattr(holder, name)\n",
-    "a pin bypassed through its wrapped function": "def _probe():\n    return S.select_family.__wrapped__\n",
-    "an attribute getter": "import operator\n\ndef _probe(holder):\n    return operator.attrgetter('_raw')(holder)\n",
+    "__import__ taken as a value": ("_load = __import__\n\ndef _probe():\n    return _load('btc_predictor.quant.arrays')\n", "__import__ used as a value"),
+    "__import__ passed as an argument": ("def _probe(call=__import__):\n    return call('btc_predictor.quant.arrays')\n", "__import__ used as a value"),
+    "an owner reached through a function's globals": ("def _probe():\n    return S.select_family.__globals__['_raw']\n", "used outside its frozen sites"),
+    "getattr by a reflective name": ("def _probe():\n    return getattr(S.select_family, '__globals__')\n", "used outside its frozen sites"),
+    "getattr by a computed name": ("def _probe(holder, name):\n    return getattr(holder, name)\n", "used outside its frozen sites"),
+    "a pin bypassed through its wrapped function": ("def _probe():\n    return S.select_family.__wrapped__\n", "used outside its frozen sites"),
+    "an attribute getter": ("import operator\n\ndef _probe(holder):\n    return operator.attrgetter('_raw')(holder)\n", "used outside its frozen sites"),
     # S4B-R1-1: R1 may not write a Decimal context
-    "a context writer imported by name": "from decimal import setcontext\n",
+    "a context writer imported by name": ("from decimal import setcontext\n", "setcontext imported by name"),
     # each R1 module's own imports are frozen, and reflective modules are machinery
     # S4B-R2-2, S4B-R2-3: machinery through another R1 module, and setters
-    "the import machinery through another R1 module": "def _probe():\n    return D.importlib\n",
-    "a module another R1 module imports": "def _probe():\n    return C.json.dumps({})\n",
-    "a context field set by setattr": "def _probe(context):\n    setattr(context, 'prec', 6)\n",
-    "a field set through object": "def _probe(context):\n    object.__setattr__(context, 'prec', 6)\n",
-    "an object re-initialised": "def _probe(context):\n    context.__init__(prec=6)\n",
+    "the import machinery through another R1 module": ("def _probe():\n    return D.importlib\n", "the import machinery reached as an attribute"),
+    "a module another R1 module imports": ("def _probe():\n    return C.json.dumps({})\n", "a module reached through"),
+    "a context field set by setattr": ("def _probe(context):\n    setattr(context, 'prec', 6)\n", "used outside its frozen sites"),
+    "a field set through object": ("def _probe(context):\n    object.__setattr__(context, 'prec', 6)\n", "used outside its frozen sites"),
+    "an object re-initialised": ("def _probe(context):\n    context.__init__(prec=6)\n", "used outside its frozen sites"),
     # writes into another module's state, at any depth
-    "the verifier's guard replaced": "def _probe():\n    D._GUARD = None\n",
-    "the verifier's guard's method replaced": "def _probe():\n    D._GUARD.find_spec = None\n",
-    "an owner's state written deep": "def _probe():\n    _flow.FIVE_DAY_ETF_FLOW_WINDOW_DAYS.real = 6\n",
-    "a standard-library module's state written": "def _probe():\n    json.dumps = None\n",
-    "an item of another R1 module written": "def _probe():\n    C.COMPANION_MODULES['x'] = 'y'\n",
-    "a new standard-library import": "import struct\n",
-    "a reflective module": "import pickle\n",
-    "a function made from code": "from types import FunctionType\n",
+    "the verifier's guard replaced": ("def _probe():\n    D._GUARD = None\n", "a write into imported state"),
+    "the verifier's guard's method replaced": ("def _probe():\n    D._GUARD.find_spec = None\n", "a write into imported state"),
+    "an owner's state written deep": ("def _probe():\n    _flow.FIVE_DAY_ETF_FLOW_WINDOW_DAYS.real = 6\n", "a write into imported state"),
+    "a standard-library module's state written": ("def _probe():\n    json.dumps = None\n", "a write into imported state"),
+    "an item of another R1 module written": ("def _probe():\n    C.COMPANION_MODULES['x'] = 'y'\n", "a write into imported state"),
+    # NS2-3: a write rooted at an object imported by name, from an owner or from the standard library
+    "an owner's object imported by name written": (
+        "from btc_predictor.config.strategy import DEFAULT_STRATEGY_CONFIG_PATH as _default\n\ndef _probe():\n    _default.anchor = None\n",
+        "a write into imported state",
+    ),
+    "a standard-library class imported by name written": (
+        "from fractions import Fraction\n\ndef _probe():\n    Fraction.limit_denominator = None\n", "a write into imported state",
+    ),
+    "a new standard-library import": ("import struct\n", "imports outside its frozen imports"),
+    "a reflective module": ("import pickle\n", "the import machinery imported as pickle"),
+    "a function made from code": ("from types import FunctionType\n", "from-imported from the import machinery"),
 }
 
 
 @pytest.mark.parametrize("form", sorted(UNSUPPORTED_FORMS))
-def test_a_reference_the_scan_cannot_enumerate_refuses(tmp_path: Path, form: str) -> None:
+def test_a_reference_the_scan_cannot_enumerate_refuses(tmp_path: Path, monkeypatch, form: str) -> None:
+    source, reason = UNSUPPORTED_FORMS[form]
     root = _bound_tree(tmp_path)
-    _append(root, "btc_predictor/research/prospective_r1_etf.py", UNSUPPORTED_FORMS[form])
-    _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+    _append(root, "btc_predictor/research/prospective_r1_etf.py", source)
+    if reason != "imports outside its frozen imports":
+        # NS2-5: the module's new imports are admitted to its frozen imports, so only the rule this case
+        # names can refuse, and the refusal must be that rule's
+        module = "btc_predictor.research.prospective_r1_etf"
+        monkeypatch.setitem(D.R1_IMPORTS, module, D.module_imports(D._parse(root, module)[1]))
+    info = _refused(D.REFERENCE_FORM_UNSUPPORTED, D.scan_references, root)
+    assert reason in info.detail
 
 
 DECIMAL_WRITES = {
@@ -1425,10 +1441,12 @@ def test_a_changed_table_definition_in_memory_refuses(monkeypatch) -> None:
     info = _refused(D.VALUES_CHANGED, D.check_values)
     assert "btc_predictor.db.raw" in info.detail
     form = D._canonical_value(raw.funding_rates, ROOT)
-    # the column's type form holds the changed scale (NR7-1: by every attribute, not by its repr)
-    columns = {column[2]: column for column in form[9]}
-    assert form[0] == "sqlalchemy.Table" and columns["funding_rate"][4][0] == "sqlalchemy.type"
-    assert ["scale", ["int", "6"]] in columns["funding_rate"][4][2]
+    # the column's type form holds the changed scale (NR7-1: by every attribute, not by its repr; NS2-2: every
+    # attribute of the table and the column)
+    assert form[0] == "sqlalchemy.schema" and form[1] == ["sqlalchemy.sql.schema.Table", "named"]
+    columns = {dict(column[2])["key"][3][1]: dict(column[2]) for column in dict(form[2])["_columns"]}  # the key's plain text
+    assert columns["funding_rate"]["type"][0] == "sqlalchemy.type"
+    assert ["scale", ["int", "6"]] in columns["funding_rate"]["type"][2]
     monkeypatch.undo()
     # NR2-1: the table's current name, which admission reads, though SQLAlchemy keeps its fullname
     monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
@@ -1607,6 +1625,124 @@ def test_a_column_type_of_a_class_borrowing_its_name_refuses(monkeypatch) -> Non
     monkeypatch.setattr(real, "asdecimal", not real.asdecimal)
     info = _refused(D.VALUES_CHANGED, D.check_values)
     assert "btc_predictor.db.raw" in info.detail
+
+
+def test_an_absolute_path_and_a_relative_one_never_share_a_form(monkeypatch) -> None:
+    from btc_predictor.config import strategy
+
+    # NS2-1: the default configuration's path made relative, with the same components
+    form = D._canonical_value
+    assert form(ROOT / "config" / "x.toml", ROOT) != form(Path("config/x.toml"), ROOT)
+    assert form(Path("/elsewhere/x.toml"), ROOT) != form(Path("elsewhere/x.toml"), ROOT)
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    path = strategy.DEFAULT_STRATEGY_CONFIG_PATH
+    assert path.is_absolute() and path.is_relative_to(ROOT)
+    monkeypatch.setattr(strategy, "DEFAULT_STRATEGY_CONFIG_PATH", path.relative_to(ROOT))
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.config.strategy" in info.detail
+
+
+def test_a_schema_object_is_bound_by_every_attribute(monkeypatch) -> None:
+    from sqlalchemy.sql.elements import quoted_name
+
+    from btc_predictor.db import raw
+
+    table = raw.funding_rates
+    check = next(item for item in table.constraints if type(item).__name__ == "CheckConstraint")
+    # NS2-2: the rule that decides whether the constraint's DDL is emitted
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert check._create_rule is None
+    monkeypatch.setattr(check, "_create_rule", lambda compiler: False)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+    monkeypatch.undo()
+    # a dialect option set on a constraint, and an attribute no form named
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(check, "deferrable", True)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+    monkeypatch.undo()
+    # a quoted name's quoting
+    form = D._canonical_value
+    assert form(quoted_name("x", True), ROOT) != form(quoted_name("x", False), ROOT) != form(quoted_name("x", None), ROOT)
+    # a cache SQLAlchemy fills must agree with its source
+    column = next(iter(table.columns))
+    other = next(c for c in raw.open_interest.columns)
+    monkeypatch.setattr(column, "proxy_set", frozenset({other}), raising=False)
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "disagrees with its source" in info.detail
+
+
+def test_using_the_closure_tables_leaves_their_values_unchanged() -> None:
+    # NS2-2: SQLAlchemy fills caches on schema objects as they are used; they are left out, and every view it
+    # derives must agree with its source, so compiling DDL and statements changes no digest
+    import sqlalchemy
+    from sqlalchemy.dialects import postgresql, sqlite
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    before = D.values_manifest()
+    tables = {id(value): value for name in D.CLOSURE_MODULES for value in vars(importlib.import_module(name)).values()
+              if type(value) is sqlalchemy.Table}
+    for dialect in (sqlite.dialect(), postgresql.dialect()):
+        for table in tables.values():
+            with contextlib.suppress(sqlalchemy.exc.NoReferencedTableError):
+                str(CreateTable(table).compile(dialect=dialect))
+            for index in table.indexes:
+                str(CreateIndex(index).compile(dialect=dialect))
+            columns = list(table.columns)
+            str(sqlalchemy.select(table).where(columns[0].is_not(None)).order_by(*table.primary_key.columns).compile(dialect=dialect))
+            str(sqlalchemy.insert(table).values({column.key: None for column in columns}).compile(dialect=dialect))
+            assert table.info == {} and all(column.info == {} for column in columns)
+    assert D.values_manifest() == before
+
+
+def test_the_closure_values_census_is_exactly_the_recorded_one() -> None:
+    # NS2-4: the census the record gives, counted over the serialized forms of every closure module
+    markers = {"named", "local", "unnamed", "interpreter", "derived"}
+    counts: dict[str, int] = {}
+
+    def count(key: str) -> None:
+        counts[key] = counts.get(key, 0) + 1
+
+    def walk(form) -> None:
+        if not isinstance(form, list):
+            return
+        if len(form) == 2 and all(isinstance(part, str) for part in form) and form[1] in markers and "." in form[0]:
+            count("class " + form[1])
+        if form and isinstance(form[0], str):
+            tag = form[0]
+            if tag == "module" and len(form) == 4:
+                count("module " + form[2])
+            elif tag == "type alias":
+                count("type alias " + form[4])
+            elif tag == "special form":
+                count("special form " + form[3])
+            elif tag == "ufunc":
+                count("ufunc " + form[3])
+            elif tag == "descriptor":
+                count(f"descriptor own {form[3]}")
+            elif tag == "sqlalchemy.dispatch":
+                count("dispatch with listeners" if form[2] else "dispatch without")
+            elif tag == "sqlalchemy.schema":
+                count("schema " + form[1][0].rsplit(".", 1)[1])
+            elif tag == "reference" and len(form) > 2 and isinstance(form[2], list) and len(form[2]) == 2 and all(isinstance(p, str) for p in form[2]):
+                count("function " + "/".join(form[2]))
+        for part in form:
+            walk(part)
+
+    for name in D.CLOSURE_MODULES:
+        walk(D.module_values(importlib.import_module(name)))
+    assert counts == CLOSURE_CENSUS
+
+
+CLOSURE_CENSUS = {
+    "class derived": 127, "class interpreter": 1195, "class named": 21286, "descriptor own True": 736,
+    "dispatch with listeners": 793, "function local/home": 352, "function named/foreign": 352,
+    "function named/home": 5947, "function unnamed/home": 3, "module loaded": 442, "schema CheckConstraint": 430,
+    "schema Column": 1472, "schema ForeignKey": 170, "schema ForeignKeyConstraint": 85, "schema Index": 136,
+    "schema PrimaryKeyConstraint": 104, "schema Table": 104, "schema UniqueConstraint": 30, "special form named": 66,
+    "type alias named": 137, "ufunc scipy.special": 2,
+}
 
 
 def test_a_table_event_listener_added_in_memory_refuses(monkeypatch) -> None:
@@ -1794,7 +1930,7 @@ def test_the_canonical_value_form_is_exact_and_independent_of_order_and_place(tm
     assert form(0.1, ROOT) != form(0.30000000000000004 - 0.2, ROOT)
     assert form(Decimal("1.0"), ROOT) != form(Decimal("1.00"), ROOT) and form(1, ROOT) != form(True, ROOT)
     assert form(frozenset({"b", "a"}), ROOT) == form(frozenset({"a", "b"}), ROOT)
-    assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", ["pathlib.PosixPath", "named"], "btc_predictor/x.toml"]
+    assert form(ROOT / "btc_predictor" / "x.toml", ROOT) == ["path", ["pathlib.PosixPath", "named"], "in tree", "btc_predictor/x.toml"]
     assert form(tmp_path / "btc_predictor" / "x.toml", tmp_path) == form(ROOT / "btc_predictor" / "x.toml", ROOT)
     assert form(object(), ROOT) == ["sentinel", "builtins.object", "named"]
     # NR3-2: a value with no canonical form refuses; nothing is bound by its type alone

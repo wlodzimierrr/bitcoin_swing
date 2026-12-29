@@ -231,27 +231,27 @@ VALUES_SHA256: dict[str, str] = {
     "btc_predictor.config": "519522cac17a880a23602bc20aad6cbdc9c41b3095d11a50092bd01bdc35204c",
     "btc_predictor.config.application": "22325f316f9c5604a756800d786b72d8a2e0750508b9f837a46dcd49337386b4",
     "btc_predictor.config.runtime": "19151630d97689df29faf641f9ba43912cec4b1d6ae5fd71f7cb7c0384835581",
-    "btc_predictor.config.strategy": "5408e555184249da1f8ae971ed1ace7fc4cc802ddf1779840f5a1d8cc9aad0fb",
+    "btc_predictor.config.strategy": "1a13fff10bde9c46c6183b9e1574cf174ec9e985d9f729294ff6b65c288f5b9d",
     "btc_predictor.data": "9712614df48fa2e37ba899c2cde28caa3ed3bb18c4c4d87440356946b7329835",
-    "btc_predictor.data.audit": "b6edd49215d95b3f4b0f778c4c0877189c9e914ed022c6fea4b8e6b8725891d9",
+    "btc_predictor.data.audit": "b294b30f20a4b5cd3a0beb22cc8899c16f3e821e114f1208602557cebff95930",
     "btc_predictor.data.bitfinex": "d38e909bc67840b1e04a14510d9a755d7a764782ed6db85d704fecd7456e53a5",
     "btc_predictor.data.bitstamp": "21ab5b45036f036302d091b20b305996bd1556408f232061628628757d03eeb1",
     "btc_predictor.data.coinbase": "5c70cdb4949de2962e848638836cbba165dcaddf5451cd67e068580203cc64b0",
-    "btc_predictor.data.derivatives": "6577f3245b3a3bba0aed6911fa702091bc98e0abf5adc7465dfafd25baa2de02",
-    "btc_predictor.data.etf_flows": "817f6cec4b2d50ead9010cc7f3c62468826e90894b773f8578257bba04cfa158",
-    "btc_predictor.data.generic_series": "0598ba88ee75df4b67d6a8903b5787742415fcfe66adbb3c395863c834d0a685",
-    "btc_predictor.data.ohlcv": "6ac4411918879e69989f0695ed5f492a13535f2060cd290f663b87e8c8c8b94e",
+    "btc_predictor.data.derivatives": "c1ea65299ee773d2348635f3f6852e7191bd1685031e14a89c9a11c127d453d5",
+    "btc_predictor.data.etf_flows": "335a3eeba609cb5413106e6496d79f9c70f9906972101b3b0f9f0b191a6ca792",
+    "btc_predictor.data.generic_series": "613433aa7436b823eee8d85fa262198d84059c0e0ef4105a42c63c2478afe038",
+    "btc_predictor.data.ohlcv": "77db15a579786b5504ee60378b042b01d03822e158f74fab7a2e8cb4eb703d1f",
     "btc_predictor.data.quality": "2939fa2c69a359f8873b697585a9832ef347c4b871a8b10c5d183ce2ad2cc22d",
-    "btc_predictor.db": "d921c10125e2b130c884d4ea278a2fff431c1d008cabd6bf0ab5a43a76cb12d8",
-    "btc_predictor.db.alembic": "6ed5d46b849d8ef2de35f07e4a8edcb0ad5193b1cc3d3f659741fbcdf4bae02e",
-    "btc_predictor.db.base": "95de8f2cba03285c118a40bb1511cdc6fbecff88db08361206d6a0d62f8f4fa7",
+    "btc_predictor.db": "af067891b1e25415fc5f5e109c6545901816d0d8e59e98e92bbe6dec32679c2e",
+    "btc_predictor.db.alembic": "fc9169502f210f6699127d4f35b58d8de0a3f08b51af78f9f647bce0898b6a2e",
+    "btc_predictor.db.base": "afe7f545fc8ff0f50e33455ea6eb961ff6ae6be2fe6e95056ff0b30a7a4f57a6",
     "btc_predictor.db.connections": "af33718ab3afb012bbf0f5f31fcca16c4d0f34bb9d3c2306c5d9192c35bf7cae",
-    "btc_predictor.db.derived": "f51094a4735a9fbaffa4304ca776068fa5b50df2fddf9d737fdf9146181c5362",
-    "btc_predictor.db.portfolio": "189f5be680a7b67fec7ebb1e14e713b02dfd0cad94398557331b7bbb62df7acf",
-    "btc_predictor.db.raw": "aa0c4df9b027081ec2b96fd5e1c8f793f424e624c716189e17e56c44dbfdc1ed",
-    "btc_predictor.db.research": "61abb38ad4fe08000f163d556145f9b8129fba4ddaa4950868acdcb650eb765d",
-    "btc_predictor.db.signals": "6dcbf567bddde862c4cc3bb581a6ae666334e25db7d43900efc07823519f4dde",
-    "btc_predictor.db.system": "c1b4c144139dd1901d207827e6f1d263d077735e92175e18277626854f141a62",
+    "btc_predictor.db.derived": "0d8a9c2ca2c70c81ba9f1af767c1b11946af6056272f54f1fa61e859af273688",
+    "btc_predictor.db.portfolio": "82a976639831e111452406eea8a377249489311456b9f8924fd6a5b13e6cce27",
+    "btc_predictor.db.raw": "1d20ceb74d459359e81fa3892f2ff7b175a8b97ad4ec2570cd1749281ae15915",
+    "btc_predictor.db.research": "4fb89ca1acf37e07022584cbb7caa290e8232e1634b5e2df8e09c4f743fe962c",
+    "btc_predictor.db.signals": "06aa2784b22515232e0c482f75e31a682c79ada30c52221ec3b6b5d309ef332d",
+    "btc_predictor.db.system": "1b7f8f632fd9509992045716a489488953dcd78814a90e6d16896a54022afc70",
     "btc_predictor.features": "1f7308600a5bb09ac578da2c8126854027e865acfb533a574b253d4d4cfa69df",
     "btc_predictor.features._scoring": "4574fed1146172a16016dfe06b0eb65b7e3fd24ecc750f4f75174f3848e1310b",
     "btc_predictor.features.add": "8c8867b6a5706dc175eaaf4094ae8a907c704bf67416a1cf9b24d0c95b487f21",
@@ -281,7 +281,7 @@ VALUES_SHA256: dict[str, str] = {
     "btc_predictor.portfolio.add_execution": "690d51173171a658f190942ede4304c9dd4b8555d209807dd1d4878005f6fc5a",
     "btc_predictor.portfolio.entry_execution": "8ce8e28e606c898b63fbf6ffd1d9a1ee03687144690a0a5cbf4af29f181439a3",
     "btc_predictor.portfolio.exit_execution": "f50c589abde79f68c7e8483ef9be826466104e4f02a589c9d22500bdf0d9bac7",
-    "btc_predictor.portfolio.lifecycle_persistence": "522850f93fa1c29939e9682d0a40f755e224ee1f5cc13dcda87bacd9131db339",
+    "btc_predictor.portfolio.lifecycle_persistence": "d61bc9c719c36e9f225227e0b2c41e287807cf64ee5dd22e9ce709bf9dee62a3",
     "btc_predictor.portfolio.state_machine": "9c01fa260e7df8b3f618bb11c620fbca59f57e609faa65a1d4a39c8c1cddfecc",
     "btc_predictor.portfolio.stop_execution": "2082270b81458cc78c9c5b8754c6dfb6d19f890e793c877887460bb38c571418",
     "btc_predictor.portfolio.trim_execution": "100a6b8dc12f81505152be04859f73b0a72dc43356cab97f9195948dda392250",
@@ -680,10 +680,18 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "target.__func__",
         "vars(target)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_instance_state"): (
+        "getattr(value, '__dict__', {})",
+        "getattr(value, slot)",
+        "vars(klass)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_member_form"): (
         "held.__func__",
         "types.GetSetDescriptorType",
         "types.MemberDescriptorType",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_metadata_form"): (
+        "vars(value)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_module_form"): (
         "sys.modules.get(name)",
@@ -709,13 +717,26 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_drift", "_runtime_state"): (
         "sys.modules",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_schema_attribute"): (
+        "vars(type(item))",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_schema_item_form"): (
+        "vars(item)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_default"): (
         "getattr(value, option)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_form"): (
         "vars(value)",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_memo"): (
+        "vars(klass)",
+        "vars(klass)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "_sqlalchemy_type"): (
+        "vars(value)",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_text_form"): (
         "vars(value)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_typing_form"): (
@@ -759,12 +780,6 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_drift", "check_trace"): (
         "getattr(sys.modules.get(module), head, None)",
         "sys.modules.get(module)",
-    ),
-    ("btc_predictor.research.prospective_r1_drift", "column"): (
-        "getattr(item, part)",
-    ),
-    ("btc_predictor.research.prospective_r1_drift", "constraint"): (
-        "getattr(item, option, None)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "decimal_scope"): (
         "decimal.localcontext(frozen_context())",
@@ -1048,12 +1063,19 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
     r1_imports: dict[str, list[tuple[ast.ImportFrom, str, str]]] = {}
     machinery: dict[tuple[str, str], tuple[str, ...]] = {}
     bound_modules: dict[str, set[str]] = {}
+    import_bound: dict[str, set[str]] = {}  # NS2-3: every local name an import statement binds
     for name, tree in trees.items():
         owners: dict[str, str] = {}
         ours: dict[str, str] = {}
         from_r1: list[tuple[ast.ImportFrom, str, str]] = []
         imported_modules: set[str] = set()
+        bound_here: set[str] = set()
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                bound_here.update(
+                    (alias.asname or alias.name.split(".")[0]) if isinstance(node, ast.Import) else (alias.asname or alias.name)
+                    for alias in node.names
+                )
             if isinstance(node, ast.Import):
                 imported_modules.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
                 for alias in node.names:
@@ -1082,6 +1104,7 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
         r1_aliases[name] = ours
         r1_imports[name] = from_r1
         bound_modules[name] = imported_modules | set(owners) | set(ours)
+        import_bound[name] = bound_here
         machinery.update({site: tuple(expressions) for site, expressions in _scan_machinery(name, tree).items()})
         if module_imports(tree) != R1_IMPORTS.get(name):
             added = sorted(set(module_imports(tree)) - set(R1_IMPORTS.get(name, ())))
@@ -1095,15 +1118,17 @@ def scan_references(root: Path | None = None) -> dict[str, tuple[str, ...]]:
         for node, module, imported in r1_imports[name]:
             if imported in bound_modules[module]:
                 raise _unsupported(name, node, f"a module re-exported from {module} ({imported})")
-        modules_here = bound_modules[name]
+        # NS2-3: an assignment, augmented assignment or deletion whose target is rooted at any name an import
+        # binds (a module, or an object imported by name from one) refuses, at any depth of attribute or
+        # subscript; a machinery module's own writes are frozen sites (_scan_machinery)
+        written_roots = bound_modules[name] | import_bound[name]
         for node in ast.walk(tree):
             if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
                 root_node = node.value
                 while isinstance(root_node, (ast.Attribute, ast.Subscript)):
                     root_node = root_node.value
-                # a machinery module's own writes are frozen sites (_scan_machinery); any other module's refuse
-                if isinstance(root_node, ast.Name) and root_node.id in modules_here and root_node.id not in _MACHINERY_MODULES:
-                    raise _unsupported(name, node, f"a write into another module's state ({ast.unparse(node)})")
+                if isinstance(root_node, ast.Name) and root_node.id in written_roots and root_node.id not in _MACHINERY_MODULES:
+                    raise _unsupported(name, node, f"a write into imported state ({ast.unparse(node)})")
         used: set[int] = set()
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
@@ -1373,7 +1398,9 @@ VALUES_RULE = (
     "name resolve to; a function's globals are marked by whether they are its own module's namespace, and "
     "otherwise bound by every name its code reads. Every value whose form is chosen by its class is bound "
     "with its exact class, marked by identity (containers by exact type only); a SQLAlchemy object by its "
-    "exact class and full definition, its column types by every attribute and its event listeners; a typing "
+    "exact class and every attribute it holds (column types, conditional DDL rules, dialect options, event "
+    "listeners; SQLAlchemy's caches filled from bound state left out, each derived view agreeing with its "
+    "source); a path as in the tree, absolute or relative; a typing "
     "construct by its origin and arguments, a type alias by its value; an imported module as the very module "
     "loaded under its name. Values are "
     "read in a typed canonical form, "
@@ -1397,69 +1424,243 @@ _DATACLASS_SENTINELS = frozenset({"_HAS_DEFAULT_FACTORY_CLASS", "_KW_ONLY_TYPE",
 _CLASS_BOOKKEEPING = frozenset({"_abc_impl"})
 
 
-def _sqlalchemy_form(value: Any, root: Path, depth: int) -> Any | None:
-    """A SQLAlchemy schema object by its material definition (NR1-1), or ``None`` for another object.
+# the SQLAlchemy schema objects bound by every attribute they hold (NS2-2)
+_SCHEMA_ITEMS = (
+    "Table", "Column", "CheckConstraint", "PrimaryKeyConstraint", "UniqueConstraint", "ForeignKeyConstraint", "Index",
+    "ForeignKey",
+)
+_OMIT = object()  # an attribute left out of a form, by a stated rule
+# SQLAlchemy's memoizing descriptors: an instance attribute shadowing one is a cache it fills from bound state as
+# the object is used (a label, a comparator), and its record of them, _memoized_keys, too
+_SQLALCHEMY_MEMOS = frozenset({"memoized_attribute", "_memoized_property", "memoized_property", "ro_memoized_property",
+                               "memoized_instancemethod"})
 
-    Every object, and every column type, default, constraint, index and event listener in it, is bound by its
-    exact class, marked by its identity, and its state; a column type by every attribute, never by its repr
-    (NR7-1). Another SQLAlchemy object refuses.
+
+def _sqlalchemy_form(value: Any, root: Path, depth: int) -> Any | None:
+    """A SQLAlchemy object by its material definition (NR1-1), or ``None`` for another object.
+
+    A schema object (table, column, constraint, index, foreign key) is bound by every attribute it holds,
+    each by its exact class and its state (NS2-2): a column type by every attribute (NR7-1), the conditional
+    DDL rules, the dialect options, the event listeners. Only the global creation counter is left out, the
+    order it gives being bound instead, and the caches SQLAlchemy fills from bound state, each of which must
+    agree with its source. Another SQLAlchemy object refuses.
     """
 
     kind = type(value)
     if not kind.__module__.startswith("sqlalchemy"):
         return None
-
-    def form(item: Any) -> Any:
-        return _canonical_value(item, root, depth + 1)
-
-    def column(item: Any) -> Any:
-        keys = sorted([str(key.target_fullname), key.ondelete, key.onupdate] for key in item.foreign_keys)
-        return [
-            "sqlalchemy.Column", _kind(item), str(item.name), str(item.key), _sqlalchemy_type(item.type, root, depth + 1),
-            bool(item.nullable), bool(item.primary_key), str(item.autoincrement), item.comment, keys,
-            [_sqlalchemy_default(getattr(item, part), root, depth + 1) for part in ("default", "server_default", "onupdate", "server_onupdate")],
-            [item.index, item.unique, item.doc, item.system, item.is_literal],
-            _sqlalchemy_default(item.computed, root, depth + 1), _sqlalchemy_default(item.identity, root, depth + 1),
-            _dispatch_form(item.dispatch, item, root, depth + 1),
-        ]
-
-    def constraint(item: Any) -> Any:
-        text = getattr(item, "sqltext", None)
-        columns = sorted(str(name) for name in item.columns.keys()) if hasattr(item, "columns") else []
-        targets = sorted([str(element.target_fullname)] for element in getattr(item, "elements", ()))
-        options = [getattr(item, option, None) for option in ("ondelete", "onupdate", "match", "deferrable", "initially")]
-        return [_kind(item), None if item.name is None else str(item.name), None if text is None else str(text), columns, targets, options]
-
-    def index(item: Any) -> Any:
-        return [_kind(item), str(item.name), sorted(str(c.name) for c in item.columns), [str(e) for e in item.expressions], bool(item.unique)]
-
-    # by exact class: some SQLAlchemy objects answer any attribute (func), so no duck typing
-    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Table":
-        return [
-            "sqlalchemy.Table", _kind(value), str(value.name), None if value.schema is None else str(value.schema), str(value.key),
-            str(value.fullname), value.comment, bool(value.implicit_returning), [str(prefix) for prefix in value._prefixes],
-            [column(item) for item in value.columns],
-            sorted((constraint(item) for item in value.constraints), key=_canonical_text),
-            sorted((index(item) for item in value.indexes), key=_canonical_text),
-            _dispatch_form(value.dispatch, value, root, depth + 1),
-        ]
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ in _SCHEMA_ITEMS:
+        return _schema_item_form(value, root, depth)
     if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "MetaData":
-        tables = sorted([str(name), form(table)] for name, table in value.tables.items())  # each table in full
-        return ["sqlalchemy.MetaData", _kind(value), value.schema, form(dict(value.naming_convention)), tables,
-                _dispatch_form(value.dispatch, value, root, depth + 1)]
-    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ == "Column":
-        return column(value)
+        return _metadata_form(value, root, depth)
     if kind.__module__.startswith("sqlalchemy.sql.sqltypes") or kind.__module__.startswith("sqlalchemy.types"):
         return _sqlalchemy_type(value, root, depth)
     if kind.__module__ == "sqlalchemy.orm.decl_api" and kind.__name__ == "registry":
         # a declarative registry, by its metadata and the classes it maps, each marked by its identity
         mapped = sorted([f"{m.class_.__module__}.{m.class_.__qualname__}", _identity(m.class_)] for m in value.mappers)
-        return ["sqlalchemy.registry", _kind(value), form(value.metadata), mapped]
+        return ["sqlalchemy.registry", _kind(value), _canonical_value(value.metadata, root, depth + 1), mapped]
     if kind.__module__ == "sqlalchemy.sql.functions" and kind.__name__ == "_FunctionGenerator":
-        return ["sqlalchemy.func", _kind(value), form(dict(vars(value)))]  # NR3-2: its names and options
+        return ["sqlalchemy.func", _kind(value), _canonical_value(dict(vars(value)), root, depth + 1)]  # NR3-2
     if kind.__module__ == "sqlalchemy.sql.elements" and kind.__name__ == "TextClause":
-        return ["sqlalchemy.text", _kind(value), str(value)]
+        return _text_form(value, root, depth)
     raise DriftRefused(VALUES_CHANGED, f"the SQLAlchemy object {kind.__qualname__} has no canonical form")
+
+
+def _schema_kind(value: Any) -> str | None:
+    kind = type(value)
+    if kind.__module__ == "sqlalchemy.sql.schema" and kind.__name__ in (*_SCHEMA_ITEMS, "MetaData"):
+        return kind.__name__
+    return None
+
+
+def _schema_pointer(value: Any) -> Any:
+    """A schema object another one refers to, by its exact class and its name, never in full (no cycles)."""
+
+    kind = _schema_kind(value)
+    if kind == "Table":
+        return ["-> table", _kind(value), str(value.fullname)]
+    if kind == "Column":
+        table = getattr(value, "table", None)
+        return ["-> column", _kind(value), None if table is None else str(table.fullname), str(value.key)]
+    if kind == "MetaData":
+        return ["-> metadata", _kind(value), sorted(str(name) for name in value.tables)]
+    if kind is not None:
+        name = getattr(value, "name", None)
+        return ["-> " + kind, _kind(value), None if name is None else str(name)]
+    raise DriftRefused(VALUES_CHANGED, f"the SQLAlchemy reference {type(value).__qualname__} has no canonical form")
+
+
+def _schema_sequence(items: Any, root: Path, depth: int) -> Any:
+    """Column arguments and expressions, in order: a name as text, a column by its pointer, an expression as SQL."""
+
+    out = []
+    for item in items:
+        if isinstance(item, str) and type(item) is str:
+            out.append(["str", item])
+        elif _schema_kind(item) is not None:
+            out.append(_schema_pointer(item))
+        else:
+            out.append(["expression", _kind(item), str(item)])
+    return out
+
+
+def _schema_item_form(item: Any, root: Path, depth: int) -> Any:
+    """A schema object by every attribute it holds, by the rules of _schema_attribute (NS2-2)."""
+
+    if depth > _VALUE_DEPTH:
+        raise DriftRefused(VALUES_CHANGED, "a schema object nests too deeply to be bound exactly")
+    state = []
+    for attribute, held in sorted(vars(item).items()):
+        form = _schema_attribute(item, attribute, held, root, depth + 1)
+        if form is not _OMIT:
+            state.append([attribute, form])
+    return ["sqlalchemy.schema", _kind(item), state]
+
+
+def _agrees(item: Any, attribute: str, agreed: bool) -> Any:
+    if not agreed:
+        raise DriftRefused(VALUES_CHANGED, f"the {type(item).__qualname__} cache {attribute} disagrees with its source")
+    return _OMIT
+
+
+def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: int) -> Any:
+    """One attribute of a schema object, in full, by pointer, or left out by a stated rule."""
+
+    kind = _schema_kind(item)
+    full = functools.partial(_schema_item_form, root=root, depth=depth + 1)
+    if attribute == "dispatch":
+        form = _dispatch_form(held, item, root, depth)
+        return _OMIT if form is None else form
+    if attribute == "_creation_order":
+        return _OMIT  # SQLAlchemy's process-wide counter; the order it gives is bound by the table (constraints)
+    if attribute == "type" and kind == "Column":
+        return _sqlalchemy_type(held, root, depth)
+    if attribute in ("default", "server_default", "onupdate", "server_onupdate", "computed", "identity"):
+        return _sqlalchemy_default(held, root, depth)
+    if attribute in ("table", "parent", "metadata", "constraint", "_table_column", "_sentinel_column"):
+        return None if held is None else _schema_pointer(held)  # a back-reference, by pointer
+    if attribute == "_columns":
+        if kind == "Table":  # the table's columns, in order and in full, each attached to this very table
+            for column in held:
+                if column.table is not item:
+                    raise DriftRefused(VALUES_CHANGED, f"the column {column.key} is not attached to its table")
+            return [full(column) for column in held]
+        return _schema_sequence(held, root, depth)
+    if attribute == "c" and kind == "Table":
+        return _agrees(item, attribute, getattr(held, "_parent", None) is item._columns)  # a view of _columns
+    if attribute == "constraints" and kind == "Table":
+        for constraint in held:
+            if constraint.parent is not item:
+                raise DriftRefused(VALUES_CHANGED, f"the constraint {constraint.name} is not attached to its table")
+        return [full(constraint) for constraint in sorted(held, key=lambda constraint: constraint._creation_order)]
+    if attribute == "primary_key" and kind == "Table":
+        return _agrees(item, attribute, held in item.constraints)  # the primary key, bound among the constraints
+    if attribute == "foreign_keys" and kind == "Table":
+        derived = {key for column in item.columns for key in column.foreign_keys}
+        return _agrees(item, attribute, held == derived)  # the columns' foreign keys, bound with each column
+    if attribute == "indexes" and kind == "Table":
+        for index in held:
+            if index.table is not item:
+                raise DriftRefused(VALUES_CHANGED, f"the index {index.name} is not attached to its table")
+        return sorted((full(index) for index in held), key=_canonical_text)
+    if attribute in ("constraints", "foreign_keys") and kind == "Column":
+        for related in held:
+            if attribute == "foreign_keys" and related.parent is not item:
+                raise DriftRefused(VALUES_CHANGED, f"the foreign key {related._colspec} is not attached to its column")
+        return sorted((full(related) for related in held), key=_canonical_text)
+    if attribute == "elements" and kind == "ForeignKeyConstraint":
+        for element in held:
+            if element.constraint is not item:
+                raise DriftRefused(VALUES_CHANGED, f"the foreign key {element._colspec} is not attached to its constraint")
+        return [full(element) for element in held]
+    if attribute in ("_pending_colargs", "_table_bound_expressions", "expressions"):
+        return _schema_sequence(held, root, depth)
+    if attribute == "sqltext":
+        return _text_form(held, root, depth)
+    if attribute == "dialect_options":
+        # SQLAlchemy fills this per dialect as it is read; the options set are its non-default values, and with
+        # none set it is the lazy default, left out as an empty info is
+        options = dict(item.dialect_kwargs)
+        return _OMIT if not options else _canonical_value(options, root, depth)
+    if attribute in ("_proxies", "base_columns", "proxy_set") and kind == "Column":
+        expected = [] if attribute == "_proxies" else frozenset({item})
+        return _agrees(item, attribute, held == expected)  # a table column proxies only itself
+    if attribute == "column" and kind == "ForeignKey":
+        # resolved from the bound column spec: it must be the very column the spec names
+        table = getattr(held, "table", None)
+        agreed = table is not None and f"{table.fullname}.{held.key}" == item.target_fullname and table.c.get(held.key) is held
+        return _agrees(item, attribute, agreed)
+    if attribute == "_column_tokens" and kind == "ForeignKey":
+        source = vars(type(item)).get("_column_tokens")
+        return _agrees(item, attribute, source is not None and source.fget(item) == held)
+    if attribute == "columns" and kind in ("CheckConstraint", "PrimaryKeyConstraint", "UniqueConstraint", "ForeignKeyConstraint", "Index"):
+        return _agrees(item, attribute, getattr(held, "_parent", None) is item._columns)  # a view of _columns
+    if attribute == "_create_rule":
+        return None if held is None else _reference_form(held, root, depth)  # NS2-2: whether its DDL is emitted
+    if attribute == "_ddl_if":
+        return None if held is None else ["ddl if", _canonical_value(held.dialect, root, depth),
+                                          None if held.callable_ is None else _reference_form(held.callable_, root, depth),
+                                          _canonical_value(held.state, root, depth)]
+    if attribute == "info":
+        return _OMIT if held == {} else _canonical_value(held, root, depth)  # empty: SQLAlchemy's lazy default
+    if attribute == "_extra_dependencies":
+        return sorted((_schema_pointer(table) for table in held), key=_canonical_text)
+    if attribute == "_memoized_keys" or _sqlalchemy_memo(type(item), attribute):
+        return _OMIT  # a cache SQLAlchemy fills from bound state as the object is used, and its record of them
+    return _canonical_value(held, root, depth)
+
+
+def _sqlalchemy_memo(kind: type, attribute: str) -> bool:
+    """Whether the class's attribute is one of SQLAlchemy's memoizing descriptors."""
+
+    for klass in kind.__mro__:
+        if attribute in vars(klass):
+            static = type(vars(klass)[attribute])
+            return static.__module__.startswith("sqlalchemy.util") and static.__name__ in _SQLALCHEMY_MEMOS
+    return False
+
+
+def _metadata_form(value: Any, root: Path, depth: int) -> Any:
+    """A metadata object by every attribute: each table in full, and the foreign keys still pending resolution."""
+
+    state = []
+    for attribute, held in sorted(vars(value).items()):
+        if attribute == "tables":
+            form = sorted([str(name), _canonical_value(table, root, depth + 1)] for name, table in held.items())
+        elif attribute == "dispatch":
+            form = _dispatch_form(held, value, root, depth + 1)
+            if form is None:
+                continue
+        elif attribute == "_fk_memos":
+            form = sorted(
+                [_canonical_value(key, root, depth + 1), [_schema_pointer(fk) for fk in keys]] for key, keys in held.items()
+            )
+        else:
+            form = _canonical_value(held, root, depth + 1)
+        state.append([attribute, form])
+    return ["sqlalchemy.MetaData", _kind(value), state]
+
+
+def _text_form(value: Any, root: Path, depth: int) -> Any:
+    """A SQL text clause by its exact class, its text, its bound parameters, its options and what it was cloned from."""
+
+    kind = type(value)
+    if not (kind.__module__ == "sqlalchemy.sql.elements" and kind.__name__ == "TextClause"):
+        raise DriftRefused(VALUES_CHANGED, f"the SQL text {kind.__qualname__} has no canonical form")
+    if depth > _VALUE_DEPTH:
+        raise DriftRefused(VALUES_CHANGED, "a SQL text nests too deeply to be bound exactly")
+    state = []
+    for attribute, held in sorted(vars(value).items()):
+        if attribute == "_is_clone_of":
+            form = None if held is None else _text_form(held, root, depth + 1)
+        elif attribute == "_bindparams":
+            form = sorted([str(key), _kind(parameter), repr(parameter.value), repr(parameter.type)] for key, parameter in held.items())
+        elif attribute == "_propagate_attrs":
+            form = _canonical_value(dict(held), root, depth + 1)
+        else:
+            form = _canonical_value(held, root, depth + 1)
+        state.append([attribute, form])
+    return ["sqlalchemy.text", _kind(value), state]
 
 
 def _sqlalchemy_type(value: Any, root: Path, depth: int) -> Any:
@@ -1468,10 +1669,13 @@ def _sqlalchemy_type(value: Any, root: Path, depth: int) -> Any:
     kind = type(value)
     if not (kind.__module__.startswith("sqlalchemy.sql.sqltypes") or kind.__module__.startswith("sqlalchemy.types")):
         raise DriftRefused(VALUES_CHANGED, f"the column type {kind.__module__}.{kind.__qualname__} is not a SQLAlchemy type")
-    state = [
-        [name, _dispatch_form(held, value, root, depth + 1) if name == "dispatch" else _canonical_value(held, root, depth + 1)]
-        for name, held in sorted(vars(value).items())
-    ]
+    state = []
+    for name, held in sorted(vars(value).items()):
+        if name == "_memoized_keys" or _sqlalchemy_memo(kind, name):
+            continue  # a cache filled as the type is used
+        form = _dispatch_form(held, value, root, depth + 1) if name == "dispatch" else _canonical_value(held, root, depth + 1)
+        if form is not None or name != "dispatch":
+            state.append([name, form])
     return ["sqlalchemy.type", _kind(value), state]
 
 
@@ -1509,6 +1713,8 @@ def _dispatch_form(dispatch: Any, owner: Any, root: Path, depth: int) -> Any:
         listeners = [_listener_form(listener, root, depth + 1) for listener in getattr(dispatch, event)]
         if listeners:
             events.append([event, listeners])
+    if not events:
+        return None  # no listener on any event: SQLAlchemy's lazily made default, left out as an empty info is
     return ["sqlalchemy.dispatch", f"{kind.__module__}.{kind.__qualname__}", events]
 
 
@@ -1728,10 +1934,13 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
             return ["enum", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), value.name, _canonical_value(value.value, root, depth + 1)]
     if isinstance(value, (str, int, float, bytes)):  # a subclass, by its type and its plain value (quoted_name)
         plain = (str, int, float, bytes)[[isinstance(value, base) for base in (str, int, float, bytes)].index(True)]
-        return ["subclass", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), _canonical_value(plain(value), root, depth + 1)]
+        return ["subclass", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), _canonical_value(plain(value), root, depth + 1),
+                _instance_state(value, root, depth + 1)]
     if isinstance(value, os.PathLike):
         path = Path(os.fspath(value))
-        return ["path", _kind(value), str(path.relative_to(root)) if path.is_absolute() and path.is_relative_to(root) else str(path)]
+        if path.is_absolute() and path.is_relative_to(root):  # NS2-1: inside the tree, absolute, never a relative path
+            return ["path", _kind(value), "in tree", str(path.relative_to(root))]
+        return ["path", _kind(value), "absolute" if path.is_absolute() else "relative", str(path)]
     # NR7-1: containers by their exact type; a subclass, which may hold other state, has no form here
     if kind is tuple or kind is list:
         return [kind.__name__, [_canonical_value(item, root, depth + 1) for item in value]]
@@ -1788,6 +1997,28 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         return ["ellipsis"]
     # NR3-2: no value is bound by its type alone; one with no canonical form refuses until it has one
     raise DriftRefused(VALUES_CHANGED, f"a value of type {kind.__module__}.{kind.__qualname__} has no canonical form")
+
+
+def _instance_state(value: Any, root: Path, depth: int) -> Any:
+    """Everything an instance holds besides its plain value: its attributes and its set slots (NS2-2, a
+    ``quoted_name``'s quoting). A slot SQLAlchemy fills as a memo of a method (``lower``, ``upper``) is left out."""
+
+    kind = type(value)
+    state = [[name, _canonical_value(held, root, depth + 1)] for name, held in sorted(getattr(value, "__dict__", {}).items())]
+    slots = []
+    for klass in kind.__mro__:
+        declared = vars(klass).get("__slots__", ())
+        slots.extend([declared] if isinstance(declared, str) else declared)
+    for slot in sorted(set(slots) - {"__dict__", "__weakref__"}):
+        if f"_memoized_method_{slot}" in dir(kind) or f"_memoized_attr_{slot}" in dir(kind):
+            continue
+        try:
+            held = getattr(value, slot)
+        except AttributeError:
+            state.append([slot, ["unset"]])
+            continue
+        state.append([slot, _canonical_value(held, root, depth + 1)])
+    return state
 
 
 def _module_form(module: types.ModuleType) -> Any:
