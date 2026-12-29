@@ -2143,7 +2143,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     questions): a function's globals, a dataclass instance's class identity,
     and the identity census. The fixes are `56f7cde`: globals and class
     identities marked, and resolution through descriptors. There are 156
-    stage-4b tests, and 662 passed. **Next:** re-review 7.
+    stage-4b tests, and 662 passed. Re-review 7 was stopped by a service
+    content flag, and its session cannot be resumed. Its log found NR7-1 (P1),
+    a column type bound by its repr. The fixes are `a57424c`: every form chosen
+    by class now carries its exact class, and SQLAlchemy, typing, container
+    and module values are bound in full. There are 161 stage-4b tests, and
+    667 passed. **Next:** re-review 8, in a fresh Codex session.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
