@@ -2176,7 +2176,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     the package path checked. There are 178 stage-4b tests, and 684 passed.
     Re-review 13 FAILED (NS2R1R5-1 P2, NS2R1R5-2 P3; no owner questions): a
     function's metadata copied before binding, and the package-path entry
-    class. **Next:** the fixes.
+    class. The fixes are `fd86671`: metadata read as it is, and text path
+    entries. There are 179 stage-4b tests, and 685 passed. **Next:**
+    re-review 14.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
