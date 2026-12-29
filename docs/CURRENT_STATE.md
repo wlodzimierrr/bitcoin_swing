@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-28
+- **Last updated:** 2026-12-29
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -2141,7 +2141,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     reference marked by its identity. There are 154 stage-4b tests, and 660
     passed. Re-review 6 FAILED (NR6-1..NR6-2 P1, NR6-3 P3; no owner
     questions): a function's globals, a dataclass instance's class identity,
-    and the identity census. **Next:** the fixes, then re-review 7.
+    and the identity census. The fixes are `56f7cde`: globals and class
+    identities marked, and resolution through descriptors. There are 156
+    stage-4b tests, and 662 passed. **Next:** re-review 7.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
