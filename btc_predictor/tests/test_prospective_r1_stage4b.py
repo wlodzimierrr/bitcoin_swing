@@ -1797,6 +1797,55 @@ def test_a_foreign_key_resolved_outside_its_metadata_refuses(monkeypatch) -> Non
     assert "column disagrees with its source" in info.detail
 
 
+def test_a_class_s_and_a_function_s_public_attributes_are_bound(monkeypatch) -> None:
+    import functools
+
+    from btc_predictor.data import derivatives
+    from btc_predictor.quant import arrays
+
+    # NS2R1R4-1: a class's simple name, which R1's SQL projection contract records
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert derivatives.FundingRate.__name__ == "FundingRate"
+    derivatives.FundingRate.__name__ = "ReviewFundingRate"  # a type's name cannot be deleted: restored by hand
+    try:
+        info = _refused(D.VALUES_CHANGED, D.check_values)
+        assert "btc_predictor.data.derivatives" in info.detail
+    finally:
+        derivatives.FundingRate.__name__ = "FundingRate"
+    monkeypatch.undo()
+    # NS2R1R4-2: a function's annotations, docstring, simple name and attribute dict
+    for part, changed in (("__annotations__", {**arrays.as_float64_array.__annotations__, "return": "int"}),
+                          ("__doc__", "another docstring"), ("__name__", "another_name")):
+        monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+        monkeypatch.setattr(arrays.as_float64_array, part, changed)
+        info = _refused(D.VALUES_CHANGED, D.check_values)
+        assert "btc_predictor.quant.arrays" in info.detail, part
+        monkeypatch.undo()
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(arrays.as_float64_array, "an_attribute", 1, raising=False)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.arrays" in info.detail
+    monkeypatch.undo()
+    # a cached property's attribute name, and a property's docstring
+    def getter(self):
+        return 1
+
+    first, second = functools.cached_property(getter), functools.cached_property(getter)
+    first.__set_name__(object, "one")
+    second.__set_name__(object, "two")
+    assert D._member_form(first, object, ROOT, 0) != D._member_form(second, object, ROOT, 0)
+    assert D._member_form(property(getter, doc="a"), object, ROOT, 0) != D._member_form(property(getter, doc="b"), object, ROOT, 0)
+
+
+def test_a_package_path_must_be_its_own_directory(monkeypatch) -> None:
+    from btc_predictor import quant
+
+    # NS2R1R4-3: a package's __path__, checked rather than only claimed
+    monkeypatch.setitem(vars(quant), "__path__", [*quant.__path__, str(ROOT)])
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "package path is not its own directory" in info.detail
+
+
 def test_a_dtype_is_bound_by_its_metadata_too(monkeypatch) -> None:
     import numpy as np
 
@@ -1918,9 +1967,9 @@ def test_the_closure_values_census_is_exactly_the_recorded_one() -> None:
 
 
 CLOSURE_CENSUS = {
-    "class derived": 127, "class interpreter": 1195, "class named": 21286, "descriptor own True": 736,
-    "dispatch with listeners": 793, "function local/home": 352, "function named/foreign": 352,
-    "function named/home": 5947, "function unnamed/home": 3, "module loaded": 442, "schema CheckConstraint": 430,
+    "class derived": 127, "class interpreter": 1195, "class named": 22136, "descriptor own True": 736,
+    "dispatch with listeners": 793, "function local/home": 702, "function named/foreign": 352,
+    "function named/home": 5947, "function unnamed/home": 5, "module loaded": 442, "schema CheckConstraint": 430,
     "schema Column": 1472, "schema ForeignKey": 170, "schema ForeignKeyConstraint": 85, "schema Index": 136,
     "schema PrimaryKeyConstraint": 104, "schema Table": 104, "schema UniqueConstraint": 30, "special form named": 66,
     "type alias named": 137, "ufunc scipy.special": 2,
