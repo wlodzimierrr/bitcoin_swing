@@ -1851,6 +1851,45 @@ def test_a_package_path_must_be_its_own_directory(monkeypatch) -> None:
     assert "package path is not its own directory" in info.detail
 
 
+def test_a_name_of_another_text_class_refuses(monkeypatch) -> None:
+    from btc_predictor.data import derivatives
+    from btc_predictor.quant import arrays
+
+    # NS2R1R6-1: the same text, of a string subclass, in a class's and a function's names
+    class Text(str):
+        pass
+
+    derivatives.FundingRate.__name__ = Text("FundingRate")  # a type's name cannot be deleted: restored by hand
+    try:
+        info = _refused(D.VALUES_CHANGED, D.values_manifest)
+        assert "text of another class" in info.detail
+    finally:
+        derivatives.FundingRate.__name__ = "FundingRate"
+    for part in ("__name__", "__qualname__"):
+        monkeypatch.setattr(arrays.as_float64_array, part, Text(getattr(arrays.as_float64_array, part)))
+        info = _refused(D.VALUES_CHANGED, D.values_manifest)
+        assert "text of another class" in info.detail, part
+        monkeypatch.undo()
+    monkeypatch.setitem(vars(arrays), Text("an_attribute"), 1)
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "text of another class" in info.detail
+
+
+def test_a_package_path_present_exactly_for_a_package(monkeypatch) -> None:
+    from btc_predictor import quant
+    from btc_predictor.quant import arrays
+
+    # NS2R1R6-2: a package's path removed while its spec still names search locations, and a module made
+    # to look like a package
+    monkeypatch.delitem(vars(quant), "__path__")
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "package path disagrees with its spec" in info.detail
+    monkeypatch.undo()
+    monkeypatch.setitem(vars(arrays), "__path__", [str(Path(arrays.__file__).parent)])
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "package path disagrees with its spec" in info.detail
+
+
 def test_a_function_s_metadata_is_read_as_it_is(monkeypatch) -> None:
     from btc_predictor.quant import arrays, rolling
 

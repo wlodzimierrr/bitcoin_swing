@@ -633,6 +633,7 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.modules['builtins']",
         "vars(module)",
         "vars(module)",
+        "vars(module)",
         "vars(sys.modules['builtins'])",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_check_launch_command"): (
@@ -642,6 +643,7 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "sys.pycache_prefix",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_class_form"): (
+        "vars(cls)",
         "vars(cls)",
         "vars(cls)",
     ),
@@ -672,6 +674,9 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "importlib.metadata.PackageNotFoundError",
         "importlib.metadata.distribution(name)",
         "sys.modules.items()",
+    ),
+    ("btc_predictor.research.prospective_r1_drift", "_exact_names"): (
+        "getattr(value, part, None)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "_fileless_admitted"): (
         "getattr(module, '__loader__', None)",
@@ -816,6 +821,9 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_drift", "module_values"): (
         "sys.modules.get(value.__name__)",
         "types.FunctionType",
+        "vars(module)",
+        "vars(module)",
+        "vars(module)",
         "vars(module)",
     ),
     ("btc_predictor.research.prospective_r1_drift", "profile"): (
@@ -1420,7 +1428,9 @@ VALUES_RULE = (
     "its name; aside are a package's record of a loaded submodule, which follows import order, and the "
     "import system's records, which follow where the tree is: __file__ and __spec__, bound by the loaded-tree "
     "check, __builtins__ checked as the interpreter's, __loader__ as the spec's, __path__ as the package's own "
-    "directory of text entries, and __cached__, which no load reads, since the launch reads no bytecode; every "
+    "directory of text entries, present exactly when its spec makes it a package and naming the spec's search "
+    "locations, and __cached__, which no load reads, since the launch reads no bytecode; every name written as "
+    "text into a form (module, class, function, member, field, attribute and code names) as exact text; every "
     "public attribute read as it is, never copied first, so a container of another class refuses; every function by "
     "its whole code (constants, nested code, names and exception table), its defaults, its closure cells, "
     "its globals, marked as its own module's namespace or else bound by every name its code reads, its "
@@ -1834,6 +1844,7 @@ def _code_form(code: types.CodeType, root: Path, depth: int) -> Any:
 
     if depth > _VALUE_DEPTH:
         raise DriftRefused(VALUES_CHANGED, "code nests too deeply to be bound exactly")
+    _exact_text(code.co_name, code.co_qualname, *code.co_names, *code.co_varnames, *code.co_freevars, *code.co_cellvars)
     constants = [
         _code_form(constant, root, depth + 1) if isinstance(constant, types.CodeType) else _canonical_value(constant, root, depth + 1)
         for constant in code.co_consts
@@ -1859,6 +1870,7 @@ def _reference_form(value: Any, root: Path | None = None, depth: int = 0) -> Any
     root = root or package_root()
     if depth > _VALUE_DEPTH:
         raise DriftRefused(VALUES_CHANGED, "a reference nests too deeply to be bound exactly")
+    _exact_names(value)  # NS2R1R6-1
     name = f"{getattr(value, '__module__', None)}.{getattr(value, '__qualname__', getattr(value, '__name__', '?'))}"
     path = _REFERENCE_PATH.get()
     if id(value) in path:
@@ -1969,11 +1981,30 @@ _INTERPRETER_TYPES = frozenset((
 ))
 
 
+def _exact_names(value: Any) -> None:
+    """NS2R1R6-1: a module's, class's or function's names are written into the forms as text, so each must be
+    text of the exact class; a name of another class refuses, never written as the same text."""
+
+    for part in ("__module__", "__qualname__", "__name__"):
+        held = getattr(value, part, None)
+        if held is not None and type(held) is not str:
+            raise DriftRefused(VALUES_CHANGED, f"a {part} is text of another class ({type(held).__qualname__})")
+
+
+def _exact_text(*values: Any) -> None:
+    """Names read as plain text (class members, fields, module attributes, code names) must be exact text."""
+
+    for value in values:
+        if type(value) is not str:
+            raise DriftRefused(VALUES_CHANGED, f"a name is text of another class ({type(value).__qualname__})")
+
+
 def _kind(value: Any) -> list[str]:
     """An object's exact class, by its qualified name and its identity: a value whose form is chosen by its
     class's name, or by an ``isinstance`` test, is never bound as one of a class borrowing that name (NR7-1)."""
 
     kind = type(value)
+    _exact_names(kind)
     return [f"{kind.__module__}.{kind.__qualname__}", _identity(kind)]
 
 
@@ -2212,6 +2243,8 @@ def _class_form(cls: type, root: Path, depth: int = 0) -> Any:
 
     if depth > _VALUE_DEPTH:
         raise DriftRefused(VALUES_CHANGED, "a class nests too deeply to be bound exactly")
+    _exact_names(cls)  # NS2R1R6-1: its names, and its members' and fields' names, as exact text
+    _exact_text(*vars(cls))
     members = [
         [member, _member_form(held, cls, root, depth)] for member, held in sorted(vars(cls).items()) if member not in _CLASS_BOOKKEEPING
     ]
@@ -2225,6 +2258,7 @@ def _class_form(cls: type, root: Path, depth: int = 0) -> Any:
         for field in dataclasses.fields(cls):
             default = ["missing"] if field.default is dataclasses.MISSING else _canonical_value(field.default, root, depth + 1)
             factory = None if field.default_factory is dataclasses.MISSING else _reference_form(field.default_factory, root, depth + 1)
+            _exact_text(field.name)
             fields.append([field.name, default, factory, field.init, field.compare, field.kw_only is True])
     bases = [[f"{base.__module__}.{base.__qualname__}", _identity(base)] for base in cls.__bases__]
     order = [[f"{klass.__module__}.{klass.__qualname__}", _identity(klass)] for klass in cls.__mro__]
@@ -2250,8 +2284,10 @@ def _check_import_record(module: Any, attribute: str, value: Any) -> None:
         raise DriftRefused(VALUES_CHANGED, f"{module.__name__}'s loader is not its spec's")
     if attribute == "__path__":  # NS2R1R4-3: a package's path is its own directory, the one its file is in
         file = vars(module).get("__file__")
+        locations = getattr(vars(module).get("__spec__"), "submodule_search_locations", None) or []
         if (type(value) is not list or not isinstance(file, str) or any(type(entry) is not str for entry in value)  # NS2R1R5-2
-                or [Path(entry).resolve() for entry in value] != [Path(file).resolve().parent]):
+                or [Path(entry).resolve() for entry in value] != [Path(file).resolve().parent]
+                or [Path(entry).resolve() for entry in value] != [Path(entry).resolve() for entry in locations]):
             raise DriftRefused(VALUES_CHANGED, f"{module.__name__}'s package path is not its own directory")
 
 
@@ -2260,6 +2296,12 @@ def module_values(module: Any, root: Path | None = None) -> list[Any]:
 
     root = root or package_root()
     name = module.__name__
+    _exact_names(module)
+    _exact_text(*vars(module))  # NS2R1R6-1: every attribute name as exact text
+    # NS2R1R6-2: a module holds a package path exactly when its spec makes it a package
+    locations = getattr(vars(module).get("__spec__"), "submodule_search_locations", None)
+    if (locations is not None) != ("__path__" in vars(module)):
+        raise DriftRefused(VALUES_CHANGED, f"{name}'s package path disagrees with its spec")
     entries: list[Any] = []
     for attribute, value in sorted(vars(module).items()):
         if attribute in _IMPORT_RECORDS:  # NS2R1R3-2: bound by the loaded-tree and process checks instead
