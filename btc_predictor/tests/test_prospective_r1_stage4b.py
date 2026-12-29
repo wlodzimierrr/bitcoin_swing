@@ -1673,65 +1673,118 @@ def test_a_schema_object_is_bound_by_every_attribute(monkeypatch) -> None:
     assert "disagrees with its source" in info.detail
 
 
-def test_using_the_closure_tables_leaves_their_values_unchanged() -> None:
-    # NS2-2: SQLAlchemy fills caches on schema objects as they are used; they are left out, and every view it
-    # derives must agree with its source, so compiling DDL and statements changes no digest
-    import sqlalchemy
-    from sqlalchemy.dialects import postgresql, sqlite
-    from sqlalchemy.schema import CreateIndex, CreateTable
+def test_a_table_used_before_the_check_and_its_caches_refuse() -> None:
+    # NS2R1-1: a cache SQLAlchemy fills as a table is used is bound by its presence. In a fresh process the
+    # frozen digests hold; once a table is used before the check, they refuse, and so does a cache replaced in
+    # memory, since none is present when the launched process binds its values
+    result = _json_out(_python(
+        """
+        import importlib, json
+        import sqlalchemy
+        from sqlalchemy.dialects import sqlite
+        from btc_predictor.research import prospective_r1_drift as D
+        for name in D.CLOSURE_MODULES:
+            importlib.import_module(name)
+        fresh = D.values_manifest() == D.VALUES_SHA256
+        from btc_predictor.db import raw
+        column = raw.funding_rates.c.available_at
+        assert "comparator" not in vars(column)
+        str(sqlalchemy.select(raw.funding_rates).where(column <= sqlalchemy.literal(1)).compile(dialect=sqlite.dialect()))
+        used = D.values_manifest()
+        print(json.dumps({"fresh": fresh, "cached": "comparator" in vars(column),
+                          "changed": sorted(name for name in used if used[name] != D.VALUES_SHA256[name])}))
+        """,
+        cwd=ROOT,
+    ))
+    assert result["fresh"] is True and result["cached"] is True
+    assert "btc_predictor.db.raw" in result["changed"]
 
-    before = D.values_manifest()
-    tables = {id(value): value for name in D.CLOSURE_MODULES for value in vars(importlib.import_module(name)).values()
-              if type(value) is sqlalchemy.Table}
-    for dialect in (sqlite.dialect(), postgresql.dialect()):
-        for table in tables.values():
-            with contextlib.suppress(sqlalchemy.exc.NoReferencedTableError):
-                str(CreateTable(table).compile(dialect=dialect))
-            for index in table.indexes:
-                str(CreateIndex(index).compile(dialect=dialect))
-            columns = list(table.columns)
-            str(sqlalchemy.select(table).where(columns[0].is_not(None)).order_by(*table.primary_key.columns).compile(dialect=dialect))
-            str(sqlalchemy.insert(table).values({column.key: None for column in columns}).compile(dialect=dialect))
-            assert table.info == {} and all(column.info == {} for column in columns)
-    assert D.values_manifest() == before
+
+def test_a_column_collection_disagreeing_with_its_entries_refuses(monkeypatch) -> None:
+    from btc_predictor.db import raw
+
+    # NS2R1-2: the keyed lookup made to return another column, the order and the parent unchanged
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    collection = raw.funding_rates._columns
+    other = raw.funding_rates.c.observation_time
+    monkeypatch.setitem(collection._index, "available_at", ("available_at", other))
+    assert raw.funding_rates.c["available_at"] is other and raw.funding_rates.c._parent is collection
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "disagrees with its entries" in info.detail
+
+
+def test_dialect_options_are_bound_with_their_effective_defaults(monkeypatch) -> None:
+    from btc_predictor.db import raw
+
+    # NS2R1-3: a dialect's options read, then an effective default changed in memory
+    column = raw.funding_rates.c.funding_rate
+    column.dialect_options["sqlite"]  # SQLAlchemy creates the entry, with the dialect's defaults, on this read
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    defaults = column.dialect_options["sqlite"]._defaults
+    assert defaults["on_conflict_not_null"] is None
+    monkeypatch.setitem(defaults, "on_conflict_not_null", "FAIL")
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.db.raw" in info.detail
+
+
+def test_the_primary_key_reference_must_be_the_primary_key_constraint(monkeypatch) -> None:
+    from btc_predictor.db import raw
+
+    # NS2R1-4: another constraint of the same table in the primary-key reference
+    table = raw.funding_rates
+    check = next(item for item in table.constraints if type(item).__name__ == "CheckConstraint")
+    monkeypatch.setitem(vars(table), "primary_key", check)
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "primary_key disagrees with its source" in info.detail
 
 
 def test_the_closure_values_census_is_exactly_the_recorded_one() -> None:
-    # NS2-4: the census the record gives, counted over the serialized forms of every closure module
-    markers = {"named", "local", "unnamed", "interpreter", "derived"}
-    counts: dict[str, int] = {}
+    # NS2-4: the census the record gives, counted over the serialized forms of every closure module, in a
+    # fresh process as the launched process binds them
+    counts = _json_out(_python(
+        """
+        import importlib, json
+        from btc_predictor.research import prospective_r1_drift as D
+        markers = {"named", "local", "unnamed", "interpreter", "derived"}
+        counts = {}
 
-    def count(key: str) -> None:
-        counts[key] = counts.get(key, 0) + 1
+        def count(key):
+            counts[key] = counts.get(key, 0) + 1
 
-    def walk(form) -> None:
-        if not isinstance(form, list):
-            return
-        if len(form) == 2 and all(isinstance(part, str) for part in form) and form[1] in markers and "." in form[0]:
-            count("class " + form[1])
-        if form and isinstance(form[0], str):
-            tag = form[0]
-            if tag == "module" and len(form) == 4:
-                count("module " + form[2])
-            elif tag == "type alias":
-                count("type alias " + form[4])
-            elif tag == "special form":
-                count("special form " + form[3])
-            elif tag == "ufunc":
-                count("ufunc " + form[3])
-            elif tag == "descriptor":
-                count(f"descriptor own {form[3]}")
-            elif tag == "sqlalchemy.dispatch":
-                count("dispatch with listeners" if form[2] else "dispatch without")
-            elif tag == "sqlalchemy.schema":
-                count("schema " + form[1][0].rsplit(".", 1)[1])
-            elif tag == "reference" and len(form) > 2 and isinstance(form[2], list) and len(form[2]) == 2 and all(isinstance(p, str) for p in form[2]):
-                count("function " + "/".join(form[2]))
-        for part in form:
-            walk(part)
+        def walk(form):
+            if not isinstance(form, list):
+                return
+            if len(form) == 2 and all(isinstance(part, str) for part in form) and form[1] in markers and "." in form[0]:
+                count("class " + form[1])
+            if form and isinstance(form[0], str):
+                tag = form[0]
+                if tag == "module" and len(form) == 4:
+                    count("module " + form[2])
+                elif tag == "type alias":
+                    count("type alias " + form[4])
+                elif tag == "special form":
+                    count("special form " + form[3])
+                elif tag == "ufunc":
+                    count("ufunc " + form[3])
+                elif tag == "descriptor":
+                    count(f"descriptor own {form[3]}")
+                elif tag == "sqlalchemy.dispatch":
+                    count("dispatch with listeners")
+                elif tag == "sqlalchemy.schema":
+                    count("schema " + form[1][0].rsplit(".", 1)[1])
+                elif tag == "reference" and len(form) > 2 and isinstance(form[2], list) and len(form[2]) == 2 and all(isinstance(p, str) for p in form[2]):
+                    count("function " + "/".join(form[2]))
+                elif tag in ("cache filled", "dialect options"):
+                    count(tag)
+            for part in form:
+                walk(part)
 
-    for name in D.CLOSURE_MODULES:
-        walk(D.module_values(importlib.import_module(name)))
+        for name in D.CLOSURE_MODULES:
+            walk(D.module_values(importlib.import_module(name)))
+        print(json.dumps(counts))
+        """,
+        cwd=ROOT,
+    ))
     assert counts == CLOSURE_CENSUS
 
 

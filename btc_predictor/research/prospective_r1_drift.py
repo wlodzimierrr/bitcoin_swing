@@ -746,6 +746,10 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
         "vars(module)",
         "vars(sys.modules['typing'])",
     ),
+    ("btc_predictor.research.prospective_r1_drift", "_views"): (
+        "getattr(collection, part, None)",
+        "getattr(view, part, None)",
+    ),
     ("btc_predictor.research.prospective_r1_drift", "check_decimal"): (
         "getattr(module, attribute, None)",
         "sys.modules.get(module_name)",
@@ -1399,8 +1403,10 @@ VALUES_RULE = (
     "otherwise bound by every name its code reads. Every value whose form is chosen by its class is bound "
     "with its exact class, marked by identity (containers by exact type only); a SQLAlchemy object by its "
     "exact class and every attribute it holds (column types, conditional DDL rules, dialect options, event "
-    "listeners; SQLAlchemy's caches filled from bound state left out, each derived view agreeing with its "
-    "source); a path as in the tree, absolute or relative; a typing "
+    "listeners, dialect options with their effective defaults); a cache SQLAlchemy fills as an object is used "
+    "by its presence, so one filled before the check refuses; each cache filled as the tables are built, and "
+    "each column collection's structures, agreeing with their source; a path as in the tree, absolute or "
+    "relative; a typing "
     "construct by its origin and arguments, a type alias by its value; an imported module as the very module "
     "loaded under its name. Values are "
     "read in a typed canonical form, "
@@ -1540,6 +1546,7 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
     if attribute in ("table", "parent", "metadata", "constraint", "_table_column", "_sentinel_column"):
         return None if held is None else _schema_pointer(held)  # a back-reference, by pointer
     if attribute == "_columns":
+        _check_column_collection(item, held)  # NS2R1-2: its order, its keyed lookup, its set and its proxy index agree
         if kind == "Table":  # the table's columns, in order and in full, each attached to this very table
             for column in held:
                 if column.table is not item:
@@ -1547,14 +1554,16 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
             return [full(column) for column in held]
         return _schema_sequence(held, root, depth)
     if attribute == "c" and kind == "Table":
-        return _agrees(item, attribute, getattr(held, "_parent", None) is item._columns)  # a view of _columns
+        return _agrees(item, attribute, _views(held, item._columns))  # a read-only view of _columns, sharing its state
     if attribute == "constraints" and kind == "Table":
         for constraint in held:
             if constraint.parent is not item:
                 raise DriftRefused(VALUES_CHANGED, f"the constraint {constraint.name} is not attached to its table")
         return [full(constraint) for constraint in sorted(held, key=lambda constraint: constraint._creation_order)]
     if attribute == "primary_key" and kind == "Table":
-        return _agrees(item, attribute, held in item.constraints)  # the primary key, bound among the constraints
+        # NS2R1-4: the very primary-key constraint among the constraints, the only one, bound there
+        keys = [constraint for constraint in item.constraints if _schema_kind(constraint) == "PrimaryKeyConstraint"]
+        return _agrees(item, attribute, len(keys) == 1 and keys[0] is held)
     if attribute == "foreign_keys" and kind == "Table":
         derived = {key for column in item.columns for key in column.foreign_keys}
         return _agrees(item, attribute, held == derived)  # the columns' foreign keys, bound with each column
@@ -1578,10 +1587,7 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
     if attribute == "sqltext":
         return _text_form(held, root, depth)
     if attribute == "dialect_options":
-        # SQLAlchemy fills this per dialect as it is read; the options set are its non-default values, and with
-        # none set it is the lazy default, left out as an empty info is
-        options = dict(item.dialect_kwargs)
-        return _OMIT if not options else _canonical_value(options, root, depth)
+        return _dialect_options_form(held, root, depth)  # NS2R1-3: every dialect's set and effective default values
     if attribute in ("_proxies", "base_columns", "proxy_set") and kind == "Column":
         expected = [] if attribute == "_proxies" else frozenset({item})
         return _agrees(item, attribute, held == expected)  # a table column proxies only itself
@@ -1594,7 +1600,7 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
         source = vars(type(item)).get("_column_tokens")
         return _agrees(item, attribute, source is not None and source.fget(item) == held)
     if attribute == "columns" and kind in ("CheckConstraint", "PrimaryKeyConstraint", "UniqueConstraint", "ForeignKeyConstraint", "Index"):
-        return _agrees(item, attribute, getattr(held, "_parent", None) is item._columns)  # a view of _columns
+        return _agrees(item, attribute, _views(held, item._columns))  # a read-only view of _columns, sharing its state
     if attribute == "_create_rule":
         return None if held is None else _reference_form(held, root, depth)  # NS2-2: whether its DDL is emitted
     if attribute == "_ddl_if":
@@ -1605,9 +1611,66 @@ def _schema_attribute(item: Any, attribute: str, held: Any, root: Path, depth: i
         return _OMIT if held == {} else _canonical_value(held, root, depth)  # empty: SQLAlchemy's lazy default
     if attribute == "_extra_dependencies":
         return sorted((_schema_pointer(table) for table in held), key=_canonical_text)
-    if attribute == "_memoized_keys" or _sqlalchemy_memo(type(item), attribute):
-        return _OMIT  # a cache SQLAlchemy fills from bound state as the object is used, and its record of them
+    if _sqlalchemy_memo(type(item), attribute):
+        # NS2R1-1: a cache SQLAlchemy fills as the object is used, bound by its presence. The launched process
+        # binds the values before anything uses a table, so a cache filled before the check refuses; one filled
+        # while the tables are built is handled above, each agreeing with its source
+        return ["cache filled"]
     return _canonical_value(held, root, depth)
+
+
+def _views(view: Any, collection: Any) -> bool:
+    """Whether a read-only column collection views this very collection and shares its every structure."""
+
+    return getattr(view, "_parent", None) is collection and all(
+        getattr(view, part, None) is getattr(collection, part, None) for part in ("_collection", "_index", "_colset", "_proxy_index")
+    )
+
+
+def _check_column_collection(owner: Any, collection: Any) -> None:
+    """A column collection's ordered entries, keyed lookup, column set and proxy index must agree (NS2R1-2)."""
+
+    kind = type(collection)
+    if not (kind.__module__ == "sqlalchemy.sql.base" and kind.__name__ == "DedupeColumnCollection"):
+        raise DriftRefused(VALUES_CHANGED, f"the {type(owner).__qualname__} column collection {kind.__qualname__} is not SQLAlchemy's")
+    entries = collection._collection
+    expected: dict[Any, Any] = {}
+    for position, (key, column, _metrics) in enumerate(entries):
+        expected[position] = (key, column)
+        expected.setdefault(key, (key, column))
+    index = collection._index
+    agreed = set(index) == set(expected) and all(
+        type(index[name]) is tuple and len(index[name]) == 2 and index[name][0] == expected[name][0] and index[name][1] is expected[name][1]
+        for name in expected
+    )
+    agreed = agreed and {id(column) for column in collection._colset} == {id(entry[1]) for entry in entries}
+    proxies = collection._proxy_index  # filled as the collection is searched: each column by its own metrics only
+    agreed = agreed and all(
+        any(entry[1] is column for entry in entries)
+        and {id(metric) for metric in metrics} == {id(entry[2]) for entry in entries if entry[1] is column}
+        for column, metrics in proxies.items()
+    )
+    if not agreed:
+        raise DriftRefused(VALUES_CHANGED, f"the {type(owner).__qualname__} column collection disagrees with its entries")
+
+
+def _dialect_options_form(options: Any, root: Path, depth: int) -> Any:
+    """Every dialect's options, set and effective default, by dialect (NS2R1-3). With no dialect read yet it is
+    SQLAlchemy's lazy default, left out as an empty info is."""
+
+    kind = type(options)
+    if not (kind.__module__ == "sqlalchemy.util._collections" and kind.__name__ == "PopulateDict"):
+        raise DriftRefused(VALUES_CHANGED, f"the dialect options {kind.__qualname__} are not SQLAlchemy's")
+    if not options:
+        return _OMIT
+    dialects = []
+    for dialect, arguments in sorted(dict.items(options)):
+        argument_kind = type(arguments)
+        if not (argument_kind.__module__ == "sqlalchemy.sql.base" and argument_kind.__name__ == "_DialectArgDict"):
+            raise DriftRefused(VALUES_CHANGED, f"the {dialect} dialect options {argument_kind.__qualname__} are not SQLAlchemy's")
+        dialects.append([str(dialect), _canonical_value(dict(arguments._non_defaults), root, depth + 1),
+                         _canonical_value(dict(arguments._defaults), root, depth + 1)])
+    return ["dialect options", dialects]
 
 
 def _sqlalchemy_memo(kind: type, attribute: str) -> bool:
@@ -1671,8 +1734,9 @@ def _sqlalchemy_type(value: Any, root: Path, depth: int) -> Any:
         raise DriftRefused(VALUES_CHANGED, f"the column type {kind.__module__}.{kind.__qualname__} is not a SQLAlchemy type")
     state = []
     for name, held in sorted(vars(value).items()):
-        if name == "_memoized_keys" or _sqlalchemy_memo(kind, name):
-            continue  # a cache filled as the type is used
+        if _sqlalchemy_memo(kind, name):
+            state.append([name, ["cache filled"]])  # NS2R1-1: by its presence, as a schema object's caches are
+            continue
         form = _dispatch_form(held, value, root, depth + 1) if name == "dispatch" else _canonical_value(held, root, depth + 1)
         if form is not None or name != "dispatch":
             state.append([name, form])
