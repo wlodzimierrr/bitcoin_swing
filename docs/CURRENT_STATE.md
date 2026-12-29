@@ -2148,7 +2148,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     a column type bound by its repr. The fixes are `a57424c`: every form chosen
     by class now carries its exact class, and SQLAlchemy, typing, container
     and module values are bound in full. There are 161 stage-4b tests, and
-    667 passed. **Next:** re-review 8, in a fresh Codex session.
+    667 passed. Fresh-session re-review 8 FAILED (NS2-1..NS2-2 P1, NS2-3
+    P2, NS2-4..NS2-5 P3; no owner questions): absolute and relative paths,
+    conditional DDL, the static write rule, the census and test isolation.
+    **Next:** the fixes, then re-review 9.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
