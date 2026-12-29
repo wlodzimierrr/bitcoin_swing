@@ -1844,6 +1844,30 @@ def test_a_package_path_must_be_its_own_directory(monkeypatch) -> None:
     monkeypatch.setitem(vars(quant), "__path__", [*quant.__path__, str(ROOT)])
     info = _refused(D.VALUES_CHANGED, D.values_manifest)
     assert "package path is not its own directory" in info.detail
+    monkeypatch.undo()
+    # NS2R1R5-2: the same directory as a path object, which the standard finder does not search
+    monkeypatch.setitem(vars(quant), "__path__", [Path(entry) for entry in quant.__path__])
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "package path is not its own directory" in info.detail
+
+
+def test_a_function_s_metadata_is_read_as_it_is(monkeypatch) -> None:
+    from btc_predictor.quant import arrays, rolling
+
+    # NS2R1R5-1: the same items in a container of another class, never copied away before binding
+    class Annotations(dict):
+        pass
+
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(arrays.as_float64_array, "__annotations__", Annotations(arrays.as_float64_array.__annotations__))
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "the container subclass" in info.detail
+    monkeypatch.undo()
+    assert rolling.rolling_zscore.__kwdefaults__
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(rolling.rolling_zscore, "__kwdefaults__", Annotations(rolling.rolling_zscore.__kwdefaults__))
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "the container subclass" in info.detail
 
 
 def test_a_dtype_is_bound_by_its_metadata_too(monkeypatch) -> None:
