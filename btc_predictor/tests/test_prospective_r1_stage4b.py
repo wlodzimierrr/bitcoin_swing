@@ -1797,6 +1797,51 @@ def test_a_foreign_key_resolved_outside_its_metadata_refuses(monkeypatch) -> Non
     assert "column disagrees with its source" in info.detail
 
 
+def test_a_dtype_is_bound_by_its_metadata_too(monkeypatch) -> None:
+    import numpy as np
+
+    from btc_predictor import quant
+    from btc_predictor.quant import arrays
+
+    # NS2R1R3-1: a float64 dtype made with public metadata, put in place of the owner's and its re-export
+    form = D._canonical_value
+    plain, marked = np.dtype("float64"), np.dtype("float64", metadata={"unit": "usd"})
+    assert str(plain) == str(marked) and form(plain, ROOT) != form(marked, ROOT)
+    assert form(np.zeros(2, dtype=plain), ROOT) != form(np.zeros(2, dtype=marked), ROOT)
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    assert arrays.FLOAT_DTYPE.metadata is None
+    monkeypatch.setattr(arrays, "FLOAT_DTYPE", marked)
+    monkeypatch.setattr(quant, "FLOAT_DTYPE", marked, raising=False)
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "btc_predictor.quant.arrays" in info.detail
+
+
+def test_a_module_s_double_underscore_names_are_bound(monkeypatch) -> None:
+    from btc_predictor import quant
+    from btc_predictor.features import flow
+
+    # NS2R1R3-2: an export list and a module's annotations, changed in memory
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setattr(quant, "__all__", [*quant.__all__, "an_extra_name"])
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert "'btc_predictor.quant'" in info.detail
+    monkeypatch.undo()
+    annotated = next(importlib.import_module(name) for name in D.CLOSURE_MODULES if "__annotations__" in vars(importlib.import_module(name)))
+    monkeypatch.setattr(D, "VALUES_SHA256", D.values_manifest())
+    monkeypatch.setitem(vars(annotated)["__annotations__"], "an_extra_name", "int")
+    info = _refused(D.VALUES_CHANGED, D.check_values)
+    assert annotated.__name__ in info.detail
+    monkeypatch.undo()
+    # the import system's records: the builtins must be the interpreter's, the loader the spec's
+    monkeypatch.setitem(vars(flow), "__builtins__", dict(vars(flow)["__builtins__"]))
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "builtins are not the interpreter's" in info.detail
+    monkeypatch.undo()
+    monkeypatch.setitem(vars(flow), "__loader__", object())
+    info = _refused(D.VALUES_CHANGED, D.values_manifest)
+    assert "loader is not its spec's" in info.detail
+
+
 def test_dialect_options_are_bound_with_their_effective_defaults(monkeypatch) -> None:
     from btc_predictor.db import raw
 
