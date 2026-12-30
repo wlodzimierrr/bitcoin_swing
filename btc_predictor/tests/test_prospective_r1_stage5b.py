@@ -1,0 +1,370 @@
+"""POSTP1-001V2R1 stage 5b: the parent and its children, the semantic diff, the namespace and the freeze."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import decimal
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from btc_predictor.research import prospective_integration_corpus as v1
+from btc_predictor.research import prospective_integration_corpus_v2 as v2
+from btc_predictor.research import prospective_integration_corpus_v2_r1 as P
+from btc_predictor.research import prospective_r1_acceptance as A
+from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_drift as D
+from btc_predictor.research import prospective_r1_ledger as L
+from btc_predictor.research import us_equity_market_closures_v2 as t2
+
+ROOT = D.package_root()
+LAUNCHER = ROOT / "btc_predictor/research/prospective_r1_launch.py"
+T2_NAMESPACE = "prospective_evidence/us_equity_market_closure_table_v2"
+
+
+@pytest.fixture(scope="module")
+def built():
+    """The graph built and replayed once, and the corpus built from that replay, as ``build_corpus`` does."""
+
+    replayed = A.replay_acceptance_graph(A.build_acceptance_graph())
+    corpus = P._corpus(replayed)
+    children = {name: json.loads(dict(corpus.files)[f"{name}.json"]) for name in P.CHILD_NAMES}
+    return replayed, corpus, children
+
+
+@pytest.fixture(scope="module")
+def frozen(built, tmp_path_factory):
+    """The corpus written once, through the launched corpus process, and restored by a second one."""
+
+    _, corpus, _ = built
+    target = tmp_path_factory.mktemp("freeze") / "namespace"
+    code, out = _launch("freeze", str(target), cwd=ROOT)
+    assert code == 0, out
+    return corpus, target, out
+
+
+def _launch(*command: str, cwd: Path, launcher: Path = LAUNCHER) -> tuple[int, dict]:
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", str(launcher), *command], cwd=cwd, env=env,
+                            capture_output=True, text=True, timeout=1500)
+    lines = result.stdout.strip().splitlines()
+    return result.returncode, json.loads(lines[-1]) if lines else {"stderr": result.stderr[-2000:]}
+
+
+def _write(corpus: P.Corpus, target: Path) -> Path:
+    P.write_corpus(corpus, target)
+    return target
+
+
+def _reseal(payload: dict) -> dict:
+    return M.sealed({key: value for key, value in payload.items() if key != P.DIGEST_FIELD})
+
+
+# --------------------------------------------------------------------------- #
+# A. The parent and its children
+# --------------------------------------------------------------------------- #
+
+
+def test_the_parent_binds_every_child_from_one_registry(built) -> None:
+    _, corpus, children = built
+    protocol = corpus.protocol
+    assert sorted(protocol["child_sha256"]) == list(P.CHILD_NAMES) and protocol["material_child_count"] == 19
+    for name, payload in children.items():
+        assert protocol["child_sha256"][name] == M.digest(payload)
+    assert sorted(dict(corpus.files)) == list(P.EXPECTED_FILES)
+    assert corpus.corpus_sha256 == protocol[P.DIGEST_FIELD] == M.digest({k: v for k, v in protocol.items() if k != P.DIGEST_FIELD})
+    # every public *_contract of every R1 module is a registered child, and nothing else is
+    declared = set()
+    for module in D.R1_MODULES:
+        for node in D._parse(ROOT, module)[1].body:
+            if isinstance(node, ast.FunctionDef) and node.name.endswith("_contract") and not node.name.startswith("_"):
+                declared.add(f"{module}.{node.name}")
+    assert declared == {f"{builder.__module__}.{builder.__name__}" for _, builder in P.CONTRACT_CHILDREN}
+
+
+def test_every_child_moves_the_parent_and_the_order_does_not(built) -> None:
+    _, corpus, children = built
+    original = P.protocol_definition(children)[P.DIGEST_FIELD]
+    assert original == corpus.corpus_sha256
+    assert P.protocol_definition(dict(reversed(list(children.items()))))[P.DIGEST_FIELD] == original
+    seen = {original}
+    for name in P.CHILD_NAMES:
+        mutated = {**children, name: {**children[name], "mutated": True}}
+        moved = P.protocol_definition(mutated)[P.DIGEST_FIELD]
+        assert moved not in seen, name
+        seen.add(moved)
+    with pytest.raises(P.CorpusRefused, match="binds exactly the children"):
+        P.protocol_definition({name: children[name] for name in P.CHILD_NAMES[1:]})
+
+
+def test_the_lineage_is_v1s_live_hash_and_the_closure_tables(built, monkeypatch) -> None:
+    _, corpus, children = built
+    lineage = corpus.protocol["lineage"]
+    assert lineage["v1"]["definition_sha256"] == v1.protocol_definition()["definition_sha256"] == P.V1_DEFINITION_SHA256
+    assert lineage["v2"]["definition_sha256"] == P.V2_DEFINITION_SHA256
+    tables = lineage["closure_tables"]
+    assert tables["t2_definition_sha256"] == tables["ledger_genesis_definition_sha256"] == t2.DEFINITION_SHA256 == L.GENESIS_DEFINITION_SHA256
+    assert tables["t1_definition_sha256"] == t2.PREDECESSOR_DEFINITION_SHA256
+    protocol = corpus.protocol
+    assert protocol["collection_authorized"] is False and protocol["certification"]["certified"] is False
+    assert protocol["safety"]["synthetic_evidence_only"] is True and protocol["btc019"]["sealed_sample_opened"] is False
+    monkeypatch.setattr(P, "V1_DEFINITION_SHA256", "0" * 64)
+    with pytest.raises(P.CorpusRefused, match="V1's certified parent no longer reproduces its hash"):
+        P.protocol_definition(children)
+    monkeypatch.undo()
+    monkeypatch.setattr(P, "T1_DEFINITION_SHA256", "0" * 64)
+    with pytest.raises(P.CorpusRefused, match="T1 -> T2"):
+        P.protocol_definition(children)
+
+
+def test_the_closure_binding_is_the_verified_tree_and_no_machine_path(built) -> None:
+    _, corpus, children = built
+    binding = children["scientific_closure_binding"]
+    manifest = D.drift_manifest()
+    assert binding["bound_files"] == manifest["bound_files"] and binding["r1_files"] == manifest["r1_files"]
+    assert "btc_predictor/research/prospective_integration_corpus_v2_r1.py" in binding["r1_files"]  # the parent binds its own code
+    assert binding["runtime"] == {field: D.FROZEN_RUNTIME[field] for field in sorted(D.FROZEN_RUNTIME)}
+    assert binding["values_sha256_verified_at_launch"] == dict(sorted(D.VALUES_SHA256.items()))
+    for filename, text in corpus.files:
+        assert str(Path.home()) not in text and "/home/" not in text and text.isascii(), filename
+
+
+def test_the_graph_is_persisted_whole_in_its_canonical_compact_form(built) -> None:
+    replayed, corpus, children = built
+    text = dict(corpus.files)["acceptance_graph.json"]
+    assert text == replayed.graph_json == M.canonical_json(children["acceptance_graph"])  # Q60
+    assert "\n" not in text and corpus.protocol["child_sha256"]["acceptance_graph"] == M.digest(json.loads(text))
+    for filename, other in corpus.files:
+        if filename.endswith(".json") and filename != "acceptance_graph.json":
+            assert other.endswith("\n") and other == json.dumps(json.loads(other), indent=2, sort_keys=True) + "\n"
+
+
+def test_the_build_is_invariant_to_the_ambient_decimal_context(built) -> None:
+    replayed, corpus, _ = built
+    with decimal.localcontext(decimal.Context(prec=5, rounding=decimal.ROUND_DOWN, traps=[])):
+        again = P._corpus(replayed)
+    assert again == corpus
+
+
+# --------------------------------------------------------------------------- #
+# B. The semantic diff and the obligations
+# --------------------------------------------------------------------------- #
+
+
+def test_the_semantic_diff_accounts_for_every_ruling_and_moves_no_science(built) -> None:
+    _, _, children = built
+    diff = children["semantic_diff_v1_to_r1"]
+    assert not any(diff["changes"].values()) and diff["owner_source_changes"] == 0
+    assert diff["scoped_changes"] == ["Q20", "Q25", "Q41"]
+    listed = [item["ruling"] for item in diff["rulings"]] + [item["ruling"] for item in diff["process_rulings"]]
+    assert sorted(listed, key=lambda name: int(name[1:])) == [f"Q{number}" for number in range(1, 61)]
+    for item in diff["rulings"]:
+        for place in item["carried_by"]:
+            assert (place[2] in children[place[1]]) if place[0] == "child" else (place[1] in D.R1_MODULES), item
+    assert {item["path"] for item in diff["owner_drift"]} == set(D.DRIFT_TABLE)
+    # the frozen commitment is V1's live authority, and the same as V2's own transcription
+    authority, contracts = v1.historical_gate_authority(), v1.metric_evidence_contracts()["contracts"]
+    for metric, gate in P._FROZEN_STAGE_B_GATES.items():
+        assert {field: authority[metric][field] for field in ("direction", "hard", "threshold")} == {
+            field: gate[field] for field in ("direction", "hard", "threshold")}
+        assert {field: contracts[metric][field] for field in ("cadence", "evidence_owner", "statistic", "universe")} == {
+            field: gate[field] for field in ("cadence", "evidence_owner", "statistic", "universe")}
+        assert {field: v2._FROZEN_STAGE_B_GATES[metric][field] for field in gate} == gate
+
+
+def test_the_semantic_diff_refuses_a_moved_gate_and_an_unaccounted_ruling(built, monkeypatch) -> None:
+    _, _, children = built
+    moved = copy.deepcopy(P._FROZEN_STAGE_B_GATES)
+    moved["trade_action_disagreement_rate"]["threshold"] = "0.02"
+    monkeypatch.setattr(P, "_FROZEN_STAGE_B_GATES", moved)
+    with pytest.raises(P.CorpusRefused, match=r"moves no trading.*stage_b_threshold_changes"):
+        P._semantic_diff(children)
+    monkeypatch.undo()
+    monkeypatch.setattr(P, "RULINGS", tuple(item for item in P.RULINGS if item[0] != "Q20"))
+    with pytest.raises(P.CorpusRefused, match="Q1-Q60 is accounted for exactly once"):
+        P._semantic_diff(children)
+    monkeypatch.undo()
+    absent = tuple((name, kind, text, (("child", "composition_contract", "no_such_key"),)) if name == "Q20" else (name, kind, text, places)
+                   for name, kind, text, places in P.RULINGS)
+    monkeypatch.setattr(P, "RULINGS", absent)
+    with pytest.raises(P.CorpusRefused, match="Q20 names no bound place"):
+        P._semantic_diff(children)
+    monkeypatch.undo()
+    cited = {**children, "bars_contract": {**children["bars_contract"], "note": "a rule from Q61"}}
+    with pytest.raises(P.CorpusRefused, match=r"does not account for: \['Q61'\]"):
+        P._semantic_diff(cited)
+
+
+def test_an_owner_drift_outside_the_reviewed_table_refuses_the_diff(built) -> None:
+    _, _, children = built
+    binding = copy.deepcopy(children["scientific_closure_binding"])
+    path = "btc_predictor/features/flow.py"
+    binding["bound_files"][path] = "0" * 64
+    with pytest.raises(P.CorpusRefused, match="flow.py differs from 946e393 outside the reviewed drift table"):
+        P._semantic_diff({**children, "scientific_closure_binding": binding})
+
+
+def test_the_obligations_are_computed_and_refuse_when_unmet(built) -> None:
+    _, _, children = built
+    obligations = children["acceptance_obligations"]["obligations"]
+    assert [item["obligation"] for item in obligations] == ["V2_1", "V2_2", "V2_3", "V2_4", "V2_5", "V2_6",
+                                                            "F1", "F2", "F3", "F4a", "F4b", "F4c", "F4d", "F5"]
+    facts = {item["obligation"]: item["fact"] for item in obligations}
+    assert facts["V2_5"]["replayable_ratio"] == "8/8" and facts["F4d"]["tier_2_paired_sizing_opportunities"] > 0
+    for item in obligations:
+        assert set(item["shown_by"]) <= set(P.CHILD_NAMES), item
+    matrix = copy.deepcopy(children["metric_replay_closure_matrix"])
+    matrix["replayable_count"] = 7
+    with pytest.raises(P.CorpusRefused, match=r"obligations \['V2_5'\] are not shown"):
+        P._obligations({**children, "metric_replay_closure_matrix": matrix})
+
+
+# --------------------------------------------------------------------------- #
+# C. The namespace: the writer and the restore check
+# --------------------------------------------------------------------------- #
+
+
+def test_the_writer_refuses_any_existing_path(built, tmp_path: Path) -> None:
+    _, corpus, _ = built
+    (tmp_path / "directory").mkdir()
+    (tmp_path / "file").write_text("x")
+    (tmp_path / "link").symlink_to(tmp_path / "missing")
+    for name in ("directory", "file", "link"):
+        with pytest.raises(P.CorpusRefused, match="exists already"):
+            P.write_corpus(corpus, tmp_path / name)
+    with pytest.raises(P.CorpusRefused, match="only a built corpus"):
+        P.write_corpus(dict(corpus.files), tmp_path / "new")
+
+
+def test_the_restore_refuses_any_file_set_but_the_expected_one(built, tmp_path: Path) -> None:
+    _, corpus, _ = built
+    target = _write(corpus, tmp_path / "namespace")
+    (target / "extra.json").write_text("{}")
+    with pytest.raises(P.CorpusRefused, match="exactly the files"):
+        P.restore_corpus(target)
+    (target / "extra.json").unlink()
+    moved = target / "bars_contract.json"
+    moved.rename(tmp_path / "aside.json")
+    with pytest.raises(P.CorpusRefused, match="exactly the files"):
+        P.restore_corpus(target)
+    moved.symlink_to(tmp_path / "aside.json")
+    with pytest.raises(P.CorpusRefused, match="each a regular file"):
+        P.restore_corpus(target)
+    with pytest.raises(P.CorpusRefused, match="not a namespace directory"):
+        P.restore_corpus(tmp_path / "missing")
+
+
+def test_a_tampered_child_or_parent_refuses_before_any_replay(built, tmp_path: Path, monkeypatch) -> None:
+    _, corpus, _ = built
+    monkeypatch.setattr(A, "replay_acceptance_graph", lambda graph: pytest.fail("the replay ran"))
+    target = _write(corpus, tmp_path / "child")
+    path = target / "capture_contract.json"
+    path.write_text(path.read_text().replace("PT1H", "PT2H"))
+    with pytest.raises(P.CorpusRefused, match="capture_contract.json is not the child the parent binds"):
+        P.restore_corpus(target)
+    target = _write(corpus, tmp_path / "parent")
+    path = target / P.PROTOCOL_FILENAME
+    path.write_text(path.read_text().replace('"collection_authorized": false', '"collection_authorized": true'))
+    with pytest.raises(P.CorpusRefused, match="the persisted parent does not reproduce its digest"):
+        P.restore_corpus(target)
+    target = _write(corpus, tmp_path / "report")
+    (target / P.REPORT_FILENAME).write_text("# another report\n")
+    with pytest.raises(P.CorpusRefused, match="REPORT.md does not reproduce"):
+        P.restore_corpus(target)
+
+
+def test_a_resealed_graph_or_child_refuses_at_the_replay_or_the_byte_comparison(built, tmp_path: Path) -> None:
+    _, corpus, children = built
+    # a graph changed and re-sealed, with the parent re-bound to it: the replay itself refuses
+    graph = copy.deepcopy(children["acceptance_graph"])
+    tier = graph["tiers"][A.TIER_EVALUABLE]
+    tier["last_decision"] = tier["last_decision"].replace("2025", "2024")
+    graph = _reseal(graph)
+    protocol = copy.deepcopy(corpus.protocol)
+    protocol["child_sha256"]["acceptance_graph"] = M.digest(graph)
+    protocol = _reseal(protocol)
+    target = _write(corpus, tmp_path / "graph")
+    (target / "acceptance_graph.json").write_text(M.canonical_json(graph))
+    (target / P.PROTOCOL_FILENAME).write_text(json.dumps(protocol, indent=2, sort_keys=True) + "\n")
+    (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, "acceptance_graph": graph}))
+    with pytest.raises(P.CorpusRefused, match="the persisted acceptance graph does not replay"):
+        P.restore_corpus(target)
+    # the same graph indented: every check but the byte comparison passes (Q60)
+    target = _write(corpus, tmp_path / "indented")
+    (target / "acceptance_graph.json").write_text(json.dumps(children["acceptance_graph"], indent=2, sort_keys=True) + "\n")
+    with pytest.raises(P.CorpusRefused, match="the persisted acceptance_graph.json does not reproduce"):
+        P.restore_corpus(target)
+
+
+# --------------------------------------------------------------------------- #
+# D. The launched freeze, restore and refusals
+# --------------------------------------------------------------------------- #
+
+
+def test_the_launched_freeze_writes_exactly_the_built_corpus(frozen) -> None:
+    corpus, target, out = frozen
+    assert out["command"] == "freeze" and out["corpus_sha256"] == corpus.corpus_sha256
+    assert sorted(path.name for path in target.iterdir()) == list(P.EXPECTED_FILES)
+    for filename, text in corpus.files:
+        assert (target / filename).read_bytes() == text.encode("ascii"), filename
+
+
+def test_a_fresh_process_elsewhere_restores_the_same_corpus(frozen, tmp_path: Path) -> None:
+    corpus, target, _ = frozen
+    code, out = _launch("restore", str(target), cwd=tmp_path)  # another working directory, another hash seed
+    assert code == 0 and out == {"command": "restore", "corpus_sha256": corpus.corpus_sha256,
+                                 "manifest_sha256": out["manifest_sha256"]}
+
+
+def test_the_launched_commands_refuse_an_existing_target_and_a_tampered_namespace(frozen, tmp_path: Path) -> None:
+    _, target, _ = frozen
+    code, out = _launch("freeze", str(target), cwd=ROOT)
+    assert code == 2 and out["refused"] == "CORPUS_REFUSED" and "exists already" in out["detail"]
+    tampered = tmp_path / "namespace"
+    shutil.copytree(target, tampered)
+    path = tampered / "etf_contract.json"
+    path.write_text(path.read_text().replace("PROSPECTIVE_ETF_ROSTER_V1", "PROSPECTIVE_ETF_ROSTER_V0"))
+    code, out = _launch("restore", str(tampered), cwd=ROOT)
+    assert code == 2 and out["refused"] == "CORPUS_REFUSED" and "etf_contract.json" in out["detail"]
+
+
+def test_the_launch_grammar_admits_each_command_with_exactly_its_arguments() -> None:
+    launcher = LAUNCHER.resolve()
+    for command in (["verify"], ["build"], ["freeze", "/x"], ["restore", "/x"]):
+        assert D._launched_directly([sys.executable, "-I", "-S", str(launcher), *command], launcher), command
+        assert D._launched_directly([sys.executable, "-ISB", str(launcher), *command], launcher), command
+    for command in (["freeze"], ["restore"], ["build", "/x"], ["verify", "/x"], ["freeze", "/x", "/y"], ["publish"], ["-B", "verify"], []):
+        assert not D._launched_directly([sys.executable, "-I", "-S", str(launcher), *command], launcher), command
+    for argv in (("-", str(launcher), "build"), ("-IS", "-c", "x", "build"), ("-I", str(launcher), "build"),
+                 ("-IS", "-X", "importtime", str(launcher), "build"), ("-IS", "--", str(launcher), "build")):
+        assert not D._launched_directly([sys.executable, *argv], launcher), argv
+    # the launcher's own table, read from its source: importing it as a module would put it outside R1's census
+    commands = next(node.value for node in ast.parse(LAUNCHER.read_text()).body
+                    if isinstance(node, ast.Assign) and [target.id for target in node.targets] == ["COMMANDS"])
+    assert ast.literal_eval(commands) == D.LAUNCH_COMMANDS
+
+
+def test_the_etf_lookback_moved_refuses_the_launched_build(tmp_path: Path) -> None:
+    """D1's named test at the corpus level: a copy of the tree with the lookback moved from five to six."""
+
+    root = tmp_path / "package"
+    shutil.copytree(ROOT / "btc_predictor", root / "btc_predictor", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copytree(ROOT / T2_NAMESPACE, root / T2_NAMESPACE)
+    flow = root / "btc_predictor/features/flow.py"
+    text = flow.read_text()
+    assert text.count("FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 5\n") == 1
+    flow.write_text(text.replace("FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 5\n", "FIVE_DAY_ETF_FLOW_WINDOW_DAYS = 6\n"))
+    code, out = _launch("build", cwd=root, launcher=root / "btc_predictor/research/prospective_r1_launch.py")
+    assert code == 2 and out["refused"] == D.UNLISTED_DIFFERENCE and "btc_predictor/features/flow.py" in out["detail"]
+
+
+def test_the_freeze_has_not_happened_before_its_review() -> None:
+    """The namespace is written only after stage 5b's focused review passes (the plan's timing)."""
+
+    assert not (ROOT / P.OUTPUT_NAMESPACE).exists()

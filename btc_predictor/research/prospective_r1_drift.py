@@ -165,6 +165,7 @@ class DriftRefused(BaseException):
 
 R1_PREFIX = "btc_predictor.research.prospective_r1_"
 R1_MODULES: tuple[str, ...] = (
+    "btc_predictor.research.prospective_integration_corpus_v2_r1",
     "btc_predictor.research.prospective_r1_acceptance",
     "btc_predictor.research.prospective_r1_bars",
     "btc_predictor.research.prospective_r1_calendar",
@@ -182,6 +183,8 @@ R1_MODULES: tuple[str, ...] = (
 )
 VERIFIER_MODULE = "btc_predictor.research.prospective_r1_drift"
 LAUNCHER_MODULE = "btc_predictor.research.prospective_r1_launch"
+# the parent and entry point (stage 5b), named as the brief names it, outside the companions' prefix
+PARENT_MODULE = "btc_predictor.research.prospective_integration_corpus_v2_r1"
 
 # the import machinery an R1 module may reach, only unaliased and only at a frozen site
 _MACHINERY_MODULES = frozenset({
@@ -339,6 +342,16 @@ VALUES_SHA256: dict[str, str] = {
 # each R1 module's imports from outside the package, frozen: a new standard-library or
 # third-party import refuses, so no reflective module enters unseen (S4B-R1-3)
 R1_IMPORTS: dict[str, tuple[str, ...]] = {
+    "btc_predictor.research.prospective_integration_corpus_v2_r1": (
+        "__future__:annotations",
+        "dataclasses:dataclass",
+        "json",
+        "pathlib:Path",
+        "re",
+        "typing:Any",
+        "typing:Callable",
+        "typing:Mapping",
+    ),
     "btc_predictor.research.prospective_r1_acceptance": (
         "__future__:annotations",
         "dataclasses",
@@ -883,6 +896,7 @@ DYNAMIC_SITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("btc_predictor.research.prospective_r1_launch", "main"): (
         "importlib.util.module_from_spec(spec)",
         "importlib.util.spec_from_file_location(name, here.parent / 'prospective_r1_drift.py')",
+        "sys.modules[PARENT]",
         "sys.modules[name]",
         "sys.path",
         "sys.path.append(str(here.parents[2]))",
@@ -964,8 +978,12 @@ def _parse(root: Path, name: str) -> tuple[str, ast.Module]:
 
 def check_r1_modules(root: Path | None = None) -> None:
     root = root or package_root()
+    research = root / "btc_predictor" / "research"
     found = tuple(
-        sorted(f"btc_predictor.research.{path.stem}" for path in (root / "btc_predictor" / "research").glob("prospective_r1_*.py"))
+        sorted(
+            [f"btc_predictor.research.{path.stem}" for path in research.glob("prospective_r1_*.py")]
+            + ([PARENT_MODULE] if (research / (PARENT_MODULE.rsplit(".", 1)[1] + ".py")).is_file() else [])
+        )
     )
     if found != R1_MODULES:
         raise DriftRefused(R1_MODULE_SET_CHANGED, f"the R1 modules are {found}, not the frozen {R1_MODULES}")
@@ -2917,7 +2935,7 @@ def verify_runtime() -> dict[str, Any]:
 # the file-less, spec-less modules the bound SciPy build's Cython extensions create for their
 # own runtime, by exact name (S4B-R1-2)
 CYTHON_RUNTIME_MODULES: tuple[str, ...] = ("_cython_3_2_9", "cython_runtime")
-# the launch is exactly ``python -I -S [-B] <launcher> verify`` (S4B-R2-1, N2): isolated mode
+# the launch is exactly ``python -I -S [-B] <launcher> <command>`` (S4B-R2-1, N2): isolated mode
 # ignores every PYTHON* variable and the script's own directory; -S runs no site module, so no
 # startup hook, .pth file or customizer runs at all; no option may import a module first, as -W
 # and -X can; the launcher puts the venv's site-packages on the path itself, after its pin
@@ -2935,6 +2953,8 @@ _LAUNCH_LETTERS = frozenset("BIS")
 # imports compiles from its bound source, never from a stale or substituted cache
 NO_BYTECODE = "/dev/null/prospective-r1-no-bytecode"
 _REQUIRED_LAUNCH_LETTERS = frozenset("IS")
+# stage 5b: each launch command and the number of arguments it takes; the launcher restates it
+LAUNCH_COMMANDS: dict[str, int] = {"build": 0, "freeze": 1, "restore": 1, "verify": 0}
 # the environment the bound startup hooks read; under -S no hook runs, and a set one still refuses
 STARTUP_HOOK_ENVIRONMENT: tuple[str, ...] = ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
 
@@ -2943,10 +2963,15 @@ def _launched_directly(argv: Sequence[str], launcher: Path) -> bool:
     """The command line runs the launcher file itself, isolated and without site, importing nothing first."""
 
     arguments = list(argv)[1:]
-    if len(arguments) < 2 or arguments[-1] != "verify" or Path(arguments[-2]).resolve() != launcher:
+    # the interpreter's options, then the launcher, then one command and exactly its arguments
+    position = next((index for index, argument in enumerate(arguments) if not argument.startswith("-")), None)
+    if position is None or position + 1 >= len(arguments):
+        return False
+    command, rest = arguments[position + 1], arguments[position + 2:]
+    if Path(arguments[position]).resolve() != launcher or command not in LAUNCH_COMMANDS or len(rest) != LAUNCH_COMMANDS[command]:
         return False
     letters: set[str] = set()
-    for option in arguments[:-2]:
+    for option in arguments[:position]:
         if not option.startswith("-") or option.startswith("--") or len(option) < 2 or not set(option[1:]) <= _LAUNCH_LETTERS:
             return False
         letters.update(option[1:])
@@ -2972,9 +2997,11 @@ def _check_launch_command(root: Path | None = None) -> None:
     if not _launched_directly(sys.orig_argv, expected) or sys.flags.isolated != 1 or sys.flags.no_site != 1:
         # S4B-R1-2, S4B-R2-1, N2: a wrapper, an importing option, the environment or a startup
         # hook would run code before the launcher, where no later census could see it
-        raise DriftRefused(LAUNCH_REQUIRED, "the launch is not the isolated launcher itself (python -I -S <launcher> verify)")
+        raise DriftRefused(LAUNCH_REQUIRED, "the launch is not the isolated launcher itself (python -I -S <launcher> <command>)")
     if LAUNCHER_MODULE in sys.modules:
         raise DriftRefused(LAUNCH_REQUIRED, "the launcher was imported a second time under its module name")
+    if getattr(main, "COMMANDS", None) != LAUNCH_COMMANDS:
+        raise DriftRefused(LAUNCH_REQUIRED, "the launcher's commands are not the verifier's")
     if getattr(main, "FROZEN_DECIMAL_CONTEXT", None) != FROZEN_DECIMAL_CONTEXT:
         raise DriftRefused(LAUNCH_REQUIRED, "the launcher pins other Decimal parameters than the frozen ones")
     record = getattr(main, "PIN_RECORD", None)
@@ -3198,6 +3225,29 @@ def verify_environment() -> dict[str, Any]:
     return {**manifest, "manifest_sha256": _sha256(_canonical(manifest))}
 
 
+def recheck_environment() -> None:
+    """Stage 5b: in the launched corpus process, after construction and after replay, the census again:
+    the launch and its guard, every bound file's digest, the Decimal default, the owner-local contexts
+    and every pin, the runtime, the loaded tree and every loaded module's file.
+
+    The closure's values are verified at launch, before any owner runs (Q54, Q56), and not again:
+    running the owners lets SQLAlchemy memoize its own private state on the bound tables (each
+    ``Table``'s compiled-column caches, such as ``_cloned_set``), which changes their values form
+    within a launch, identically in every launch."""
+
+    root = package_root()
+    check_launch(root)  # the launch and its guard, as verify_environment checked them
+    drift_manifest(root)
+    check_decimal()
+    check_module_contexts()
+    check_pins(root)
+    runtime, verified = _runtime_state()
+    _check_runtime(runtime)
+    check_loaded_tree(root)
+    check_process(verified=verified, root=root)
+    check_guard(verified)
+
+
 @pinned
 def drift_contract() -> dict[str, Any]:
     from btc_predictor.research import prospective_r1_capture as C  # by the time a contract is sealed R1 is loaded
@@ -3364,12 +3414,12 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'INITIAL_FEATURE_NAMES',
     ),
     'btc_predictor.research.prospective_integration_corpus': (
-        'CANDIDATE_REFERENCE_ROLE', 'CANDIDATE_TRACK', 'CONTROL_REFERENCE_ROLE', 'CONTROL_TRACK',
-        'CROSS_MARKET_METRIC', 'CURRENT_LIFECYCLE_STATE', 'CVD_INSTRUMENT_BY_MARKET_TYPE',
-        'CVD_PROVIDER_BY_MARKET_TYPE', 'CVD_REQUIRED_CONTIGUOUS_HOURS', 'CollectionNotAuthorizedError',
-        'DATA_QUALITY_FAIL_REASONS', 'DECISION_DELAY', 'EVENT_CROSS_MARKET', 'EVENT_ISOLATED_VENUE',
-        'EVENT_NOT_CLASSIFIABLE', 'EXOGENOUS_DIVERGENCE_REASON', 'GAP_THROUGH_EVENT', 'GAP_THROUGH_METRIC',
-        'GAP_THROUGH_NOT_EVALUABLE', 'INITIAL_PORTFOLIO_STATE', 'ISOLATED_VENUE_METRIC',
+        'BTC019_TERMINAL_CLASSIFICATION', 'CANDIDATE_REFERENCE_ROLE', 'CANDIDATE_TRACK',
+        'CONTROL_REFERENCE_ROLE', 'CONTROL_TRACK', 'CROSS_MARKET_METRIC', 'CURRENT_LIFECYCLE_STATE',
+        'CVD_INSTRUMENT_BY_MARKET_TYPE', 'CVD_PROVIDER_BY_MARKET_TYPE', 'CVD_REQUIRED_CONTIGUOUS_HOURS',
+        'CollectionNotAuthorizedError', 'DATA_QUALITY_FAIL_REASONS', 'DECISION_DELAY', 'EVENT_CROSS_MARKET',
+        'EVENT_ISOLATED_VENUE', 'EVENT_NOT_CLASSIFIABLE', 'EXOGENOUS_DIVERGENCE_REASON', 'GAP_THROUGH_EVENT',
+        'GAP_THROUGH_METRIC', 'GAP_THROUGH_NOT_EVALUABLE', 'INITIAL_PORTFOLIO_STATE', 'ISOLATED_VENUE_METRIC',
         'LIFECYCLE_EVALUATED', 'LIFECYCLE_SUFFICIENT', 'LIQUIDATION_INSTRUMENT',
         'LIQUIDATION_OBSERVED_FEED_STATUSES', 'LIQUIDATION_PERCENTILE_MIN_OBSERVATIONS',
         'LIQUIDATION_PERCENTILE_WINDOW_DAYS', 'LIQUIDATION_PROVIDER_ID', 'LIQUIDATION_TIMEFRAME',
@@ -3377,20 +3427,22 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'MARKET_CAP_POLL_HOUR', 'MARKET_CAP_POLL_MINUTE', 'MARKET_CAP_POLL_RESPONSE_TIMEOUT_SECONDS',
         'MARKET_CAP_PROVIDER_ID', 'MARKET_CAP_SERIES_ID', 'MARKET_CAP_SERIES_TYPE', 'NON_PRICE_INPUT_SOURCES',
         'NOT_COMPARABLE_REASONS', 'NOT_EVALUABLE_REASONS', 'OBSERVATION_REASON_VOCABULARY',
-        'OBSERVATION_STATES', 'PRICE_INPUT_SOURCES', 'PRIOR_OBSERVABLE_MAXIMUM_GAP',
+        'OBSERVATION_STATES', 'OUTPUT_NAMESPACE', 'PRICE_INPUT_SOURCES', 'PRIOR_OBSERVABLE_MAXIMUM_GAP',
         'PROSPECTIVE_CVD_AGGREGATE_OBSERVATION_VERSION', 'PROSPECTIVE_MARKET_CAP_OBSERVATION_VERSION',
-        'PROVIDER_QUORUM', 'ProspectiveCorpusError', 'ProviderObservation', 'REFERENCE_IDENTITY_REQUIREMENTS',
-        'REFERENCE_ROLES', 'REFERENCE_UNAVAILABLE_REASONS', 'REGIME_METRIC', 'REQUIRED_PROVIDER_IDS',
-        'RISK_SIZE_METRIC', 'SETUP_METRIC', 'STATE_DATA_QUALITY_FAIL', 'STATE_EVALUATED',
-        'STATE_NOT_COMPARABLE', 'STATE_NOT_EVALUABLE', 'STATE_REFERENCE_UNAVAILABLE',
-        'STOP_EVENT_CLASSIFIER_OWNER', 'STOP_HOURLY_CADENCE', 'STOP_RELEVANT_FIELD', 'STRATEGY_DAILY_CADENCE',
-        'StopEvaluationSlot', 'TARGET_METRICS', 'TRADE_ACTION_COMPARISON_OWNER_VERSION',
-        'TRADE_ACTION_METRIC', 'TRADE_ACTION_VOCABULARY', 'TRADE_ELIGIBILITY_COMPOSITE_CONTRACT',
-        'TRADE_ELIGIBILITY_COMPOSITE_OWNER_VERSION', 'TRADE_ELIGIBILITY_METRIC', 'UNIVERSE_ALL_SCHEDULED',
-        'UNIVERSE_DATA_VALID', 'UNIVERSE_ELIGIBILITY_EVALUABLE', 'UNIVERSE_SETUP_EVALUABLE',
-        'UNIVERSE_STOP_ACTIVE_SLOTS', 'UNIVERSE_TRADE_ELIGIBLE', '_SETUP_DETECTORS', '_at_or_beyond_stop',
+        'PROTOCOL_VERSION', 'PROVIDER_QUORUM', 'ProspectiveCorpusError', 'ProviderObservation',
+        'REFERENCE_IDENTITY_REQUIREMENTS', 'REFERENCE_ROLES', 'REFERENCE_UNAVAILABLE_REASONS',
+        'REGIME_METRIC', 'REQUIRED_PROVIDER_IDS', 'RISK_SIZE_METRIC', 'SETUP_METRIC',
+        'STATE_DATA_QUALITY_FAIL', 'STATE_EVALUATED', 'STATE_NOT_COMPARABLE', 'STATE_NOT_EVALUABLE',
+        'STATE_REFERENCE_UNAVAILABLE', 'STOP_EVENT_CLASSIFIER_OWNER', 'STOP_HOURLY_CADENCE',
+        'STOP_RELEVANT_FIELD', 'STRATEGY_DAILY_CADENCE', 'StopEvaluationSlot', 'TARGET_METRICS',
+        'TRADE_ACTION_COMPARISON_OWNER_VERSION', 'TRADE_ACTION_METRIC', 'TRADE_ACTION_VOCABULARY',
+        'TRADE_ELIGIBILITY_COMPOSITE_CONTRACT', 'TRADE_ELIGIBILITY_COMPOSITE_OWNER_VERSION',
+        'TRADE_ELIGIBILITY_METRIC', 'UNIVERSE_ALL_SCHEDULED', 'UNIVERSE_DATA_VALID',
+        'UNIVERSE_ELIGIBILITY_EVALUABLE', 'UNIVERSE_SETUP_EVALUABLE', 'UNIVERSE_STOP_ACTIVE_SLOTS',
+        'UNIVERSE_TRADE_ELIGIBLE', 'WORKSTREAM', 'WORKSTREAM_NAME', '_SETUP_DETECTORS', '_at_or_beyond_stop',
         'aggregate_stage_b_metric', 'classify_stop_event', 'decision_time_for', 'decision_universe_contract',
-        'metric_evidence_contracts', 'prospective_liquidation_percentile_adapter_contract',
+        'historical_gate_authority', 'metric_evidence_contracts',
+        'prospective_liquidation_percentile_adapter_contract', 'protocol_definition',
         'replay_prospective_cvd_aggregate_observation', 'replay_prospective_market_cap_observation',
         'required_market_cap_observation_time', 'risk_size_p95', 'scheduled_decision_slots',
         'select_contiguous_cvd_window', 'select_market_cap_revisions_for_decision', 'stop_event_taxonomy',
@@ -3405,8 +3457,8 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'REQUIRED_COMPOSITE_PROVIDER_IDS',
     ),
     'btc_predictor.research.us_equity_market_closures_v2': (
-        'AGREEMENTS', 'ALL_VENUES_CLOSED', 'TABLE_VERSION', 'VENUE_DISAGREEMENT', '_verified_table',
-        'load_closures',
+        'AGREEMENTS', 'ALL_VENUES_CLOSED', 'DEFINITION_SHA256', 'PREDECESSOR_DEFINITION_SHA256',
+        'TABLE_VERSION', 'VENUE_DISAGREEMENT', '_verified_table', 'load_closures',
     ),
     'btc_predictor.risk.budget': (
         'calculate_risk_budget',

@@ -1,7 +1,8 @@
-"""POSTP1-001V2R1 stage 4b: the corpus process's launch (RR9, S4B-1, S4B-6).
+"""POSTP1-001V2R1 stage 4b: the corpus process's launch (RR9, S4B-1, S4B-6); stage 5b's commands.
 
-Run as ``python -I -S <root>/btc_predictor/research/prospective_r1_launch.py verify``
-(``-B`` may be added). Isolated mode ignores every ``PYTHON*`` variable and the script's own
+Run as ``python -I -S <root>/btc_predictor/research/prospective_r1_launch.py <command>``
+(``-B`` may be added), the command one of ``verify``, ``build``, ``freeze <dir>`` or
+``restore <dir>``. Isolated mode ignores every ``PYTHON*`` variable and the script's own
 directory; ``-S`` runs no site module, so no startup hook, ``.pth`` file or customizer runs:
 before this file, only the interpreter's own modules run.
 
@@ -23,8 +24,17 @@ until it has pinned:
    parameters here must equal the verifier's frozen ones. Every loaded module must then
    come from a bound file.
 
-Command ``verify`` prints the environment manifest as one JSON line and exits 0. A
-refusal prints ``{"refused": reason, "detail": ...}`` and exits 2.
+Command ``verify`` prints the environment manifest as one JSON line and exits 0. The stage-5b
+commands each verify the environment first, then run the census again after construction and
+after replay (``recheck_environment``):
+- ``build`` builds the corpus and prints its hash;
+- ``freeze <dir>`` builds it, writes the namespace into the new directory ``<dir>``, restores
+  it from there and prints its hash;
+- ``restore <dir>`` restores the namespace in ``<dir>``, replaying its persisted acceptance
+  graph, and prints its hash.
+
+Each prints one JSON line and exits 0. A refusal prints ``{"refused": reason, "detail": ...}``
+and exits 2.
 """
 
 import sys
@@ -44,6 +54,11 @@ from pathlib import Path  # noqa: E402
 PACKAGE = "btc_predictor"
 EXIT_REFUSED = 2
 PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"  # the verifier's DECIMAL_PIN_TOO_LATE, restated likewise
+PARENT = "btc_predictor.research.prospective_integration_corpus_v2_r1"
+CORPUS_REFUSED = "CORPUS_REFUSED"
+# each command and the number of arguments it takes: the verifier's LAUNCH_COMMANDS, restated because
+# nothing first-party may load before the pin; check_launch refuses unless the two are equal
+COMMANDS = {"build": 0, "freeze": 1, "restore": 1, "verify": 0}
 
 # the verifier's FROZEN_DECIMAL_CONTEXT, restated because nothing first-party may load
 # before the pin; verify_environment refuses unless the two are equal
@@ -132,15 +147,39 @@ def main(argv):
     sys.modules[name] = D
     spec.loader.exec_module(D)
 
-    if list(argv) != ["verify"]:
-        raise LaunchRefused(f"unknown command {list(argv)}")
+    command = list(argv)
+    if not command or command[0] not in COMMANDS or len(command) != 1 + COMMANDS[command[0]]:
+        raise LaunchRefused(f"unknown command {command}")
     try:
         D.install_import_guard()  # every later import is admitted only from a bound file (N7: inside the handler)
         manifest = D.verify_environment()
+        if command[0] == "verify":
+            print(json.dumps(manifest, sort_keys=True))
+            return 0
+        P = sys.modules[PARENT]  # verify_environment imported it through the guard, from its bound file
+        try:
+            if command[0] == "freeze" and (Path(command[1]).exists() or Path(command[1]).is_symlink()):
+                raise P.CorpusRefused(f"the namespace {command[1]} exists already; a frozen namespace is never overwritten")
+            if command[0] == "restore":
+                corpus = P.restore_corpus(Path(command[1]))
+                D.recheck_environment()  # after replay
+            else:
+                corpus = P.build_corpus()
+                D.recheck_environment()  # after construction
+                if command[0] == "freeze":
+                    P.write_corpus(corpus, Path(command[1]))
+                    restored = P.restore_corpus(Path(command[1]))
+                    D.recheck_environment()  # after replay
+                    if restored.corpus_sha256 != corpus.corpus_sha256:
+                        raise P.CorpusRefused("the written namespace restores to another corpus")
+        except P.CorpusRefused as refusal:
+            print(json.dumps({"detail": str(refusal), "refused": CORPUS_REFUSED}, sort_keys=True))
+            return EXIT_REFUSED
     except D.DriftRefused as refusal:
         print(json.dumps({"detail": refusal.detail, "refused": refusal.reason}, sort_keys=True))
         return EXIT_REFUSED
-    print(json.dumps(manifest, sort_keys=True))
+    print(json.dumps({"command": command[0], "corpus_sha256": corpus.corpus_sha256,
+                      "manifest_sha256": manifest["manifest_sha256"]}, sort_keys=True))
     return 0
 
 
