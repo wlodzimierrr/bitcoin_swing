@@ -2222,8 +2222,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     presented records kept to their exact JSON types in every replay, the
     strategy configuration's digest bound and compared, data validity per
     consuming owner, and an unplanted late-hour session test. There are 33
-    stage-5a tests; stage 4b's 181 and stage 3's 60 passed. **Next:**
-    re-review 2; then 5b; then the exact-hash xHigh review.
+    stage-5a tests; stage 4b's 181 and stage 3's 60 passed. Re-review 2
+    FAILED (S5A-R2-1 P1, S5A-R2-2..S5A-R2-3 P2, S5A-R2-4 P3; no owner
+    questions): divergence at the coincident hourly slot, behind a missing
+    reference and around an active stop, and an untyped graph-root refusal.
+    **Next:** the fixes, then re-review 3; then 5b; then the exact-hash
+    xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
