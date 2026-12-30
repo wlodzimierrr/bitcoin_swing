@@ -1888,6 +1888,19 @@ def test_a_name_of_another_text_class_refuses(monkeypatch) -> None:
     monkeypatch.setattr(member, "_name_", Text("ONE"))
     _refused(D.VALUES_CHANGED, D._canonical_value, member, ROOT)
     _refused(D.VALUES_CHANGED, D._canonical_value, re.compile(Text("a")), ROOT)
+    # NS2R1R8-1: a class in a closure class's method resolution order, by its qualified name
+    from sqlalchemy.inspection import Inspectable
+
+    from btc_predictor.db import base
+
+    assert Inspectable in base.Base.__mro__
+    original = Inspectable.__qualname__
+    Inspectable.__qualname__ = Text(original)  # a type's name cannot be deleted: restored by hand
+    try:
+        info = _refused(D.VALUES_CHANGED, D.values_manifest)
+        assert "text of another class" in info.detail
+    finally:
+        Inspectable.__qualname__ = original
 
 
 def test_a_package_path_present_exactly_for_a_package(monkeypatch) -> None:

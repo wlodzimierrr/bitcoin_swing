@@ -1501,7 +1501,7 @@ def _sqlalchemy_form(value: Any, root: Path, depth: int) -> Any | None:
         return _sqlalchemy_type(value, root, depth)
     if kind.__module__ == "sqlalchemy.orm.decl_api" and kind.__name__ == "registry":
         # a declarative registry, by its metadata and the classes it maps, each marked by its identity
-        mapped = sorted([f"{m.class_.__module__}.{m.class_.__qualname__}", _identity(m.class_)] for m in value.mappers)
+        mapped = sorted([_qualified(m.class_), _identity(m.class_)] for m in value.mappers)
         return ["sqlalchemy.registry", _kind(value), _canonical_value(value.metadata, root, depth + 1), mapped]
     if kind.__module__ == "sqlalchemy.sql.functions" and kind.__name__ == "_FunctionGenerator":
         return ["sqlalchemy.func", _kind(value), _canonical_value(dict(vars(value)), root, depth + 1)]  # NR3-2
@@ -1828,7 +1828,7 @@ def _dispatch_form(dispatch: Any, owner: Any, root: Path, depth: int) -> Any:
             events.append([event, listeners])
     if not events:
         return None  # no listener on any event: SQLAlchemy's lazily made default, left out as an empty info is
-    return ["sqlalchemy.dispatch", f"{kind.__module__}.{kind.__qualname__}", events]
+    return ["sqlalchemy.dispatch", _qualified(kind), events]
 
 
 def _listener_form(listener: Any, root: Path, depth: int) -> Any:
@@ -2001,13 +2001,21 @@ def _exact_text(*values: Any) -> None:
             raise DriftRefused(VALUES_CHANGED, f"a name is text of another class ({type(value).__qualname__})")
 
 
+def _qualified(kind: Any) -> str:
+    """NS2R1R8-1: a class's qualified name for a form, its names checked as exact text first. Every form that
+    writes a class's qualified name builds it here, so none is written without the check."""
+
+    _exact_names(kind)
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
 def _kind(value: Any) -> list[str]:
     """An object's exact class, by its qualified name and its identity: a value whose form is chosen by its
     class's name, or by an ``isinstance`` test, is never bound as one of a class borrowing that name (NR7-1)."""
 
     kind = type(value)
     _exact_names(kind)
-    return [f"{kind.__module__}.{kind.__qualname__}", _identity(kind)]
+    return [_qualified(kind), _identity(kind)]
 
 
 def _derived(value: Any) -> str:
@@ -2076,10 +2084,10 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
     if kind.__module__ == "enum" or any(base.__module__ == "enum" and base.__name__ == "Enum" for base in kind.__mro__):
         if hasattr(value, "name") and hasattr(value, "value"):
             _exact_text(value.name)
-            return ["enum", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), value.name, _canonical_value(value.value, root, depth + 1)]
+            return ["enum", _qualified(kind), _identity(kind), value.name, _canonical_value(value.value, root, depth + 1)]
     if isinstance(value, (str, int, float, bytes)):  # a subclass, by its type and its plain value (quoted_name)
         plain = (str, int, float, bytes)[[isinstance(value, base) for base in (str, int, float, bytes)].index(True)]
-        return ["subclass", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), _canonical_value(plain(value), root, depth + 1),
+        return ["subclass", _qualified(kind), _identity(kind), _canonical_value(plain(value), root, depth + 1),
                 _instance_state(value, root, depth + 1)]
     if isinstance(value, os.PathLike):
         path = Path(os.fspath(value))
@@ -2098,7 +2106,7 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         raise DriftRefused(VALUES_CHANGED, f"the container subclass {kind.__module__}.{kind.__qualname__} has no canonical form")
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         fields = [[field.name, _canonical_value(getattr(value, field.name), root, depth + 1)] for field in dataclasses.fields(value)]
-        return ["dataclass", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), fields]  # NR6-2: the very class
+        return ["dataclass", _qualified(kind), _identity(kind), fields]  # NR6-2: the very class
     form = _sqlalchemy_form(value, root, depth)
     if form is not None:
         return form
@@ -2128,7 +2136,7 @@ def _canonical_value(value: Any, root: Path, depth: int = 0) -> Any:
         return _reference_form(value, root, depth + 1)  # a ufunc, an array-function dispatcher, a builtin, a class
     if _first_party(kind.__module__) and hasattr(value, "__dict__"):
         state = [[key, _canonical_value(item, root, depth + 1)] for key, item in sorted(vars(value).items())]
-        return ["object", f"{kind.__module__}.{kind.__qualname__}", _identity(kind), state]
+        return ["object", _qualified(kind), _identity(kind), state]
     if kind.__module__ == "__future__" and kind.__name__ == "_Feature":
         return ["future", _kind(value), repr(value)]
     if kind.__module__ == "dataclasses" and kind.__name__ == "Field":  # NR5-1: every slot of a field
@@ -2261,7 +2269,7 @@ def _class_form(cls: type, root: Path, depth: int = 0) -> Any:
     if "_abc_impl" in vars(cls):  # the subclasses registered with it, which isinstance answers by
         registry = _abc._get_dump(cls)[0]
         members.append(["abc registry", sorted(
-            [f"{ref().__module__}.{ref().__qualname__}", _identity(ref())] for ref in registry if ref() is not None
+            [_qualified(ref()), _identity(ref())] for ref in registry if ref() is not None
         )])
     fields = []
     if dataclasses.is_dataclass(cls):
@@ -2270,8 +2278,8 @@ def _class_form(cls: type, root: Path, depth: int = 0) -> Any:
             factory = None if field.default_factory is dataclasses.MISSING else _reference_form(field.default_factory, root, depth + 1)
             _exact_text(field.name)
             fields.append([field.name, default, factory, field.init, field.compare, field.kw_only is True])
-    bases = [[f"{base.__module__}.{base.__qualname__}", _identity(base)] for base in cls.__bases__]
-    order = [[f"{klass.__module__}.{klass.__qualname__}", _identity(klass)] for klass in cls.__mro__]
+    bases = [[_qualified(base), _identity(base)] for base in cls.__bases__]
+    order = [[_qualified(klass), _identity(klass)] for klass in cls.__mro__]
     # NS2R1R4-1: its simple name and type parameters too; its layout follows from its bases and slots, and
     # its flags, one of which the type cache sets as the process runs, are left out
     public = [cls.__name__, _canonical_value(cls.__type_params__, root, depth + 1), order]
