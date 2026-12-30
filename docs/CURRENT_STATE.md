@@ -2218,7 +2218,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     1 FAILED (S5A-R1-1..S5A-R1-2 P1, S5A-R1-3..S5A-R1-4 P2; no owner
     questions): float-to-text canonicalization in replay, the strategy
     configuration outside the shared-input check, data validity asserted
-    too broadly, and a weak session-origin test. **Next:** the fixes, then
+    too broadly, and a weak session-origin test. The fixes are `40aa9fc`:
+    presented records kept to their exact JSON types in every replay, the
+    strategy configuration's digest bound and compared, data validity per
+    consuming owner, and an unplanted late-hour session test. There are 33
+    stage-5a tests; stage 4b's 181 and stage 3's 60 passed. **Next:**
     re-review 2; then 5b; then the exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
