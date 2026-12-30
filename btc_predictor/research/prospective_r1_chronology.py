@@ -503,7 +503,8 @@ def verify_track_chronology(
     if len(offered) != len(entries):
         raise ChronologyRefused("the presented chronology does not cover every scheduled slot")
     for index, (mine, theirs) in enumerate(zip(entries, offered)):
-        if mine != theirs:
+        # by canonical text, so a field of another type differs (True is not 1, S5A-3)
+        if M.canonical_json(mine) != M.canonical_json(theirs):
             raise ChronologyRefused(f"the presented chronology differs from the recomputation at slot {index} ({mine['decision_time']})")
     return recomputed
 

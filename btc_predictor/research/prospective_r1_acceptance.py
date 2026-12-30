@@ -16,14 +16,15 @@ against an authorized head supplied out of band (R3-1), which no record here has
   adverse attempts. Both tracks run on ``ChainInputSource``. It shows the chain-bound path and
   real exclusions: warmup (no history before the epoch, Q12), missing inputs, a late hour and a
   refused scope.
-- **Tier 2, the evaluable run.** Daily decisions from 2025-04-19 through 2025-05-25, on a
+- **Tier 2, the evaluable run.** Daily decisions from 2025-04-19 through 2025-06-19, on a
   fixture source with closed-form history from 2023-01-02, through the same composition,
   chronology, stop classifier and metric layer. Three raw venues (Bitstamp, Coinbase,
   Bitfinex); the synthetic references pass Bitstamp's and Coinbase's hours through, as their
-  identities say (RR4), each hour fixed at its own decision and each session at its origin
-  (R2-5, RR6). Planted hours give the stop classifier its classes: a single-venue wick, two
-  venues arriving after their hour's decision, a gap through the stop on every venue, and the
-  candidate reference's decision hour arriving after its decision.
+  identities say (RR4), each hour fixed at its own decision and each session derived by the
+  owner at its origin (R2-5, RR6). Planted hours give the stop classifier its classes: a
+  single-venue wick, one venue and then two venues arriving after their hour's decision, a gap
+  through the stop on every venue, and the candidate reference's decision hour arriving after
+  its decision.
 - **The graph** holds, per tier, both tracks' chronology records and the metric evidence.
 - **Replay** rebuilds each tier's source from its frozen definition, recomputes both tracks and
   the metric evidence, and compares every field.
@@ -35,6 +36,7 @@ against an authorized head supplied out of band (R3-1), which no record here has
 from __future__ import annotations
 
 import dataclasses
+from dataclasses import InitVar, dataclass
 import json
 import math
 from datetime import UTC, date, datetime, timedelta
@@ -44,7 +46,7 @@ from typing import Any, Mapping, Sequence
 from btc_predictor.config import load_strategy_config
 from btc_predictor.data import EtfFlow, FundingRate, FuturesBasis, OhlcvBar, OpenInterest, PerpVolume
 from btc_predictor.data.generic_series import GenericSeriesObservation
-from btc_predictor.data.ohlcv import build_canonical_market_bars, next_bar_timestamp
+from btc_predictor.data.ohlcv import build_canonical_market_bars
 from btc_predictor.features.flow import CvdObservation, five_day_etf_flow, twenty_day_etf_flow
 from btc_predictor.features.positioning import MarketCapObservation
 from btc_predictor.research import prospective_integration_corpus as _v1
@@ -109,9 +111,9 @@ def _wave(index: float, period: float, phase: float = 0.0) -> float:
 # ---------------------------------------------------------------------------
 
 EVALUABLE_HISTORY_START = _utc(2023, 1, 2)
-EVALUABLE_END = _utc(2025, 6, 3)
+EVALUABLE_END = _utc(2025, 7, 3)
 EVALUABLE_GENESIS = datetime(2025, 4, 19, 0, 5, tzinfo=UTC)
-EVALUABLE_LAST = datetime(2025, 5, 25, 0, 5, tzinfo=UTC)
+EVALUABLE_LAST = datetime(2025, 6, 19, 0, 5, tzinfo=UTC)  # 62 daily decisions, about two months (Q57)
 EVALUABLE_DERIVATIVES_START = _utc(2024, 6, 1)
 EVALUABLE_FUNDS = (
     ("IBIT", date(2024, 1, 11), 2_000_000_000.0, 40_000_000.0),
@@ -128,6 +130,9 @@ _SPREAD = 0.002
 PLANTED_HOURS: dict[tuple[str, datetime], tuple[str, str, str, str] | str] = {
     # a single-venue wick through the control stop: ISOLATED_VENUE_STOP_EVENT
     (THIRD_PROVIDER, _utc(2025, 5, 8, 12)): ("54548.30", "54800.00", "51500.00", "54665.60"),
+    # one venue arriving after the hour's decision, the quorum met: the class cannot be
+    # established, NOT_EVALUABLE with REQUIRED_INPUT_MISSING (Q59)
+    (THIRD_PROVIDER, _utc(2025, 5, 7, 15)): _LATE,
     # two venues arriving after the hour's decision: below the provider quorum, and no prior
     # consensus the hour after; the candidate's engine bar is absent, its session forms later
     (CANDIDATE_PROVIDER, _utc(2025, 5, 9, 8)): _LATE,
@@ -150,6 +155,19 @@ def _close(provider: str, index: int) -> float:
     cycle = 1.0 + 0.07 * _wave(day, 47.0) + 0.02 * _wave(day, 9.0, 0.3)
     noise = 1.0 + 0.002 * _wave(index, 5.0) + 0.001 * _wave(index, 13.0, 0.7)
     return trend * cycle * noise
+
+
+def _session_start(hour: datetime, timeframe: str) -> datetime:
+    """The canonical UTC session an hour belongs to: its day, its Monday week, its month."""
+
+    day = hour.replace(hour=0, minute=0, second=0, microsecond=0)
+    if timeframe == "1d":
+        return day
+    if timeframe == "1w":
+        return day - timedelta(days=day.weekday())
+    if timeframe == "1mo":
+        return day.replace(day=1)
+    raise AcceptanceRefused(f"no canonical session {timeframe!r}")
 
 
 def _trading_days(first: date, last: date, closures: frozenset[date]) -> list[date]:
@@ -175,7 +193,8 @@ class EvaluableMarket:
         # an engine bar is its hour fixed at the hour's own decision (R2-5): one arriving later is absent
         self.references = {role: tuple(bar for bar in bars if self._arrived(role, bar.timestamp, bar.timestamp + _HOUR + _DELAY))
                            for role, bars in passed.items()}
-        self.sessions = {role: {tf: self._sessions(role, bars, tf) for tf in B.SESSION_TIMEFRAMES} for role, bars in passed.items()}
+        self.sessions = {role: {tf: self._sessions(self._reference(role, self.provider_of[role], observed=True), tf)
+                                for tf in B.SESSION_TIMEFRAMES} for role in passed}
         self.index = {role: {bar.timestamp: bar for bar in bars} for role, bars in self.references.items()}
         self.passed_index = {role: {bar.timestamp: bar for bar in bars} for role, bars in passed.items()}
         self.etf_flows = self._etf_flows()
@@ -222,13 +241,14 @@ class EvaluableMarket:
             previous = close
         return tuple(bars)
 
-    def _reference(self, role: str, provider: str) -> tuple[OhlcvBar, ...]:
+    def _reference(self, role: str, provider: str, *, observed: bool = False) -> tuple[OhlcvBar, ...]:
         """The synthetic single-provider reference: the venue's hour, passed through (RR4), on
-        the engine's close clock (Q42)."""
+        the engine's close clock (Q42), or with its observed availability, the venue's arrival,
+        as a session constituent (``reference_source_bar``)."""
 
         return tuple(
             dataclasses.replace(bar, exchange=R.REFERENCE_EXCHANGE, symbol=R.REFERENCE_SYMBOL, volume=R.REFERENCE_VOLUME,
-                                provider=role, ingested_at=bar.timestamp + _HOUR)
+                                provider=role, ingested_at=bar.ingested_at if observed else bar.timestamp + _HOUR)
             for bar in self.venues[provider]
         )
 
@@ -236,20 +256,21 @@ class EvaluableMarket:
         bar = self.venue_index[self.provider_of[role]].get(hour)
         return bar is not None and bar.ingested_at <= by
 
-    def _sessions(self, role: str, hourly: tuple[OhlcvBar, ...], timeframe: str) -> tuple[OhlcvBar, ...]:
-        """Each canonical session as derived at its own origin, five minutes after it closes: a
-        session one of whose hours arrived after that origin is absent (RR6)."""
+    def _sessions(self, observed: tuple[OhlcvBar, ...], timeframe: str) -> tuple[OhlcvBar, ...]:
+        """Each canonical session derived once, at its own origin five minutes after it closes, by
+        the owner on its constituent hours with their observed availability: an hour arriving
+        after the origin leaves the session absent, and it stays absent (R2-5, RR6, S5A-9)."""
 
-        far = hourly[-1].timestamp + 400 * _DAY
-        derived = build_canonical_market_bars(list(hourly), data_available_at=far, timeframes=(timeframe,))
-        late = [(stamp, bar.ingested_at) for (provider, stamp), planted in PLANTED_HOURS.items()
-                if planted == _LATE and provider == self.provider_of[role] for bar in (self.venue_index[provider][stamp],)]
+        by_hour = {bar.timestamp: bar for bar in observed}
+        starts = sorted({_session_start(bar.timestamp, timeframe) for bar in observed})
         kept = []
-        for bar in derived:
-            origin = next_bar_timestamp(bar.timestamp, timeframe) + _DELAY
-            if any(bar.timestamp <= stamp < next_bar_timestamp(bar.timestamp, timeframe) and arrival > origin for stamp, arrival in late):
-                continue
-            kept.append(dataclasses.replace(bar, ingested_at=origin))
+        for start in starts:
+            origin = B.session_origin(timeframe, start)
+            constituents = [by_hour[hour] for hour in B.session_hours(timeframe, start) if hour in by_hour]
+            derived = build_canonical_market_bars(constituents, data_available_at=origin, timeframes=(timeframe,))
+            if len(derived) > 1 or any(bar.timestamp != start for bar in derived):
+                raise AcceptanceRefused(f"a {timeframe} session at {C._iso(start)} derives one bar or none")
+            kept.extend(dataclasses.replace(bar, ingested_at=origin) for bar in derived)
         return tuple(kept)
 
     def _etf_flows(self) -> tuple[EtfFlow, ...]:
@@ -613,7 +634,10 @@ def _tier_source(tier: str) -> Any:
     raise AcceptanceRefused(f"unknown tier {tier!r}")
 
 
-def _run_tier(tier: str, source: Any) -> tuple[dict[str, X.TrackChronology], dict[str, Any]]:
+def _run_tier(tier: str, source: Any) -> tuple[dict[str, X.TrackChronology], dict[str, Any], list[dict[str, Any]] | None]:
+    """Both tracks recomputed on the tier's source, the metric evidence, and, on the chain path,
+    each daily decision's stage-4 evidence, the generic series' selection included (S5A-8)."""
+
     genesis, last = _TIER_BOUNDS[tier]
     config = load_strategy_config()
     chronologies = {
@@ -622,95 +646,131 @@ def _run_tier(tier: str, source: Any) -> tuple[dict[str, X.TrackChronology], dic
     }
     evidence = T.build_metric_evidence(control=chronologies[CONTROL], candidate=chronologies[CANDIDATE], stop_source=source,
                                        synthetic=True)
-    return chronologies, evidence
+    chain = None
+    if tier == TIER_CHAIN:
+        decisions = [C._parse(entry["decision_time"]) for entry in chronologies[CONTROL].entries if entry["daily"] is not None]
+        chain = [source.stage4_record(decision) for decision in decisions]
+    return chronologies, evidence, chain
+
+
+def _tier_record(tier: str, chronologies: Mapping[str, X.TrackChronology], evidence: Mapping[str, Any],
+                 chain: Sequence[Mapping[str, Any]] | None) -> dict[str, Any]:
+    genesis, last = _TIER_BOUNDS[tier]
+    record = {
+        "chronologies": {role: chronologies[role].as_record() for role in (CONTROL, CANDIDATE)},
+        "genesis_cutoff": genesis,
+        "last_decision": last,
+        "metric_evidence": dict(evidence),
+    }
+    if tier == TIER_CHAIN:
+        record["chain_evidence"] = {"stage4_records": [dict(item) for item in chain or ()]}
+    return json.loads(M.canonical_json(record))
+
+
+def _graph(tiers: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    return M.sealed({"acceptance_contract_sha256": acceptance_contract()[DIGEST_FIELD], "schema_version": ACCEPTANCE_VERSION,
+                     "tiers": {tier: dict(tiers[tier]) for tier in TIERS}})
 
 
 @D.pinned
 def build_acceptance_graph() -> dict[str, Any]:
-    """Both tiers, each with both tracks' chronologies and the metric evidence."""
+    """Both tiers, each with both tracks' chronologies and the metric evidence, and tier 1's
+    chain evidence."""
 
-    tiers = {}
-    for tier in TIERS:
-        chronologies, evidence = _run_tier(tier, _tier_source(tier))
-        genesis, last = _TIER_BOUNDS[tier]
-        tiers[tier] = {
-            "chronologies": {role: chronologies[role].as_record() for role in (CONTROL, CANDIDATE)},
-            "genesis_cutoff": genesis,
-            "last_decision": last,
-            "metric_evidence": evidence,
-        }
-    return M.sealed(
-        {
-            "acceptance_contract_sha256": acceptance_contract()[DIGEST_FIELD],
-            "schema_version": ACCEPTANCE_VERSION,
-            "tiers": tiers,
-        }
-    )
+    return _graph({tier: _tier_record(tier, *_run_tier(tier, _tier_source(tier))) for tier in TIERS})
+
+
+_REPLAY_MINT = object()  # held by replay_acceptance_graph alone
+
+
+@dataclass(frozen=True)
+class AcceptanceReplay:
+    """A graph whose replay ran and agreed in every field, with the replay's record. Built only by
+    ``replay_acceptance_graph``, so the closure matrix reads verified facts alone (S5A-1)."""
+
+    graph_json: str
+    record_json: str
+    _mint: InitVar[object] = None
+
+    @D.pinned
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _REPLAY_MINT:
+            raise AcceptanceRefused("an acceptance replay comes only from replay_acceptance_graph")
+
+    @property
+    def graph(self) -> dict[str, Any]:
+        return json.loads(self.graph_json)
+
+    @property
+    def record(self) -> dict[str, Any]:
+        return json.loads(self.record_json)
 
 
 @D.pinned
-def replay_acceptance_graph(presented: Mapping[str, Any]) -> dict[str, Any]:
-    """Rebuild each tier's source from its frozen definition, recompute both tracks and the
-    metric evidence, and compare every presented field; the result records each tier's replay."""
+def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
+    """Rebuild each tier's source from its frozen definition, recompute both tracks, the metric
+    evidence and the chain evidence, rebuild the whole graph and compare it with the presented
+    one by canonical text, every field and type included (S5A-2, S5A-3)."""
 
     try:
-        offered = json.loads(M.canonical_json(dict(presented)))
-    except (TypeError, ValueError) as exc:
+        offered = T.canonical_record(dict(presented), "acceptance graph")
+    except (T.MetricRefused, TypeError, ValueError) as exc:
         raise AcceptanceRefused("the presented acceptance graph is not a canonical JSON record") from exc
     body = {key: value for key, value in offered.items() if key != DIGEST_FIELD}
     if offered.get(DIGEST_FIELD) != M.digest(body):
         raise AcceptanceRefused("the presented acceptance graph does not reproduce its digest")
     if offered.get("schema_version") != ACCEPTANCE_VERSION or offered.get("acceptance_contract_sha256") != acceptance_contract()[DIGEST_FIELD]:
         raise AcceptanceRefused("the presented acceptance graph is not this contract's")
-    if sorted(offered.get("tiers", {})) != sorted(TIERS):
+    if sorted(offered) != sorted([DIGEST_FIELD, "acceptance_contract_sha256", "schema_version", "tiers"]):
+        raise AcceptanceRefused("the presented acceptance graph holds exactly its contract, schema, tiers and digest")
+    if not isinstance(offered.get("tiers"), dict) or sorted(offered["tiers"]) != sorted(TIERS):
         raise AcceptanceRefused(f"the acceptance graph holds exactly the tiers {list(TIERS)}")
-    replayed = {}
-    for tier in TIERS:
-        source = _tier_source(tier)
-        chronologies, _ = _run_tier(tier, source)
-        presented_tier = offered["tiers"][tier]
-        for role in (CONTROL, CANDIDATE):
-            if presented_tier["chronologies"][role] != json.loads(M.canonical_json(chronologies[role].as_record())):
-                raise AcceptanceRefused(f"the {tier} {role} chronology differs from the recomputation")
-        try:
-            T.replay_metric_evidence(presented_tier["metric_evidence"], control=chronologies[CONTROL], candidate=chronologies[CANDIDATE],
-                                     stop_source=source, synthetic=True)
-        except T.MetricRefused as exc:
-            raise AcceptanceRefused(f"the {tier} metric evidence does not replay: {exc}") from exc
+    tiers, replayed = {}, {}
+    for tier in TIERS:  # tier 1 first: it is the cheaper to recompute
+        chronologies, evidence, chain = _run_tier(tier, _tier_source(tier))
+        tiers[tier] = _tier_record(tier, chronologies, evidence, chain)
+        found = T.first_difference(tiers[tier], offered["tiers"][tier])
+        if found is not None or M.canonical_json(tiers[tier]) != M.canonical_json(offered["tiers"][tier]):
+            raise AcceptanceRefused(f"the {tier} record differs from the recomputation at {found}")
         replayed[tier] = {"chronology_heads": {role: chronologies[role].head_sha256 for role in (CONTROL, CANDIDATE)},
-                          "metric_evidence_sha256": presented_tier["metric_evidence"][DIGEST_FIELD], "replayed_and_agreed": True}
-    return M.sealed({"graph_sha256": offered[DIGEST_FIELD], "schema_version": ACCEPTANCE_VERSION + "_REPLAY", "tiers": replayed})
+                          "metric_evidence_sha256": evidence[DIGEST_FIELD], "replayed_and_agreed": True}
+    expected = _graph(tiers)
+    if M.canonical_json(expected) != M.canonical_json(offered):
+        raise AcceptanceRefused(f"the presented acceptance graph differs from the recomputation at {T.first_difference(expected, offered)}")
+    record = M.sealed({"graph_sha256": expected[DIGEST_FIELD], "schema_version": ACCEPTANCE_VERSION + "_REPLAY", "tiers": replayed})
+    return AcceptanceReplay(graph_json=M.canonical_json(expected), record_json=M.canonical_json(record), _mint=_REPLAY_MINT)
 
 
-@D.pinned
-def metric_replay_closure_matrix(graph: Mapping[str, Any], replay: Mapping[str, Any]) -> dict[str, Any]:
-    """F4a's closure matrix as a result: per metric, its replay agreed in both tiers and it
-    shows included and excluded slots. Refuses below 8/8."""
+# Q57: tier 1 shows the chain path's real exclusions; tier 2 each metric's real inclusions and exclusions
+_TIER_REQUIREMENTS = {TIER_CHAIN: ("excluded",), TIER_EVALUABLE: ("included", "excluded")}
 
-    if replay.get("graph_sha256") != graph.get(DIGEST_FIELD):
-        raise AcceptanceRefused("the replay record is not this graph's")
+
+def _closure_matrix(graph: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str, Any]:
     contracts = _v1.metric_evidence_contracts()["contracts"]
     rows = {}
     for metric in _v1.TARGET_METRICS:
         per_tier = {}
         for tier in TIERS:
             aggregate = graph["tiers"][tier]["metric_evidence"]["aggregates"][metric]
+            agreed = record["tiers"][tier]["replayed_and_agreed"] is True
+            counts = {"excluded": aggregate["excluded_slots"], "included": aggregate["included_slots"]}
             per_tier[tier] = {
-                "counts": aggregate["counts"],
+                "evaluated_outside_universe_by_universe": aggregate["evaluated_outside_universe_by_universe"],
                 "excluded_by_state_and_reason": aggregate["excluded_by_state_and_reason"],
-                "outside_universe_by_predicate": aggregate["outside_universe_by_predicate"],
-                "replayed_and_agreed": replay["tiers"][tier]["replayed_and_agreed"] is True,
+                "excluded_slots": counts["excluded"],
+                "included_slots": counts["included"],
+                "meets_tier_requirement": agreed and all(counts[name] > 0 for name in _TIER_REQUIREMENTS[tier]),
+                "replayed_and_agreed": agreed,
+                "requirement": list(_TIER_REQUIREMENTS[tier]),
+                "slot_count": aggregate["slot_count"],
+                "states": aggregate["states"],
                 "statistic": aggregate["statistic"],
             }
-        included = sum(item["counts"][T.IN_DENOMINATOR] for item in per_tier.values())
-        excluded = sum(item["counts"][T.EXCLUDED] for item in per_tier.values())
-        agreed = all(item["replayed_and_agreed"] for item in per_tier.values())
+        replayable = all(item["meets_tier_requirement"] for item in per_tier.values())
         rows[metric] = {
             "cadence": contracts[metric]["cadence"],
-            "excluded_slots": excluded,
-            "included_slots": included,
-            "replay_ran_and_agreed": agreed,
-            "replayable": "YES" if agreed and included > 0 and excluded > 0 else "NO",
+            "replay_ran_and_agreed": all(item["replayed_and_agreed"] for item in per_tier.values()),
+            "replayable": "YES" if replayable else "NO",
             "tiers": per_tier,
             "universe": contracts[metric]["universe"],
         }
@@ -722,22 +782,38 @@ def metric_replay_closure_matrix(graph: Mapping[str, Any], replay: Mapping[str, 
         {
             "graph_sha256": graph[DIGEST_FIELD],
             "metric_count": len(rows),
-            "replay_sha256": replay[DIGEST_FIELD],
+            "replay_sha256": record[DIGEST_FIELD],
             "replayable_count": replayable,
             "replayable_ratio": f"{replayable}/{len(_v1.TARGET_METRICS)}",
             "rows": rows,
             "schema_version": CLOSURE_MATRIX_VERSION,
+            "tier_requirements": {tier: list(names) for tier, names in _TIER_REQUIREMENTS.items()},
             "v1_metric_contracts_sha256": _v1.metric_evidence_contracts()["definition_sha256"],
         }
     )
 
 
 @D.pinned
+def metric_replay_closure_matrix(replayed: AcceptanceReplay) -> dict[str, Any]:
+    """F4a's closure matrix as a result, from a graph whose replay ran and agreed: per metric, both
+    tiers replayed, tier 1 shows real exclusions and tier 2 real inclusions and exclusions (Q57).
+    Refuses below 8/8."""
+
+    if type(replayed) is not AcceptanceReplay:
+        raise AcceptanceRefused("the closure matrix reads a replayed acceptance graph")
+    graph, record = replayed.graph, replayed.record
+    if record["graph_sha256"] != graph[DIGEST_FIELD]:
+        raise AcceptanceRefused("the replay record is not this graph's")
+    return _closure_matrix(graph, record)
+
+
+@D.pinned
 def acceptance_contract() -> dict[str, Any]:
     return M.sealed(
         {
-            "closure_rule": "a metric is replayable only when its replay ran and agreed in both tiers and it shows at "
-            "least one included and one excluded slot; the matrix refuses below 8/8",
+            "closure_rule": "the matrix reads only a graph whose replay ran and agreed in every field; a metric is "
+            "replayable only when tier 1 shows at least one excluded slot and tier 2 at least one included and one "
+            "excluded slot; it refuses below 8/8",
             "evidence_class": "SYNTHETIC_ACCEPTANCE_ONLY: closed-form records under synthetic identities, never admitted "
             "under an authorized production head",
             "identities": [identity.as_record() for identity in IDENTITIES],

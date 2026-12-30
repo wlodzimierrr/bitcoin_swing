@@ -20,6 +20,8 @@ from btc_predictor.research import prospective_r1_metrics as T
 HOUR = timedelta(hours=1)
 CONTROL = v1.CONTROL_REFERENCE_ROLE
 CANDIDATE = v1.CANDIDATE_REFERENCE_ROLE
+ALL = v1.UNIVERSE_ALL_SCHEDULED
+STOP_ACTIVE = v1.UNIVERSE_STOP_ACTIVE_SLOTS
 
 
 def _iso(value: datetime) -> str:
@@ -27,29 +29,28 @@ def _iso(value: datetime) -> str:
 
 
 def _resealed(record: dict) -> dict:
-    body = {key: value for key, value in record.items() if key != M.DIGEST_FIELD}
-    return M.sealed(body)
+    return M.sealed({key: value for key, value in record.items() if key != M.DIGEST_FIELD})
 
 
 @pytest.fixture(scope="module")
 def graph():
     built = A.build_acceptance_graph()
-    replay = A.replay_acceptance_graph(built)
-    return built, replay, A.metric_replay_closure_matrix(built, replay)
+    replayed = A.replay_acceptance_graph(built)
+    return built, replayed, A.metric_replay_closure_matrix(replayed)
 
 
 @pytest.fixture(scope="module")
 def tier2():
     source = A.EvaluableSource(A.EvaluableMarket())
-    chronologies, evidence = A._run_tier(A.TIER_EVALUABLE, source)
+    chronologies, evidence, _ = A._run_tier(A.TIER_EVALUABLE, source)
     return source, chronologies, evidence
 
 
 @pytest.fixture(scope="module")
 def tier1():
     source = A.chain_source()
-    chronologies, evidence = A._run_tier(A.TIER_CHAIN, source)
-    return source, chronologies, evidence
+    chronologies, evidence, chain = A._run_tier(A.TIER_CHAIN, source)
+    return source, chronologies, evidence, chain
 
 
 def _stop_slot(evidence: dict, hour: datetime) -> dict:
@@ -64,21 +65,30 @@ def _entry(chronology: X.TrackChronology, decision: datetime) -> dict:
     return next(e for e in chronology.entries if e["decision_time"] == _iso(decision))
 
 
+def _records(evidence: dict):
+    for kind in ("daily_slots", "stop_slots"):
+        for slot in evidence[kind]:
+            yield from slot["metrics"].items()
+
+
 # --------------------------------------------------------------------------- #
 # A. The acceptance graph and the closure matrix (F4a, Q57)
 # --------------------------------------------------------------------------- #
 
 
-def test_the_graph_replays_and_every_metric_is_replayable_with_inclusion_and_exclusion(graph) -> None:
-    built, replay, matrix = graph
-    assert replay["graph_sha256"] == built[M.DIGEST_FIELD]
-    assert all(item["replayed_and_agreed"] is True for item in replay["tiers"].values())
-    assert matrix["replayable_ratio"] == "8/8" and matrix["replayable_count"] == 8
+def test_the_graph_replays_in_every_field_and_every_metric_is_replayable(graph) -> None:
+    built, replayed, matrix = graph
+    assert type(replayed) is A.AcceptanceReplay and replayed.graph == json.loads(M.canonical_json(built))
+    record = replayed.record
+    assert record["graph_sha256"] == built[M.DIGEST_FIELD]
+    assert all(item["replayed_and_agreed"] is True for item in record["tiers"].values())
+    assert matrix["replayable_ratio"] == "8/8" and matrix["replay_sha256"] == record[M.DIGEST_FIELD]
     for metric, row in matrix["rows"].items():
-        assert row["replayable"] == "YES" and row["replay_ran_and_agreed"] is True, metric
-        assert row["included_slots"] > 0 and row["excluded_slots"] > 0, metric
+        chain, evaluable = row["tiers"][A.TIER_CHAIN], row["tiers"][A.TIER_EVALUABLE]
+        assert row["replayable"] == "YES" and chain["excluded_slots"] > 0, metric
+        # Q57: tier 2 itself shows each metric's real inclusions and exclusions
+        assert evaluable["included_slots"] > 0 and evaluable["excluded_slots"] > 0, metric
         assert row["universe"] == v1.metric_evidence_contracts()["contracts"][metric]["universe"]
-    assert matrix["v1_metric_contracts_sha256"] == v1.metric_evidence_contracts()["definition_sha256"]
 
 
 def test_tier_one_is_the_chain_path_and_shows_real_exclusions(graph) -> None:
@@ -87,29 +97,30 @@ def test_tier_one_is_the_chain_path_and_shows_real_exclusions(graph) -> None:
     aggregates = tier["metric_evidence"]["aggregates"]
     for metric in T.DAILY_METRICS:
         # no history before the epoch (Q12): every decision is unresolved in both tracks
-        assert aggregates[metric]["counts"] == {T.EXCLUDED: 3, T.IN_DENOMINATOR: 0, T.NOT_IN_UNIVERSE: 0}, metric
+        assert (aggregates[metric]["included_slots"], aggregates[metric]["excluded_slots"]) == (0, 3), metric
         assert aggregates[metric]["excluded_by_state_and_reason"] == {
             "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 3, "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 3}
     for metric in T.STOP_METRICS:
         assert aggregates[metric]["excluded_by_state_and_reason"] == {"NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 49}
     assert tier["chronologies"][CONTROL]["entry_count"] == 49
-    assert built["acceptance_contract_sha256"] == A.acceptance_contract()[M.DIGEST_FIELD]
+    # S5A-8: each daily decision's stage-4 evidence, the generic series' selection included
+    records = tier["chain_evidence"]["stage4_records"]
+    assert [record["decision_time"] for record in records] == [_iso(A.CHAIN_GENESIS + k * timedelta(days=1)) for k in range(3)]
+    assert all("generic_series" in record["selections"] for record in records)
+    assert records[-1]["selections"]["generic_series"]["scope_outcome"] == "SELECTED"
 
 
 def test_tier_one_runs_every_family_through_the_receipts(tier1) -> None:
-    source, chronologies, _ = tier1
-    record = source.stage4_record(A.CHAIN_HEAD)
-    selections = record["selections"]
+    source, chronologies, _, chain = tier1
+    selections = chain[-1]["selections"]
     # the funding instant captured twice under one raw key refuses its scope; the others select
     assert selections["derivatives_funding"]["scope_outcome"] != "SELECTED"
     assert selections["derivatives_open_interest"]["scope_outcome"] == "SELECTED"
-    assert selections["generic_series"]["scope_outcome"] == "SELECTED"
     _, shared = source.daily_inputs(A.CHAIN_HEAD, CONTROL)
     assert shared.funding_rates == () and shared.open_interest and shared.futures_basis and shared.perp_volumes
     assert shared.market_caps == () and shared.cvd_observations == ()  # adverse and failed attempts: missing
     assert [day.observation_date.isoformat() for day in shared.etf_days] == ["2026-04-08", "2026-04-07", "2026-04-06"]
-    final = chronologies[CONTROL].entries[-1]
-    assert final["decision"]["shared_inputs_sha256"] == shared.sha256
+    assert chronologies[CONTROL].entries[-1]["decision"]["shared_inputs_sha256"] == shared.sha256
     late = next(e for e in chronologies[CONTROL].entries if e["observation_time"] == _iso(A.CHAIN_LATE_HOUR))
     assert late["bar"] == X.SLOT_BAR_ABSENT  # the late hour is absent at its own origin
 
@@ -118,60 +129,121 @@ def test_tier_two_shows_each_stop_class_at_its_planted_hour(tier2) -> None:
     _, _, evidence = tier2
     isolated = _stop_slot(evidence, datetime(2025, 5, 8, 12, tzinfo=UTC))
     assert isolated["anchor"]["classification"]["classification"] == v1.EVENT_ISOLATED_VENUE
-    assert isolated["metrics"][v1.ISOLATED_VENUE_METRIC]["disposition"] == T.IN_DENOMINATOR
+    assert isolated["metrics"][v1.ISOLATED_VENUE_METRIC]["in_denominator"] is True
     assert isolated["metrics"][v1.ISOLATED_VENUE_METRIC]["numerator_hit"] is True  # the candidate does not reach it
-    assert isolated["metrics"][v1.CROSS_MARKET_METRIC]["outside_universe"] == T.OUTSIDE_NO_EVENT
+    cross = isolated["metrics"][v1.CROSS_MARKET_METRIC]
+    assert (cross["state"], cross["in_universe"]) == (v1.STATE_EVALUATED, False)  # classified, another class
+    assert cross["universe_path"] == [[ALL, True], [STOP_ACTIVE, True], [v1.UNIVERSE_CROSS_MARKET_EVENTS, False]]
     gap = _stop_slot(evidence, datetime(2025, 5, 12, 10, tzinfo=UTC))
     assert gap["anchor"]["classification"]["classification"] == v1.EVENT_CROSS_MARKET
     assert gap["anchor"]["classification"]["gap_through_state"] == v1.GAP_THROUGH_EVENT
     for metric in (v1.CROSS_MARKET_METRIC, v1.GAP_THROUGH_METRIC):
-        assert gap["metrics"][metric]["disposition"] == T.IN_DENOMINATOR and gap["metrics"][metric]["numerator_hit"] is True
+        assert gap["metrics"][metric]["in_denominator"] is True and gap["metrics"][metric]["numerator_hit"] is True
+    # Q59: one venue late, the quorum met, so the class cannot be established
+    blocked = _stop_slot(evidence, datetime(2025, 5, 7, 15, tzinfo=UTC))
+    codes = blocked["anchor"]["classification"]["reason_codes"]
+    assert "REQUIRED_PROVIDER_MISSING" in codes and blocked["anchor"]["classification"]["classification"] == v1.EVENT_NOT_CLASSIFIABLE
+    for metric in T.STOP_METRICS:
+        assert (blocked["metrics"][metric]["state"], blocked["metrics"][metric]["reason_codes"]) == (
+            v1.STATE_NOT_EVALUABLE, ["REQUIRED_INPUT_MISSING"]), metric
     absent = _stop_slot(evidence, datetime(2025, 5, 9, 8, tzinfo=UTC))
     for metric in T.STOP_METRICS:
-        assert absent["metrics"][metric]["disposition"] == T.EXCLUDED
-        assert "PROVIDER_QUORUM_ABSENT" in absent["metrics"][metric]["reason_codes"]
+        assert (absent["metrics"][metric]["state"], absent["metrics"][metric]["reason_codes"]) == (
+            v1.STATE_NOT_COMPARABLE, ["PROVIDER_QUORUM_ABSENT"]), metric
     after = _stop_slot(evidence, datetime(2025, 5, 9, 9, tzinfo=UTC))
     assert after["metrics"][v1.GAP_THROUGH_METRIC]["reason_codes"] == ["NO_PRIOR_OBSERVABLE_REFERENCE_PRICE", "PRIOR_REFERENCE_SESSION_MISSING"]
-    assert after["metrics"][v1.CROSS_MARKET_METRIC]["outside_universe"] == T.OUTSIDE_NO_EVENT
+    assert after["metrics"][v1.CROSS_MARKET_METRIC]["state"] == v1.STATE_EVALUATED
     flat = _stop_slot(evidence, datetime(2025, 5, 13, 10, tzinfo=UTC))  # after the gap's stop-out
     assert flat["anchor"] is None and flat["inputs"] is None
     assert flat["metrics"][v1.CROSS_MARKET_METRIC]["reason_codes"] == ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"]
+    assert flat["metrics"][v1.CROSS_MARKET_METRIC]["universe_path"] == [[ALL, True], [STOP_ACTIVE, False]]
+
+
+def test_the_active_stop_identity_is_one_per_installed_stop(tier2) -> None:
+    _, _, evidence = tier2
+    anchors = [slot["anchor"] for slot in evidence["stop_slots"] if slot["anchor"] is not None]
+    first, second = (_stop_slot(evidence, datetime(2025, 5, 4, hour, tzinfo=UTC))["anchor"] for hour in (2, 3))
+    assert first["control_state_sha256"] != second["control_state_sha256"]  # marked NAV moves the state
+    assert first["active_stop_identity"] == second["active_stop_identity"]  # S5A-5: one stop, one identity
+    assert {anchor["active_stop_identity"] for anchor in anchors} == {first["active_stop_identity"]}
+    assert first["active_stop_identity"] == T.active_stop_identity(first["installer"], first["stop_price"], "long", v1.CONTROL_TRACK)
 
 
 def test_tier_two_shows_the_decision_metrics_inclusions_and_exclusions(tier2) -> None:
     _, _, evidence = tier2
     entry = _daily_slot(evidence, datetime(2025, 5, 4, 0, 5, tzinfo=UTC))["metrics"]
-    assert entry[v1.RISK_SIZE_METRIC]["disposition"] == T.IN_DENOMINATOR  # both tracks permit, each with a positive size
+    assert entry[v1.RISK_SIZE_METRIC]["in_denominator"] is True  # both tracks permit, each with a positive size
     notionals = entry[v1.RISK_SIZE_METRIC]["evidence"]["position_notional"]
     assert Decimal(notionals[CONTROL]) > 0 and Decimal(notionals[CANDIDATE]) > 0
     assert entry[v1.TRADE_ELIGIBILITY_METRIC]["numerator_hit"] is False
     warm = _daily_slot(evidence, datetime(2025, 4, 25, 0, 5, tzinfo=UTC))["metrics"]
-    assert warm[v1.REGIME_METRIC]["disposition"] == T.IN_DENOMINATOR  # the fixture's history before its start
-    assert warm[v1.SETUP_METRIC]["reason_codes"] == ["CANDIDATE_TRACK_NOT_EVALUABLE", "CONTROL_TRACK_NOT_EVALUABLE"]  # Q27's window
+    assert warm[v1.REGIME_METRIC]["in_denominator"] is True  # the fixture's history before its start
+    setup = warm[v1.SETUP_METRIC]
+    assert setup["reason_codes"] == ["CANDIDATE_TRACK_NOT_EVALUABLE", "CONTROL_TRACK_NOT_EVALUABLE"]  # Q27's window
+    assert setup["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, True], [v1.UNIVERSE_SETUP_EVALUABLE, False]]
     missing = _daily_slot(evidence, datetime(2025, 5, 21, 0, 5, tzinfo=UTC))["metrics"]
     for metric in T.DAILY_METRICS:
         assert missing[metric]["state"] == v1.STATE_REFERENCE_UNAVAILABLE and missing[metric]["reason_codes"] == ["CANDIDATE_REFERENCE_UNAVAILABLE"]
-    held = _daily_slot(evidence, datetime(2025, 5, 6, 0, 5, tzinfo=UTC))["metrics"]
-    assert held[v1.RISK_SIZE_METRIC]["outside_universe"] == T.OUTSIDE_NEITHER_PERMITS  # both in position
+        assert missing[metric]["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, False]]
+    held = _daily_slot(evidence, datetime(2025, 5, 6, 0, 5, tzinfo=UTC))["metrics"][v1.RISK_SIZE_METRIC]
+    assert (held["state"], held["in_universe"]) == (v1.STATE_EVALUATED, False)  # both in position, neither permits
+    assert held["universe_path"][-1] == [v1.UNIVERSE_TRADE_ELIGIBLE, False]
     aggregates = evidence["aggregates"]
     assert aggregates[v1.RISK_SIZE_METRIC]["statistic"]["statistic"] == v1.RISK_SIZE_STATISTIC
     assert aggregates[v1.REGIME_METRIC]["statistic"]["synthetic"] is True
 
 
-def test_the_closure_matrix_is_a_result_and_refuses_below_eight(graph) -> None:
-    built, replay, _ = graph
-    for metric in (v1.RISK_SIZE_METRIC, v1.ISOLATED_VENUE_METRIC):
-        starved = copy.deepcopy(built)
-        for tier in A.TIERS:
-            starved["tiers"][tier]["metric_evidence"]["aggregates"][metric]["counts"][T.IN_DENOMINATOR] = 0
+def test_every_record_takes_one_v1_state_and_v1_reasons(tier1, tier2) -> None:
+    """S5A-6 and S5A-7."""
+
+    vocabulary = {*v1.OBSERVATION_REASON_VOCABULARY, v1.EXOGENOUS_DIVERGENCE_REASON}
+    for evidence in (tier1[2], tier2[2]):
+        for metric, record in _records(evidence):
+            assert record["state"] in v1.OBSERVATION_STATES, metric
+            assert set(record["reason_codes"]) <= vocabulary, (metric, record["reason_codes"])
+            assert (record["state"] == v1.STATE_EVALUATED) == (not record["reason_codes"])
+            chain = T.universe_chain(metric)
+            path = record["universe_path"]
+            assert [name for name, _ in path] == list(chain[: len(path)]) and path[0] == [ALL, True]
+            assert all(member for _, member in path[:-1]) and record["in_universe"] == (path[-1][1] and len(path) == len(chain))
+            assert record["in_denominator"] == (record["in_universe"] and record["state"] == v1.STATE_EVALUATED)
+            assert isinstance(record["numerator_hit"], bool) == record["in_denominator"]
+
+
+def test_tier_two_sessions_are_derived_at_their_origins() -> None:
+    market = A.EvaluableMarket()
+    candidate = {bar.timestamp: bar for bar in market.sessions[CANDIDATE]["1d"]}
+    control = {bar.timestamp: bar for bar in market.sessions[CONTROL]["1d"]}
+    day = datetime(2025, 5, 20, tzinfo=UTC)
+    assert day in control and day not in candidate  # its 23:00 hour arrived after the day's origin
+    week = {bar.timestamp: bar for bar in market.sessions[CANDIDATE]["1w"]}
+    assert datetime(2025, 5, 19, tzinfo=UTC) in week  # it arrived before the week's origin
+    assert datetime(2025, 5, 9, tzinfo=UTC) in candidate  # a late hour admitted by its day's origin
+    for bars in (market.sessions[CANDIDATE]["1d"], market.sessions[CONTROL]["1w"]):
+        assert all(bar.ingested_at == B.session_origin(bar.timeframe, bar.timestamp) for bar in bars)
+    assert datetime(2025, 5, 20, 23, tzinfo=UTC) not in market.index[CANDIDATE]  # no engine bar at its origin
+
+
+def test_the_closure_matrix_reads_only_a_replayed_graph_and_applies_each_tiers_requirement(graph) -> None:
+    built, replayed, _ = graph
+    record = replayed.record
+    verified = replayed.graph
+    for tier, field, metric in ((A.TIER_EVALUABLE, "included_slots", v1.RISK_SIZE_METRIC),
+                                (A.TIER_EVALUABLE, "excluded_slots", v1.REGIME_METRIC),
+                                (A.TIER_CHAIN, "excluded_slots", v1.ISOLATED_VENUE_METRIC)):
+        starved = copy.deepcopy(verified)
+        starved["tiers"][tier]["metric_evidence"]["aggregates"][metric][field] = 0
         with pytest.raises(A.AcceptanceRefused, match=f"7/8 metrics are replayable: \\['{metric}'\\]"):
-            A.metric_replay_closure_matrix(starved, replay)
-    with pytest.raises(A.AcceptanceRefused, match="not this graph's"):
-        A.metric_replay_closure_matrix(built, {**replay, "graph_sha256": "0" * 64})
-    disagreed = copy.deepcopy(replay)
+            A._closure_matrix(starved, record)
+    disagreed = copy.deepcopy(record)
     disagreed["tiers"][A.TIER_CHAIN]["replayed_and_agreed"] = False
     with pytest.raises(A.AcceptanceRefused, match="0/8"):
-        A.metric_replay_closure_matrix(built, disagreed)
+        A._closure_matrix(verified, disagreed)
+    for presented in (built, {"graph": built, "record": record}):
+        with pytest.raises(A.AcceptanceRefused, match="replayed acceptance graph"):
+            A.metric_replay_closure_matrix(presented)
+    with pytest.raises(A.AcceptanceRefused, match="only from replay_acceptance_graph"):
+        A.AcceptanceReplay(M.canonical_json(built), M.canonical_json(record))
 
 
 def test_a_tampered_graph_refuses_its_replay(graph) -> None:
@@ -180,16 +252,20 @@ def test_a_tampered_graph_refuses_its_replay(graph) -> None:
     unsealed["tiers"][A.TIER_CHAIN]["last_decision"] = "2026-04-10T00:05:00+00:00"
     with pytest.raises(A.AcceptanceRefused, match="digest"):
         A.replay_acceptance_graph(unsealed)
-    # resealed: tier 1 replays first, so these refuse before tier 2 runs
-    head = copy.deepcopy(built)
-    head["tiers"][A.TIER_CHAIN]["chronologies"][CONTROL]["head_sha256"] = "0" * 64
-    with pytest.raises(A.AcceptanceRefused, match="TIER_1_CHAIN_PATH CONTROL_REFERENCE chronology differs"):
-        A.replay_acceptance_graph(_resealed(head))
-    flipped = copy.deepcopy(built)
-    slot = flipped["tiers"][A.TIER_CHAIN]["metric_evidence"]["daily_slots"][0]["metrics"][v1.REGIME_METRIC]
-    slot["reason_codes"] = ["CONTROL_TRACK_NOT_EVALUABLE"]
-    with pytest.raises(A.AcceptanceRefused, match="TIER_1_CHAIN_PATH metric evidence does not replay.*daily_slots\\[0\\]"):
-        A.replay_acceptance_graph(_resealed(flipped))
+    with pytest.raises(A.AcceptanceRefused, match="exactly its contract, schema, tiers and digest"):
+        A.replay_acceptance_graph(_resealed({**built, "extra": 1}))
+    # resealed: tier 1 replays first, so these refuse before tier 2 runs (S5A-2, S5A-3)
+    for change, path in (
+        (lambda tier: tier.update(last_decision="2026-04-10T00:05:00+00:00"), "/last_decision"),
+        (lambda tier: tier.update(note="x"), "/note"),
+        (lambda tier: tier["chronologies"][CONTROL].update(head_sha256="0" * 64), "/chronologies/CONTROL_REFERENCE/head_sha256"),
+        (lambda tier: tier["metric_evidence"].update(synthetic=1), "/metric_evidence/synthetic"),
+        (lambda tier: tier["chain_evidence"]["stage4_records"].pop(), "/chain_evidence/stage4_records\\[len\\]"),
+    ):
+        tampered = copy.deepcopy(built)
+        change(tampered["tiers"][A.TIER_CHAIN])
+        with pytest.raises(A.AcceptanceRefused, match=f"TIER_1_CHAIN_PATH record differs from the recomputation at {path}"):
+            A.replay_acceptance_graph(_resealed(tampered))
     with pytest.raises(A.AcceptanceRefused, match="exactly the tiers"):
         A.replay_acceptance_graph(_resealed({**built, "tiers": {A.TIER_CHAIN: built["tiers"][A.TIER_CHAIN]}}))
     with pytest.raises(A.AcceptanceRefused, match="this contract's"):
@@ -202,7 +278,7 @@ def test_a_tampered_graph_refuses_its_replay(graph) -> None:
 
 
 def _replay(tier, evidence):
-    source, chronologies, _ = tier
+    source, chronologies = tier[0], tier[1]
     return T.replay_metric_evidence(evidence, control=chronologies[CONTROL], candidate=chronologies[CANDIDATE], stop_source=source,
                                     synthetic=True)
 
@@ -211,30 +287,38 @@ def _replay(tier, evidence):
 def test_each_metrics_replay_refuses_its_own_tampered_slot(tier2, metric: str) -> None:
     _, _, evidence = tier2
     slots = "daily_slots" if metric in T.DAILY_METRICS else "stop_slots"
-    index = next(i for i, slot in enumerate(evidence[slots]) if slot["metrics"][metric]["disposition"] == T.IN_DENOMINATOR)
-    for change in ("numerator", "disposition"):
+    index = next(i for i, slot in enumerate(evidence[slots]) if slot["metrics"][metric]["in_denominator"])
+    for field, value in (("numerator_hit", None), ("in_denominator", False), ("state", v1.STATE_NOT_COMPARABLE)):
         tampered = copy.deepcopy(evidence)
         item = tampered[slots][index]["metrics"][metric]
-        if change == "numerator":
-            item["numerator_hit"] = not item["numerator_hit"]
-        else:
-            tampered[slots][index]["metrics"][metric] = {**item, "disposition": T.EXCLUDED, "state": v1.STATE_NOT_COMPARABLE,
-                                                         "numerator_hit": None, "reason_codes": ["CONTROL_TRACK_NOT_EVALUABLE"]}
-        with pytest.raises(T.MetricRefused, match=f"/{slots}\\[{index}\\]/metrics/{metric}"):
+        item[field] = (not item[field]) if value is None else value
+        with pytest.raises(T.MetricRefused, match=f"/{slots}\\[{index}\\]/metrics/{metric}/{field}"):
             _replay(tier2, tampered)
 
 
-def test_a_tampered_aggregate_or_header_refuses(tier2) -> None:
+def test_a_tampered_field_of_another_type_or_an_aggregate_refuses(tier2) -> None:
     _, _, evidence = tier2
     assert _replay(tier2, evidence) == evidence
-    for path, value in ((("aggregates", v1.REGIME_METRIC, "numerator"), 0), (("synthetic",), False), (("universes", v1.REGIME_METRIC), "X")):
+    for path, value in ((("synthetic",), 1), (("aggregates", v1.REGIME_METRIC, "numerator"), 0), (("universes", v1.REGIME_METRIC), "X")):
         tampered = copy.deepcopy(evidence)
         target = tampered
         for key in path[:-1]:
             target = target[key]
         target[path[-1]] = value
-        with pytest.raises(T.MetricRefused, match="differs from the recomputation"):
+        with pytest.raises(T.MetricRefused, match="/" + "/".join(path)):
             _replay(tier2, tampered)
+    assert T.first_difference({"a": [True]}, {"a": [1]}) == "/a[0]" and T.first_difference({"a": 1}, {"a": 1}) is None
+
+
+def test_a_chronology_presenting_a_field_of_another_type_refuses(tier1) -> None:
+    source, chronologies, _, _ = tier1
+    presented = chronologies[CONTROL].entries
+    index = next(i for i, entry in enumerate(presented) if entry["decision"] is not None)
+    assert presented[index]["decision"]["envelope"]["complete"] is False
+    presented[index]["decision"]["envelope"]["complete"] = 0  # equal to False, of another type (S5A-3)
+    with pytest.raises(X.ChronologyRefused, match=f"at slot {index}"):
+        X.verify_track_chronology(presented, role=CONTROL, genesis_cutoff=A.CHAIN_GENESIS, last_decision=A.CHAIN_HEAD, inputs=source,
+                                  config=A.load_strategy_config())
 
 
 class _AlteredSource:
@@ -267,7 +351,7 @@ def test_changed_stop_reads_refuse_the_replay(tier2) -> None:
 
 
 def test_a_real_aggregate_refuses_before_the_lifecycle_permits_one(tier1) -> None:
-    source, chronologies, evidence = tier1
+    source, chronologies, evidence, _ = tier1
     with pytest.raises(v1.CollectionNotAuthorizedError):
         T.build_metric_evidence(control=chronologies[CONTROL], candidate=chronologies[CANDIDATE], stop_source=source, synthetic=False)
     with pytest.raises(T.MetricRefused, match="explicit boolean"):
@@ -298,24 +382,44 @@ def test_changing_a_compared_outcome_moves_the_numerator_never_the_membership(ti
     decision["regime"]["classification"] = "BEAR" if decision["regime"]["classification"] != "BEAR" else "BULL"
     first = next(iter(T.SETUP_ORDER))
     decision["setups"][first]["state"] = M.NOT_DETECTED if decision["setups"][first]["state"] == M.DETECTED else M.DETECTED
-    decision["envelope"]["elements"][0]["state"] = M.ELEMENT_SUPPRESSED  # Q17: an acceptance state difference counts
     after = T._daily_slot(control, changed)
-    for metric in (v1.REGIME_METRIC, v1.SETUP_METRIC, v1.TRADE_ACTION_METRIC):
-        assert after[metric]["disposition"] == base[metric]["disposition"] == T.IN_DENOMINATOR, metric
+    for metric in (v1.REGIME_METRIC, v1.SETUP_METRIC):
+        assert after[metric]["in_denominator"] is base[metric]["in_denominator"] is True, metric
+        assert after[metric]["universe_path"] == base[metric]["universe_path"], metric
         assert after[metric]["numerator_hit"] is True and base[metric]["numerator_hit"] is False, metric
     held_control, held_candidate = _pair(tier2, HELD_DAY)
     held = T._daily_slot(held_control, held_candidate)[v1.TRADE_ELIGIBILITY_METRIC]
-    assert held["disposition"] == T.IN_DENOMINATOR and held["numerator_hit"] is False
+    assert held["in_denominator"] is True and held["numerator_hit"] is False
 
 
-def test_each_exclusion_takes_v1s_state_and_reason(tier2) -> None:
+def test_one_suppressed_element_on_one_track_is_an_action_disagreement(tier2) -> None:
+    """Q17: both tracks emit the same element; one also records a suppressed one."""
+
+    control, candidate = _pair(tier2, HELD_DAY)
+    assert control["decision"]["envelope"]["elements"] == candidate["decision"]["envelope"]["elements"]
+    assert T._daily_slot(control, candidate)[v1.TRADE_ACTION_METRIC]["numerator_hit"] is False
+    suppressed = copy.deepcopy(candidate)
+    suppressed["decision"]["envelope"]["elements"].append(
+        {"action": "ADD", "lifecycle_event": "ADD", "owner": "btc_predictor.signals.add_requirements", "reason_codes": ["ADD_SUPPRESSED_BY_TRIM"],
+         "state": M.ELEMENT_SUPPRESSED})
+    outcome = T._daily_slot(control, suppressed)[v1.TRADE_ACTION_METRIC]
+    assert outcome["in_denominator"] is True and outcome["numerator_hit"] is True
+
+
+def test_each_exclusion_takes_v1s_state_reason_and_universe(tier2) -> None:
     control, candidate = _pair(tier2, ENTRY_DAY)
     absent = {**copy.deepcopy(candidate), "decision": None, "daily": {**candidate["daily"], "outcome": X.DAILY_REFERENCE_BAR_MISSING}}
     for metric, outcome in T._daily_slot(control, absent).items():
         assert (outcome["state"], outcome["reason_codes"]) == (v1.STATE_REFERENCE_UNAVAILABLE, ["CANDIDATE_REFERENCE_UNAVAILABLE"]), metric
+    diverged = copy.deepcopy(candidate)
+    diverged["decision"]["shared_inputs_sha256"] = "0" * 64
+    for metric, outcome in T._daily_slot(control, diverged).items():  # S5A-4
+        assert (outcome["state"], outcome["reason_codes"]) == (v1.STATE_NOT_COMPARABLE, [v1.EXOGENOUS_DIVERGENCE_REASON]), metric
+        assert outcome["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, False]]
     incomplete = copy.deepcopy(control)
     incomplete["decision"]["regime"]["complete"] = False
-    assert T._daily_slot(incomplete, candidate)[v1.REGIME_METRIC]["reason_codes"] == ["CONTROL_TRACK_NOT_EVALUABLE"]
+    regime = T._daily_slot(incomplete, candidate)[v1.REGIME_METRIC]
+    assert regime["reason_codes"] == ["CONTROL_TRACK_NOT_EVALUABLE"] and regime["universe_path"][-1] == [v1.UNIVERSE_REGIME_EVALUABLE, False]
     unresolved = copy.deepcopy(candidate)
     permission = unresolved["decision"]["permission"]
     permission.update(state=M.NOT_COMPARABLE, unresolved=["reference_availability"])
@@ -323,21 +427,26 @@ def test_each_exclusion_takes_v1s_state_and_reason(tier2) -> None:
     outcome = T._daily_slot(control, unresolved)
     assert outcome[v1.TRADE_ELIGIBILITY_METRIC]["state"] == v1.STATE_REFERENCE_UNAVAILABLE
     assert outcome[v1.TRADE_ELIGIBILITY_METRIC]["reason_codes"] == ["CANDIDATE_REFERENCE_UNAVAILABLE", "CANDIDATE_TRACK_NOT_EVALUABLE"]
-    assert outcome[v1.RISK_SIZE_METRIC] == outcome[v1.TRADE_ELIGIBILITY_METRIC]
+    assert outcome[v1.RISK_SIZE_METRIC]["reason_codes"] == outcome[v1.TRADE_ELIGIBILITY_METRIC]["reason_codes"]
     # one track permitting while the other holds a position, or while its size is not positive
     held_control, _ = _pair(tier2, HELD_DAY)
     held_control["decision"]["setups"] = copy.deepcopy(control["decision"]["setups"])
-    assert T._daily_slot(held_control, candidate)[v1.RISK_SIZE_METRIC]["reason_codes"] == ["ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT"]
+    held_control["decision"]["shared_inputs_sha256"] = candidate["decision"]["shared_inputs_sha256"]
+    risk = T._daily_slot(held_control, candidate)[v1.RISK_SIZE_METRIC]
+    assert risk["reason_codes"] == ["ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT"] and risk["universe_path"][-1] == [v1.UNIVERSE_TRADE_ELIGIBLE, False]
     unsized = copy.deepcopy(candidate)
     unsized["decision"]["permission"].update(state=M.NOT_PERMITTED, failing=["risk_capacity"], reasons={"risk_capacity": M.REASON_NO_POSITIVE_SIZE})
     assert T._daily_slot(control, unsized)[v1.RISK_SIZE_METRIC]["reason_codes"] == ["ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE"]
     vetoed = copy.deepcopy(candidate)
     vetoed["decision"]["permission"].update(state=M.NOT_PERMITTED, failing=["hard_veto"], reasons={"hard_veto": M.REASON_HARD_VETO})
-    assert T._daily_slot(control, vetoed)[v1.RISK_SIZE_METRIC]["outside_universe"] == T.OUTSIDE_ONE_NOT_PERMITTED
+    outside = T._daily_slot(control, vetoed)[v1.RISK_SIZE_METRIC]
+    assert (outside["state"], outside["in_universe"]) == (v1.STATE_EVALUATED, False)
     with pytest.raises(T.MetricRefused, match="unknown daily outcome"):
         T._daily_slot(control, {**candidate, "daily": {**candidate["daily"], "outcome": "X"}})
     with pytest.raises(T.MetricRefused, match="carries its decision record"):
         T._daily_slot(control, {**candidate, "decision": None})
+    with pytest.raises(T.MetricRefused, match="V1's vocabulary"):
+        T._outcome(v1.REGIME_METRIC, [ALL], reasons=["REQUIRED_PROVIDER_MISSING"], member=False)
 
 
 class _FixedSource:
@@ -383,13 +492,20 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     assert isolated[v1.ISOLATED_VENUE_METRIC]["numerator_hit"] is True  # suppressed by the candidate
     touched = {**refs, CANDIDATE: _reference(_row("coinbase", hour, "55000", below))}
     crossed = run(tuple({**wick, "coinbase": _row("coinbase", hour, "55000", below)}.values()), touched)
-    assert crossed[v1.CROSS_MARKET_METRIC]["numerator_hit"] is True and crossed[v1.ISOLATED_VENUE_METRIC]["outside_universe"]
+    assert crossed[v1.CROSS_MARKET_METRIC]["numerator_hit"] is True and crossed[v1.ISOLATED_VENUE_METRIC]["in_universe"] is False
     gapped_rows = {p: _row(p, hour, below, str(level - 100), below) for p in v1.REQUIRED_PROVIDER_IDS}
     gapped = run(tuple(gapped_rows.values()), {CONTROL: _reference(gapped_rows["bitstamp"]), CANDIDATE: _reference(rows["coinbase"])})
-    assert gapped[v1.GAP_THROUGH_METRIC]["disposition"] == T.IN_DENOMINATOR
+    assert gapped[v1.GAP_THROUGH_METRIC]["in_denominator"] is True
     assert gapped[v1.GAP_THROUGH_METRIC]["numerator_hit"] is False  # the candidate's open is above the stop
     unavailable = run(tuple(wick.values()), {**refs, CANDIDATE: None})
-    assert unavailable[v1.ISOLATED_VENUE_METRIC]["reason_codes"] == ["CANDIDATE_REFERENCE_UNAVAILABLE"]
+    isolated_unavailable = unavailable[v1.ISOLATED_VENUE_METRIC]
+    assert isolated_unavailable["reason_codes"] == ["CANDIDATE_REFERENCE_UNAVAILABLE"] and isolated_unavailable["in_universe"] is True
+    # Q59: the quorum met with one venue missing, against below the quorum
+    blocked = run((rows["bitstamp"], wick["bitfinex"]), refs)
+    assert {(m, r["state"], tuple(r["reason_codes"])) for m, r in blocked.items()} == {
+        (m, v1.STATE_NOT_EVALUABLE, ("REQUIRED_INPUT_MISSING",)) for m in T.STOP_METRICS}
+    lone = run((rows["bitstamp"],), refs)
+    assert {(r["state"], tuple(r["reason_codes"])) for r in lone.values()} == {(v1.STATE_NOT_COMPARABLE, ("PROVIDER_QUORUM_ABSENT",))}
     # no open control position reads nothing; an open one without its installer has no identity
     flat_hour = datetime(2025, 5, 13, 10, tzinfo=UTC)
     source = _FixedSource(None)
@@ -409,7 +525,7 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
 
 
 def test_the_chain_source_reads_each_stop_slot_under_its_own_receipt(tier1) -> None:
-    source, _, _ = tier1
+    source = tier1[0]
     late = source.stop_inputs(A.CHAIN_LATE_HOUR)
     assert sorted(row.provider_id for row in late.providers) == ["bitfinex", "coinbase"]  # Bitstamp's hour came later
     assert late.references[CONTROL] is None and late.references[CANDIDATE] is not None
@@ -476,6 +592,11 @@ def test_the_contracts_are_sealed_and_bind_v1s() -> None:
     assert layer["v1_stop_event_taxonomy_sha256"] == v1.stop_event_taxonomy()["definition_sha256"]
     assert sorted(layer["daily_metrics"]) == sorted(T.DAILY_METRICS) and sorted(layer["stop_metrics"]) == sorted(T.STOP_METRICS)
     assert layer["setup_order"] == [name.removeprefix("SETUP_") for name in v1._SETUP_DETECTORS]
+    assert layer["reason_vocabulary"] == sorted({*v1.OBSERVATION_REASON_VOCABULARY, v1.EXOGENOUS_DIVERGENCE_REASON})
+    universes = v1.decision_universe_contract()["universes"]
+    for metric, chain in layer["universe_chains"].items():
+        assert chain[-1] == v1.metric_evidence_contracts()["contracts"][metric]["universe"]
+        assert all(universes[child]["parent_universe"] == parent for parent, child in zip(chain, chain[1:]))
     acceptance = A.acceptance_contract()
     assert acceptance["metric_layer_contract_sha256"] == layer[M.DIGEST_FIELD]
     assert len(acceptance["planted_hours"]) == len(A.PLANTED_HOURS)

@@ -5,7 +5,7 @@ read back), Q3 and DR2 (executable universe, comparability and denominator predi
 metric, over a complete scheduled slot census; a comparison's outcome never controls
 membership), DR3 (the stop metrics: the control track's stop in force, V1's classifier rerun on
 the current and exact prior provider hours, the control anchor), Q17 (suppressed envelope
-elements count), Q20, Q25 and Q41 (``SETUP_DETECTOR_EVALUABLE_V1``), Q57 and Q58.
+elements count), Q20, Q25 and Q41 (``SETUP_DETECTOR_EVALUABLE_V1``), Q57, Q58 and Q59.
 
 - **The inputs.** The two tracks' recomputed chronologies (stage 3), over one epoch, and a stop
   source giving each hourly slot's reads: V1's provider rows of the slot's hour and of the
@@ -13,17 +13,24 @@ elements count), Q20, Q25 and Q41 (``SETUP_DETECTOR_EVALUABLE_V1``), Q57 and Q58
   comes from the chronology's own recomputation; nothing is read back from a presented record.
 - **The census.** Every scheduled daily decision for the five decision metrics, and every
   scheduled hourly slot for the three stop metrics, from the chronologies' own slot census.
-- **Each slot, per metric,** has exactly one disposition:
-  - ``IN_DENOMINATOR``: V1's state ``EVALUATED``, with its numerator outcome;
-  - ``EXCLUDED``: a slot the metric's universe holds but whose evidence is not comparable,
-    with V1's observation state and its reason codes;
-  - ``NOT_IN_UNIVERSE``: a slot the universe's own predicate leaves out (an hour with no event
-    of the metric's class; a sizing slot where the two tracks do not both permit an entry).
+- **Each slot, per metric,** carries (S5A-7):
+  - exactly one of V1's observation states, with reasons from V1's vocabulary only (S5A-6): a
+    state other than ``EVALUATED`` names what made the slot not evaluable or not comparable;
+  - its path through V1's own universe chain, from ``ALL_SCHEDULED_DECISION_TIMES`` to the
+    metric's universe, stopping at the first universe whose predicate it fails;
+  - whether it is in the denominator: in the metric's universe and ``EVALUATED``.
+
+  A slot fully evaluated but left out by a universe's own predicate (an hour with no event of
+  the metric's class; a sizing slot where the tracks do not both permit an entry) is
+  ``EVALUATED`` and outside the universe.
+- **The pair.** A daily slot whose two decision records do not bind one shared-input digest is
+  ``NOT_COMPARABLE`` with V1's ``EXOGENOUS_INPUT_DIVERGED`` (``SHARED_EXOGENOUS_INPUT_RULE``,
+  S5A-4).
 - **Membership** reads each track's own evaluability only, never whether the two tracks agree.
 - **Aggregation** is V1's own: ``aggregate_stage_b_metric`` for the seven rates and
   ``risk_size_p95`` for risk size. A real aggregate refuses before V1's lifecycle permits one.
 - **Replay** recomputes the evidence from the chronologies and the stop source and compares
-  the presented evidence field for field.
+  the presented evidence by its canonical text, so a field of another type differs (S5A-3).
 """
 
 from __future__ import annotations
@@ -43,11 +50,6 @@ EVIDENCE_VERSION = "PROSPECTIVE_METRIC_EVIDENCE_V1"
 DIGEST_FIELD = M.DIGEST_FIELD
 _HOUR = timedelta(hours=1)
 
-IN_DENOMINATOR = "IN_DENOMINATOR"
-EXCLUDED = "EXCLUDED"
-NOT_IN_UNIVERSE = "NOT_IN_UNIVERSE"
-DISPOSITIONS = (EXCLUDED, IN_DENOMINATOR, NOT_IN_UNIVERSE)
-
 CONTROL = _v1.CONTROL_REFERENCE_ROLE
 CANDIDATE = _v1.CANDIDATE_REFERENCE_ROLE
 ROLES = (CONTROL, CANDIDATE)
@@ -66,11 +68,23 @@ METRICS = tuple(sorted(DAILY_METRICS + STOP_METRICS))
 # the composition's setup keys, in V1's detector order (V1's names carry a SETUP_ prefix)
 SETUP_ORDER = tuple(name.removeprefix("SETUP_") for name in _v1._SETUP_DETECTORS)
 
-# the universe's own predicates, by which a NOT_IN_UNIVERSE slot is left out
-OUTSIDE_NO_EVENT = "NO_EVENT_OF_THE_METRICS_CLASS"
-OUTSIDE_NOT_GAP_THROUGH = "NOT_A_GAP_THROUGH"
-OUTSIDE_NEITHER_PERMITS = "NEITHER_TRACK_PERMITS_A_NEW_ENTRY"
-OUTSIDE_ONE_NOT_PERMITTED = "ONE_TRACK_DOES_NOT_PERMIT_A_NEW_ENTRY"
+# V1's observation reasons, with the shared-input rule's own reason (SHARED_EXOGENOUS_INPUT_RULE)
+REASON_VOCABULARY = tuple(sorted({*_v1.OBSERVATION_REASON_VOCABULARY, _v1.EXOGENOUS_DIVERGENCE_REASON}))
+# the state each reason takes (V1's grouping); EXOGENOUS_INPUT_DIVERGED is NOT_COMPARABLE by V1's rule
+_REASON_STATE = {
+    **{reason: _v1.STATE_NOT_EVALUABLE for reason in _v1.NOT_EVALUABLE_REASONS},
+    **{reason: _v1.STATE_NOT_COMPARABLE for reason in _v1.NOT_COMPARABLE_REASONS},
+    **{reason: _v1.STATE_DATA_QUALITY_FAIL for reason in _v1.DATA_QUALITY_FAIL_REASONS},
+    **{reason: _v1.STATE_REFERENCE_UNAVAILABLE for reason in _v1.REFERENCE_UNAVAILABLE_REASONS},
+    _v1.EXOGENOUS_DIVERGENCE_REASON: _v1.STATE_NOT_COMPARABLE,
+}
+
+ALL_SCHEDULED = _v1.UNIVERSE_ALL_SCHEDULED
+DATA_VALID = _v1.UNIVERSE_DATA_VALID
+SETUP_EVALUABLE = _v1.UNIVERSE_SETUP_EVALUABLE
+ELIGIBILITY_EVALUABLE = _v1.UNIVERSE_ELIGIBILITY_EVALUABLE
+TRADE_ELIGIBLE = _v1.UNIVERSE_TRADE_ELIGIBLE
+STOP_ACTIVE = _v1.UNIVERSE_STOP_ACTIVE_SLOTS
 
 
 class MetricRefused(ValueError):
@@ -85,6 +99,34 @@ def _track_not_evaluable(role: str) -> str:
     return f"{_SIDE[role]}_TRACK_NOT_EVALUABLE"
 
 
+def _chains() -> dict[str, tuple[str, ...]]:
+    """V1's own chain of universes for each metric, from ALL_SCHEDULED to the metric's universe."""
+
+    contracts = _v1.metric_evidence_contracts()["contracts"]
+    definitions = _v1.decision_universe_contract()["universes"]
+    out = {}
+    for metric in _v1.TARGET_METRICS:
+        chain = [contracts[metric]["universe"]]
+        while definitions[chain[-1]]["parent_universe"] is not None:
+            chain.append(definitions[chain[-1]]["parent_universe"])
+        out[metric] = tuple(reversed(chain))
+    return out
+
+
+_UNIVERSE_CHAINS = _chains()
+
+
+def _metric_universe(metric: str) -> str:
+    return _UNIVERSE_CHAINS[metric][-1]
+
+
+@D.pinned
+def universe_chain(metric: str) -> tuple[str, ...]:
+    """V1's own chain of universes for a metric, read once from V1's contracts at import."""
+
+    return _UNIVERSE_CHAINS[metric]
+
+
 def _check_vocabulary() -> None:
     """Every name this layer uses is V1's, fixed at import."""
 
@@ -92,45 +134,67 @@ def _check_vocabulary() -> None:
         raise MetricRefused("the metric layer covers exactly V1's eight target metrics")
     if set(SETUP_ORDER) != set(M.SETUPS) or len(SETUP_ORDER) != len(M.SETUPS):
         raise MetricRefused("the composition's setups are V1's four detectors")
+    if sorted(_REASON_STATE) != list(REASON_VOCABULARY):
+        raise MetricRefused("every reason has exactly one V1 state")
     for role in ROLES:
-        if _reference_unavailable(role) not in _v1.REFERENCE_UNAVAILABLE_REASONS:
-            raise MetricRefused(f"{_reference_unavailable(role)} is not V1's vocabulary")
-        if _track_not_evaluable(role) not in _v1.NOT_COMPARABLE_REASONS:
-            raise MetricRefused(f"{_track_not_evaluable(role)} is not V1's vocabulary")
+        if _reference_unavailable(role) not in REASON_VOCABULARY or _track_not_evaluable(role) not in REASON_VOCABULARY:
+            raise MetricRefused(f"the {role} reasons are V1's vocabulary")
     if X.TRACK_BY_ROLE[CONTROL] != _v1.CONTROL_TRACK:
         raise MetricRefused("the control role's track is V1's control track")
+    for metric in METRICS:
+        chain = universe_chain(metric)
+        if chain[0] != ALL_SCHEDULED or (metric in STOP_METRICS) != (STOP_ACTIVE in chain):
+            raise MetricRefused(f"{metric}'s universe chain is not V1's")
 
 
 _check_vocabulary()
 
 
 def _outcome(
-    disposition: str,
+    metric: str,
+    passed: Sequence[str],
     *,
-    state: str | None = None,
     reasons: Sequence[str] = (),
+    member: bool,
     hit: bool | None = None,
-    outside: str | None = None,
     evidence: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if disposition == IN_DENOMINATOR:
-        if state != _v1.STATE_EVALUATED or reasons or not isinstance(hit, bool) or outside is not None:
-            raise MetricRefused("a denominator slot is EVALUATED with a numerator outcome")
-    elif disposition == EXCLUDED:
-        if state not in _v1.OBSERVATION_STATES or state == _v1.STATE_EVALUATED or not reasons or hit is not None:
-            raise MetricRefused("an excluded slot carries V1's state and its reasons")
-    elif disposition == NOT_IN_UNIVERSE:
-        if state is not None or reasons or hit is not None or not outside:
-            raise MetricRefused("a slot outside the universe names the predicate that leaves it out")
-    else:
-        raise MetricRefused(f"unknown disposition {disposition!r}")
+    """One slot's record for one metric.
+
+    ``passed`` names the universes of the metric's chain the slot belongs to, in order; the
+    first one after them, if any, is the universe whose predicate it fails. With no reasons the
+    slot is EVALUATED; its reasons otherwise fix its state, V1's grouping, and must agree.
+    """
+
+    chain = _UNIVERSE_CHAINS[metric]
+    if tuple(passed) != chain[: len(passed)] or not passed:
+        raise MetricRefused(f"a slot's universes follow {metric}'s chain from {ALL_SCHEDULED}")
+    in_universe = len(passed) == len(chain)
+    if member != in_universe:
+        raise MetricRefused("membership is the whole chain")
+    if any(reason not in REASON_VOCABULARY for reason in reasons):
+        raise MetricRefused(f"a metric reason is V1's vocabulary: {sorted(set(reasons) - set(REASON_VOCABULARY))}")
+    states = {_REASON_STATE[reason] for reason in reasons}
+    if len(states) > 1:
+        # a missing reference is the slot's state, with any other reasons beside it
+        states = {_v1.STATE_REFERENCE_UNAVAILABLE} if _v1.STATE_REFERENCE_UNAVAILABLE in states else states
+    if len(states) > 1:
+        raise MetricRefused(f"a slot's reasons name one state: {sorted(states)}")
+    state = states.pop() if states else _v1.STATE_EVALUATED
+    in_denominator = in_universe and state == _v1.STATE_EVALUATED
+    if in_denominator != isinstance(hit, bool):
+        raise MetricRefused("exactly a denominator slot has a numerator outcome")
+    path = [[name, True] for name in passed]
+    if not in_universe:
+        path.append([chain[len(passed)], False])
     return {
-        "disposition": disposition,
         "evidence": json.loads(M.canonical_json(dict(evidence or {}))),
+        "in_denominator": in_denominator,
+        "in_universe": in_universe,
         "numerator_hit": hit,
-        "outside_universe": outside,
         "reason_codes": sorted(set(reasons)),
         "state": state,
+        "universe_path": path,
     }
 
 
@@ -217,10 +281,18 @@ def _daily_slot(control_entry: Mapping[str, Any], candidate_entry: Mapping[str, 
 
     records = {CONTROL: _decision(control_entry), CANDIDATE: _decision(candidate_entry)}
     unavailable = [_reference_unavailable(role) for role in ROLES if records[role] is None]
+    base = [ALL_SCHEDULED]
     if unavailable:
-        excluded = _outcome(EXCLUDED, state=_v1.STATE_REFERENCE_UNAVAILABLE, reasons=unavailable,
-                            evidence={"decided": {role: records[role] is not None for role in ROLES}})
-        return {metric: excluded for metric in DAILY_METRICS}
+        # DATA_VALID needs each consuming owner's required inputs, the decision bar first
+        evidence = {"decided": {role: records[role] is not None for role in ROLES}}
+        return {metric: _outcome(metric, base, reasons=unavailable, member=False, evidence=evidence) for metric in DAILY_METRICS}
+    shared = {role: records[role]["shared_inputs_sha256"] for role in ROLES}
+    if shared[CONTROL] != shared[CANDIDATE]:
+        # V1's SHARED_EXOGENOUS_INPUT_RULE: never compared, recorded NOT_COMPARABLE (S5A-4)
+        evidence = {"shared_inputs_sha256": shared}
+        return {metric: _outcome(metric, base, reasons=[_v1.EXOGENOUS_DIVERGENCE_REASON], member=False, evidence=evidence)
+                for metric in DAILY_METRICS}
+    valid = [ALL_SCHEDULED, DATA_VALID]
     out: dict[str, dict[str, Any]] = {}
 
     def compared(metric: str, view) -> tuple[bool, dict[str, Any]]:
@@ -228,7 +300,7 @@ def _daily_slot(control_entry: Mapping[str, Any], candidate_entry: Mapping[str, 
         evidence = {role: facts[role][1] for role in ROLES}
         failing = [_track_not_evaluable(role) for role in ROLES if not facts[role][0]]
         if failing:
-            out[metric] = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE, reasons=failing, evidence=evidence)
+            out[metric] = _outcome(metric, valid, reasons=failing, member=False, evidence=evidence)
             return False, evidence
         return True, evidence
 
@@ -236,62 +308,61 @@ def _daily_slot(control_entry: Mapping[str, Any], candidate_entry: Mapping[str, 
     ok, evidence = compared(_v1.REGIME_METRIC, _regime)
     if ok:
         hit = evidence[CONTROL]["classification"] != evidence[CANDIDATE]["classification"]
-        out[_v1.REGIME_METRIC] = _outcome(IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=hit, evidence=evidence)
+        out[_v1.REGIME_METRIC] = _outcome(_v1.REGIME_METRIC, universe_chain(_v1.REGIME_METRIC), member=True, hit=hit, evidence=evidence)
     # SETUP_EVALUABLE: both tracks hold all four detectors evaluable (SETUP_DETECTOR_EVALUABLE_V1)
     setup_ok, evidence = compared(_v1.SETUP_METRIC, _setups)
+    setup_failing = out[_v1.SETUP_METRIC]["reason_codes"] if not setup_ok else []
     if setup_ok:
         hit = evidence[CONTROL]["vector"] != evidence[CANDIDATE]["vector"]
-        out[_v1.SETUP_METRIC] = _outcome(IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=hit, evidence=evidence)
+        out[_v1.SETUP_METRIC] = _outcome(_v1.SETUP_METRIC, universe_chain(_v1.SETUP_METRIC), member=True, hit=hit, evidence=evidence)
     # ACTION_EVALUABLE: both tracks produce a complete ordered envelope, flat or in position
     ok, evidence = compared(_v1.TRADE_ACTION_METRIC, _envelope)
     if ok:
         hit = evidence[CONTROL]["projection"] != evidence[CANDIDATE]["projection"]
-        out[_v1.TRADE_ACTION_METRIC] = _outcome(IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=hit, evidence=evidence)
-    # ELIGIBILITY_EVALUABLE: setup-evaluable slots where each track's permission is resolved
+        out[_v1.TRADE_ACTION_METRIC] = _outcome(_v1.TRADE_ACTION_METRIC, universe_chain(_v1.TRADE_ACTION_METRIC), member=True,
+                                                hit=hit, evidence=evidence)
+    # ELIGIBILITY_EVALUABLE: setup-evaluable slots where each track's permission is resolved; the
+    # sizing chain shares it, through TRADE_ELIGIBLE in both tracks
     permissions = {role: _permission(records[role]) for role in ROLES}
+    evidence = {"permission": permissions}
+    eligibility_reasons: list[str] = []
     if not setup_ok:
-        setup = out[_v1.SETUP_METRIC]
-        eligibility = _outcome(EXCLUDED, state=setup["state"], reasons=setup["reason_codes"], evidence={"permission": permissions})
+        eligibility_passed = valid
+        eligibility_reasons = setup_failing
     else:
+        eligibility_passed = [*valid, SETUP_EVALUABLE]
         missing = sorted({_reference_unavailable(role) for p in permissions.values()
                           if "reference_availability" in p["unresolved"] for role in p["missing_references"]})
         unresolved = [_track_not_evaluable(role) for role in ROLES if permissions[role]["state"] == M.NOT_COMPARABLE]
-        if missing:
-            eligibility = _outcome(EXCLUDED, state=_v1.STATE_REFERENCE_UNAVAILABLE, reasons=missing + unresolved,
-                                   evidence={"permission": permissions})
-        elif unresolved:
-            eligibility = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE, reasons=unresolved, evidence={"permission": permissions})
-        else:
-            hit = (permissions[CONTROL]["state"] == M.PERMITTED) != (permissions[CANDIDATE]["state"] == M.PERMITTED)
-            eligibility = _outcome(IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=hit, evidence={"permission": permissions})
-    out[_v1.TRADE_ELIGIBILITY_METRIC] = eligibility
-    # SIZING_EVALUABLE: trade-eligible in both tracks, each with a complete positive size
-    if eligibility["disposition"] == EXCLUDED:
-        out[_v1.RISK_SIZE_METRIC] = eligibility
-    else:
+        eligibility_reasons = missing + unresolved
+    for metric in (_v1.TRADE_ELIGIBILITY_METRIC, _v1.RISK_SIZE_METRIC):
+        if eligibility_reasons:
+            out[metric] = _outcome(metric, eligibility_passed, reasons=eligibility_reasons, member=False, evidence=evidence)
+    if not eligibility_reasons:
+        hit = (permissions[CONTROL]["state"] == M.PERMITTED) != (permissions[CANDIDATE]["state"] == M.PERMITTED)
+        out[_v1.TRADE_ELIGIBILITY_METRIC] = _outcome(_v1.TRADE_ELIGIBILITY_METRIC, universe_chain(_v1.TRADE_ELIGIBILITY_METRIC),
+                                                     member=True, hit=hit, evidence=evidence)
+        sizing_passed = [*valid, SETUP_EVALUABLE, ELIGIBILITY_EVALUABLE]
         permitted = {role: permissions[role]["state"] == M.PERMITTED for role in ROLES}
         if all(permitted.values()):
             notionals = {role: _notional(records[role]) for role in ROLES}
             out[_v1.RISK_SIZE_METRIC] = _outcome(
-                IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=notionals[CONTROL] != notionals[CANDIDATE],
+                _v1.RISK_SIZE_METRIC, universe_chain(_v1.RISK_SIZE_METRIC), member=True,
+                hit=notionals[CONTROL] != notionals[CANDIDATE],
                 evidence={"position_notional": {role: str(notionals[role]) for role in ROLES}},
             )
-        elif any(permitted.values()):
-            other = next(role for role in ROLES if not permitted[role])
-            evidence = {"permission": permissions}
-            if permissions[other]["open_position"]:
-                out[_v1.RISK_SIZE_METRIC] = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE,
-                                                     reasons=["ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT"], evidence=evidence)
-            elif permissions[other]["no_positive_size"]:
-                out[_v1.RISK_SIZE_METRIC] = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE,
-                                                     reasons=["ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE"], evidence=evidence)
-            else:
-                out[_v1.RISK_SIZE_METRIC] = _outcome(NOT_IN_UNIVERSE, outside=OUTSIDE_ONE_NOT_PERMITTED, evidence=evidence)
         else:
-            out[_v1.RISK_SIZE_METRIC] = _outcome(NOT_IN_UNIVERSE, outside=OUTSIDE_NEITHER_PERMITS,
-                                                 evidence={"permission": permissions})
+            reasons: list[str] = []
+            if any(permitted.values()):
+                other = next(role for role in ROLES if not permitted[role])
+                if permissions[other]["open_position"]:
+                    reasons = ["ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT"]
+                elif permissions[other]["no_positive_size"]:
+                    reasons = ["ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE"]
+            # otherwise EVALUATED: both permissions resolved, the universe's own predicate fails
+            out[_v1.RISK_SIZE_METRIC] = _outcome(_v1.RISK_SIZE_METRIC, sizing_passed, reasons=reasons, member=False, evidence=evidence)
     if sorted(out) != sorted(DAILY_METRICS):
-        raise MetricRefused("every decision metric has one disposition at every daily slot")
+        raise MetricRefused("every decision metric has one record at every daily slot")
     return out
 
 
@@ -328,6 +399,27 @@ def _reference_reaches(reference: Mapping[str, Any], field: str, stop: Decimal, 
     return _v1._at_or_beyond_stop(Decimal(str(reference[field])), stop, direction)
 
 
+@D.pinned
+def active_stop_identity(installer: Mapping[str, Any], stop_price: str, direction: str, track: str) -> str:
+    """The control lifecycle's active stop with its installing transition: one identity for one
+    installed stop, whatever the state's marked NAV (S5A-5)."""
+
+    return M.digest({"direction": direction, "installer": dict(installer), "stop_price": stop_price, "track": track})
+
+
+def _unclassifiable_reasons(classification: Mapping[str, Any]) -> list[str]:
+    """Q59: below the provider quorum, V1's PROVIDER_QUORUM_ABSENT; with the quorum met but a
+    missing venue blocking the class, REQUIRED_INPUT_MISSING. The classifier's own codes stay
+    in its record."""
+
+    if len(classification["available_provider_ids"]) < _v1.PROVIDER_QUORUM:
+        return ["PROVIDER_QUORUM_ABSENT"]
+    if classification["missing_provider_ids"]:
+        return ["REQUIRED_INPUT_MISSING"]
+    # the remaining NOT_CLASSIFIABLE branch: a touch whose observed non-touching quorum is absent
+    return ["PROVIDER_QUORUM_ABSENT"]
+
+
 def _stop_slot(
     hour: datetime,
     control_state: Mapping[str, Any],
@@ -338,15 +430,15 @@ def _stop_slot(
 ) -> tuple[dict[str, Any] | None, X.StopInputs | None, dict[str, dict[str, Any]]]:
     """The three stop metrics at one hourly slot, anchored to the control track's stop in force."""
 
+    base = [ALL_SCHEDULED]
     open_quantity = Decimal(str(control_stop["open_quantity"]))
+    state_evidence = {"control_state_sha256": control_stop["state_sha256"]}
     if open_quantity <= 0 or control_stop["stop_price"] is None:
-        excluded = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE, reasons=["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"],
-                            evidence={"control_state_sha256": control_stop["state_sha256"]})
-        return None, None, {metric: excluded for metric in STOP_METRICS}
+        return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"], member=False,
+                                             evidence=state_evidence) for metric in STOP_METRICS}
     if control_stop["installer"] is None:
-        excluded = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE"],
-                            evidence={"control_state_sha256": control_stop["state_sha256"]})
-        return None, None, {metric: excluded for metric in STOP_METRICS}
+        return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE"], member=False,
+                                             evidence=state_evidence) for metric in STOP_METRICS}
     lifecycle = control_state["lifecycle"]
     other = candidate_state["lifecycle"]
     if not isinstance(lifecycle, Mapping) or not isinstance(other, Mapping):
@@ -354,13 +446,13 @@ def _stop_slot(
     direction = lifecycle["direction"]
     stop = Decimal(str(control_stop["stop_price"]))
     anchor = {
+        "active_stop_identity": active_stop_identity(control_stop["installer"], str(stop), direction, control_stop["track"]),
         "control_state_sha256": control_stop["state_sha256"],
         "direction": direction,
         "installer": control_stop["installer"],
         "stop_price": str(stop),
         "track": control_stop["track"],
     }
-    anchor["active_stop_identity"] = M.digest(anchor)
     inputs = source.stop_inputs(hour)
     if type(inputs) is not X.StopInputs or inputs.observation_time != hour:
         raise MetricRefused("a stop source returns the slot's own StopInputs")
@@ -378,45 +470,42 @@ def _stop_slot(
     )
     classification = _v1.classify_stop_event(slot)
     references = inputs.references
-    usable = [role for role in ROLES if references[role] is not None]
     unavailable = [_reference_unavailable(role) for role in ROLES if references[role] is None]
     field = _v1.STOP_RELEVANT_FIELD[direction]
-    base = {"active_stop_identity": anchor["active_stop_identity"], "inputs_sha256": inputs.as_record()[DIGEST_FIELD]}
+    evidence = {"active_stop_identity": anchor["active_stop_identity"], "inputs_sha256": inputs.as_record()[DIGEST_FIELD]}
+    active = [ALL_SCHEDULED, STOP_ACTIVE]
+    unclassifiable = classification["classification"] == _v1.EVENT_NOT_CLASSIFIABLE
 
-    def event(metric: str, member: bool, outside: str, compare_field: str, suppressed: bool) -> dict[str, Any]:
-        if classification["classification"] == _v1.EVENT_NOT_CLASSIFIABLE:
-            # the classifier's own reasons: a missing venue could change the event's class
-            return _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE, reasons=classification["reason_codes"], evidence=base)
+    def event(metric: str, member: bool, compare_field: str, suppressed: bool) -> dict[str, Any]:
+        if unclassifiable:
+            return _outcome(metric, active, reasons=_unclassifiable_reasons(classification), member=False, evidence=evidence)
         if not member:
-            return _outcome(NOT_IN_UNIVERSE, outside=outside, evidence=base)
+            return _outcome(metric, active, member=False, evidence=evidence)  # classified, not this class
         if unavailable:
-            return _outcome(EXCLUDED, state=_v1.STATE_REFERENCE_UNAVAILABLE, reasons=unavailable, evidence=base)
-        outcomes = {role: _reference_reaches(references[role], compare_field, stop, direction) for role in usable}
+            return _outcome(metric, universe_chain(metric), reasons=unavailable, member=True, evidence=evidence)
+        outcomes = {role: _reference_reaches(references[role], compare_field, stop, direction) for role in ROLES}
         hit = (not outcomes[CANDIDATE]) if suppressed else outcomes[CANDIDATE]
-        return _outcome(IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=hit,
-                        evidence={**base, "reference_reaches_stop": outcomes, "compared_field": compare_field})
+        return _outcome(metric, universe_chain(metric), member=True, hit=hit,
+                        evidence={**evidence, "compared_field": compare_field, "reference_reaches_stop": outcomes})
 
     out = {
         # the candidate reference also reaches the stop-relevant extreme: the shared move is preserved
         _v1.CROSS_MARKET_METRIC: event(_v1.CROSS_MARKET_METRIC, classification["classification"] == _v1.EVENT_CROSS_MARKET,
-                                       OUTSIDE_NO_EVENT, field, suppressed=False),
+                                       field, suppressed=False),
         # the candidate reference does not reach it: the single-venue wick is suppressed
         _v1.ISOLATED_VENUE_METRIC: event(_v1.ISOLATED_VENUE_METRIC, classification["classification"] == _v1.EVENT_ISOLATED_VENUE,
-                                         OUTSIDE_NO_EVENT, field, suppressed=True),
+                                         field, suppressed=True),
     }
     gap = classification["gap_through_state"]
-    if gap == _v1.GAP_THROUGH_NOT_EVALUABLE:
-        out[_v1.GAP_THROUGH_METRIC] = _outcome(EXCLUDED, state=_v1.STATE_NOT_COMPARABLE,
-                                               reasons=classification["reason_codes"], evidence=base)
-    elif gap == _v1.GAP_THROUGH_NOT_PRESENT:
-        out[_v1.GAP_THROUGH_METRIC] = _outcome(NOT_IN_UNIVERSE, outside=OUTSIDE_NOT_GAP_THROUGH, evidence=base)
-    elif unavailable:
-        out[_v1.GAP_THROUGH_METRIC] = _outcome(EXCLUDED, state=_v1.STATE_REFERENCE_UNAVAILABLE, reasons=unavailable, evidence=base)
+    if not unclassifiable and gap == _v1.GAP_THROUGH_NOT_EVALUABLE:
+        # no prior required-provider consensus close: V1's two gap-through reasons, its classifier's own
+        prior = sorted({"NO_PRIOR_OBSERVABLE_REFERENCE_PRICE", "PRIOR_REFERENCE_SESSION_MISSING"} & set(classification["reason_codes"]))
+        if len(prior) != 2:
+            raise MetricRefused("a gap-through without its prior consensus carries V1's two reasons")
+        out[_v1.GAP_THROUGH_METRIC] = _outcome(_v1.GAP_THROUGH_METRIC, active, reasons=prior, member=False, evidence=evidence)
     else:
         # the candidate reference is TRIGGERED at the control stop on the current open
-        outcomes = {role: _reference_reaches(references[role], "open", stop, direction) for role in usable}
-        out[_v1.GAP_THROUGH_METRIC] = _outcome(IN_DENOMINATOR, state=_v1.STATE_EVALUATED, hit=outcomes[CANDIDATE],
-                                               evidence={**base, "reference_reaches_stop": outcomes, "compared_field": "open"})
+        out[_v1.GAP_THROUGH_METRIC] = event(_v1.GAP_THROUGH_METRIC, gap == _v1.GAP_THROUGH_EVENT, "open", suppressed=False)
     return {**anchor, "classification": classification}, inputs, out
 
 
@@ -446,17 +535,18 @@ def _require_synthetic_or_authorized(synthetic: Any) -> None:
 
 def _aggregate(metric: str, slots: Sequence[Mapping[str, Any]], *, synthetic: bool) -> dict[str, Any]:
     outcomes = [slot["metrics"][metric] for slot in slots]
-    counts = {name: sum(1 for item in outcomes if item["disposition"] == name) for name in DISPOSITIONS}
+    states = {state: sum(1 for item in outcomes if item["state"] == state) for state in _v1.OBSERVATION_STATES}
     excluded: dict[str, int] = {}
     outside: dict[str, int] = {}
     for item in outcomes:
-        if item["disposition"] == EXCLUDED:
+        if item["state"] != _v1.STATE_EVALUATED:
             for reason in item["reason_codes"]:
                 key = f"{item['state']}:{reason}"
                 excluded[key] = excluded.get(key, 0) + 1
-        elif item["disposition"] == NOT_IN_UNIVERSE:
-            outside[item["outside_universe"]] = outside.get(item["outside_universe"], 0) + 1
-    members = [item for item in outcomes if item["disposition"] == IN_DENOMINATOR]
+        elif not item["in_universe"]:
+            failed = item["universe_path"][-1][0]
+            outside[failed] = outside.get(failed, 0) + 1
+    members = [item for item in outcomes if item["in_denominator"]]
     if metric == _v1.RISK_SIZE_METRIC:
         _require_synthetic_or_authorized(synthetic)
         statistic = _v1.risk_size_p95(
@@ -468,13 +558,17 @@ def _aggregate(metric: str, slots: Sequence[Mapping[str, Any]], *, synthetic: bo
         numerator = sum(1 for item in members if item["numerator_hit"])
         statistic = _v1.aggregate_stage_b_metric(metric, numerator=numerator, denominator=len(members), synthetic=synthetic)
     return {
-        "counts": counts,
         "denominator": len(members),
+        "evaluated_outside_universe_by_universe": dict(sorted(outside.items())),
         "excluded_by_state_and_reason": dict(sorted(excluded.items())),
+        "excluded_slots": len(outcomes) - states[_v1.STATE_EVALUATED],
+        "in_universe": sum(1 for item in outcomes if item["in_universe"]),
+        "included_slots": len(members),
         "numerator": numerator,
-        "outside_universe_by_predicate": dict(sorted(outside.items())),
         "slot_count": len(outcomes),
+        "states": states,
         "statistic": statistic,
+        "universe": _metric_universe(metric),
     }
 
 
@@ -486,7 +580,7 @@ def build_metric_evidence(
     stop_source: StopSource,
     synthetic: bool,
 ) -> dict[str, Any]:
-    """V1's eight metrics over one epoch: every scheduled slot's disposition and the aggregates."""
+    """V1's eight metrics over one epoch: every scheduled slot's record and the aggregates."""
 
     _check_pair(control, candidate)
     _require_synthetic_or_authorized(synthetic)
@@ -545,22 +639,39 @@ def build_metric_evidence(
     )
 
 
-def _first_difference(mine: Any, theirs: Any, path: str = "") -> str:
+@D.pinned
+def first_difference(mine: Any, theirs: Any, path: str = "") -> str | None:
+    """The first path at which two JSON values differ, types included (``True`` is not ``1``), or ``None``."""
+
     if type(mine) is not type(theirs):
         return path or "/"
     if isinstance(mine, dict):
         for key in sorted(set(mine) | set(theirs)):
             if key not in mine or key not in theirs:
                 return f"{path}/{key}"
-            if mine[key] != theirs[key]:
-                return _first_difference(mine[key], theirs[key], f"{path}/{key}")
+            found = first_difference(mine[key], theirs[key], f"{path}/{key}")
+            if found is not None:
+                return found
+        return None
     if isinstance(mine, list):
         if len(mine) != len(theirs):
             return f"{path}[len]"
         for index, (a, b) in enumerate(zip(mine, theirs)):
-            if a != b:
-                return _first_difference(a, b, f"{path}[{index}]")
-    return path or "/"
+            found = first_difference(a, b, f"{path}[{index}]")
+            if found is not None:
+                return found
+        return None
+    return None if mine == theirs else (path or "/")
+
+
+@D.pinned
+def canonical_record(presented: Any, what: str) -> Any:
+    """A presented record as canonical JSON values, refusing anything without that form."""
+
+    try:
+        return json.loads(M.canonical_json(presented))
+    except (TypeError, ValueError) as exc:
+        raise MetricRefused(f"the presented {what} is not a canonical JSON record") from exc
 
 
 @D.pinned
@@ -572,15 +683,12 @@ def replay_metric_evidence(
     stop_source: StopSource,
     synthetic: bool,
 ) -> dict[str, Any]:
-    """Replay: recompute the metric evidence and compare every presented field (F4)."""
+    """Replay: recompute the metric evidence and compare every presented field, by canonical text (F4, S5A-3)."""
 
     recomputed = build_metric_evidence(control=control, candidate=candidate, stop_source=stop_source, synthetic=synthetic)
-    try:
-        offered = json.loads(M.canonical_json(dict(presented)))
-    except (TypeError, ValueError) as exc:
-        raise MetricRefused("the presented metric evidence is not a canonical JSON record") from exc
-    if offered != recomputed:
-        raise MetricRefused(f"the presented metric evidence differs from the recomputation at {_first_difference(recomputed, offered)}")
+    offered = canonical_record(dict(presented), "metric evidence")
+    if M.canonical_json(offered) != M.canonical_json(recomputed):
+        raise MetricRefused(f"the presented metric evidence differs from the recomputation at {first_difference(recomputed, offered)}")
     return recomputed
 
 
@@ -590,43 +698,45 @@ def replay_metric_evidence(
 
 _DAILY_PREDICATES = {
     _v1.REGIME_METRIC: {
-        "comparability": "each track's regime is complete with a classification; otherwise NOT_COMPARABLE, naming each track not evaluable",
+        "universe": "data-valid, and each track's regime complete with a classification; otherwise NOT_COMPARABLE, "
+        "naming each track not evaluable",
         "numerator": "the two tracks' categorical regime labels differ",
     },
     _v1.SETUP_METRIC: {
-        "comparability": "each track holds all four detectors evaluable under SETUP_DETECTOR_EVALUABLE_V1",
+        "universe": "data-valid, and each track holds all four detectors evaluable under SETUP_DETECTOR_EVALUABLE_V1",
         "numerator": "the two tracks' ordered four-detector state vectors differ in any component",
     },
     _v1.TRADE_ACTION_METRIC: {
-        "comparability": "each track's ordered action envelope is complete, flat or in position",
+        "universe": "data-valid, and each track's ordered action envelope is complete, flat or in position",
         "numerator": "the ordered envelopes differ in action, acceptance state or lifecycle event, suppressed elements included (Q17)",
     },
     _v1.TRADE_ELIGIBILITY_METRIC: {
-        "comparability": "the slot is setup-evaluable and each track's permission resolves to PERMITTED or NOT_PERMITTED; "
-        "an unavailable reference is REFERENCE_UNAVAILABLE with its side named, never 'not permitted'",
+        "universe": "setup-evaluable, and each track's permission resolves to PERMITTED or NOT_PERMITTED; an unavailable "
+        "reference is REFERENCE_UNAVAILABLE with its side named, never 'not permitted'",
         "numerator": "the two tracks disagree on whether a new entry is permitted",
     },
     _v1.RISK_SIZE_METRIC: {
-        "comparability": "the slot is eligibility-evaluable",
-        "universe": "both tracks permit a new entry, each with a complete strictly positive position notional; one "
-        "permitting while the other holds a position is NOT_COMPARABLE (ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT), or "
-        "while the other's risk capacity gave no positive size (ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE); otherwise "
-        "outside the universe",
+        "universe": "eligibility-evaluable, trade-eligible in both tracks, each with a complete strictly positive position "
+        "notional; one permitting while the other holds a position is NOT_COMPARABLE "
+        "(ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT), or while the other's risk capacity gave no positive size "
+        "(ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE); otherwise EVALUATED outside the universe",
         "numerator": "not a count: V1's nearest-rank p95 of |candidate - control| / control",
     },
 }
 
 _STOP_PREDICATES = {
     _v1.CROSS_MARKET_METRIC: {
-        "universe": "the classifier labels the slot CROSS_MARKET_CONFIRMED_STOP_EVENT",
+        "universe": "stop-active, and the classifier labels the slot CROSS_MARKET_CONFIRMED_STOP_EVENT",
         "numerator": "the candidate reference hour's stop-relevant extreme reaches the control stop",
     },
     _v1.ISOLATED_VENUE_METRIC: {
-        "universe": "the classifier labels the slot ISOLATED_VENUE_STOP_EVENT",
+        "universe": "stop-active, and the classifier labels the slot ISOLATED_VENUE_STOP_EVENT",
         "numerator": "the candidate reference hour's stop-relevant extreme does not reach the control stop",
     },
     _v1.GAP_THROUGH_METRIC: {
-        "universe": "the classifier's gap-through state is GAP_THROUGH_STOP_EVENT",
+        "universe": "stop-active, and the classifier's gap-through state is GAP_THROUGH_STOP_EVENT; with no prior "
+        "required-provider consensus close, NOT_COMPARABLE with NO_PRIOR_OBSERVABLE_REFERENCE_PRICE and "
+        "PRIOR_REFERENCE_SESSION_MISSING",
         "numerator": "the candidate reference hour's open reaches the control stop (TRIGGERED)",
     },
 }
@@ -643,25 +753,36 @@ def metric_layer_contract() -> dict[str, Any]:
             },
             "census": "every scheduled daily decision for the decision metrics; every scheduled hourly slot for the stop metrics",
             "daily_metrics": {metric: _DAILY_PREDICATES[metric] for metric in DAILY_METRICS},
-            "daily_reference_rule": "a track whose decision bar was absent at the decision is REFERENCE_UNAVAILABLE "
-            "for every decision metric, with its side named",
-            "dispositions": {
-                EXCLUDED: "in the universe the metric's evidence defines, but not comparable: V1's state and reasons",
-                IN_DENOMINATOR: "EVALUATED, with the numerator outcome",
-                NOT_IN_UNIVERSE: "left out by the universe's own predicate, which is named",
+            "daily_pair_rules": {
+                "reference": "a track whose decision bar was absent at the decision is REFERENCE_UNAVAILABLE for every "
+                "decision metric, with its side named, outside DATA_VALID_DECISION_TIMES",
+                "shared_inputs": "a slot whose two decision records bind different shared-input digests is NOT_COMPARABLE "
+                "with EXOGENOUS_INPUT_DIVERGED, outside DATA_VALID_DECISION_TIMES (V1's SHARED_EXOGENOUS_INPUT_RULE)",
             },
             "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
-            "replay": "recompute from the recomputed chronologies and the stop source, then compare every field",
+            "reason_states": dict(sorted(_REASON_STATE.items())),
+            "reason_vocabulary": list(REASON_VOCABULARY),
+            "record": {
+                "state": "exactly one of V1's observation states; EVALUATED exactly when no reason applies",
+                "universe_path": "V1's universe chain from ALL_SCHEDULED_DECISION_TIMES, to the metric's universe or "
+                "the first universe whose predicate the slot fails",
+                "in_denominator": "in the metric's universe and EVALUATED",
+            },
+            "replay": "recompute from the recomputed chronologies and the stop source, then compare by canonical text",
             "schema_version": METRIC_LAYER_VERSION,
             "setup_order": list(SETUP_ORDER),
-            "stop_anchor": "the control track's stop in force at the bar's open (stop_in_force), with its installer; "
-            "no open position or no stop is NOT_COMPARABLE (CONTROL_TRACK_HAS_NO_ACTIVE_STOP), no installer "
-            "CONTROL_STOP_IDENTITY_UNAVAILABLE",
+            "stop_anchor": "the control track's stop in force at the bar's open (stop_in_force), with its installer; no "
+            "open position or no stop is NOT_COMPARABLE (CONTROL_TRACK_HAS_NO_ACTIVE_STOP), no installer "
+            "CONTROL_STOP_IDENTITY_UNAVAILABLE; the identity binds the installer, the stop price, the direction and the track",
             "stop_classifier": _v1.STOP_EVENT_CLASSIFIER_OWNER,
             "stop_metrics": {metric: _STOP_PREDICATES[metric] for metric in STOP_METRICS},
             "stop_reads": "V1's provider rows of the slot's hour and of the exact hour before, under the slot's own hourly "
-            "decision's receipt, and each role's reference hour fixed at that decision; a NOT_CLASSIFIABLE slot is "
-            "NOT_COMPARABLE with the classifier's reasons, and an event without both reference hours REFERENCE_UNAVAILABLE",
+            "decision's receipt, and each role's reference hour fixed at that decision; an event without both reference "
+            "hours is REFERENCE_UNAVAILABLE",
+            "unclassifiable_rule": "Q59: a NOT_CLASSIFIABLE slot below the provider quorum is NOT_COMPARABLE with "
+            "PROVIDER_QUORUM_ABSENT; with the quorum met but a missing venue blocking the class, NOT_EVALUABLE with "
+            "REQUIRED_INPUT_MISSING; the classifier's own codes stay in its record",
+            "universe_chains": {metric: list(universe_chain(metric)) for metric in METRICS},
             "v1_decision_universe_sha256": _v1.decision_universe_contract()["definition_sha256"],
             "v1_metric_contracts_sha256": _v1.metric_evidence_contracts()["definition_sha256"],
             "v1_stop_event_taxonomy_sha256": _v1.stop_event_taxonomy()["definition_sha256"],
