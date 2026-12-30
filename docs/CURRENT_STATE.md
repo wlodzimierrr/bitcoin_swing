@@ -2253,9 +2253,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Q41), the obligations, the writer, the restore check and the launched
     `build`, `freeze <dir>` and `restore <dir>`. The namespace is not
     written yet. Tests: stage 5b 20 passed, 5a 34, 4b 181, regression 506.
-    **Next:** stage 5b's focused review (which also confirms S5A-R4-1's
-    fix); then the freeze and the exact-hash xHigh review of the frozen
-    whole.
+    Stage 5b's focused review (2026-12-30) **FAILED**: S5B-1 (P1, the
+    acceptance obligations' facts are weaker than their statements) and
+    S5B-2..8 (P2/P3), with two owner questions (Q39's classification;
+    V2_1's evidence of persisted history). **Next:** the owner's rulings,
+    the fixes and a focused re-review; then the freeze and the exact-hash
+    xHigh review of the frozen whole.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
