@@ -2189,8 +2189,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     order. The fix is `51c0898`: every qualified name built in one checked
     place. There are 181 stage-4b tests, and 687 passed. Re-review 17 PASSED,
     with no findings: stage 4b's code review is complete (2026-12-30).
-    **Next:** full suite 27, then the stage-4b closure record, then stage
-    5.
+    Full suite 27 at `0936a3f`: 10,462 passed, 3 skipped, 1 xfailed, 0
+    failed. **Stage 4b is CLOSED (2026-12-30),** after a focused review and
+    three re-reviews, then a new-session review and seventeen re-reviews
+    (Q54-Q56). **Next:** stage 5,
+    the acceptance graph, the parent and its children, the semantic diff, the
+    namespace and the freeze, with its focused review; then the exact-hash
+    xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
