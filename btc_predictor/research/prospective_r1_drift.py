@@ -165,6 +165,7 @@ class DriftRefused(BaseException):
 
 R1_PREFIX = "btc_predictor.research.prospective_r1_"
 R1_MODULES: tuple[str, ...] = (
+    "btc_predictor.research.prospective_r1_acceptance",
     "btc_predictor.research.prospective_r1_bars",
     "btc_predictor.research.prospective_r1_calendar",
     "btc_predictor.research.prospective_r1_capture",
@@ -175,6 +176,7 @@ R1_MODULES: tuple[str, ...] = (
     "btc_predictor.research.prospective_r1_launch",
     "btc_predictor.research.prospective_r1_ledger",
     "btc_predictor.research.prospective_r1_liquidation",
+    "btc_predictor.research.prospective_r1_metrics",
     "btc_predictor.research.prospective_r1_reference",
     "btc_predictor.research.prospective_r1_sql",
 )
@@ -337,6 +339,20 @@ VALUES_SHA256: dict[str, str] = {
 # each R1 module's imports from outside the package, frozen: a new standard-library or
 # third-party import refuses, so no reflective module enters unseen (S4B-R1-3)
 R1_IMPORTS: dict[str, tuple[str, ...]] = {
+    "btc_predictor.research.prospective_r1_acceptance": (
+        "__future__:annotations",
+        "dataclasses",
+        "datetime:UTC",
+        "datetime:date",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "json",
+        "math",
+        "typing:Any",
+        "typing:Mapping",
+        "typing:Sequence",
+    ),
     "btc_predictor.research.prospective_r1_bars": (
         "__future__:annotations",
         "copy",
@@ -501,6 +517,17 @@ R1_IMPORTS: dict[str, tuple[str, ...]] = {
         "json",
         "typing:Any",
         "typing:Mapping",
+        "typing:Sequence",
+    ),
+    "btc_predictor.research.prospective_r1_metrics": (
+        "__future__:annotations",
+        "datetime:datetime",
+        "datetime:timedelta",
+        "decimal:Decimal",
+        "json",
+        "typing:Any",
+        "typing:Mapping",
+        "typing:Protocol",
         "typing:Sequence",
     ),
     "btc_predictor.research.prospective_r1_reference": (
@@ -3220,198 +3247,211 @@ BOUND_FILES: tuple[str, ...] = (
 )
 
 REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
-    "btc_predictor.backtest.engine": (
-        "ADD_ACTION", "ARM_ENTRY_ACTION", "BacktestContext", "BacktestIntent", "EXIT_ACTION", "TRAIL_ACTION",
-        "TRIM_ACTION", "UNEXECUTED", "run_backtest",
+    'btc_predictor.backtest.engine': (
+        'ADD_ACTION', 'ARM_ENTRY_ACTION', 'BacktestContext', 'BacktestIntent', 'EXIT_ACTION', 'TRAIL_ACTION',
+        'TRIM_ACTION', 'UNEXECUTED', 'run_backtest',
     ),
-    "btc_predictor.config.strategy": (
-        "STRUCTURE_SCORE_CONTRACT_VERSION", "StrategyConfig",
+    'btc_predictor.config': (
+        'load_strategy_config',
     ),
-    "btc_predictor.data": (
-        "EtfFlow", "FundingRate", "FuturesBasis", "OhlcvBar", "OpenInterest", "PerpVolume",
+    'btc_predictor.config.strategy': (
+        'STRUCTURE_SCORE_CONTRACT_VERSION', 'StrategyConfig',
     ),
-    "btc_predictor.data.derivatives": (
-        "FundingRate", "FuturesBasis", "OpenInterest", "PerpVolume", "latest_derivatives_available_at",
+    'btc_predictor.data': (
+        'EtfFlow', 'FundingRate', 'FuturesBasis', 'OhlcvBar', 'OpenInterest', 'PerpVolume',
     ),
-    "btc_predictor.data.generic_series": (
-        "GenericSeriesObservation", "latest_generic_series_available_at",
+    'btc_predictor.data.derivatives': (
+        'FundingRate', 'FuturesBasis', 'OpenInterest', 'PerpVolume', 'latest_derivatives_available_at',
     ),
-    "btc_predictor.data.ohlcv": (
-        "CANONICAL_BTC_MARKET_BAR_SESSION", "CANONICAL_MARKET_BAR_TIMEFRAMES", "OhlcvBar", "_bucket_start",
-        "_source_bar_is_point_in_time_available", "_validate_single_source_series",
-        "_validate_unique_source_hours", "build_canonical_market_bars", "next_bar_timestamp",
+    'btc_predictor.data.generic_series': (
+        'GenericSeriesObservation', 'latest_generic_series_available_at',
     ),
-    "btc_predictor.data.quality": (
-        "validate_derivatives_quality", "validate_ohlcv_quality",
+    'btc_predictor.data.ohlcv': (
+        'CANONICAL_BTC_MARKET_BAR_SESSION', 'CANONICAL_MARKET_BAR_TIMEFRAMES', 'OhlcvBar', '_bucket_start',
+        '_source_bar_is_point_in_time_available', '_validate_single_source_series',
+        '_validate_unique_source_hours', 'build_canonical_market_bars', 'next_bar_timestamp',
     ),
-    "btc_predictor.db.raw": (
-        "ETF_FLOWS_PRIMARY_KEY", "FUNDING_RATES_PRIMARY_KEY", "FUTURES_BASIS_PRIMARY_KEY",
-        "GENERIC_SERIES_PRIMARY_KEY", "OPEN_INTEREST_PRIMARY_KEY", "PERP_VOLUME_PRIMARY_KEY", "RAW_SCHEMA",
-        "etf_flows", "funding_rates", "futures_basis", "generic_series", "open_interest", "perp_volume",
+    'btc_predictor.data.quality': (
+        'validate_derivatives_quality', 'validate_ohlcv_quality',
     ),
-    "btc_predictor.features.add": (
-        "AddScoreInput", "calculate_add_score", "risk_improvement_component_score",
+    'btc_predictor.db.raw': (
+        'ETF_FLOWS_PRIMARY_KEY', 'FUNDING_RATES_PRIMARY_KEY', 'FUTURES_BASIS_PRIMARY_KEY',
+        'GENERIC_SERIES_PRIMARY_KEY', 'OPEN_INTEREST_PRIMARY_KEY', 'PERP_VOLUME_PRIMARY_KEY', 'RAW_SCHEMA',
+        'etf_flows', 'funding_rates', 'futures_basis', 'generic_series', 'open_interest', 'perp_volume',
     ),
-    "btc_predictor.features.entry": (
-        "EntryConvictionInput", "calculate_entry_conviction", "classify_entry_action",
+    'btc_predictor.features.add': (
+        'AddScoreInput', 'calculate_add_score', 'risk_improvement_component_score',
     ),
-    "btc_predictor.features.flow": (
-        "CvdObservation", "EtfFlowFeatureResult", "FIVE_DAY_ETF_FLOW_FEATURE_ID",
-        "FIVE_DAY_ETF_FLOW_WINDOW_DAYS", "FIVE_DAY_ETF_NORM_FEATURE_ID", "FlowScoreInput",
-        "TWENTY_DAY_ETF_FLOW_FEATURE_ID", "TWENTY_DAY_ETF_FLOW_WINDOW_DAYS", "TWENTY_DAY_ETF_NORM_FEATURE_ID",
-        "_flow_revision_sort_key", "_latest_aum_by_fund", "_latest_available_flows_by_fund_date",
-        "_trailing_publication_dates", "calculate_flow_score", "etf_flow_acceleration",
-        "spot_perp_cvd_spread", "spot_perp_participation_from_rows",
+    'btc_predictor.features.entry': (
+        'EntryConvictionInput', 'calculate_entry_conviction', 'classify_entry_action',
     ),
-    "btc_predictor.features.hold": (
-        "HoldScoreInput", "calculate_hold_score",
+    'btc_predictor.features.flow': (
+        'CvdObservation', 'EtfFlowFeatureResult', 'FIVE_DAY_ETF_FLOW_FEATURE_ID',
+        'FIVE_DAY_ETF_FLOW_WINDOW_DAYS', 'FIVE_DAY_ETF_NORM_FEATURE_ID', 'FlowScoreInput',
+        'TWENTY_DAY_ETF_FLOW_FEATURE_ID', 'TWENTY_DAY_ETF_FLOW_WINDOW_DAYS', 'TWENTY_DAY_ETF_NORM_FEATURE_ID',
+        '_flow_revision_sort_key', '_latest_aum_by_fund', '_latest_available_flows_by_fund_date',
+        '_trailing_publication_dates', 'calculate_flow_score', 'etf_flow_acceleration', 'five_day_etf_flow',
+        'spot_perp_cvd_spread', 'spot_perp_participation_from_rows', 'twenty_day_etf_flow',
     ),
-    "btc_predictor.features.momentum": (
-        "four_week_momentum_from_daily_bars", "price_momentum_from_daily_bars",
-        "twelve_week_momentum_from_daily_bars",
+    'btc_predictor.features.hold': (
+        'HoldScoreInput', 'calculate_hold_score',
     ),
-    "btc_predictor.features.positioning": (
-        "CrowdingFlagInput", "MarketCapObservation", "PositioningScoreInput",
-        "_aggregate_open_interest_by_time", "_funding_average_history", "_funding_averages_by_time",
-        "_futures_basis_averages_by_time", "_futures_basis_history", "_oi_growth_history",
-        "_open_interest_growth_by_time", "calculate_crowding_flag", "calculate_positioning_score",
-        "funding_health", "futures_basis_health", "open_interest_growth_health", "open_interest_intensity",
+    'btc_predictor.features.momentum': (
+        'four_week_momentum_from_daily_bars', 'price_momentum_from_daily_bars',
+        'twelve_week_momentum_from_daily_bars',
     ),
-    "btc_predictor.features.regime": (
-        "RegimeScoreInput", "RegimeSmoothingInput", "calculate_regime_classification",
-        "calculate_regime_score", "calculate_regime_smoothing",
+    'btc_predictor.features.positioning': (
+        'CrowdingFlagInput', 'MarketCapObservation', 'PositioningScoreInput',
+        '_aggregate_open_interest_by_time', '_funding_average_history', '_funding_averages_by_time',
+        '_futures_basis_averages_by_time', '_futures_basis_history', '_oi_growth_history',
+        '_open_interest_growth_by_time', 'calculate_crowding_flag', 'calculate_positioning_score',
+        'funding_health', 'futures_basis_health', 'open_interest_growth_health', 'open_interest_intensity',
     ),
-    "btc_predictor.features.rolling": (
-        "rolling_percentile", "rolling_zscore", "true_ranges",
+    'btc_predictor.features.regime': (
+        'RegimeScoreInput', 'RegimeSmoothingInput', 'calculate_regime_classification',
+        'calculate_regime_score', 'calculate_regime_smoothing',
     ),
-    "btc_predictor.features.setup": (
-        "BEARISH_DISTRIBUTION_SETUP", "BULLISH_RESET_SETUP", "BULL_TREND_CONTINUATION_SETUP",
-        "BearishDistributionInput", "BullTrendContinuationInput", "BullishResetInput",
-        "CAPITULATION_REVERSAL_SETUP", "CapitulationReversalInput", "detect_bearish_distribution",
-        "detect_bull_trend_continuation", "detect_bullish_reset", "detect_capitulation_reversal",
+    'btc_predictor.features.rolling': (
+        'rolling_percentile', 'rolling_zscore', 'true_ranges',
     ),
-    "btc_predictor.features.structure": (
-        "calculate_structure_score_from_clusters",
+    'btc_predictor.features.setup': (
+        'BEARISH_DISTRIBUTION_SETUP', 'BULLISH_RESET_SETUP', 'BULL_TREND_CONTINUATION_SETUP',
+        'BearishDistributionInput', 'BullTrendContinuationInput', 'BullishResetInput',
+        'CAPITULATION_REVERSAL_SETUP', 'CapitulationReversalInput', 'detect_bearish_distribution',
+        'detect_bull_trend_continuation', 'detect_bullish_reset', 'detect_capitulation_reversal',
     ),
-    "btc_predictor.features.trend": (
-        "TrendScoreInput", "calculate_trend_score", "classify_weekly_structure_from_weekly_bars",
-        "fifty_two_week_high_distance_from_weekly_bars", "twenty_week_ma_distance_from_weekly_bars",
+    'btc_predictor.features.structure': (
+        'calculate_structure_score_from_clusters',
     ),
-    "btc_predictor.features.volatility": (
-        "CapitulationFlagInput", "DEFAULT_VOLATILITY_PERCENTILE_WINDOW_DAYS", "EuphoriaFlagInput",
-        "OrderlinessScoreInput", "StressFlagInput", "VolatilityScoreInput", "_percentile_rank",
-        "calculate_capitulation_flag", "calculate_euphoria_flag", "calculate_orderliness_score",
-        "calculate_stress_flag", "calculate_volatility_score", "realized_volatility_from_daily_bars",
-        "volatility_compression_ratio_from_results", "volatility_percentile",
+    'btc_predictor.features.trend': (
+        'TrendScoreInput', 'calculate_trend_score', 'classify_weekly_structure_from_weekly_bars',
+        'fifty_two_week_high_distance_from_weekly_bars', 'twenty_week_ma_distance_from_weekly_bars',
     ),
-    "btc_predictor.levels.breakout": (
-        "RECLAIM_LEVEL_TYPE", "detect_breakout_reclaim_levels",
+    'btc_predictor.features.volatility': (
+        'CapitulationFlagInput', 'DEFAULT_VOLATILITY_PERCENTILE_WINDOW_DAYS', 'EuphoriaFlagInput',
+        'OrderlinessScoreInput', 'StressFlagInput', 'VolatilityScoreInput', '_percentile_rank',
+        'calculate_capitulation_flag', 'calculate_euphoria_flag', 'calculate_orderliness_score',
+        'calculate_stress_flag', 'calculate_volatility_score', 'realized_volatility_from_daily_bars',
+        'volatility_compression_ratio_from_results', 'volatility_percentile',
     ),
-    "btc_predictor.levels.clustering": (
-        "cluster_price_levels",
+    'btc_predictor.levels.breakout': (
+        'RECLAIM_LEVEL_TYPE', 'detect_breakout_reclaim_levels',
     ),
-    "btc_predictor.levels.strength": (
-        "calculate_level_strength_from_cluster",
+    'btc_predictor.levels.clustering': (
+        'cluster_price_levels',
     ),
-    "btc_predictor.levels.swing": (
-        "MONTHLY_SWING_HIGH", "MONTHLY_SWING_LEVEL_FEATURE_ID", "WEEKLY_SWING_HIGH",
-        "WEEKLY_SWING_LEVEL_FEATURE_ID", "WEEKLY_SWING_LOW", "detect_monthly_swing_levels",
-        "detect_weekly_swing_levels",
+    'btc_predictor.levels.strength': (
+        'calculate_level_strength_from_cluster',
     ),
-    "btc_predictor.portfolio.state_machine": (
-        "ADD", "ENTER", "EXIT", "PositionLifecycle", "STOP_MOVE",
+    'btc_predictor.levels.swing': (
+        'MONTHLY_SWING_HIGH', 'MONTHLY_SWING_LEVEL_FEATURE_ID', 'WEEKLY_SWING_HIGH',
+        'WEEKLY_SWING_LEVEL_FEATURE_ID', 'WEEKLY_SWING_LOW', 'detect_monthly_swing_levels',
+        'detect_weekly_swing_levels',
     ),
-    "btc_predictor.quant.comparisons": (
-        "decision_greater_equal",
+    'btc_predictor.portfolio.state_machine': (
+        'ADD', 'ENTER', 'EXIT', 'PositionLifecycle', 'STOP_MOVE',
     ),
-    "btc_predictor.quant.transforms": (
-        "normal_cdf_score",
+    'btc_predictor.quant.comparisons': (
+        'decision_greater_equal',
     ),
-    "btc_predictor.research.feature_matrix": (
-        "INITIAL_FEATURE_NAMES",
+    'btc_predictor.quant.transforms': (
+        'normal_cdf_score',
     ),
-    "btc_predictor.research.prospective_integration_corpus": (
-        "CANDIDATE_REFERENCE_ROLE", "CANDIDATE_TRACK", "CONTROL_REFERENCE_ROLE", "CONTROL_TRACK",
-        "CVD_INSTRUMENT_BY_MARKET_TYPE", "CVD_PROVIDER_BY_MARKET_TYPE", "CVD_REQUIRED_CONTIGUOUS_HOURS",
-        "DECISION_DELAY", "INITIAL_PORTFOLIO_STATE", "LIQUIDATION_INSTRUMENT",
-        "LIQUIDATION_OBSERVED_FEED_STATUSES", "LIQUIDATION_PERCENTILE_MIN_OBSERVATIONS",
-        "LIQUIDATION_PERCENTILE_WINDOW_DAYS", "LIQUIDATION_PROVIDER_ID", "LIQUIDATION_TIMEFRAME",
-        "MARKET_CAP_POLL_ATTEMPT_OFFSETS_MINUTES", "MARKET_CAP_POLL_HARD_CUTOFF_MINUTE",
-        "MARKET_CAP_POLL_HOUR", "MARKET_CAP_POLL_MINUTE", "MARKET_CAP_POLL_RESPONSE_TIMEOUT_SECONDS",
-        "MARKET_CAP_PROVIDER_ID", "MARKET_CAP_SERIES_ID", "MARKET_CAP_SERIES_TYPE", "NON_PRICE_INPUT_SOURCES",
-        "PRICE_INPUT_SOURCES", "PRIOR_OBSERVABLE_MAXIMUM_GAP",
-        "PROSPECTIVE_CVD_AGGREGATE_OBSERVATION_VERSION", "PROSPECTIVE_MARKET_CAP_OBSERVATION_VERSION",
-        "ProspectiveCorpusError", "ProviderObservation", "REFERENCE_IDENTITY_REQUIREMENTS", "REFERENCE_ROLES",
-        "STOP_HOURLY_CADENCE", "STRATEGY_DAILY_CADENCE", "TRADE_ACTION_COMPARISON_OWNER_VERSION",
-        "TRADE_ACTION_VOCABULARY", "TRADE_ELIGIBILITY_COMPOSITE_CONTRACT",
-        "TRADE_ELIGIBILITY_COMPOSITE_OWNER_VERSION", "decision_time_for",
-        "prospective_liquidation_percentile_adapter_contract", "replay_prospective_cvd_aggregate_observation",
-        "replay_prospective_market_cap_observation", "required_market_cap_observation_time",
-        "scheduled_decision_slots", "select_contiguous_cvd_window",
-        "select_market_cap_revisions_for_decision",
+    'btc_predictor.research.feature_matrix': (
+        'INITIAL_FEATURE_NAMES',
     ),
-    "btc_predictor.research.prospective_source_integrity": (
-        "PersistedEvidenceResolver", "ProspectiveSourceIntegrityError", "VERIFIED_LIQUIDATION_HOUR_VERSION",
-        "aggregate_liquidation_utc_day", "canonical_json", "classify_liquidation_interval", "digest",
-        "liquidation_utc_day_census_contract", "replay_stream_interval_completeness",
-        "replay_verified_liquidation_hour",
+    'btc_predictor.research.prospective_integration_corpus': (
+        'CANDIDATE_REFERENCE_ROLE', 'CANDIDATE_TRACK', 'CONTROL_REFERENCE_ROLE', 'CONTROL_TRACK',
+        'CROSS_MARKET_METRIC', 'CURRENT_LIFECYCLE_STATE', 'CVD_INSTRUMENT_BY_MARKET_TYPE',
+        'CVD_PROVIDER_BY_MARKET_TYPE', 'CVD_REQUIRED_CONTIGUOUS_HOURS', 'CollectionNotAuthorizedError',
+        'DECISION_DELAY', 'EVENT_CROSS_MARKET', 'EVENT_ISOLATED_VENUE', 'EVENT_NOT_CLASSIFIABLE',
+        'GAP_THROUGH_METRIC', 'GAP_THROUGH_NOT_EVALUABLE', 'GAP_THROUGH_NOT_PRESENT',
+        'INITIAL_PORTFOLIO_STATE', 'ISOLATED_VENUE_METRIC', 'LIFECYCLE_EVALUATED', 'LIFECYCLE_SUFFICIENT',
+        'LIQUIDATION_INSTRUMENT', 'LIQUIDATION_OBSERVED_FEED_STATUSES',
+        'LIQUIDATION_PERCENTILE_MIN_OBSERVATIONS', 'LIQUIDATION_PERCENTILE_WINDOW_DAYS',
+        'LIQUIDATION_PROVIDER_ID', 'LIQUIDATION_TIMEFRAME', 'MARKET_CAP_POLL_ATTEMPT_OFFSETS_MINUTES',
+        'MARKET_CAP_POLL_HARD_CUTOFF_MINUTE', 'MARKET_CAP_POLL_HOUR', 'MARKET_CAP_POLL_MINUTE',
+        'MARKET_CAP_POLL_RESPONSE_TIMEOUT_SECONDS', 'MARKET_CAP_PROVIDER_ID', 'MARKET_CAP_SERIES_ID',
+        'MARKET_CAP_SERIES_TYPE', 'NON_PRICE_INPUT_SOURCES', 'NOT_COMPARABLE_REASONS', 'OBSERVATION_STATES',
+        'PRICE_INPUT_SOURCES', 'PRIOR_OBSERVABLE_MAXIMUM_GAP',
+        'PROSPECTIVE_CVD_AGGREGATE_OBSERVATION_VERSION', 'PROSPECTIVE_MARKET_CAP_OBSERVATION_VERSION',
+        'ProspectiveCorpusError', 'ProviderObservation', 'REFERENCE_IDENTITY_REQUIREMENTS', 'REFERENCE_ROLES',
+        'REFERENCE_UNAVAILABLE_REASONS', 'REGIME_METRIC', 'REQUIRED_PROVIDER_IDS', 'RISK_SIZE_METRIC',
+        'SETUP_METRIC', 'STATE_EVALUATED', 'STATE_NOT_COMPARABLE', 'STATE_REFERENCE_UNAVAILABLE',
+        'STOP_EVENT_CLASSIFIER_OWNER', 'STOP_HOURLY_CADENCE', 'STOP_RELEVANT_FIELD', 'STRATEGY_DAILY_CADENCE',
+        'StopEvaluationSlot', 'TARGET_METRICS', 'TRADE_ACTION_COMPARISON_OWNER_VERSION',
+        'TRADE_ACTION_METRIC', 'TRADE_ACTION_VOCABULARY', 'TRADE_ELIGIBILITY_COMPOSITE_CONTRACT',
+        'TRADE_ELIGIBILITY_COMPOSITE_OWNER_VERSION', 'TRADE_ELIGIBILITY_METRIC', '_SETUP_DETECTORS',
+        '_at_or_beyond_stop', 'aggregate_stage_b_metric', 'classify_stop_event', 'decision_time_for',
+        'decision_universe_contract', 'metric_evidence_contracts',
+        'prospective_liquidation_percentile_adapter_contract', 'replay_prospective_cvd_aggregate_observation',
+        'replay_prospective_market_cap_observation', 'required_market_cap_observation_time', 'risk_size_p95',
+        'scheduled_decision_slots', 'select_contiguous_cvd_window',
+        'select_market_cap_revisions_for_decision', 'stop_event_taxonomy',
     ),
-    "btc_predictor.research.reference_composite": (
-        "REQUIRED_COMPOSITE_PROVIDER_IDS",
+    'btc_predictor.research.prospective_source_integrity': (
+        'PersistedEvidenceResolver', 'ProspectiveSourceIntegrityError', 'VERIFIED_LIQUIDATION_HOUR_VERSION',
+        'aggregate_liquidation_utc_day', 'canonical_json', 'classify_liquidation_interval', 'digest',
+        'liquidation_utc_day_census_contract', 'replay_stream_interval_completeness',
+        'replay_verified_liquidation_hour',
     ),
-    "btc_predictor.research.us_equity_market_closures_v2": (
-        "AGREEMENTS", "ALL_VENUES_CLOSED", "TABLE_VERSION", "VENUE_DISAGREEMENT", "_verified_table",
+    'btc_predictor.research.reference_composite': (
+        'REQUIRED_COMPOSITE_PROVIDER_IDS',
     ),
-    "btc_predictor.risk.budget": (
-        "calculate_risk_budget",
+    'btc_predictor.research.us_equity_market_closures_v2': (
+        'AGREEMENTS', 'ALL_VENUES_CLOSED', 'TABLE_VERSION', 'VENUE_DISAGREEMENT', '_verified_table',
+        'load_closures',
     ),
-    "btc_predictor.risk.buffer": (
-        "atr_from_daily_bars", "volatility_buffer_for_invalidation",
+    'btc_predictor.risk.budget': (
+        'calculate_risk_budget',
     ),
-    "btc_predictor.risk.exposure": (
-        "calculate_risk_at_stop",
+    'btc_predictor.risk.buffer': (
+        'atr_from_daily_bars', 'volatility_buffer_for_invalidation',
     ),
-    "btc_predictor.risk.invalidation": (
-        "select_structural_invalidation",
+    'btc_predictor.risk.exposure': (
+        'calculate_risk_at_stop',
     ),
-    "btc_predictor.risk.reward": (
-        "MAJOR_REWARD_TIMEFRAMES", "reward_risk_for_stop",
+    'btc_predictor.risk.invalidation': (
+        'select_structural_invalidation',
     ),
-    "btc_predictor.risk.sizing": (
-        "initial_position_size_for_trade",
+    'btc_predictor.risk.reward': (
+        'MAJOR_REWARD_TIMEFRAMES', 'reward_risk_for_stop',
     ),
-    "btc_predictor.risk.stop": (
-        "initial_stop_for_setup",
+    'btc_predictor.risk.sizing': (
+        'initial_position_size_for_trade',
     ),
-    "btc_predictor.risk.trailing": (
-        "ConfirmedTrailingStructure", "HIGHER_LOW", "trail_stop_for_position",
+    'btc_predictor.risk.stop': (
+        'initial_stop_for_setup',
     ),
-    "btc_predictor.risk.tranches": (
-        "calculate_tranche_size", "next_tranche_for_position",
+    'btc_predictor.risk.trailing': (
+        'ConfirmedTrailingStructure', 'HIGHER_LOW', 'trail_stop_for_position',
     ),
-    "btc_predictor.signals.add_requirements": (
-        "add_requirements_from_results",
+    'btc_predictor.risk.tranches': (
+        'calculate_tranche_size', 'next_tranche_for_position',
     ),
-    "btc_predictor.signals.data_quality": (
-        "apply_data_quality_gate", "failures_from_quality_reports",
+    'btc_predictor.signals.add_requirements': (
+        'add_requirements_from_results',
     ),
-    "btc_predictor.signals.exit_rules": (
-        "exit_rules_for_position",
+    'btc_predictor.signals.data_quality': (
+        'apply_data_quality_gate', 'failures_from_quality_reports',
     ),
-    "btc_predictor.signals.hard_veto": (
-        "HardVetoInput", "evaluate_hard_veto",
+    'btc_predictor.signals.exit_rules': (
+        'exit_rules_for_position',
     ),
-    "btc_predictor.signals.higher_low": (
-        "evaluate_higher_low_trigger",
+    'btc_predictor.signals.hard_veto': (
+        'HardVetoInput', 'evaluate_hard_veto',
     ),
-    "btc_predictor.signals.no_chase": (
-        "apply_no_chase_filter",
+    'btc_predictor.signals.higher_low': (
+        'evaluate_higher_low_trigger',
     ),
-    "btc_predictor.signals.reclaim": (
-        "evaluate_reclaim_trigger",
+    'btc_predictor.signals.no_chase': (
+        'apply_no_chase_filter',
     ),
-    "btc_predictor.signals.trim": (
-        "trim_rules_from_results",
+    'btc_predictor.signals.reclaim': (
+        'evaluate_reclaim_trigger',
+    ),
+    'btc_predictor.signals.trim': (
+        'trim_rules_from_results',
     ),
 }
 

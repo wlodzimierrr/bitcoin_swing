@@ -280,6 +280,8 @@ def test_the_import_machinery_is_used_only_at_its_frozen_sites(tmp_path: Path) -
 
 def test_the_census_companion_lookup_only_loads_r1_modules(monkeypatch) -> None:
     assert set(C.COMPANION_MODULES.values()) <= set(D.R1_MODULES)
+    for name in D.R1_MODULES:  # the loaded-tree check follows R1's import, as in verify_environment
+        importlib.import_module(name)
     D.check_loaded_tree()
     monkeypatch.setitem(C.COMPANION_MODULES, C.FAMILY_ETF, "btc_predictor.features.flow")
     _refused(D.REFERENCE_FORM_UNSUPPORTED, D.check_loaded_tree)

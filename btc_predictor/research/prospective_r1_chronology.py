@@ -535,14 +535,166 @@ def stop_in_force(chronology: TrackChronology, bar_start: datetime) -> dict[str,
             state = _FLAT_STATE  # before the genesis the track is the frozen flat state
         else:
             raise ChronologyRefused("the bar lies beyond the recomputed chronology")
+    return _stop_record(state, start, chronology.track)
+
+
+def _stop_record(state: Mapping[str, Any], start: datetime, track: str) -> dict[str, Any]:
     return {
         "bar_start": start,
         "installer": state["stop_installer"],
         "open_quantity": state["open_quantity"],
         "state_sha256": state[M.DIGEST_FIELD],
         "stop_price": state["stop_price"],
-        "track": chronology.track,
+        "track": track,
     }
+
+
+@D.pinned
+def states_at_slot_opens(chronology: TrackChronology) -> tuple[tuple[datetime, dict[str, Any], dict[str, Any]], ...]:
+    """Stage 5a: for each scheduled slot, in order, its hour, the recomputed state at its bar's
+    open and that state's stop in force, by ``stop_in_force``'s rule in one pass: the state of
+    the slot before, or the frozen flat state before the genesis."""
+
+    if not isinstance(chronology, TrackChronology):
+        raise ChronologyRefused("a stop in force is read from a recomputed track chronology")
+    out = []
+    state: Mapping[str, Any] = _FLAT_STATE
+    for entry in chronology.entries:
+        start = _parse(entry["observation_time"])
+        held = json.loads(M.canonical_json(state))
+        out.append((start, held, _stop_record(held, start, chronology.track)))
+        state = entry["state"]
+    return tuple(out)
+
+
+# ---------------------------------------------------------------------------
+# A stop slot's reads (stage 5a): V1's classifier inputs and each role's reference hour
+# ---------------------------------------------------------------------------
+
+STOP_INPUTS_VERSION = "PROSPECTIVE_STOP_SLOT_INPUTS_V1"
+# each role's reference hour, as its engine hour holds it (RR4): its prices, its observed
+# availability and its identity
+STOP_REFERENCE_FIELDS = ("close", "high", "identity_sha256", "low", "observed_available_at", "open", "record_sha256")
+
+
+@dataclass(frozen=True)
+class StopInputs:
+    """One hourly stop slot's reads, as its own hourly decision's receipt admits them.
+
+    ``providers`` and ``prior_providers`` are V1's ``ProviderObservation`` rows of the slot's
+    hour and of the exact hour before (Q13, R3-4). ``references`` holds each role's reference
+    hour fixed at that hour's own decision, or ``None`` (R2-5, RR4). ``evidence`` names the
+    reads' own evidence; ``refusal`` is a refused census's reason, which hands the classifier
+    nothing. Built only by ``build_stop_inputs``.
+    """
+
+    observation_time: datetime
+    decision_time: datetime
+    providers: tuple[Any, ...]
+    prior_providers: tuple[Any, ...]
+    references_json: str
+    evidence_json: str
+    refusal: str | None
+    _mint: InitVar[object] = None
+
+    @D.pinned
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _STOP_MINT:
+            raise ChronologyRefused("a stop slot's reads come only from build_stop_inputs")
+
+    @property
+    def references(self) -> dict[str, dict[str, Any] | None]:
+        return json.loads(self.references_json)
+
+    @D.pinned
+    def as_record(self) -> dict[str, Any]:
+        def rows(observations: Sequence[Any]) -> list[dict[str, Any]]:
+            return [
+                {
+                    "available_at": row.available_at,
+                    "close": row.close,
+                    "high": row.high,
+                    "low": row.low,
+                    "observation_time": row.observation_time,
+                    "open": row.open,
+                    "provider_id": row.provider_id,
+                }
+                for row in observations
+            ]
+
+        return M.sealed(
+            {
+                "decision_time": self.decision_time,
+                "evidence": json.loads(self.evidence_json),
+                "observation_time": self.observation_time,
+                "prior_providers": rows(self.prior_providers),
+                "providers": rows(self.providers),
+                "references": self.references,
+                "refusal": self.refusal,
+                "schema_version": STOP_INPUTS_VERSION,
+            }
+        )
+
+
+_STOP_MINT = object()  # held by build_stop_inputs alone
+
+
+@D.pinned
+def build_stop_inputs(
+    *,
+    observation_time: datetime,
+    providers: Sequence[Any],
+    prior_providers: Sequence[Any],
+    references: Mapping[str, Mapping[str, Any] | None],
+    evidence: Mapping[str, Any],
+    refusal: str | None,
+) -> StopInputs:
+    """Validate one stop slot's reads: V1's provider rows of the exact hour and the hour before,
+    each role's reference hour of that hour with its prices and availability, or ``None``."""
+
+    hour = M._utc(observation_time, "observation time")
+    if hour != hour.replace(minute=0, second=0, microsecond=0):
+        raise ChronologyRefused("a stop slot's hour starts on an exact UTC hour")
+    decision = _v1.decision_time_for(hour, _v1.STOP_HOURLY_CADENCE)
+    for label, rows, at in (("providers", providers, hour), ("prior providers", prior_providers, hour - _HOUR)):
+        if not isinstance(rows, (tuple, list)) or any(type(row) is not _v1.ProviderObservation for row in rows):
+            raise ChronologyRefused(f"the {label} are V1's ProviderObservation rows")
+        if any(row.observation_time != at for row in rows):
+            raise ChronologyRefused(f"the {label} observe the exact hour {at.isoformat()}")
+        if any(row.available_at > decision for row in rows):
+            raise ChronologyRefused(f"the {label} were not all available at the slot's hourly decision")
+        if len({row.provider_id for row in rows}) != len(rows):
+            raise ChronologyRefused(f"the {label} hold each provider once")
+    if sorted(references) != sorted(_v1.REFERENCE_ROLES):
+        raise ChronologyRefused(f"a stop slot reads each reference role exactly once: {sorted(_v1.REFERENCE_ROLES)}")
+    held: dict[str, dict[str, Any] | None] = {}
+    for role in sorted(references):
+        record = references[role]
+        if record is None:
+            held[role] = None
+            continue
+        if not isinstance(record, Mapping) or sorted(record) != sorted(STOP_REFERENCE_FIELDS):
+            raise ChronologyRefused(f"the {role} reference hour carries exactly {list(STOP_REFERENCE_FIELDS)}")
+        prices = {name: Decimal(str(record[name])) for name in ("open", "high", "low", "close")}
+        if not all(value.is_finite() for value in prices.values()):
+            raise ChronologyRefused(f"the {role} reference hour's prices are finite")
+        if not prices["low"] <= min(prices["open"], prices["close"]) <= max(prices["open"], prices["close"]) <= prices["high"]:
+            raise ChronologyRefused(f"the {role} reference hour's prices do not form a bar")
+        if C._parse(record["observed_available_at"]) > decision:
+            raise ChronologyRefused(f"the {role} reference hour was not available at the slot's hourly decision")
+        held[role] = json.loads(M.canonical_json(dict(record)))
+    if refusal is not None and (not isinstance(refusal, str) or not refusal or providers or prior_providers):
+        raise ChronologyRefused("a refused census is a reason and hands the classifier nothing")
+    return StopInputs(
+        observation_time=hour,
+        decision_time=decision,
+        providers=tuple(providers),
+        prior_providers=tuple(prior_providers),
+        references_json=M.canonical_json(held),
+        evidence_json=M.canonical_json(dict(evidence)),
+        refusal=refusal,
+        _mint=_STOP_MINT,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1025,6 +1177,35 @@ class ChainInputSource:
                 self._identities, hour=decision - _v1.DECISION_DELAY - _HOUR, **self._kwargs()
             )
         return self._decision_hours[decision]
+
+    @D.pinned
+    def stop_inputs(self, observation_time: datetime) -> StopInputs:
+        """Stage 5a: one hourly stop slot's reads, under its own hourly decision's receipt.
+
+        The classifier's current and exact prior provider hours are stage 2's raw reads
+        (Q13, R3-4); each role's reference hour is its engine hour, fixed at that hour's
+        own decision (R2-5, RR4). A refused census hands the classifier nothing.
+        """
+
+        hour = M._utc(observation_time, "observation time")
+        if hour < first_slot_hour(self._chain.genesis_cutoff):
+            raise ChronologyRefused("a stop slot's hour lies inside the chain's epoch")
+        evidence = {"plan": self.plan, "chain": self._chain, "attempts": self._attempts, "resolver": self._evidence}
+        census, reads = B.stop_slot_observations(observation_time=hour, **evidence)
+        engine = R.engine_hour(self._identities, hour=hour, registry=self._registry, **evidence)
+        references = {}
+        for role, hours in sorted(engine.by_role.items()):
+            record = hours[hour]
+            references[role] = None if record is None else {name: record[name] for name in STOP_REFERENCE_FIELDS}
+        providers, prior = reads if reads is not None else ((), ())
+        return build_stop_inputs(
+            observation_time=hour,
+            providers=providers,
+            prior_providers=prior,
+            references=references,
+            evidence={"reference_census_sha256": engine.census_sha256, "stop_census_sha256": census.as_record()[C.DIGEST_FIELD]},
+            refusal=None if reads is not None else census.scope.reason or census.scope.outcome,
+        )
 
     @D.pinned
     def daily_inputs(self, decision_time: datetime, role: str) -> tuple[M.TrackInputs, M.SharedInputs]:

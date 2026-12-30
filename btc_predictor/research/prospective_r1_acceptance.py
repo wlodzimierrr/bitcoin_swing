@@ -1,0 +1,759 @@
+"""POSTP1-001V2R1 stage 5a: the acceptance graph in two tiers (Q57), and the closure matrix it yields.
+
+Design references: F4a (the closure matrix is a result: each metric's replay runs on the
+acceptance graph, and a metric counts as replayable only when its replay ran and agreed), Q3
+and DR2 (every metric shows real inclusion and exclusion), Q57 (two tiers) and Q58.
+
+**Synthetic acceptance evidence only.** Every record here is a closed-form function of its
+index, under synthetic plan, epoch, roster and reference identities, with no randomness,
+clock, network or database. None of it is production evidence: a production chain is verified
+against an authorized head supplied out of band (R3-1), which no record here has.
+
+- **Tier 1, the chain path.** A two-day epoch from 2026-04-07 00:05 through the full chain:
+  every family's attempts are committed in the hourly receipts and read through the capture
+  census. OHLCV, the derivatives, perp volume, the generic series and ETF flows are captured as
+  observations; CVD, market cap and the liquidation census as the collector's failure and
+  adverse attempts. Both tracks run on ``ChainInputSource``. It shows the chain-bound path and
+  real exclusions: warmup (no history before the epoch, Q12), missing inputs, a late hour and a
+  refused scope.
+- **Tier 2, the evaluable run.** Daily decisions from 2025-04-19 through 2025-05-25, on a
+  fixture source with closed-form history from 2023-01-02, through the same composition,
+  chronology, stop classifier and metric layer. Three raw venues (Bitstamp, Coinbase,
+  Bitfinex); the synthetic references pass Bitstamp's and Coinbase's hours through, as their
+  identities say (RR4), each hour fixed at its own decision and each session at its origin
+  (R2-5, RR6). Planted hours give the stop classifier its classes: a single-venue wick, two
+  venues arriving after their hour's decision, a gap through the stop on every venue, and the
+  candidate reference's decision hour arriving after its decision.
+- **The graph** holds, per tier, both tracks' chronology records and the metric evidence.
+- **Replay** rebuilds each tier's source from its frozen definition, recomputes both tracks and
+  the metric evidence, and compares every field.
+- **The closure matrix** is computed from a replayed graph: per metric, whether its replay ran
+  and agreed in both tiers, and its inclusion and exclusion counts. A metric is replayable only
+  when its replay agreed and it shows at least one included and one excluded slot.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Mapping, Sequence
+
+from btc_predictor.config import load_strategy_config
+from btc_predictor.data import EtfFlow, FundingRate, FuturesBasis, OhlcvBar, OpenInterest, PerpVolume
+from btc_predictor.data.generic_series import GenericSeriesObservation
+from btc_predictor.data.ohlcv import build_canonical_market_bars, next_bar_timestamp
+from btc_predictor.features.flow import CvdObservation, five_day_etf_flow, twenty_day_etf_flow
+from btc_predictor.features.positioning import MarketCapObservation
+from btc_predictor.research import prospective_integration_corpus as _v1
+from btc_predictor.research import prospective_r1_bars as B
+from btc_predictor.research import prospective_r1_calendar as K
+from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_chronology as X
+from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_drift as D
+from btc_predictor.research import prospective_r1_etf as E
+from btc_predictor.research import prospective_r1_ledger as L
+from btc_predictor.research import prospective_r1_liquidation as Q
+from btc_predictor.research import prospective_r1_metrics as T
+from btc_predictor.research import prospective_r1_reference as R
+from btc_predictor.research import prospective_r1_sql as S
+from btc_predictor.research import prospective_source_integrity as _source_integrity
+from btc_predictor.research.us_equity_market_closures_v2 import load_closures
+
+ACCEPTANCE_VERSION = "PROSPECTIVE_R1_ACCEPTANCE_GRAPH_V1"
+CLOSURE_MATRIX_VERSION = "PROSPECTIVE_R1_METRIC_REPLAY_CLOSURE_MATRIX_V1"
+DIGEST_FIELD = M.DIGEST_FIELD
+
+TIER_CHAIN = "TIER_1_CHAIN_PATH"
+TIER_EVALUABLE = "TIER_2_EVALUABLE_RUN"
+TIERS = (TIER_CHAIN, TIER_EVALUABLE)
+
+CONTROL = _v1.CONTROL_REFERENCE_ROLE
+CANDIDATE = _v1.CANDIDATE_REFERENCE_ROLE
+CONTROL_PROVIDER = "bitstamp"
+CANDIDATE_PROVIDER = "coinbase"
+THIRD_PROVIDER = "bitfinex"
+IDENTITIES = (
+    R.synthetic_single_provider(CONTROL, CONTROL_PROVIDER),
+    R.synthetic_single_provider(CANDIDATE, CANDIDATE_PROVIDER),
+)
+
+_HOUR = timedelta(hours=1)
+_DAY = timedelta(days=1)
+_DELAY = _v1.DECISION_DELAY
+_LATE = "LATE"
+_LATE_ARRIVAL = timedelta(hours=3)  # after the hour's own decision, before the next day's origin
+
+
+class AcceptanceRefused(ValueError):
+    """The acceptance graph refused its inputs or a presented record."""
+
+
+def _utc(year: int, month: int, day: int, hour: int = 0) -> datetime:
+    return datetime(year, month, day, hour, tzinfo=UTC)
+
+
+def _q(value: float, places: str = "0.01") -> Decimal:
+    return Decimal(repr(value)).quantize(Decimal(places))
+
+
+def _wave(index: float, period: float, phase: float = 0.0) -> float:
+    return math.sin(2 * math.pi * (index + phase) / period)
+
+
+# ---------------------------------------------------------------------------
+# Tier 2: the evaluable run, on a closed-form market with history before its start
+# ---------------------------------------------------------------------------
+
+EVALUABLE_HISTORY_START = _utc(2023, 1, 2)
+EVALUABLE_END = _utc(2025, 6, 3)
+EVALUABLE_GENESIS = datetime(2025, 4, 19, 0, 5, tzinfo=UTC)
+EVALUABLE_LAST = datetime(2025, 5, 25, 0, 5, tzinfo=UTC)
+EVALUABLE_DERIVATIVES_START = _utc(2024, 6, 1)
+EVALUABLE_FUNDS = (
+    ("IBIT", date(2024, 1, 11), 2_000_000_000.0, 40_000_000.0),
+    ("FBTC", date(2024, 1, 11), 1_500_000_000.0, 30_000_000.0),
+    ("ARKB", date(2024, 2, 12), 400_000_000.0, 8_000_000.0),
+)
+EVALUABLE_FLOW_PHASE = 4.0
+# each venue's closed-form close: Bitstamp the control's, Coinbase the candidate's
+_VENUE_BASE = {CONTROL_PROVIDER: 30000.0, CANDIDATE_PROVIDER: 30010.0, THIRD_PROVIDER: 29995.0}
+_SPREAD = 0.002
+# the planted hours, by venue: their prices (open, high, low, close), or missing. The control
+# track holds a position from 2025-05-04 01:00 with its stop at about 51,524.6 (in the run
+# without plantings) until the gap below.
+PLANTED_HOURS: dict[tuple[str, datetime], tuple[str, str, str, str] | str] = {
+    # a single-venue wick through the control stop: ISOLATED_VENUE_STOP_EVENT
+    (THIRD_PROVIDER, _utc(2025, 5, 8, 12)): ("54548.30", "54800.00", "51500.00", "54665.60"),
+    # two venues arriving after the hour's decision: below the provider quorum, and no prior
+    # consensus the hour after; the candidate's engine bar is absent, its session forms later
+    (CANDIDATE_PROVIDER, _utc(2025, 5, 9, 8)): _LATE,
+    (THIRD_PROVIDER, _utc(2025, 5, 9, 8)): _LATE,
+    # a gap through the stop on every venue: CROSS_MARKET_CONFIRMED and GAP_THROUGH at once
+    (CONTROL_PROVIDER, _utc(2025, 5, 12, 10)): ("51400.00", "51480.00", "51300.00", "51450.00"),
+    (CANDIDATE_PROVIDER, _utc(2025, 5, 12, 10)): ("51410.00", "51490.00", "51310.00", "51460.00"),
+    (THIRD_PROVIDER, _utc(2025, 5, 12, 10)): ("51395.00", "51475.00", "51295.00", "51445.00"),
+    # the candidate reference's decision hour arriving after its decision: REFERENCE_UNAVAILABLE
+    # at 2025-05-21 00:05, and that day's session absent at its origin
+    (CANDIDATE_PROVIDER, _utc(2025, 5, 20, 23)): _LATE,
+}
+
+
+def _close(provider: str, index: int) -> float:
+    """A trending, cycling close per venue (the stage-3 fixture's market)."""
+
+    day = index / 24.0
+    trend = _VENUE_BASE[provider] * math.exp(0.0006 * day)
+    cycle = 1.0 + 0.07 * _wave(day, 47.0) + 0.02 * _wave(day, 9.0, 0.3)
+    noise = 1.0 + 0.002 * _wave(index, 5.0) + 0.001 * _wave(index, 13.0, 0.7)
+    return trend * cycle * noise
+
+
+def _trading_days(first: date, last: date, closures: frozenset[date]) -> list[date]:
+    days, day = [], first
+    while day <= last:
+        if day.weekday() < 5 and day not in closures:
+            days.append(day)
+        day += _DAY
+    return days
+
+
+class EvaluableMarket:
+    """Tier 2's closed-form market: three venues, the two synthetic references, one shared world."""
+
+    @D.pinned
+    def __init__(self) -> None:
+        self.hours = int((EVALUABLE_END - EVALUABLE_HISTORY_START) / _HOUR)
+        self.closures = frozenset(load_closures(date(2023, 1, 1), date(2027, 12, 31)))
+        self.venues = {provider: self._venue(provider) for provider in sorted(_VENUE_BASE)}
+        self.venue_index = {provider: {bar.timestamp: bar for bar in bars} for provider, bars in self.venues.items()}
+        passed = {CONTROL: self._reference(CONTROL, CONTROL_PROVIDER), CANDIDATE: self._reference(CANDIDATE, CANDIDATE_PROVIDER)}
+        self.provider_of = {CONTROL: CONTROL_PROVIDER, CANDIDATE: CANDIDATE_PROVIDER}
+        # an engine bar is its hour fixed at the hour's own decision (R2-5): one arriving later is absent
+        self.references = {role: tuple(bar for bar in bars if self._arrived(role, bar.timestamp, bar.timestamp + _HOUR + _DELAY))
+                           for role, bars in passed.items()}
+        self.sessions = {role: {tf: self._sessions(role, bars, tf) for tf in B.SESSION_TIMEFRAMES} for role, bars in passed.items()}
+        self.index = {role: {bar.timestamp: bar for bar in bars} for role, bars in self.references.items()}
+        self.passed_index = {role: {bar.timestamp: bar for bar in bars} for role, bars in passed.items()}
+        self.etf_flows = self._etf_flows()
+        self.funding = self._series(timedelta(hours=8), self._funding_row)
+        self.open_interest = self._series(_DAY, self._open_interest_row)
+        self.basis = self._series(_DAY, self._basis_row)
+        self.perp_volumes = self._series(_HOUR, self._perp_row)
+        self.market_caps = tuple(
+            MarketCapObservation(observation_time=EVALUABLE_HISTORY_START + k * _DAY,
+                                 market_cap_usd=_q(_close(CONTROL_PROVIDER, k * 24) * 19_500_000.0),
+                                 provider=_v1.MARKET_CAP_PROVIDER_ID, available_at=EVALUABLE_HISTORY_START + (k + 2) * _DAY)
+            for k in range(int((EVALUABLE_END - EVALUABLE_HISTORY_START) / _DAY))
+        )
+        self.cvd = tuple(
+            CvdObservation(observation_time=EVALUABLE_HISTORY_START + k * _HOUR, market_type=market,
+                           cvd_usd=_q(scale * 1_000_000.0 * _wave(k, 17.0, 0.1 * scale)),
+                           provider=_v1.CVD_PROVIDER_BY_MARKET_TYPE[market],
+                           available_at=EVALUABLE_HISTORY_START + (k + 1) * _HOUR + timedelta(minutes=2))
+            for k in range(self.hours)
+            for market, scale in (("spot", 1.0), ("perp", 1.4))
+        )
+        self.cvd_index: dict[datetime, list[CvdObservation]] = {}
+        for row in self.cvd:
+            self.cvd_index.setdefault(row.observation_time, []).append(row)
+
+    def _venue(self, provider: str) -> tuple[OhlcvBar, ...]:
+        bars = []
+        previous = _close(provider, 0)
+        for index in range(self.hours):
+            stamp = EVALUABLE_HISTORY_START + index * _HOUR
+            close = _close(provider, index)
+            planted = PLANTED_HOURS.get((provider, stamp))
+            volume = 4.0 + 1.5 * _wave(index, 37) + 0.75 * _wave(index, 11)
+            if planted is None or planted == _LATE:
+                prices = (_q(previous), _q(max(previous, close) * (1 + _SPREAD)), _q(min(previous, close) * (1 - _SPREAD)), _q(close))
+            else:
+                prices = tuple(Decimal(value) for value in planted)
+            arrival = stamp + _LATE_ARRIVAL if planted == _LATE else stamp + _HOUR + timedelta(minutes=1)
+            bars.append(
+                OhlcvBar(timestamp=stamp, exchange=f"{provider}-venue", symbol="BTC/USD", timeframe="1h",
+                         open=prices[0], high=prices[1], low=prices[2], close=prices[3], volume=_q(volume, "0.0001"),
+                         provider=provider, ingested_at=arrival)
+            )
+            previous = close
+        return tuple(bars)
+
+    def _reference(self, role: str, provider: str) -> tuple[OhlcvBar, ...]:
+        """The synthetic single-provider reference: the venue's hour, passed through (RR4), on
+        the engine's close clock (Q42)."""
+
+        return tuple(
+            dataclasses.replace(bar, exchange=R.REFERENCE_EXCHANGE, symbol=R.REFERENCE_SYMBOL, volume=R.REFERENCE_VOLUME,
+                                provider=role, ingested_at=bar.timestamp + _HOUR)
+            for bar in self.venues[provider]
+        )
+
+    def _arrived(self, role: str, hour: datetime, by: datetime) -> bool:
+        bar = self.venue_index[self.provider_of[role]].get(hour)
+        return bar is not None and bar.ingested_at <= by
+
+    def _sessions(self, role: str, hourly: tuple[OhlcvBar, ...], timeframe: str) -> tuple[OhlcvBar, ...]:
+        """Each canonical session as derived at its own origin, five minutes after it closes: a
+        session one of whose hours arrived after that origin is absent (RR6)."""
+
+        far = hourly[-1].timestamp + 400 * _DAY
+        derived = build_canonical_market_bars(list(hourly), data_available_at=far, timeframes=(timeframe,))
+        late = [(stamp, bar.ingested_at) for (provider, stamp), planted in PLANTED_HOURS.items()
+                if planted == _LATE and provider == self.provider_of[role] for bar in (self.venue_index[provider][stamp],)]
+        kept = []
+        for bar in derived:
+            origin = next_bar_timestamp(bar.timestamp, timeframe) + _DELAY
+            if any(bar.timestamp <= stamp < next_bar_timestamp(bar.timestamp, timeframe) and arrival > origin for stamp, arrival in late):
+                continue
+            kept.append(dataclasses.replace(bar, ingested_at=origin))
+        return tuple(kept)
+
+    def _etf_flows(self) -> tuple[EtfFlow, ...]:
+        rows = []
+        last = (EVALUABLE_END - _DAY).date()
+        for fund, launch, aum, scale in EVALUABLE_FUNDS:
+            for index, day in enumerate(_trading_days(launch, last, self.closures)):
+                flow = scale * (0.6 + _wave(index, 23.0, EVALUABLE_FLOW_PHASE) + 0.4 * _wave(index, 7.0, 0.2))
+                stamp = datetime(day.year, day.month, day.day, 22, tzinfo=UTC)
+                rows.append(EtfFlow(fund=fund, observation_date=day, flow_usd=_q(flow), aum_usd=_q(aum * (1.0 + 0.004 * index)),
+                                    provider="fixture-etf", source="fixture-etf-source", revision="final",
+                                    available_at=stamp, ingested_at=stamp))
+        return tuple(sorted(rows, key=lambda row: (row.available_at, row.fund)))
+
+    def _series(self, step: timedelta, row) -> tuple[Any, ...]:
+        rows, instant, index = [], EVALUABLE_DERIVATIVES_START, 0
+        while instant < EVALUABLE_END:
+            rows.append(row(instant, index))
+            instant += step
+            index += 1
+        return tuple(rows)
+
+    @staticmethod
+    def _funding_row(instant: datetime, index: int) -> FundingRate:
+        rate = 0.0001 * (1.0 + 0.6 * _wave(index, 31.0) + 0.2 * _wave(index, 5.0))
+        return FundingRate(observation_time=instant, exchange="binance", symbol="BTCUSDT", instrument="BTCUSDT-PERP",
+                           funding_rate=_q(rate, "0.00000001"), funding_interval_hours=Decimal("8"), provider="binance",
+                           source="fixture-derivatives", available_at=instant + timedelta(minutes=1),
+                           ingested_at=instant + timedelta(minutes=1))
+
+    @staticmethod
+    def _open_interest_row(instant: datetime, index: int) -> OpenInterest:
+        value = 9_000_000_000.0 * (1.0 + 0.0007 * index) * (1.0 + 0.05 * _wave(index, 17.0))
+        return OpenInterest(observation_time=instant, exchange="binance", symbol="BTCUSDT", instrument="BTCUSDT-PERP",
+                            open_interest=_q(value), open_interest_unit="USD", provider="binance", source="fixture-derivatives",
+                            available_at=instant + timedelta(minutes=1), ingested_at=instant + timedelta(minutes=1))
+
+    @staticmethod
+    def _basis_row(instant: datetime, index: int) -> FuturesBasis:
+        annualized = 0.08 * (1.0 + 0.5 * _wave(index, 29.0) + 0.1 * _wave(index, 6.0))
+        return FuturesBasis(observation_time=instant, exchange="binance", symbol="BTCUSD", instrument="BTCUSD-QUARTERLY",
+                            expiry=instant + timedelta(days=60), basis_rate=_q(annualized * 60 / 365.0, "0.00000001"),
+                            annualized_basis_rate=_q(annualized, "0.00000001"), provider="binance", source="fixture-derivatives",
+                            available_at=instant + timedelta(minutes=1), ingested_at=instant + timedelta(minutes=1))
+
+    @staticmethod
+    def _perp_row(instant: datetime, index: int) -> PerpVolume:
+        return PerpVolume(observation_time=instant, exchange="binance", symbol="BTCUSDT", timeframe="1h", volume=Decimal("10.5"),
+                          volume_unit="BTC", notional_usd=_q(650000.0 * (1.0 + 0.1 * _wave(index, 19.0))), provider="binance",
+                          source="fixture-derivatives", available_at=instant + _HOUR + timedelta(minutes=1),
+                          ingested_at=instant + _HOUR + timedelta(minutes=1))
+
+    # -- per decision ---------------------------------------------------------------------
+
+    def _visible(self, rows: Sequence[Any], decision: datetime) -> tuple[Any, ...]:
+        return tuple(row for row in rows if row.available_at <= decision)
+
+    def _etf_days(self, decision: datetime, count: int = 45) -> tuple[M.EtfPublicationDay, ...]:
+        visible = self._visible(self.etf_flows, decision)
+        days = _trading_days(date(2024, 1, 11), (decision - _DELAY - _DAY).date(), self.closures)
+        out = []
+        for day in reversed(days[-count:]):
+            funds = tuple(sorted(fund for fund, launch, _, _ in EVALUABLE_FUNDS if launch <= day))
+            five = five_day_etf_flow(visible, as_of=decision, funds=funds, market_holidays=self.closures, end_date=day)
+            twenty = twenty_day_etf_flow(visible, as_of=decision, funds=funds, market_holidays=self.closures, end_date=day)
+            out.append(M.EtfPublicationDay(observation_date=day, five_day=five, twenty_day=twenty))
+        return tuple(out)
+
+    def _liquidation(self, decision: datetime) -> dict[str, Any]:
+        index = int((decision - EVALUABLE_HISTORY_START) / _DAY)
+        value = 45.0 + 20.0 * _wave(index, 13.0)
+        # shaped as stage 2's PROSPECTIVE_LIQUIDATION_PERCENTILE_V1 record states it
+        return {"decision_time": decision.strftime("%Y-%m-%dT%H:%M:%SZ"), "liquidation_percentile": str(_q(value)), "reason_codes": []}
+
+    @D.pinned
+    def decision_bar(self, role: str, decision: datetime) -> OhlcvBar | None:
+        return self.index[role].get(decision - _DELAY - _HOUR)
+
+    @D.pinned
+    def shared(self, decision: datetime) -> M.SharedInputs:
+        start = decision - 800 * _DAY
+        bitstamp = tuple(bar for bar in self.venues[CONTROL_PROVIDER] if bar.ingested_at <= decision and bar.timestamp >= start)
+        references = {role: self.decision_bar(role, decision) is not None for role in (CONTROL, CANDIDATE)}
+        cvd_hours = [decision - _DELAY - k * _HOUR for k in range(21, 0, -1)]
+        return M.SharedInputs(
+            decision_time=decision,
+            funding_rates=self._visible(self.funding, decision),
+            futures_basis=self._visible(self.basis, decision),
+            open_interest=self._visible(self.open_interest, decision),
+            perp_volumes=self._visible(self.perp_volumes, decision),
+            market_caps=self._visible(self.market_caps, decision),
+            cvd_observations=tuple(row for hour in cvd_hours for row in self.cvd_index.get(hour, ())),
+            etf_days=self._etf_days(decision),
+            liquidation_percentile=self._liquidation(decision),
+            bitstamp_hourly_volume=tuple((bar.timestamp, bar.volume) for bar in bitstamp),
+            spot_bars=bitstamp,
+            reference_available=tuple(sorted(references.items())),
+        )
+
+    @D.pinned
+    def track(self, role: str, decision: datetime) -> M.TrackInputs:
+        day_end = decision - _DELAY
+        sessions = self.sessions[role]
+
+        def visible(bars: Sequence[OhlcvBar]) -> tuple[OhlcvBar, ...]:
+            return tuple(bar for bar in bars if bar.ingested_at <= decision)
+
+        # the last completed day's reference hours as this decision admits them (Q13)
+        hours = [day_end - _DAY + k * _HOUR for k in range(24)]
+        quality = tuple(self.passed_index[role][hour] for hour in hours
+                        if hour in self.passed_index[role] and self._arrived(role, hour, decision))
+        return M.TrackInputs(role=role, decision_time=decision, decision_bar=self.decision_bar(role, decision), quality_hours=quality,
+                             daily=visible(sessions["1d"]), weekly=visible(sessions["1w"]), monthly=visible(sessions["1mo"]))
+
+
+class EvaluableSource:
+    """Tier 2's ``DailyInputSource`` and stop source over the evaluable market."""
+
+    @D.pinned
+    def __init__(self, market: EvaluableMarket) -> None:
+        if type(market) is not EvaluableMarket:
+            raise AcceptanceRefused("tier 2 reads the evaluable market")
+        self._market = market
+        self._shared: dict[datetime, M.SharedInputs] = {}
+
+    @D.pinned
+    def engine_bars(self, role: str, *, genesis_cutoff: datetime, last_decision: datetime) -> tuple[OhlcvBar, ...]:
+        first = genesis_cutoff - _DELAY - _HOUR
+        last = last_decision - _DELAY - _HOUR
+        return tuple(bar for bar in self._market.references[role] if first <= bar.timestamp <= last)
+
+    @D.pinned
+    def daily_inputs(self, decision_time: datetime, role: str) -> tuple[M.TrackInputs, M.SharedInputs]:
+        if decision_time not in self._shared:  # one shared object for both tracks, as V1 requires
+            self._shared[decision_time] = self._market.shared(decision_time)
+        return self._market.track(role, decision_time), self._shared[decision_time]
+
+    @D.pinned
+    def stop_inputs(self, observation_time: datetime) -> X.StopInputs:
+        """The venues' rows of the hour and the hour before, each as available at the slot's
+        hourly decision, and each role's reference hour (its venue's hour passed through)."""
+
+        hour = M._utc(observation_time, "observation time")
+        decision = _v1.decision_time_for(hour, _v1.STOP_HOURLY_CADENCE)
+
+        def rows(at: datetime) -> tuple[Any, ...]:
+            out = []
+            for provider in _v1.REQUIRED_PROVIDER_IDS:
+                bar = self._market.venue_index[provider].get(at)
+                if bar is not None and bar.ingested_at <= decision:
+                    out.append(_v1.ProviderObservation(provider_id=provider, observation_time=at, available_at=bar.ingested_at,
+                                                       open=bar.open, high=bar.high, low=bar.low, close=bar.close))
+            return tuple(out)
+
+        references: dict[str, dict[str, Any] | None] = {}
+        for identity in IDENTITIES:
+            bar = self._market.venue_index[identity.settings["provider"]].get(hour)
+            if bar is None or bar.ingested_at > decision:
+                references[identity.role] = None
+                continue
+            record = {"close": str(bar.close), "high": str(bar.high), "identity_sha256": identity.identity_sha256, "low": str(bar.low),
+                      "observed_available_at": C._iso(bar.ingested_at), "open": str(bar.open)}
+            record["record_sha256"] = M.digest(record)
+            references[identity.role] = record
+        return X.build_stop_inputs(observation_time=hour, providers=rows(hour), prior_providers=rows(hour - _HOUR),
+                                   references=references, evidence={"source": TIER_EVALUABLE, "venues": list(_v1.REQUIRED_PROVIDER_IDS)},
+                                   refusal=None)
+
+
+# ---------------------------------------------------------------------------
+# Tier 1: the chain path, a two-day epoch through the full chain
+# ---------------------------------------------------------------------------
+
+CHAIN_DAY_START = _utc(2026, 4, 7)  # a Tuesday
+CHAIN_GENESIS = CHAIN_DAY_START + _DELAY
+CHAIN_HEAD = CHAIN_DAY_START + 2 * _DAY + _DELAY
+# Bitstamp's hour 2026-04-08 06:00 arrives after its own decision, before the next daily cutoff
+CHAIN_LATE_HOUR = CHAIN_DAY_START + 30 * _HOUR
+CHAIN_LATE_COMMIT = CHAIN_DAY_START + 47 * _HOUR + _DELAY
+CHAIN_EXPIRY = "2026-06-26T08:00:00Z"
+_FUNDING_ID = {"exchange": "binance", "instrument": "BTC-PERP", "provider": "binance", "symbol": "BTCUSDT"}
+_BASIS_ID = {"exchange": "deribit", "expiry": CHAIN_EXPIRY, "instrument": "BTC-26JUN26", "provider": "deribit", "symbol": "BTC"}
+_PERP_ID = {"exchange": "binance", "provider": "binance", "symbol": "BTCUSDT", "timeframe": "1h"}
+_VIX_ID = {"provider": "macro", "series_id": "VIX", "series_type": "macro"}
+_SOPR_ID = {"provider": "chain", "series_id": "SOPR", "series_type": "onchain"}
+_EIGHT_HOURS = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 8 * 3600, "phase_seconds": 0}
+_HOURLY = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 3600, "phase_seconds": 0}
+_DAILY = {"kind": C.SCHEDULE_INTERVAL, "period_seconds": 86400, "phase_seconds": 0}
+_PUBLICATION = {"kind": C.SCHEDULE_PUBLICATION_DAY}
+_CITATION = {"document_title": "Synthetic prospectus", "publisher": "Synthetic issuer", "retrieved_at": "2026-12-30T00:00:00Z",
+             "retrieved_sha256": "0" * 64, "url": "https://example.invalid/synthetic"}
+CHAIN_FUNDS = (("AAA", "2024-01-11", None), ("BBB", "2024-01-11", "2026-03-20"), ("CCC", "2026-03-25", None))
+
+
+def _chain_plan() -> dict[str, Any]:
+    return C.build_capture_plan(
+        "synthetic-acceptance-tier1",
+        [
+            *C.frozen_plan_facts(),
+            C._plan_entry(C.FAMILY_FUNDING, _FUNDING_ID, _EIGHT_HOURS),
+            C._plan_entry(C.FAMILY_OPEN_INTEREST, _FUNDING_ID, _EIGHT_HOURS),
+            C._plan_entry(C.FAMILY_BASIS, _BASIS_ID, _EIGHT_HOURS),
+            C._plan_entry(C.FAMILY_PERP_VOLUME, _PERP_ID, _HOURLY),
+            C._plan_entry(C.FAMILY_GENERIC, _VIX_ID, _PUBLICATION),
+            C._plan_entry(C.FAMILY_GENERIC, _SOPR_ID, _DAILY),
+            *(C._plan_entry(C.FAMILY_ETF, {"fund": fund, "provider": "prov"}, _PUBLICATION) for fund, _, _ in CHAIN_FUNDS),
+        ],
+    )
+
+
+def _commit(available: datetime) -> datetime:
+    """The first scheduled cutoff at or after an availability, never before the genesis."""
+
+    cutoff = available.replace(minute=5, second=0, microsecond=0)
+    cutoff = cutoff if cutoff >= available else cutoff + _HOUR
+    return max(cutoff, CHAIN_GENESIS)
+
+
+def _observation_attempt(family: str, record: Mapping[str, Any], tag: str) -> dict[str, Any]:
+    identity = {name: record[name] for name in C.IDENTITY_FIELDS[family]}
+    key = C.key_id(family, identity, record["observation_time"])
+    return C.build_attempt(attempt_id=f"{family}-{tag}-{record['record_sha256'][:12]}", family=family, kind=C.ATTEMPT_OBSERVATION,
+                           covered_key_ids=[key], native_record_sha256=record["record_sha256"])
+
+
+def _chain_captures(plan: Mapping[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[datetime, list[dict[str, Any]]]]:
+    """Every family's attempts, each committed at the first cutoff that may admit it."""
+
+    records: dict[str, dict[str, Any]] = {}
+    groups: dict[datetime, list[dict[str, Any]]] = {}
+
+    def commit(at: datetime, attempt: dict[str, Any], record: Mapping[str, Any] | None = None) -> None:
+        if record is not None:
+            records[record["record_sha256"]] = dict(record)
+        groups.setdefault(at, []).append(attempt)
+
+    # OHLCV: each venue's hour at its own hourly decision; one Bitstamp hour arrives late
+    venues = tuple(identity["provider"] for identity in C.plan_identities(plan, C.FAMILY_OHLCV))
+    for p_index, provider in enumerate(venues):
+        for index in range(2 * 24 + 1):
+            stamp = CHAIN_DAY_START - _HOUR + index * _HOUR
+            price = Decimal(100 + index + 10 * p_index)
+            bar = OhlcvBar(timestamp=stamp, exchange=f"{provider}-venue", symbol="BTC/USD", timeframe="1h", open=price,
+                           high=price + 2, low=price - 2, close=price, volume=Decimal("1.5"), provider=provider,
+                           ingested_at=stamp + _HOUR + timedelta(minutes=1))
+            record = B.build_ohlcv_hour(bar)
+            at = CHAIN_LATE_COMMIT if (provider, stamp) == (CONTROL_PROVIDER, CHAIN_LATE_HOUR) else max(stamp + _HOUR + _DELAY, CHAIN_GENESIS)
+            commit(at, _observation_attempt(C.FAMILY_OHLCV, record, f"{p_index}-{index}"), record)
+    # the derivatives every eight hours; one funding instant twice under one raw key, which refuses its scope
+    for k in range(6):
+        stamp = CHAIN_DAY_START + k * 8 * _HOUR
+        minute = stamp + timedelta(minutes=1)
+        rows = [
+            (C.FAMILY_FUNDING, FundingRate(observation_time=stamp, **_FUNDING_ID, funding_rate=Decimal(f"0.000{k + 1}"),
+                                           funding_interval_hours=Decimal("8"), source="fixture", available_at=minute, ingested_at=minute)),
+            (C.FAMILY_OPEN_INTEREST, OpenInterest(observation_time=stamp, **_FUNDING_ID, open_interest=Decimal(1000 + k),
+                                                  open_interest_unit="USD", source="fixture", available_at=minute, ingested_at=minute)),
+            (C.FAMILY_BASIS, FuturesBasis(observation_time=stamp, exchange="deribit", symbol="BTC", instrument="BTC-26JUN26",
+                                          expiry=C._parse(CHAIN_EXPIRY), basis_rate=Decimal("0.01"), annualized_basis_rate=Decimal("0.05"),
+                                          provider="deribit", source="fixture", available_at=minute, ingested_at=minute)),
+        ]
+        if k == 4:
+            rows.append((C.FAMILY_FUNDING, FundingRate(observation_time=stamp, **_FUNDING_ID, funding_rate=Decimal("0.0099"),
+                                                       funding_interval_hours=Decimal("8"), source="fixture", available_at=minute,
+                                                       ingested_at=minute)))
+        for n, (family, row) in enumerate(rows):
+            record = S.build_row_record(family, row)
+            commit(_commit(record["available_at"]), _observation_attempt(family, record, f"d{k}-{n}"), record)
+    # perp volume every hour, and one VIX publication observation
+    for h in range(46):
+        stamp = CHAIN_DAY_START + h * _HOUR
+        record = S.build_row_record(C.FAMILY_PERP_VOLUME, PerpVolume(
+            observation_time=stamp, **_PERP_ID, volume=Decimal("10"), volume_unit="BTC", notional_usd=Decimal("650000"),
+            source="fixture", available_at=stamp + _HOUR, ingested_at=stamp + _HOUR))
+        commit(_commit(record["available_at"]), _observation_attempt(C.FAMILY_PERP_VOLUME, record, f"p{h}"), record)
+    vix = S.build_row_record(C.FAMILY_GENERIC, GenericSeriesObservation(
+        series_id="VIX", series_type="macro", observation_time=CHAIN_DAY_START, value=Decimal("20"), unit="x", provider="macro",
+        source="fixture", revision="initial", available_at=CHAIN_DAY_START + _HOUR, ingested_at=CHAIN_DAY_START + _HOUR))
+    commit(_commit(vix["available_at"]), _observation_attempt(C.FAMILY_GENERIC, vix, "vix"), vix)
+    # ETF flows of two funds on three sessions
+    for fund in ("AAA", "CCC"):
+        for day in (date(2026, 4, 6), date(2026, 4, 7), date(2026, 4, 8)):
+            available = datetime.combine(day, datetime.min.time(), UTC) + 22 * _HOUR
+            record = E.build_flow_record(EtfFlow(fund=fund, observation_date=day, flow_usd=Decimal("2"), aum_usd=Decimal("500"),
+                                                 provider="prov", source="fixture", revision="initial", available_at=available,
+                                                 ingested_at=available))
+            commit(_commit(record["available_at"]), _observation_attempt(C.FAMILY_ETF, record, f"{fund}-{day}"), record)
+    # CVD and the liquidation census: the collector's transport failures, one per hour and family
+    for family in (C.FAMILY_CVD, C.FAMILY_LIQUIDATIONS):
+        identities = C.plan_identities(plan, family)
+        for index in range(48):
+            stamp = CHAIN_DAY_START + index * _HOUR
+            keys = [C.key_id(family, identity, stamp) for identity in identities]
+            attempt = C.build_attempt(attempt_id=f"{family}-failure-{index}", family=family, kind=C.ATTEMPT_FAILURE,
+                                      covered_key_ids=keys, stage="TRANSPORT", reason="SYNTHETIC_TIMEOUT")
+            commit(max(stamp + _HOUR + _DELAY, CHAIN_GENESIS), attempt)
+    # market cap: the provider's adverse answer for each required date
+    (identity,) = C.plan_identities(plan, C.FAMILY_MARKET_CAP)
+    for day in range(3):
+        decision = CHAIN_GENESIS + day * _DAY
+        required = _v1.required_market_cap_observation_time(decision)
+        attempt = C.build_attempt(attempt_id=f"market-cap-adverse-{day}", family=C.FAMILY_MARKET_CAP, kind=C.ATTEMPT_ADVERSE,
+                                  covered_key_ids=[C.key_id(C.FAMILY_MARKET_CAP, identity, required)], reason="SYNTHETIC_PROVIDER_ERROR")
+        commit(decision, attempt)
+    return records, groups
+
+
+def _chain_receipts(plan: Mapping[str, Any], groups: Mapping[datetime, Sequence[Mapping[str, Any]]]) -> C.VerifiedReceiptChain:
+    head = L.ledger_head([L.genesis_release()[2]])
+    receipts, previous, cutoff = [], None, CHAIN_GENESIS
+    while cutoff <= CHAIN_HEAD:
+        receipt = C.build_receipt(epoch_id=L.GENESIS_EPOCH, capture_plan_sha256=plan[DIGEST_FIELD], sequence=len(receipts), cutoff=cutoff,
+                                  previous_receipt_sha256=previous, attempt_sha256s=[a[DIGEST_FIELD] for a in groups.get(cutoff, ())],
+                                  ledger_head_sha256=head)
+        receipts.append(receipt)
+        previous = receipt[DIGEST_FIELD]
+        cutoff += _HOUR
+    if not set(groups) <= {CHAIN_GENESIS + k * _HOUR for k in range(len(receipts))}:
+        raise AcceptanceRefused("an attempt group falls outside the tier-1 chain")
+    return C.verify_receipt_chain(receipts, authorized_head_sha256=previous, epoch_id=L.GENESIS_EPOCH,
+                                  capture_plan_sha256=plan[DIGEST_FIELD], genesis_cutoff=CHAIN_GENESIS)
+
+
+@D.pinned
+def chain_source() -> X.ChainInputSource:
+    """Tier 1's chain-bound source: the plan, the receipts, the fixed stores derived at their origins."""
+
+    plan = _chain_plan()
+    records, groups = _chain_captures(plan)
+    chain = _chain_receipts(plan, groups)
+    attempts = {a[DIGEST_FIELD]: a for group in groups.values() for a in group}
+    resolver = _source_integrity.PersistedEvidenceResolver(records=records)
+    kwargs = dict(plan=plan, chain=chain, attempts=attempts, resolver=resolver)
+    starts = [CHAIN_DAY_START - _DAY + k * _DAY for k in range(3)]
+    daily = [R.derive_reference_sessions(IDENTITIES, timeframe="1d", session_start=start, **kwargs) for start in starts]
+    sessions = {tf: R.fix_reference_sessions(daily if tf == "1d" else [], IDENTITIES, timeframe=tf, **kwargs) for tf in B.SESSION_TIMEFRAMES}
+    liquidation = Q.fix_liquidation_days([Q.derive_liquidation_day(day=start.date(), **kwargs) for start in starts], **kwargs)
+    roster = E.build_roster("synthetic-acceptance-roster",
+                            [{"citations": [dict(_CITATION)], "end_session": end, "first_session": first, "fund": fund}
+                             for fund, first, end in CHAIN_FUNDS])
+    calendar = K.genesis_calendar()
+    decisions = [CHAIN_GENESIS + k * _DAY for k in range((CHAIN_HEAD - CHAIN_GENESIS).days)]
+    fixed = E.fix_etf_decisions([E.derive_etf_decision(decision_time=t, roster=roster, calendar=calendar, **kwargs) for t in decisions],
+                                roster=roster, calendar=calendar, **kwargs)
+    return X.ChainInputSource(IDENTITIES, sessions=sessions, liquidation_days=liquidation, etf=E.etf_inputs(roster=roster, fixed=fixed),
+                              calendar=calendar, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# The graph, its replay and the closure matrix
+# ---------------------------------------------------------------------------
+
+_TIER_BOUNDS = {TIER_CHAIN: (CHAIN_GENESIS, CHAIN_HEAD), TIER_EVALUABLE: (EVALUABLE_GENESIS, EVALUABLE_LAST)}
+
+
+def _tier_source(tier: str) -> Any:
+    if tier == TIER_CHAIN:
+        return chain_source()
+    if tier == TIER_EVALUABLE:
+        return EvaluableSource(EvaluableMarket())
+    raise AcceptanceRefused(f"unknown tier {tier!r}")
+
+
+def _run_tier(tier: str, source: Any) -> tuple[dict[str, X.TrackChronology], dict[str, Any]]:
+    genesis, last = _TIER_BOUNDS[tier]
+    config = load_strategy_config()
+    chronologies = {
+        role: X.run_track_chronology(role=role, genesis_cutoff=genesis, last_decision=last, inputs=source, config=config)
+        for role in (CONTROL, CANDIDATE)
+    }
+    evidence = T.build_metric_evidence(control=chronologies[CONTROL], candidate=chronologies[CANDIDATE], stop_source=source,
+                                       synthetic=True)
+    return chronologies, evidence
+
+
+@D.pinned
+def build_acceptance_graph() -> dict[str, Any]:
+    """Both tiers, each with both tracks' chronologies and the metric evidence."""
+
+    tiers = {}
+    for tier in TIERS:
+        chronologies, evidence = _run_tier(tier, _tier_source(tier))
+        genesis, last = _TIER_BOUNDS[tier]
+        tiers[tier] = {
+            "chronologies": {role: chronologies[role].as_record() for role in (CONTROL, CANDIDATE)},
+            "genesis_cutoff": genesis,
+            "last_decision": last,
+            "metric_evidence": evidence,
+        }
+    return M.sealed(
+        {
+            "acceptance_contract_sha256": acceptance_contract()[DIGEST_FIELD],
+            "schema_version": ACCEPTANCE_VERSION,
+            "tiers": tiers,
+        }
+    )
+
+
+@D.pinned
+def replay_acceptance_graph(presented: Mapping[str, Any]) -> dict[str, Any]:
+    """Rebuild each tier's source from its frozen definition, recompute both tracks and the
+    metric evidence, and compare every presented field; the result records each tier's replay."""
+
+    try:
+        offered = json.loads(M.canonical_json(dict(presented)))
+    except (TypeError, ValueError) as exc:
+        raise AcceptanceRefused("the presented acceptance graph is not a canonical JSON record") from exc
+    body = {key: value for key, value in offered.items() if key != DIGEST_FIELD}
+    if offered.get(DIGEST_FIELD) != M.digest(body):
+        raise AcceptanceRefused("the presented acceptance graph does not reproduce its digest")
+    if offered.get("schema_version") != ACCEPTANCE_VERSION or offered.get("acceptance_contract_sha256") != acceptance_contract()[DIGEST_FIELD]:
+        raise AcceptanceRefused("the presented acceptance graph is not this contract's")
+    if sorted(offered.get("tiers", {})) != sorted(TIERS):
+        raise AcceptanceRefused(f"the acceptance graph holds exactly the tiers {list(TIERS)}")
+    replayed = {}
+    for tier in TIERS:
+        source = _tier_source(tier)
+        chronologies, _ = _run_tier(tier, source)
+        presented_tier = offered["tiers"][tier]
+        for role in (CONTROL, CANDIDATE):
+            if presented_tier["chronologies"][role] != json.loads(M.canonical_json(chronologies[role].as_record())):
+                raise AcceptanceRefused(f"the {tier} {role} chronology differs from the recomputation")
+        try:
+            T.replay_metric_evidence(presented_tier["metric_evidence"], control=chronologies[CONTROL], candidate=chronologies[CANDIDATE],
+                                     stop_source=source, synthetic=True)
+        except T.MetricRefused as exc:
+            raise AcceptanceRefused(f"the {tier} metric evidence does not replay: {exc}") from exc
+        replayed[tier] = {"chronology_heads": {role: chronologies[role].head_sha256 for role in (CONTROL, CANDIDATE)},
+                          "metric_evidence_sha256": presented_tier["metric_evidence"][DIGEST_FIELD], "replayed_and_agreed": True}
+    return M.sealed({"graph_sha256": offered[DIGEST_FIELD], "schema_version": ACCEPTANCE_VERSION + "_REPLAY", "tiers": replayed})
+
+
+@D.pinned
+def metric_replay_closure_matrix(graph: Mapping[str, Any], replay: Mapping[str, Any]) -> dict[str, Any]:
+    """F4a's closure matrix as a result: per metric, its replay agreed in both tiers and it
+    shows included and excluded slots. Refuses below 8/8."""
+
+    if replay.get("graph_sha256") != graph.get(DIGEST_FIELD):
+        raise AcceptanceRefused("the replay record is not this graph's")
+    contracts = _v1.metric_evidence_contracts()["contracts"]
+    rows = {}
+    for metric in _v1.TARGET_METRICS:
+        per_tier = {}
+        for tier in TIERS:
+            aggregate = graph["tiers"][tier]["metric_evidence"]["aggregates"][metric]
+            per_tier[tier] = {
+                "counts": aggregate["counts"],
+                "excluded_by_state_and_reason": aggregate["excluded_by_state_and_reason"],
+                "outside_universe_by_predicate": aggregate["outside_universe_by_predicate"],
+                "replayed_and_agreed": replay["tiers"][tier]["replayed_and_agreed"] is True,
+                "statistic": aggregate["statistic"],
+            }
+        included = sum(item["counts"][T.IN_DENOMINATOR] for item in per_tier.values())
+        excluded = sum(item["counts"][T.EXCLUDED] for item in per_tier.values())
+        agreed = all(item["replayed_and_agreed"] for item in per_tier.values())
+        rows[metric] = {
+            "cadence": contracts[metric]["cadence"],
+            "excluded_slots": excluded,
+            "included_slots": included,
+            "replay_ran_and_agreed": agreed,
+            "replayable": "YES" if agreed and included > 0 and excluded > 0 else "NO",
+            "tiers": per_tier,
+            "universe": contracts[metric]["universe"],
+        }
+    replayable = sum(1 for row in rows.values() if row["replayable"] == "YES")
+    if replayable != len(_v1.TARGET_METRICS):
+        missing = sorted(metric for metric, row in rows.items() if row["replayable"] != "YES")
+        raise AcceptanceRefused(f"only {replayable}/{len(_v1.TARGET_METRICS)} metrics are replayable: {missing}")
+    return M.sealed(
+        {
+            "graph_sha256": graph[DIGEST_FIELD],
+            "metric_count": len(rows),
+            "replay_sha256": replay[DIGEST_FIELD],
+            "replayable_count": replayable,
+            "replayable_ratio": f"{replayable}/{len(_v1.TARGET_METRICS)}",
+            "rows": rows,
+            "schema_version": CLOSURE_MATRIX_VERSION,
+            "v1_metric_contracts_sha256": _v1.metric_evidence_contracts()["definition_sha256"],
+        }
+    )
+
+
+@D.pinned
+def acceptance_contract() -> dict[str, Any]:
+    return M.sealed(
+        {
+            "closure_rule": "a metric is replayable only when its replay ran and agreed in both tiers and it shows at "
+            "least one included and one excluded slot; the matrix refuses below 8/8",
+            "evidence_class": "SYNTHETIC_ACCEPTANCE_ONLY: closed-form records under synthetic identities, never admitted "
+            "under an authorized production head",
+            "identities": [identity.as_record() for identity in IDENTITIES],
+            "metric_layer_contract_sha256": T.metric_layer_contract()[DIGEST_FIELD],
+            "planted_hours": [
+                {"hour": C._iso(hour), "prices": planted if planted == _LATE else list(planted), "provider": provider}
+                for (provider, hour), planted in sorted(PLANTED_HOURS.items(), key=lambda item: (item[0][1], item[0][0]))
+            ],
+            "schema_version": ACCEPTANCE_VERSION,
+            "tiers": {
+                TIER_CHAIN: {"genesis_cutoff": C._iso(CHAIN_GENESIS), "last_decision": C._iso(CHAIN_HEAD),
+                             "late_hour": C._iso(CHAIN_LATE_HOUR), "plan_sha256": _chain_plan()[DIGEST_FIELD],
+                             "source": "prospective_r1_chronology.ChainInputSource"},
+                TIER_EVALUABLE: {"genesis_cutoff": C._iso(EVALUABLE_GENESIS), "history_start": C._iso(EVALUABLE_HISTORY_START),
+                                 "last_decision": C._iso(EVALUABLE_LAST), "source": "prospective_r1_acceptance.EvaluableSource",
+                                 "venues": dict(sorted(_VENUE_BASE.items()))},
+            },
+        }
+    )
