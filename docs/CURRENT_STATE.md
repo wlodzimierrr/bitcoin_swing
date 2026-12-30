@@ -2203,8 +2203,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     classifier on the control stop in force, V1's aggregation, the replay),
     the two-tier acceptance graph and the closure matrix, 8/8 as a result.
     There are 25 stage-5a tests; stage 4b's 181 passed and the regression
-    506. **Next:** stage 5a's focused review; then 5b; then the exact-hash
-    xHigh review.
+    506. Its focused review FAILED (S5A-1..S5A-4 P1, S5A-5..S5A-9 P2): the
+    closure matrix and graph replay trusting presented fields, type-blind
+    replay equality, the shared-input rule, the stop identity, the reason
+    vocabulary, universe accounting, the generic selection and tier 2's
+    origin derivation. Owner ruling Q59: an unclassifiable stop slot with
+    the quorum met is NOT_EVALUABLE, REQUIRED_INPUT_MISSING. **Next:** the
+    fixes, then the re-review; then 5b; then the exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
