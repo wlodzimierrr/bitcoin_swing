@@ -2232,8 +2232,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     stage 4b's 181 passed and the regression 506. Re-review 3 FAILED
     (S5A-R3-1 P2; no owner questions): a diverged stop slot still needed
     the candidate's lifecycle, so a candidate at its flat genesis refused.
-    **Next:** the fix, then re-review 4; then 5b; then the exact-hash xHigh
-    review.
+    The fix is `95c1667`: only the control lifecycle is required, and a
+    candidate at its flat genesis is in the lifecycle owner's starting
+    state `WATCH`, kept as evidence. There are 34 stage-5a tests; stage
+    4b's 181 passed and the regression 506. **Next:** re-review 4; then 5b;
+    then the exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
