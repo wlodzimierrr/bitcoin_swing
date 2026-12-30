@@ -2192,10 +2192,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     Full suite 27 at `0936a3f`: 10,462 passed, 3 skipped, 1 xfailed, 0
     failed. **Stage 4b is CLOSED (2026-12-30),** after a focused review and
     three re-reviews, then a new-session review and seventeen re-reviews
-    (Q54-Q56). **Next:** stage 5,
-    the acceptance graph, the parent and its children, the semantic diff, the
-    namespace and the freeze, with its focused review; then the exact-hash
-    xHigh review.
+    (Q54-Q56). Owner rulings Q57-Q58 (2026-12-30): the acceptance graph
+    has two tiers, a short full-chain epoch for the chain path and its
+    exclusions, and a longer fixture-source run for each metric's inclusions;
+    stage 5 is split into 5a (the metric layer, the acceptance graph and the
+    closure matrix) and 5b (the parent and its children, the semantic diff,
+    the namespace and the freeze), each with its focused review. **Next:**
+    stage 5a; then 5b; then the exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
