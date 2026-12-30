@@ -8072,7 +8072,7 @@ showing S3R16-1..S3R16-2 (P1); fixed (7a93060); new-session independent review F
 (S3N1-1 P1, S3N1-2..3 P2, S3N1-4 P3; Q46 invariant PASS; no owner questions); fixed
 (3eea944); focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard),
 ruling Q50, fixed (0556f28); rulings Q47-Q49 (synthetic roster; stage 4 split 4a/4b; ETF windows
-fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); focused review FAIL (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2); owner rulings Q51-Q52 (one shared epoch id; unplanned records audited); fixed (6c464a7); re-review 1 FAIL (S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2; no owner questions); fixed (bf72b8e); re-review 2 FAIL (S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2); owner ruling Q53 (an unsettled date's record is audited and supplies no values); fixed (c5522c4); re-review 3 FAIL (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner questions); fixed (945a18c); re-review 4 FAIL (S4R5-1 P2; no owner questions); fixed (19545a2); re-review 5 FAIL (S4R6-1 P2; no owner questions); fixed (453d2e7); re-review 6 FAIL (S4R7-1 P2; no owner questions); fixed (45894ce); re-review 7 PASS: stage 4a CLOSED 2026-12-28; full suite 26 PASS (be08f56); stage 4b implemented (94ec7eb); focused review FAIL (S4B-1..S4B-4 P1, S4B-5..S4B-6 P2; no owner questions); fixed (a6ebcb7); re-review 1 FAIL (S4B-R1-1..S4B-R1-3 P1; no owner questions); fixed (afeba6e); re-review 2 FAIL (S4B-R2-1..S4B-R2-3 P1, S4B-R2-4 P3; no owner questions); fixed (7384453); re-review 3 stopped (usage limit, then a content flag; its log showed S4B-R3-1..S4B-R3-2); fixed (3e0660e); new-session review FAIL (N1-N2 P1, N3-N7 P2, N8 P3); owner ruling Q54 (constants and defaults bound by value); fixed (adfdb97); re-review 1 FAIL (NR1-1 P1, NR1-2..NR1-3 P2, NR1-4..NR1-5 P3; no owner questions); fixed (5d941b1); re-review 2 FAIL (NR2-1..NR2-2 P1, NR2-3 P2, NR2-4 P3); owner ruling Q55 (a named trusted bootstrap); fixed (3413e62); re-review 3 FAIL (NR3-1..NR3-2 P1, NR3-3 P3; no owner questions); fixed (ea5f9ec); re-review 4 FAIL (NR4-1 P1, NR4-2..NR4-3 P2, NR4-4 P3; no owner questions); fixed (8fb0ca7); re-review 5 FAIL (NR5-1..NR5-2 P1; no owner questions); fixed (11ce842); re-review 6 FAIL (NR6-1..NR6-2 P1, NR6-3 P3; no owner questions); fixed (56f7cde); re-review 7 stopped by a service flag, its log found NR7-1 (P1); fixed (a57424c); fresh-session re-review 8 FAIL (NS2-1..NS2-2 P1, NS2-3 P2, NS2-4..NS2-5 P3; no owner questions); fixed (87e5086); re-review 9 FAIL (NS2R1-1..NS2R1-3 P1, NS2R1-4 P2; no owner questions); fixed (580a9f2); re-review 10 FAIL (NS2R1R2-1..NS2R1R2-2 P1, NS2R1R2-3 P2, NS2R1R2-4 P3); owner ruling Q56 (Q54's boundary: what can vary); fixed (09fbf58); re-review 11 FAIL (NS2R1R3-1 P2, NS2R1R3-2 P3; no launch variation found; no owner questions); fixed (4798f01); re-review 12 FAIL (NS2R1R4-1 P1, NS2R1R4-2 P2, NS2R1R4-3 P3; no owner questions); fixed (c0d8908); re-review 13 FAIL (NS2R1R5-1 P2, NS2R1R5-2 P3; no owner questions); fixed (fd86671); re-review 14 FAIL (NS2R1R6-1 P2, NS2R1R6-2 P3; no owner questions); fixed (bd267c5); re-review 15 FAIL (NS2R1R7-1 P2; no owner questions); fixed (8725e65); re-review 16 FAIL (NS2R1R8-1 P2; no owner questions); fixed (51c0898); re-review 17 PASS: stage 4b CLOSED 2026-12-30; full suite 27 PASS (0936a3f); owner rulings Q57-Q58 (a two-tier acceptance graph; stage 5 split into 5a and 5b); stage 5a next`
+fixed at origin); full suite 25 PASS (6eba853); stage 4a implemented (cbb5237); focused review FAIL (S4R1-1..S4R1-5 P1, S4R1-6..S4R1-9 P2); owner rulings Q51-Q52 (one shared epoch id; unplanned records audited); fixed (6c464a7); re-review 1 FAIL (S4R2-1..S4R2-3 P1, S4R2-4..S4R2-6 P2; no owner questions); fixed (bf72b8e); re-review 2 FAIL (S4R3-1..S4R3-3 P1, S4R3-4..S4R3-5 P2); owner ruling Q53 (an unsettled date's record is audited and supplies no values); fixed (c5522c4); re-review 3 FAIL (S4R4-1..S4R4-2 P1, S4R4-3 P2, S4R4-4 P3; no owner questions); fixed (945a18c); re-review 4 FAIL (S4R5-1 P2; no owner questions); fixed (19545a2); re-review 5 FAIL (S4R6-1 P2; no owner questions); fixed (453d2e7); re-review 6 FAIL (S4R7-1 P2; no owner questions); fixed (45894ce); re-review 7 PASS: stage 4a CLOSED 2026-12-28; full suite 26 PASS (be08f56); stage 4b implemented (94ec7eb); focused review FAIL (S4B-1..S4B-4 P1, S4B-5..S4B-6 P2; no owner questions); fixed (a6ebcb7); re-review 1 FAIL (S4B-R1-1..S4B-R1-3 P1; no owner questions); fixed (afeba6e); re-review 2 FAIL (S4B-R2-1..S4B-R2-3 P1, S4B-R2-4 P3; no owner questions); fixed (7384453); re-review 3 stopped (usage limit, then a content flag; its log showed S4B-R3-1..S4B-R3-2); fixed (3e0660e); new-session review FAIL (N1-N2 P1, N3-N7 P2, N8 P3); owner ruling Q54 (constants and defaults bound by value); fixed (adfdb97); re-review 1 FAIL (NR1-1 P1, NR1-2..NR1-3 P2, NR1-4..NR1-5 P3; no owner questions); fixed (5d941b1); re-review 2 FAIL (NR2-1..NR2-2 P1, NR2-3 P2, NR2-4 P3); owner ruling Q55 (a named trusted bootstrap); fixed (3413e62); re-review 3 FAIL (NR3-1..NR3-2 P1, NR3-3 P3; no owner questions); fixed (ea5f9ec); re-review 4 FAIL (NR4-1 P1, NR4-2..NR4-3 P2, NR4-4 P3; no owner questions); fixed (8fb0ca7); re-review 5 FAIL (NR5-1..NR5-2 P1; no owner questions); fixed (11ce842); re-review 6 FAIL (NR6-1..NR6-2 P1, NR6-3 P3; no owner questions); fixed (56f7cde); re-review 7 stopped by a service flag, its log found NR7-1 (P1); fixed (a57424c); fresh-session re-review 8 FAIL (NS2-1..NS2-2 P1, NS2-3 P2, NS2-4..NS2-5 P3; no owner questions); fixed (87e5086); re-review 9 FAIL (NS2R1-1..NS2R1-3 P1, NS2R1-4 P2; no owner questions); fixed (580a9f2); re-review 10 FAIL (NS2R1R2-1..NS2R1R2-2 P1, NS2R1R2-3 P2, NS2R1R2-4 P3); owner ruling Q56 (Q54's boundary: what can vary); fixed (09fbf58); re-review 11 FAIL (NS2R1R3-1 P2, NS2R1R3-2 P3; no launch variation found; no owner questions); fixed (4798f01); re-review 12 FAIL (NS2R1R4-1 P1, NS2R1R4-2 P2, NS2R1R4-3 P3; no owner questions); fixed (c0d8908); re-review 13 FAIL (NS2R1R5-1 P2, NS2R1R5-2 P3; no owner questions); fixed (fd86671); re-review 14 FAIL (NS2R1R6-1 P2, NS2R1R6-2 P3; no owner questions); fixed (bd267c5); re-review 15 FAIL (NS2R1R7-1 P2; no owner questions); fixed (8725e65); re-review 16 FAIL (NS2R1R8-1 P2; no owner questions); fixed (51c0898); re-review 17 PASS: stage 4b CLOSED 2026-12-30; full suite 27 PASS (0936a3f); owner rulings Q57-Q58 (a two-tier acceptance graph; stage 5 split into 5a and 5b); stage 5a implemented (a6241bd); focused review next`
 **Dependencies:** POSTP1-002V2A-T1 PASS (`US_EQUITY_MARKET_CLOSURE_TABLE_V1`
 at `2292388e...1d1710`), satisfied for the design. Under owner ruling Q15,
 `POSTP1-002V2A-T2` PASS is also required before R1's implementation
@@ -13418,6 +13418,171 @@ constrain how:
 Each sub-stage has its own focused review. The exact-hash xHigh review of the frozen whole
 follows 5b.
 
+### POSTP1-001V2R1 stage 5a implemented (2026-12-30)
+
+Stage 5a is commit `a6241bd`. It implements, under rulings Q57 and Q58:
+- the metric layer: V1's eight Stage-B metrics on the two recomputed tracks;
+- the two-tier acceptance graph;
+- the closure matrix, computed as a result (F4a).
+
+It adds two modules and their tests, and extends the chronology with the stop slot's reads. No
+frozen file changed.
+
+**The modules:**
+
+| Module | What it implements |
+| --- | --- |
+| `prospective_r1_metrics.py` | `PROSPECTIVE_METRIC_LAYER_V1`: each metric's universe, comparability and denominator predicate over every scheduled slot; V1's stop classifier on the control track's stop in force; V1's aggregation; the replay |
+| `prospective_r1_acceptance.py` | The two tiers (Q57), the graph, its replay and the closure matrix |
+| `prospective_r1_chronology.py` (extended) | `StopInputs` and `build_stop_inputs`; `ChainInputSource.stop_inputs`; `states_at_slot_opens`, by `stop_in_force`'s own rule in one pass |
+
+**The metric layer.**
+- **The inputs:**
+  - the two tracks' recomputed chronologies, over one epoch;
+  - a stop source giving each hourly slot's reads.
+
+  Every decision record comes from the chronology's own recomputation (D2).
+- **The census:**
+  - every scheduled daily decision, for the five decision metrics;
+  - every scheduled hourly slot, for the three stop metrics.
+- **Each slot, per metric, has exactly one disposition:**
+  - `IN_DENOMINATOR`: V1's `EVALUATED`, with its numerator outcome;
+  - `EXCLUDED`: in the universe, but not comparable, with V1's state and reasons;
+  - `NOT_IN_UNIVERSE`: left out by the universe's own predicate, which is named.
+- **Membership** reads each track's own evaluability only. The numerator compares the two
+  tracks only after membership (DR2), and a test changes compared outcomes without moving
+  membership.
+- **The decision metrics:**
+  - **A track whose decision bar was absent** is `REFERENCE_UNAVAILABLE` for all five, with its
+    side named.
+  - **Regime:** a complete classification on each track; the labels are compared.
+  - **Setup:** all four detectors evaluable under `SETUP_DETECTOR_EVALUABLE_V1`; the ordered
+    state vectors are compared.
+  - **Trade action:** a complete envelope on each track. The elements are compared by action,
+    acceptance state and lifecycle event, suppressed elements included (Q17).
+  - **Trade eligibility:** setup-evaluable, with each track's permission resolved. An unresolved
+    reference is `REFERENCE_UNAVAILABLE`, never "not permitted".
+  - **Risk size:** both tracks permitted, each with a complete positive notional. These are
+    `EXCLUDED`, `NOT_COMPARABLE`:
+    - one track permitted while the other holds a position
+      (`ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT`);
+    - one permitted while the other's risk capacity gave no positive size
+      (`ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE`).
+
+    Any other slot is outside the universe.
+- **The stop metrics (DR3):**
+  - **The anchor** is the control track's stop in force at the bar's open.
+    - No open position or no stop: `CONTROL_TRACK_HAS_NO_ACTIVE_STOP`, and nothing is read.
+    - No installer: `CONTROL_STOP_IDENTITY_UNAVAILABLE`.
+  - **The classifier** is V1's own `classify_stop_event`. It runs on the slot's provider rows and
+    the exact hour before, both read under the slot's own hourly decision's receipt (Q13, R3-4).
+  - **A `NOT_CLASSIFIABLE` slot** is `NOT_COMPARABLE`, with the classifier's own reasons.
+  - **An event without both reference hours** is `REFERENCE_UNAVAILABLE`.
+  - **The candidate reference hour,** as fixed at its own decision (R2-5, RR4), is compared:
+    - **cross-market:** its stop-relevant extreme reaches the stop;
+    - **isolated venue:** it does not reach the stop;
+    - **gap-through:** its open reaches the stop.
+  - **`first_divergence_decision_time`** is evidence only.
+- **Aggregation** is V1's `aggregate_stage_b_metric` and `risk_size_p95`. A real aggregate
+  refuses before V1's lifecycle permits one.
+- **Replay** recomputes the evidence and names the first field that differs.
+
+**The acceptance graph (Q57).** The graph is synthetic acceptance evidence only: closed-form
+records under synthetic identities, never admitted under an authorized production head.
+- **Tier 1, the chain path.** A two-day epoch from 2026-04-07 00:05 through the full chain,
+  every family's attempts committed in hourly receipts:
+  - OHLCV, the derivatives, perp volume, the generic series and ETF flows as observations;
+  - CVD and the liquidation census as transport failures, and market cap as adverse answers.
+
+  It shows the following exclusions:
+  - warmup: no history before the epoch (Q12), so every decision is unresolved on both tracks;
+  - missing inputs;
+  - a late hour, absent at its origin;
+  - a refused funding scope, one instant captured twice under one raw key;
+  - `CONTROL_TRACK_HAS_NO_ACTIVE_STOP` at every hour.
+- **Tier 2, the evaluable run.**
+  - **The period:** daily decisions from 2025-04-19 through 2025-05-25, with closed-form history
+    from 2023-01-02, through the same composition, chronology, classifier and metric layer.
+  - **The venues:** Bitstamp, Coinbase and Bitfinex. The synthetic references pass Bitstamp's
+    and Coinbase's hours through. Each hour is fixed at its own decision and each session at its
+    origin (R2-5, RR6).
+  - **The planted hours:**
+    - a single-venue wick through the control stop (2025-05-08 12:00);
+    - two venues arriving after their hour's decision (2025-05-09 08:00);
+    - a gap through the stop on every venue (2025-05-12 10:00), which stops both tracks out;
+    - the candidate reference's decision hour arriving after its decision (2025-05-20 23:00).
+
+**What the graph shows.** Slot counts, included / excluded:
+
+| Metric | Tier 1 | Tier 2 |
+| --- | --- | --- |
+| Cross-market | 0 / 49 | 1 / 665 |
+| Isolated venue | 0 / 49 | 1 / 665 |
+| Gap-through | 0 / 49 | 1 / 666 |
+| Regime | 0 / 3 | 35 / 2 |
+| Setup | 0 / 3 | 18 / 19 |
+| Trade action | 0 / 3 | 18 / 19 |
+| Trade eligibility | 0 / 3 | 18 / 19 |
+| Risk size | 0 / 3 | 1 / 19 |
+
+- **Tier 2's exclusions:**
+  - the first 14 days, before Q27's capitulation window is known;
+  - `CANDIDATE_REFERENCE_UNAVAILABLE` on 2025-05-21;
+  - `CONTROL_TRACK_HAS_NO_ACTIVE_STOP` while flat;
+  - `PROVIDER_QUORUM_ABSENT` at 08:00 on 2025-05-09, with no prior consensus the hour after.
+- **The closure matrix is a result.** Both tiers replayed and agreed, and every metric has
+  included and excluded slots: **8/8 replayable**. It refuses below 8/8, or when a tier's
+  replay did not agree.
+
+**The stage-4b tables, regenerated:**
+- the R1 modules, 14;
+- R1's frozen imports;
+- the reference inventory, now 278 names in 50 owner modules (from 238 in 49).
+
+The closure (113 modules), the dynamic sites (64) and the values are unchanged. Both EPIC Y guard
+lists name the two new modules.
+
+**Design decisions, for the review:**
+- **The three dispositions,** and V1's states for an exclusion. The stop anchor's "no active
+  stop" is `NOT_COMPARABLE`, as V1's post-divergence rule says.
+- **The stop reads come only for slots with an active control stop.** Tier 1's control track
+  never opens, so the chain source's `stop_inputs` is covered by its own tests: the late hour,
+  the receipt and the census binding.
+- **Tier 1's CVD, market cap and liquidations** are captured as failure and adverse attempts.
+  Their selection paths are stages 1 and 2's tests.
+- **The fixtures are production code,** because stage 5b's freeze rebuilds the graph. They are
+  labelled synthetic, and bound by the acceptance contract.
+
+**Residual risks:**
+- **Inclusion is never shown on the chain path (Q57).** Tier 2's source is a fixture, not
+  chain-bound.
+- **The numerators are thin:**
+  - most compared outcomes agree;
+  - each stop metric has one event;
+  - risk size has one paired opportunity.
+- **No hard data-quality failure** is exercised as an exclusion. Under V1 it is a resolved
+  owner output, never an exclusion.
+
+**Tests.** `btc_predictor/tests/test_prospective_r1_stage5a.py` has 25 tests:
+- the graph, its replay and the 8/8 matrix;
+- each tier's exclusions, and every family through tier 1's receipts;
+- each stop class at its planted hour;
+- each metric's replay refusing its own tampered slot, in eight cases;
+- tampered aggregates and stop reads, swapped roles, and a refused real aggregate;
+- membership invariant to compared outcomes, and each exclusion's state and reason;
+- the stop metrics' anchor and comparisons;
+- the stop reads' validation, and the one-pass states against `stop_in_force`;
+- the contracts.
+
+The stage-4b loaded-tree test now imports every R1 module first, as `verify_environment` does.
+
+**Commands run:**
+- the stage-5a module: 25 passed (270 s);
+- the stage-4b module: 181 passed, the launched verification included (326 s);
+- regression: stages 1-4, the runner, the diagnosis and the coverage modules, 506 passed (44 min).
+
+**Next:** the focused Codex review of stage 5a.
+
 ## Next EPIC X tasks
 
 | ticket | task | status |
@@ -13493,5 +13658,5 @@ follows 5b.
 | POSTP1-001V2A-T2 | `FREEZE_US_EQUITY_MARKET_CLOSURE_TABLE_V2`: the closure table extended through the last year all three listing venues have published (at least 2027), as a new version; T1 unchanged for EPIC Y | IMPLEMENTED 2026-12-19 — 51 rows over 2023-01-01..2027-12-31, no venue disagreement (`050d75f`, guard update `8b2a048`); review 1 FAIL, review-fix 1 (`1ea934d`, `4376812`); re-review 1 FAIL, review-fix 2 (`8b99c4b`); frozen at definition `070ad1d8...48b5e5a`; COMPLETE / PASS 2026-12-19 |
 | POSTP1-002V2A-T2 | independent exact-hash xHigh ticket review of the T2 table | COMPLETE / PASS — re-review 2 PASS WITH NON-BLOCKING FINDINGS 2026-12-19; N1-N3 fixed in tests (`90b6002`), focused check PASS |
 | POSTP1-001V2A-I2 | bind the calendar to a certified worker | SUPERSEDED — NOT REQUIRED (PAD5 owner scoping decision) |
-| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), focused review FAIL (S4R1-1..S4R1-9), owner rulings Q51-Q52, fixed (6c464a7), re-review 1 FAIL (S4R2-1..S4R2-6), fixed (bf72b8e), re-review 2 FAIL (S4R3-1..S4R3-5), owner ruling Q53, fixed (c5522c4), re-review 3 FAIL (S4R4-1..S4R4-4), fixed (945a18c), re-review 4 FAIL (S4R5-1), fixed (19545a2), re-review 5 FAIL (S4R6-1), fixed (453d2e7), re-review 6 FAIL (S4R7-1), fixed (45894ce), re-review 7 PASS: stage 4a CLOSED 2026-12-28; full suite 26 PASS (be08f56); stage 4b implemented (94ec7eb), focused review FAIL (S4B-1..S4B-6), fixed (a6ebcb7), re-review 1 FAIL (S4B-R1-1..S4B-R1-3), fixed (afeba6e), re-review 2 FAIL (S4B-R2-1..S4B-R2-4), fixed (7384453), re-review 3 stopped (S4B-R3-1..S4B-R3-2 from its log), fixed (3e0660e), new-session review FAIL (N1-N8), owner ruling Q54, fixed (adfdb97), re-review 1 FAIL (NR1-1..NR1-5), fixed (5d941b1), re-review 2 FAIL (NR2-1..NR2-4), owner ruling Q55, fixed (3413e62), re-review 3 FAIL (NR3-1..NR3-3), fixed (ea5f9ec), re-review 4 FAIL (NR4-1..NR4-4), fixed (8fb0ca7), re-review 5 FAIL (NR5-1..NR5-2), fixed (11ce842), re-review 6 FAIL (NR6-1..NR6-3), fixed (56f7cde), re-review 7 stopped (NR7-1 from its log), fixed (a57424c), fresh-session re-review 8 FAIL (NS2-1..NS2-5), fixed (87e5086), re-review 9 FAIL (NS2R1-1..NS2R1-4), fixed (580a9f2), re-review 10 FAIL (NS2R1R2-1..NS2R1R2-4), Q56, fixed (09fbf58), re-review 11 FAIL (NS2R1R3-1..NS2R1R3-2), fixed (4798f01), re-review 12 FAIL (NS2R1R4-1..NS2R1R4-3), fixed (c0d8908), re-review 13 FAIL (NS2R1R5-1..NS2R1R5-2), fixed (fd86671), re-review 14 FAIL (NS2R1R6-1..NS2R1R6-2), fixed (bd267c5), re-review 15 FAIL (NS2R1R7-1), fixed (8725e65), re-review 16 FAIL (NS2R1R8-1), fixed (51c0898), re-review 17 PASS: stage 4b CLOSED 2026-12-30; full suite 27 PASS (0936a3f); rulings Q57-Q58; stage 5a next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
+| POSTP1-001V2R1 | bounded correction of all seven POSTP1-002V2 findings, with the closure table as the `market_holidays` owner: under owner ruling Q15, `US_EQUITY_MARKET_CLOSURE_TABLE_V2` (POSTP1-001V2A-T2), the genesis of its release ledger; freezes the new corpus hash | IN_PROGRESS — design brief proposed 2026-12-17; owner rulings D1-D4; design review FAIL 2026-12-17 (DR1-DR6 P1, DR7-DR8 P2); owner rulings Q1-Q4; revised design written; owner ruling Q5; design re-review 1 FAIL (RR1-RR9); owner rulings Q6-Q8; second revision written; design re-review 2 FAIL (R2-1..R2-7); owner rulings Q9-Q12; third revision written; design re-review 3 FAIL (R3-1..R3-7); owner rulings Q13-Q15; fourth revision written; design re-review 4 FAIL 2026-12-18 (R4-1..R4-6); owner rulings Q16-Q19; fifth revision written; design re-review 5 FAIL (R5-1..R5-5); owner rulings Q20-Q22; sixth revision written; design re-review 6 FAIL (R6-1..R6-5); owner rulings Q23-Q26; seventh revision written; design re-review 7 FAIL (R7-1..R7-4); owner ruling Q27; eighth revision written; design re-review 8 FAIL (R8-1..R8-3); owner rulings Q28-Q29; ninth revision written; design re-review 9 FAIL (R9-1..R9-2, no owner questions); tenth revision written; design re-review 10 PASS WITH NON-BLOCKING (R10-1 resolved): DESIGN FINAL; implementation IN_PROGRESS since 2026-12-21, five stages with a focused review each (Q30); stage 1 CLOSED 2026-12-21; stage 2 implemented (72fea6c), review FAIL (S2-1..S2-6), owner rulings Q32-Q33, fixed (40c5953), re-review 1 FAIL (S2R1-1..S2R1-5), fixed (fbabd3a), re-review 2 FAIL (S2R2-1..S2R2-3), fixed (f28e8eb), re-review 3 FAIL (S2R3-1..S2R3-2), fixed (31057dd), re-review 4 PASS: stage 2 CLOSED 2026-12-22; owner rulings Q34-Q36; owner rulings Q37-Q42 2026-12-25; stage 3 implemented 2026-12-25 (10461c9), review FAIL (S3-1..S3-10), owner rulings Q43-Q44, fixed (44438a1), re-review 1 FAIL (S3R1-1..S3R1-9), fixed (20293be), re-review 2 FAIL (S3R2-1..S3R2-5), fixed (185a810), re-review 3 FAIL (S3R3-1..S3R3-4), fixed (28f650d), re-review 4 FAIL (S3R4-1..S3R4-3), fixed (fc7409b), re-review 5 FAIL (S3R5-1..S3R5-2 P2), fixed (8d26cd3), re-review 6 FAIL (S3R6-1..S3R6-3 P2), fixed (9f0618a), re-review 7 FAIL (S3R7-1 P1, S3R7-2 P2), fixed (8612744), re-review 8 FAIL (S3R8-1 P2), fixed (5f3db13), re-review 9 FAIL (S3R9-1 P1), ruling Q45, fixed (e698f6c), re-review 10 FAIL (S3R10-1 P1), fixed (31c1d67), re-review 11 FAIL (S3R11-1..S3R11-2 P1), fixed (1769049), re-review 12 FAIL (S3R12-1 P1, S3R12-2 P2), fixed (fbfcbe1), re-review 13 FAIL (S3R13-1..S3R13-3 P1), fixed (3edcc9f), re-review 14 FAIL (S3R14-1..S3R14-3), fixed (2103d38), re-review 15 FAIL (S3R15-1 P1), ruling Q46, fixed (7de3e09), re-review 16 stopped (S3R16-1..S3R16-2 P1 from its log), fixed (7a93060), new-session review FAIL (S3N1-1..S3N1-4; Q46 invariant PASS), fixed (3eea944), focused re-review PASS: stage 3 CLOSED 2026-12-26; full suite 24 1 failed (EPIC Y guard), ruling Q50, fixed (0556f28); rulings Q47-Q49; full suite 25 PASS (6eba853); stage 4a implemented (cbb5237), focused review FAIL (S4R1-1..S4R1-9), owner rulings Q51-Q52, fixed (6c464a7), re-review 1 FAIL (S4R2-1..S4R2-6), fixed (bf72b8e), re-review 2 FAIL (S4R3-1..S4R3-5), owner ruling Q53, fixed (c5522c4), re-review 3 FAIL (S4R4-1..S4R4-4), fixed (945a18c), re-review 4 FAIL (S4R5-1), fixed (19545a2), re-review 5 FAIL (S4R6-1), fixed (453d2e7), re-review 6 FAIL (S4R7-1), fixed (45894ce), re-review 7 PASS: stage 4a CLOSED 2026-12-28; full suite 26 PASS (be08f56); stage 4b implemented (94ec7eb), focused review FAIL (S4B-1..S4B-6), fixed (a6ebcb7), re-review 1 FAIL (S4B-R1-1..S4B-R1-3), fixed (afeba6e), re-review 2 FAIL (S4B-R2-1..S4B-R2-4), fixed (7384453), re-review 3 stopped (S4B-R3-1..S4B-R3-2 from its log), fixed (3e0660e), new-session review FAIL (N1-N8), owner ruling Q54, fixed (adfdb97), re-review 1 FAIL (NR1-1..NR1-5), fixed (5d941b1), re-review 2 FAIL (NR2-1..NR2-4), owner ruling Q55, fixed (3413e62), re-review 3 FAIL (NR3-1..NR3-3), fixed (ea5f9ec), re-review 4 FAIL (NR4-1..NR4-4), fixed (8fb0ca7), re-review 5 FAIL (NR5-1..NR5-2), fixed (11ce842), re-review 6 FAIL (NR6-1..NR6-3), fixed (56f7cde), re-review 7 stopped (NR7-1 from its log), fixed (a57424c), fresh-session re-review 8 FAIL (NS2-1..NS2-5), fixed (87e5086), re-review 9 FAIL (NS2R1-1..NS2R1-4), fixed (580a9f2), re-review 10 FAIL (NS2R1R2-1..NS2R1R2-4), Q56, fixed (09fbf58), re-review 11 FAIL (NS2R1R3-1..NS2R1R3-2), fixed (4798f01), re-review 12 FAIL (NS2R1R4-1..NS2R1R4-3), fixed (c0d8908), re-review 13 FAIL (NS2R1R5-1..NS2R1R5-2), fixed (fd86671), re-review 14 FAIL (NS2R1R6-1..NS2R1R6-2), fixed (bd267c5), re-review 15 FAIL (NS2R1R7-1), fixed (8725e65), re-review 16 FAIL (NS2R1R8-1), fixed (51c0898), re-review 17 PASS: stage 4b CLOSED 2026-12-30; full suite 27 PASS (0936a3f); rulings Q57-Q58; stage 5a implemented (a6241bd), focused review next (dependencies POSTP1-002V2A-T1 PASS and POSTP1-002V2A-T2 PASS, both satisfied) |
 | POSTP1-004 | schema, collectors, CVD/market-cap/liquidation capture and decision snapshot implementation | BLOCKED pending the POSTP1-001V2 exact-hash review, reissued sufficiency governance against the V2 parent and its own review |

@@ -2197,8 +2197,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     exclusions, and a longer fixture-source run for each metric's inclusions;
     stage 5 is split into 5a (the metric layer, the acceptance graph and the
     closure matrix) and 5b (the parent and its children, the semantic diff,
-    the namespace and the freeze), each with its focused review. **Next:**
-    stage 5a; then 5b; then the exact-hash xHigh review.
+    the namespace and the freeze), each with its focused review. Stage 5a is
+    implemented (`a6241bd`, 2026-12-30): the metric layer (V1's eight metrics
+    on the recomputed tracks, one disposition per scheduled slot, V1's stop
+    classifier on the control stop in force, V1's aggregation, the replay),
+    the two-tier acceptance graph and the closure matrix, 8/8 as a result.
+    There are 25 stage-5a tests; stage 4b's 181 passed and the regression
+    506. **Next:** stage 5a's focused review; then 5b; then the exact-hash
+    xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
