@@ -2235,8 +2235,15 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     The fix is `95c1667`: only the control lifecycle is required, and a
     candidate at its flat genesis is in the lifecycle owner's starting
     state `WATCH`, kept as evidence. There are 34 stage-5a tests; stage
-    4b's 181 passed and the regression 506. **Next:** re-review 4; then 5b;
-    then the exact-hash xHigh review.
+    4b's 181 passed and the regression 506. Re-review 4 PASSED WITH
+    NON-BLOCKING FINDINGS (S5A-R4-1 P3; no owner questions): the genesis
+    exception did not check the whole state. The fix is `37247f5`: each
+    track's state is checked whole, as its sealed record, exactly the flat
+    genesis or with the owner's complete lifecycle; the stage-5b review is
+    asked to confirm it, as stage 2's confirmed S1R7-1. There are 34
+    stage-5a tests; stage 4b's 181 passed and the regression 506. **Next:**
+    full suite 28 and the stage 5a closure record; then 5b; then the
+    exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
