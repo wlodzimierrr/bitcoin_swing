@@ -2214,8 +2214,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     check included), the shared-input rule, a stable stop identity, V1's
     vocabulary and universe chain per slot, tier 1's chain evidence, and
     tier 2's sessions at their origins over two months. There are 30
-    stage-5a tests; stage 4b's 181 passed and the regression 506. **Next:**
-    the re-review; then 5b; then the exact-hash xHigh review.
+    stage-5a tests; stage 4b's 181 passed and the regression 506. Re-review
+    1 FAILED (S5A-R1-1..S5A-R1-2 P1, S5A-R1-3..S5A-R1-4 P2; no owner
+    questions): float-to-text canonicalization in replay, the strategy
+    configuration outside the shared-input check, data validity asserted
+    too broadly, and a weak session-origin test. **Next:** the fixes, then
+    re-review 2; then 5b; then the exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
