@@ -2246,10 +2246,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     **Stage 5a is CLOSED (2026-12-30),** after a focused review and four
     re-reviews (Q59). Stage 5b's plan is recorded with owner ruling Q60
     (2026-12-30): the acceptance graph is persisted whole, as canonical
-    compact JSON, and the restore check replays it. The freeze follows 5b's
-    focused review. **Next:** stage 5b's implementation (the parent and its
-    children, the semantic diff, the namespace and the freeze) and its
-    focused review; then the exact-hash xHigh review of the frozen whole.
+    compact JSON, and the restore check replays it. **Stage 5b is
+    implemented** (`42f841b`, 2026-12-30): the parent
+    `prospective_integration_corpus_v2_r1` and its nineteen children, the
+    semantic diff from V1 (Q1-Q60 accounted for; scoped changes Q20, Q25,
+    Q41), the obligations, the writer, the restore check and the launched
+    `build`, `freeze <dir>` and `restore <dir>`. The namespace is not
+    written yet. Tests: stage 5b 20 passed, 5a 34, 4b 181, regression 506.
+    **Next:** stage 5b's focused review (which also confirms S5A-R4-1's
+    fix); then the freeze and the exact-hash xHigh review of the frozen
+    whole.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
