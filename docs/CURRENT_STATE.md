@@ -2229,8 +2229,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     The fixes are `6157f6a`: the coincident hourly slot excluded, the
     divergence kept beside a missing reference, the stop in force placing a
     diverged slot, and typed root refusals. There are 34 stage-5a tests;
-    stage 4b's 181 passed and the regression 506. **Next:** re-review 3;
-    then 5b; then the exact-hash xHigh review.
+    stage 4b's 181 passed and the regression 506. Re-review 3 FAILED
+    (S5A-R3-1 P2; no owner questions): a diverged stop slot still needed
+    the candidate's lifecycle, so a candidate at its flat genesis refused.
+    **Next:** the fix, then re-review 4; then 5b; then the exact-hash xHigh
+    review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
