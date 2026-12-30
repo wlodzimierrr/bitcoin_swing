@@ -638,6 +638,36 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     anchor, _, outcome = T._stop_slot(hour, state, stop, genesis, None, classified)
     assert anchor["candidate_position_state"] == anchor["classification"]["candidate_position_state"] == "WATCH"
     assert outcome[v1.ISOLATED_VENUE_METRIC]["in_denominator"] is True
+    # S5A-R4-1: each track's state is its sealed record, exactly the flat genesis or with the owner's whole lifecycle
+    assert genesis == X.flat_genesis_state()
+
+    def resealed(record: dict, **changes) -> dict:
+        return M.sealed({key: value for key, value in {**record, **changes}.items() if key != M.DIGEST_FIELD})
+
+    held = next(state for _, state, _ in X.states_at_slot_opens(chronologies[CANDIDATE]) if state["lifecycle"] is not None)
+    life = held["lifecycle"]
+    malformed = [
+        ({**genesis, "extra": None}, "position-state record"),
+        ({**genesis, "cash": "1"}, "sealed by its own digest"),
+        (resealed(genesis, open_quantity="1"), "frozen flat genesis"),
+        (resealed(genesis, cash="1", nav="1"), "frozen flat genesis"),
+        (resealed(genesis, stop_price="1"), "frozen flat genesis"),
+        (resealed(held, lifecycle="WATCH"), "complete record"),
+        (resealed(held, lifecycle={"direction": life["direction"], "state": life["state"]}), "complete record"),
+        (resealed(held, lifecycle={**life, "state": "NOT_A_STATE"}), "state and direction"),
+        (resealed(held, lifecycle={**life, "direction": "sideways"}), "state and direction"),
+    ]
+    for candidate, reason in malformed:
+        with pytest.raises(T.MetricRefused, match=reason):
+            T._stop_slot(hour, state, stop, candidate, None, classified)
+        # a diverged slot reads no candidate state (S5A-R3-1)
+        assert T._stop_slot(hour, state, stop, candidate, None, classified, None, True)[1] is None
+    for control, reason in ((resealed(state, lifecycle={"state": life["state"]}), "complete record"),
+                            ({**state, "nav": "1"}, "sealed by its own digest")):
+        with pytest.raises(T.MetricRefused, match=reason):
+            T._stop_slot(hour, control, {**stop, "state_sha256": control[M.DIGEST_FIELD]}, held, None, classified)
+    with pytest.raises(T.MetricRefused, match="its own state"):
+        T._stop_slot(hour, state, {**stop, "state_sha256": "0" * 64}, held, None, classified)
     # S5A-R2-1 and S5A-R2-3: a diverged pair keeps the open control stop's membership and reads nothing
     for configurations, shared in (({CONTROL: "a" * 64, CANDIDATE: "b" * 64}, False), (None, True)):
         anchor, inputs, outcome = T._stop_slot(hour, state, stop, candidates[hour], None, source, configurations, shared)

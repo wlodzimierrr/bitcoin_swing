@@ -47,11 +47,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Protocol, Sequence
 
-from btc_predictor.portfolio.state_machine import WATCH
+from btc_predictor.portfolio.state_machine import POSITION_STATES, WATCH, start_position_lifecycle
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_drift as D
+from btc_predictor.risk.invalidation import INVALIDATION_DIRECTIONS
 
 METRIC_LAYER_VERSION = "PROSPECTIVE_METRIC_LAYER_V1"
 EVIDENCE_VERSION = "PROSPECTIVE_METRIC_EVIDENCE_V1"
@@ -449,6 +450,33 @@ def _unclassifiable_reasons(classification: Mapping[str, Any]) -> list[str]:
     return ["PROVIDER_QUORUM_ABSENT"]
 
 
+# a track's lifecycle, in the lifecycle owner's own record form (S5A-R4-1)
+_LIFECYCLE_FIELDS = tuple(sorted(start_position_lifecycle(symbol="BTC").as_record()))
+
+
+def _position_state(state: Any, role: str) -> tuple[str, str | None]:
+    """A track's position state at a slot's open, and its direction while one is held: the
+    sealed state record ``states_at_slot_opens`` presents. A track without a lifecycle is at
+    the frozen flat genesis, exactly, and so in the lifecycle owner's starting state ``WATCH``;
+    any other lifecycle is the owner's complete record (S5A-R3-1, S5A-R4-1)."""
+
+    genesis = X.flat_genesis_state()
+    if type(state) is not dict or sorted(state) != sorted(genesis):
+        raise MetricRefused(f"the {role} track's state is a position-state record")
+    if X.first_difference(M.sealed({key: value for key, value in state.items() if key != DIGEST_FIELD}), state) is not None:
+        raise MetricRefused(f"the {role} track's state is sealed by its own digest")
+    lifecycle = state["lifecycle"]
+    if lifecycle is None:
+        if X.first_difference(genesis, state) is not None:
+            raise MetricRefused(f"a {role} track without a lifecycle is at the frozen flat genesis")
+        return WATCH, None
+    if type(lifecycle) is not dict or tuple(sorted(lifecycle)) != _LIFECYCLE_FIELDS:
+        raise MetricRefused(f"the {role} track's lifecycle is the lifecycle owner's complete record")
+    if lifecycle["state"] not in POSITION_STATES or lifecycle["direction"] not in INVALIDATION_DIRECTIONS:
+        raise MetricRefused(f"the {role} track's lifecycle holds the owner's state and direction")
+    return lifecycle["state"], lifecycle["direction"]
+
+
 def _stop_slot(
     hour: datetime,
     control_state: Mapping[str, Any],
@@ -484,10 +512,9 @@ def _stop_slot(
     if control_stop["installer"] is None:
         return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE", *exogenous], member=False,
                                              evidence=state_evidence) for metric in STOP_METRICS}
-    lifecycle = control_state["lifecycle"]
-    if not isinstance(lifecycle, Mapping):
-        raise MetricRefused("an open control position carries its lifecycle")
-    direction = lifecycle["direction"]
+    control_position, direction = _position_state(control_state, CONTROL)
+    if direction is None or control_stop["state_sha256"] != control_state[DIGEST_FIELD]:
+        raise MetricRefused("an open control stop is read from its own state, which carries its lifecycle")
     stop = Decimal(str(control_stop["stop_price"]))
     anchor = {
         "active_stop_identity": active_stop_identity(control_stop["installer"], str(stop), direction, control_stop["track"]),
@@ -506,15 +533,7 @@ def _stop_slot(
     # POST_DIVERGENCE_STOP_SEMANTICS). A candidate still at the frozen flat genesis has no
     # lifecycle yet: it is in the lifecycle owner's own starting state, ``WATCH``, the state
     # ``start_position_lifecycle`` opens every track in (S5A-R3-1)
-    other = candidate_state["lifecycle"]
-    if other is None:
-        if Decimal(str(candidate_state["open_quantity"])) != 0:
-            raise MetricRefused("a track without a lifecycle is flat")
-        candidate_position = WATCH
-    elif isinstance(other, Mapping):
-        candidate_position = other["state"]
-    else:
-        raise MetricRefused("a track's lifecycle is a record or absent")
+    candidate_position, _ = _position_state(candidate_state, CANDIDATE)
     anchor["candidate_position_state"] = candidate_position
     inputs = source.stop_inputs(hour)
     if type(inputs) is not X.StopInputs or inputs.observation_time != hour:
@@ -525,7 +544,7 @@ def _stop_slot(
         direction=direction,
         active_stop=stop,
         active_stop_identity=anchor["active_stop_identity"],
-        control_position_state=lifecycle["state"],
+        control_position_state=control_position,
         candidate_position_state=candidate_position,
         providers=inputs.providers,
         prior_providers=inputs.prior_providers,
@@ -828,6 +847,9 @@ def metric_layer_contract() -> dict[str, Any]:
             "stop_candidate_position_state": "the candidate track's lifecycle state at the bar's open, evidence only; a "
             "track still at the frozen flat genesis is in the lifecycle owner's starting state, WATCH; a diverged slot reads "
             "no candidate state",
+            "stop_position_state_record": "each track's state at the bar's open is its sealed state record; one without a "
+            "lifecycle is exactly the frozen flat genesis, and any lifecycle is the lifecycle owner's complete record with "
+            "its own state and direction; anything else refuses",
             "stop_classifier": _v1.STOP_EVENT_CLASSIFIER_OWNER,
             "stop_metrics": {metric: _STOP_PREDICATES[metric] for metric in STOP_METRICS},
             "stop_reads": "V1's provider rows of the slot's hour and of the exact hour before, under the slot's own hourly "

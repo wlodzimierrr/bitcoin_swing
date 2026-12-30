@@ -595,6 +595,14 @@ def stop_in_force(chronology: TrackChronology, bar_start: datetime) -> dict[str,
     return _stop_record(state, start, chronology.track)
 
 
+@D.pinned
+def flat_genesis_state() -> dict[str, Any]:
+    """Stage 5a: a copy of the frozen flat state every track holds before its genesis, in the
+    record form ``states_at_slot_opens`` presents (S5A-R4-1)."""
+
+    return json.loads(M.canonical_json(_FLAT_STATE))
+
+
 def _stop_record(state: Mapping[str, Any], start: datetime, track: str) -> dict[str, Any]:
     return {
         "bar_start": start,

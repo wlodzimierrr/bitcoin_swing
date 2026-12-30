@@ -3351,7 +3351,8 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'detect_weekly_swing_levels',
     ),
     'btc_predictor.portfolio.state_machine': (
-        'ADD', 'ENTER', 'EXIT', 'PositionLifecycle', 'STOP_MOVE', 'WATCH',
+        'ADD', 'ENTER', 'EXIT', 'POSITION_STATES', 'PositionLifecycle', 'STOP_MOVE', 'WATCH',
+        'start_position_lifecycle',
     ),
     'btc_predictor.quant.comparisons': (
         'decision_greater_equal',
@@ -3417,7 +3418,7 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'calculate_risk_at_stop',
     ),
     'btc_predictor.risk.invalidation': (
-        'select_structural_invalidation',
+        'INVALIDATION_DIRECTIONS', 'select_structural_invalidation',
     ),
     'btc_predictor.risk.reward': (
         'MAJOR_REWARD_TIMEFRAMES', 'reward_risk_for_stop',
