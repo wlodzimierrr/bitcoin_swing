@@ -2218,7 +2218,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     1 FAILED (S5A-R1-1..S5A-R1-2 P1, S5A-R1-3..S5A-R1-4 P2; no owner
     questions): float-to-text canonicalization in replay, the strategy
     configuration outside the shared-input check, data validity asserted
-    too broadly, and a weak session-origin test. The fixes are `40aa9fc`:
+    too broadly, and a weak session-origin test. The fixes are `0ffda5a`:
     presented records kept to their exact JSON types in every replay, the
     strategy configuration's digest bound and compared, data validity per
     consuming owner, and an unplanted late-hour session test. There are 33
