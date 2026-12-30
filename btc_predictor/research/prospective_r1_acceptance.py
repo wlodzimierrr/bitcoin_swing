@@ -716,6 +716,8 @@ def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
         offered = X.strict_json(presented, "acceptance graph")
     except X.ChronologyRefused as exc:
         raise AcceptanceRefused(f"the presented acceptance graph is not a canonical JSON record: {exc}") from exc
+    if type(offered) is not dict:
+        raise AcceptanceRefused("the presented acceptance graph is a JSON object")  # S5A-R2-4
     body = {key: value for key, value in offered.items() if key != DIGEST_FIELD}
     if offered.get(DIGEST_FIELD) != M.digest(body):
         raise AcceptanceRefused("the presented acceptance graph does not reproduce its digest")

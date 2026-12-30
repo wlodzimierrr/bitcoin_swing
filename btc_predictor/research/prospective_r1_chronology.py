@@ -543,6 +543,8 @@ def verify_track_chronology(
 ) -> TrackChronology:
     """Replay: recompute from genesis and compare every presented entry (R2-4)."""
 
+    if type(presented) not in (list, tuple):
+        raise ChronologyRefused("a presented chronology is a sequence of entries")
     if len(presented) != len(slot_census(genesis_cutoff, last_decision)):
         raise ChronologyRefused("the presented chronology does not cover every scheduled slot")
     recomputed = run_track_chronology(

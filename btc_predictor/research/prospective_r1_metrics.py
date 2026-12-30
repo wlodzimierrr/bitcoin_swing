@@ -25,8 +25,10 @@ elements count), Q20, Q25 and Q41 (``SETUP_DETECTOR_EVALUABLE_V1``), Q57, Q58 an
   ``EVALUATED`` and outside the universe.
 - **The pair.** A daily slot whose two decision records do not bind one shared-input digest and
   one strategy configuration is ``NOT_COMPARABLE`` with V1's ``EXOGENOUS_INPUT_DIVERGED``
-  (``SHARED_EXOGENOUS_INPUT_RULE``, S5A-4, S5A-R1-2); so is every hourly slot of two tracks run
-  under different configurations.
+  (``SHARED_EXOGENOUS_INPUT_RULE``, S5A-4, S5A-R1-2); so is the hourly slot decided at that same
+  instant, and every hourly slot of two tracks run under different configurations, each still
+  placed by the control track's own stop in force (S5A-R2-1, S5A-R2-3). A missing decision bar
+  records a known configuration divergence beside it (S5A-R2-2).
 - **Data validity** applies V1's definition to each metric's consuming owner: its required
   inputs present on both tracks. An incomplete owner result fails ``DATA_VALID_DECISION_TIMES``
   (S5A-R1-3).
@@ -280,17 +282,28 @@ def _notional(record: Mapping[str, Any]) -> Decimal:
     return notional
 
 
-def _daily_slot(control_entry: Mapping[str, Any], candidate_entry: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+def _daily_slot(
+    control_entry: Mapping[str, Any],
+    candidate_entry: Mapping[str, Any],
+    configurations: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, Any]]:
     """The five decision metrics at one scheduled daily decision; membership reads each
-    track's own evaluability, the numerator only then compares the two tracks."""
+    track's own evaluability, the numerator only then compares the two tracks.
+    ``configurations`` are the two chronologies' strategy configurations, known whether or not
+    each track decided."""
 
     records = {CONTROL: _decision(control_entry), CANDIDATE: _decision(candidate_entry)}
     unavailable = [_reference_unavailable(role) for role in ROLES if records[role] is None]
     base = [ALL_SCHEDULED]
     if unavailable:
-        # DATA_VALID needs each consuming owner's required inputs, the decision bar first
-        evidence = {"decided": {role: records[role] is not None for role in ROLES}}
-        return {metric: _outcome(metric, base, reasons=unavailable, member=False, evidence=evidence) for metric in DAILY_METRICS}
+        # DATA_VALID needs each consuming owner's required inputs, the decision bar first; a
+        # divergence the chronologies already show is recorded beside it (S5A-R2-2)
+        evidence: dict[str, Any] = {"decided": {role: records[role] is not None for role in ROLES}}
+        reasons = list(unavailable)
+        if configurations is not None and configurations[CONTROL] != configurations[CANDIDATE]:
+            reasons.append(_v1.EXOGENOUS_DIVERGENCE_REASON)
+            evidence["strategy_config_sha256"] = dict(configurations)
+        return {metric: _outcome(metric, base, reasons=reasons, member=False, evidence=evidence) for metric in DAILY_METRICS}
     shared = {
         role: {"shared_inputs_sha256": records[role]["shared_inputs_sha256"],
                "strategy_config_sha256": records[role]["strategy_config_sha256"]}
@@ -443,22 +456,32 @@ def _stop_slot(
     divergence: datetime | None,
     source: StopSource,
     configurations: Mapping[str, str] | None = None,
+    shared_diverged: bool = False,
 ) -> tuple[dict[str, Any] | None, X.StopInputs | None, dict[str, dict[str, Any]]]:
-    """The three stop metrics at one hourly slot, anchored to the control track's stop in force."""
+    """The three stop metrics at one hourly slot, anchored to the control track's stop in force.
+
+    V1's SHARED_EXOGENOUS_INPUT_RULE: when the two tracks run under different strategy
+    configurations, or their shared inputs diverged at this slot's own decision instant (a daily
+    decision's, ``shared_diverged``), the slot is never compared and nothing is read
+    (S5A-R1-2, S5A-R2-1). Its membership of STOP_ACTIVE_EVALUATION_SLOTS still follows the
+    control track's own stop in force (S5A-R2-3).
+    """
 
     base = [ALL_SCHEDULED]
+    exogenous: list[str] = []
+    state_evidence: dict[str, Any] = {"control_state_sha256": control_stop["state_sha256"]}
     if configurations is not None and configurations[CONTROL] != configurations[CANDIDATE]:
-        # V1's SHARED_EXOGENOUS_INPUT_RULE: two tracks run under different strategy
-        # configurations are never compared (S5A-R1-2); nothing is read
-        return None, None, {metric: _outcome(metric, base, reasons=[_v1.EXOGENOUS_DIVERGENCE_REASON], member=False,
-                                             evidence={"strategy_config_sha256": dict(configurations)}) for metric in STOP_METRICS}
+        exogenous = [_v1.EXOGENOUS_DIVERGENCE_REASON]
+        state_evidence["strategy_config_sha256"] = dict(configurations)
+    if shared_diverged:
+        exogenous = [_v1.EXOGENOUS_DIVERGENCE_REASON]
+        state_evidence["shared_inputs_diverged_at_this_decision"] = True
     open_quantity = Decimal(str(control_stop["open_quantity"]))
-    state_evidence = {"control_state_sha256": control_stop["state_sha256"]}
     if open_quantity <= 0 or control_stop["stop_price"] is None:
-        return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"], member=False,
+        return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_TRACK_HAS_NO_ACTIVE_STOP", *exogenous], member=False,
                                              evidence=state_evidence) for metric in STOP_METRICS}
     if control_stop["installer"] is None:
-        return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE"], member=False,
+        return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE", *exogenous], member=False,
                                              evidence=state_evidence) for metric in STOP_METRICS}
     lifecycle = control_state["lifecycle"]
     other = candidate_state["lifecycle"]
@@ -474,6 +497,11 @@ def _stop_slot(
         "stop_price": str(stop),
         "track": control_stop["track"],
     }
+    if exogenous:
+        active = [ALL_SCHEDULED, STOP_ACTIVE]
+        return {**anchor, "classification": None}, None, {
+            metric: _outcome(metric, active, reasons=exogenous, member=False, evidence={**state_evidence,
+                             "active_stop_identity": anchor["active_stop_identity"]}) for metric in STOP_METRICS}
     inputs = source.stop_inputs(hour)
     if type(inputs) is not X.StopInputs or inputs.observation_time != hour:
         raise MetricRefused("a stop source returns the slot's own StopInputs")
@@ -608,6 +636,7 @@ def build_metric_evidence(
     control_entries, candidate_entries = control.entries, candidate.entries
     if [e["slot_id"] for e in control_entries] != [e["slot_id"] for e in candidate_entries]:
         raise MetricRefused("the two tracks share one slot census")
+    configurations = {CONTROL: control.strategy_config_sha256, CANDIDATE: candidate.strategy_config_sha256}
     daily_slots = []
     for control_entry, candidate_entry in zip(control_entries, candidate_entries, strict=True):
         if (control_entry["daily"] is None) != (candidate_entry["daily"] is None):
@@ -620,10 +649,15 @@ def build_metric_evidence(
                 "control_entry_sha256": control_entry[DIGEST_FIELD],
                 "daily_slot_id": control_entry["daily"]["daily_slot_id"],
                 "decision_time": control_entry["decision_time"],
-                "metrics": _daily_slot(control_entry, candidate_entry),
+                "metrics": _daily_slot(control_entry, candidate_entry, configurations),
             }
         )
-    configurations = {CONTROL: control.strategy_config_sha256, CANDIDATE: candidate.strategy_config_sha256}
+    # the daily decision instants whose shared inputs diverged: the hourly slot decided at that
+    # same instant is not compared either (S5A-R2-1)
+    diverged = {
+        slot["decision_time"] for slot in daily_slots
+        if _v1.EXOGENOUS_DIVERGENCE_REASON in slot["metrics"][_v1.REGIME_METRIC]["reason_codes"]
+    }
     for chronology, entries in ((control, control_entries), (candidate, candidate_entries)):
         if any(entry["decision"] is not None and entry["decision"]["strategy_config_sha256"] != chronology.strategy_config_sha256
                for entry in entries):
@@ -636,7 +670,7 @@ def build_metric_evidence(
         control_entries, control_states, candidate_states, divergences, strict=True
     ):
         anchor, inputs, metrics = _stop_slot(hour, control_state, control_stop, candidate_state, divergence, stop_source,
-                                             configurations)
+                                             configurations, entry["decision_time"] in diverged)
         stop_slots.append(
             {
                 "anchor": anchor,
@@ -755,7 +789,9 @@ def metric_layer_contract() -> dict[str, Any]:
                 "decision metric, with its side named, outside DATA_VALID_DECISION_TIMES",
                 "shared_inputs": "a slot whose two decision records bind different shared-input digests or strategy "
                 "configurations is NOT_COMPARABLE with EXOGENOUS_INPUT_DIVERGED, outside DATA_VALID_DECISION_TIMES (V1's "
-                "SHARED_EXOGENOUS_INPUT_RULE); every hourly slot of two tracks under different configurations likewise",
+                "SHARED_EXOGENOUS_INPUT_RULE); the hourly slot decided at that same instant, and every hourly slot of two "
+                "tracks under different configurations, likewise, each placed by the control track's own stop in force; a "
+                "missing decision bar records a known configuration divergence beside it",
                 "data_valid": "V1's definition applied to the metric's consuming owner: its required inputs present on both "
                 "tracks; a track whose owner result is incomplete fails DATA_VALID_DECISION_TIMES, named not evaluable",
             },

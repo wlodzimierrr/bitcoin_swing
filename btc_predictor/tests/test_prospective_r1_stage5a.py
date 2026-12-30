@@ -271,6 +271,9 @@ def test_a_tampered_graph_refuses_its_replay(graph) -> None:
         A.replay_acceptance_graph(unsealed)
     with pytest.raises(A.AcceptanceRefused, match="exactly its contract, schema, tiers and digest"):
         A.replay_acceptance_graph(_resealed({**built, "extra": 1}))
+    for root in ([], 1, None, "graph"):
+        with pytest.raises(A.AcceptanceRefused, match="is a JSON object"):
+            A.replay_acceptance_graph(root)
     floated = copy.deepcopy(built)
     floated["tiers"][A.TIER_CHAIN]["metric_evidence"]["aggregates"][v1.REGIME_METRIC]["included_slots"] = 0.0
     with pytest.raises(A.AcceptanceRefused, match="holds a float"):
@@ -330,6 +333,9 @@ def test_a_tampered_field_of_another_type_or_an_aggregate_refuses(tier2) -> None
             _replay(tier2, tampered)
     assert X.first_difference({"a": [True]}, {"a": [1]}) == "/a[0]" and X.first_difference({"a": 1}, {"a": 1}) is None
     assert X.first_difference({"a": "0.1"}, {"a": 0.1}) == "/a"
+    for root in ([], 1, None):
+        with pytest.raises(T.MetricRefused, match="differs from the recomputation at /"):
+            _replay(tier2, root)
     # S5A-R1-1: a JSON number in place of a decimal text, or a Decimal object, refuses before any comparison
     hour = next(slot for slot in evidence["stop_slots"] if slot["inputs"] is not None)
     index = evidence["stop_slots"].index(hour)
@@ -355,6 +361,9 @@ def test_a_chronology_presenting_a_field_of_another_type_refuses(tier1) -> None:
     presented[index]["decision"]["price"] = float(price)
     with pytest.raises(X.ChronologyRefused, match="holds a float"):
         X.verify_track_chronology(presented, **kwargs)
+    for root in (None, 1, {"entries": []}):
+        with pytest.raises(X.ChronologyRefused, match="sequence of entries"):
+            X.verify_track_chronology(root, **kwargs)
     assert X.verify_track_chronology(chronologies[CONTROL].entries, **kwargs).head_sha256 == chronologies[CONTROL].head_sha256
 
 
@@ -370,9 +379,45 @@ def test_tracks_run_under_different_configurations_are_never_compared(tier1) -> 
     assert candidate.entries[-1]["decision"]["shared_inputs_sha256"] == chronologies[CONTROL].entries[-1]["decision"]["shared_inputs_sha256"]
     evidence = T.build_metric_evidence(control=chronologies[CONTROL], candidate=candidate, stop_source=source, synthetic=True)
     for metric, record in _records(evidence):
-        assert (record["state"], record["reason_codes"]) == (v1.STATE_NOT_COMPARABLE, [v1.EXOGENOUS_DIVERGENCE_REASON]), metric
+        # the flat control track has no stop in force, which stays recorded beside the divergence (S5A-R2-3)
+        reasons = [v1.EXOGENOUS_DIVERGENCE_REASON] if metric in T.DAILY_METRICS else ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP", v1.EXOGENOUS_DIVERGENCE_REASON]
+        assert (record["state"], record["reason_codes"]) == (v1.STATE_NOT_COMPARABLE, reasons), metric
         assert record["universe_path"] == [[ALL, True], [T.universe_chain(metric)[1], False]]
     assert all(slot["inputs"] is None for slot in evidence["stop_slots"])  # nothing is read for a diverged pair
+
+
+class _DivergedSource:
+    """Tier 1's chain source, with the candidate's shared inputs changed at one daily decision."""
+
+    def __init__(self, inner, decision):
+        self.inner, self.decision = inner, decision
+
+    def engine_bars(self, role, *, genesis_cutoff, last_decision):
+        return self.inner.engine_bars(role, genesis_cutoff=genesis_cutoff, last_decision=last_decision)
+
+    def daily_inputs(self, decision_time, role):
+        track, shared = self.inner.daily_inputs(decision_time, role)
+        if decision_time == self.decision:
+            shared = dataclasses.replace(shared, liquidation_percentile={
+                "decision_time": X.C._iso(decision_time), "liquidation_percentile": "50.00", "reason_codes": []})
+        return track, shared
+
+
+def test_shared_inputs_diverged_at_a_decision_also_exclude_the_hourly_slot_decided_then(tier1) -> None:
+    """S5A-R2-1: V1's rule holds at the decision instant, for the hourly slot decided there too."""
+
+    source, chronologies, _, _ = tier1
+    decision = A.CHAIN_GENESIS + timedelta(days=1)
+    candidate = X.run_track_chronology(role=CANDIDATE, genesis_cutoff=A.CHAIN_GENESIS, last_decision=A.CHAIN_HEAD,
+                                       inputs=_DivergedSource(source, decision), config=A.load_strategy_config())
+    assert candidate.strategy_config_sha256 == chronologies[CONTROL].strategy_config_sha256
+    evidence = T.build_metric_evidence(control=chronologies[CONTROL], candidate=candidate, stop_source=source, synthetic=True)
+    for slot in evidence["daily_slots"]:
+        diverged = slot["decision_time"] == _iso(decision)
+        assert (v1.EXOGENOUS_DIVERGENCE_REASON in slot["metrics"][v1.REGIME_METRIC]["reason_codes"]) is diverged
+    for slot in evidence["stop_slots"]:
+        reasons = slot["metrics"][v1.CROSS_MARKET_METRIC]["reason_codes"]
+        assert (v1.EXOGENOUS_DIVERGENCE_REASON in reasons) is (slot["decision_time"] == _iso(decision)), slot["decision_time"]
 
 
 def test_a_track_lacking_its_owners_inputs_is_not_data_valid(graph) -> None:
@@ -474,6 +519,10 @@ def test_each_exclusion_takes_v1s_state_reason_and_universe(tier2) -> None:
     absent = {**copy.deepcopy(candidate), "decision": None, "daily": {**candidate["daily"], "outcome": X.DAILY_REFERENCE_BAR_MISSING}}
     for metric, outcome in T._daily_slot(control, absent).items():
         assert (outcome["state"], outcome["reason_codes"]) == (v1.STATE_REFERENCE_UNAVAILABLE, ["CANDIDATE_REFERENCE_UNAVAILABLE"]), metric
+    # S5A-R2-2: a configuration divergence the chronologies show is recorded beside the missing reference
+    for metric, outcome in T._daily_slot(control, absent, {CONTROL: "a" * 64, CANDIDATE: "b" * 64}).items():
+        assert (outcome["state"], outcome["reason_codes"]) == (
+            v1.STATE_REFERENCE_UNAVAILABLE, ["CANDIDATE_REFERENCE_UNAVAILABLE", v1.EXOGENOUS_DIVERGENCE_REASON]), metric
     diverged = copy.deepcopy(candidate)
     diverged["decision"]["shared_inputs_sha256"] = "0" * 64
     for metric, outcome in T._daily_slot(control, diverged).items():  # S5A-4
@@ -578,6 +627,13 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     orphan = {**stop, "installer": None}
     outcome = T._stop_slot(hour, state, orphan, candidates[hour], None, source)[2]
     assert outcome[v1.CROSS_MARKET_METRIC]["reason_codes"] == ["CONTROL_STOP_IDENTITY_UNAVAILABLE"]
+    # S5A-R2-1 and S5A-R2-3: a diverged pair keeps the open control stop's membership and reads nothing
+    for configurations, shared in (({CONTROL: "a" * 64, CANDIDATE: "b" * 64}, False), (None, True)):
+        anchor, inputs, outcome = T._stop_slot(hour, state, stop, candidates[hour], None, source, configurations, shared)
+        assert inputs is None and source.calls == [] and anchor["active_stop_identity"] and anchor["classification"] is None
+        for metric, record in outcome.items():
+            assert (record["state"], record["reason_codes"]) == (v1.STATE_NOT_COMPARABLE, [v1.EXOGENOUS_DIVERGENCE_REASON])
+            assert record["universe_path"] == [[ALL, True], [STOP_ACTIVE, True], [T.universe_chain(metric)[-1], False]]
     with pytest.raises(T.MetricRefused, match="own StopInputs"):
         T._stop_slot(hour, state, stop, candidates[hour], None, _FixedSource(object()))
 
