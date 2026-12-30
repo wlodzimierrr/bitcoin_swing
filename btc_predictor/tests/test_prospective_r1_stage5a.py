@@ -627,6 +627,17 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     orphan = {**stop, "installer": None}
     outcome = T._stop_slot(hour, state, orphan, candidates[hour], None, source)[2]
     assert outcome[v1.CROSS_MARKET_METRIC]["reason_codes"] == ["CONTROL_STOP_IDENTITY_UNAVAILABLE"]
+    # S5A-R3-1: a candidate still at its frozen flat genesis has no lifecycle; the control stop places the slot
+    genesis = next(state for start, state, _ in X.states_at_slot_opens(chronologies[CANDIDATE]))
+    assert genesis["lifecycle"] is None and Decimal(genesis["open_quantity"]) == 0
+    anchor, inputs, outcome = T._stop_slot(hour, state, stop, genesis, None, source, {CONTROL: "a" * 64, CANDIDATE: "b" * 64})
+    assert inputs is None and source.calls == [] and anchor["active_stop_identity"]
+    assert {tuple(map(tuple, r["universe_path"]))[:2] for r in outcome.values()} == {((ALL, True), (STOP_ACTIVE, True))}
+    classified = _FixedSource(X.build_stop_inputs(observation_time=hour, providers=tuple(wick.values()), prior_providers=prior,
+                                                  references=refs, evidence={}, refusal=None))
+    anchor, _, outcome = T._stop_slot(hour, state, stop, genesis, None, classified)
+    assert anchor["candidate_position_state"] == anchor["classification"]["candidate_position_state"] == "WATCH"
+    assert outcome[v1.ISOLATED_VENUE_METRIC]["in_denominator"] is True
     # S5A-R2-1 and S5A-R2-3: a diverged pair keeps the open control stop's membership and reads nothing
     for configurations, shared in (({CONTROL: "a" * 64, CANDIDATE: "b" * 64}, False), (None, True)):
         anchor, inputs, outcome = T._stop_slot(hour, state, stop, candidates[hour], None, source, configurations, shared)

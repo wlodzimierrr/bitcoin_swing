@@ -47,6 +47,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Protocol, Sequence
 
+from btc_predictor.portfolio.state_machine import WATCH
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
@@ -484,9 +485,8 @@ def _stop_slot(
         return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE", *exogenous], member=False,
                                              evidence=state_evidence) for metric in STOP_METRICS}
     lifecycle = control_state["lifecycle"]
-    other = candidate_state["lifecycle"]
-    if not isinstance(lifecycle, Mapping) or not isinstance(other, Mapping):
-        raise MetricRefused("an open control slot's two tracks carry their lifecycles")
+    if not isinstance(lifecycle, Mapping):
+        raise MetricRefused("an open control position carries its lifecycle")
     direction = lifecycle["direction"]
     stop = Decimal(str(control_stop["stop_price"]))
     anchor = {
@@ -502,6 +502,20 @@ def _stop_slot(
         return {**anchor, "classification": None}, None, {
             metric: _outcome(metric, active, reasons=exogenous, member=False, evidence={**state_evidence,
                              "active_stop_identity": anchor["active_stop_identity"]}) for metric in STOP_METRICS}
+    # the candidate's position state is the classifier's evidence only, never membership (V1's
+    # POST_DIVERGENCE_STOP_SEMANTICS). A candidate still at the frozen flat genesis has no
+    # lifecycle yet: it is in the lifecycle owner's own starting state, ``WATCH``, the state
+    # ``start_position_lifecycle`` opens every track in (S5A-R3-1)
+    other = candidate_state["lifecycle"]
+    if other is None:
+        if Decimal(str(candidate_state["open_quantity"])) != 0:
+            raise MetricRefused("a track without a lifecycle is flat")
+        candidate_position = WATCH
+    elif isinstance(other, Mapping):
+        candidate_position = other["state"]
+    else:
+        raise MetricRefused("a track's lifecycle is a record or absent")
+    anchor["candidate_position_state"] = candidate_position
     inputs = source.stop_inputs(hour)
     if type(inputs) is not X.StopInputs or inputs.observation_time != hour:
         raise MetricRefused("a stop source returns the slot's own StopInputs")
@@ -512,7 +526,7 @@ def _stop_slot(
         active_stop=stop,
         active_stop_identity=anchor["active_stop_identity"],
         control_position_state=lifecycle["state"],
-        candidate_position_state=other["state"],
+        candidate_position_state=candidate_position,
         providers=inputs.providers,
         prior_providers=inputs.prior_providers,
         first_divergence_decision_time=divergence,
@@ -811,6 +825,9 @@ def metric_layer_contract() -> dict[str, Any]:
             "stop_anchor": "the control track's stop in force at the bar's open (stop_in_force), with its installer; no "
             "open position or no stop is NOT_COMPARABLE (CONTROL_TRACK_HAS_NO_ACTIVE_STOP), no installer "
             "CONTROL_STOP_IDENTITY_UNAVAILABLE; the identity binds the installer, the stop price, the direction and the track",
+            "stop_candidate_position_state": "the candidate track's lifecycle state at the bar's open, evidence only; a "
+            "track still at the frozen flat genesis is in the lifecycle owner's starting state, WATCH; a diverged slot reads "
+            "no candidate state",
             "stop_classifier": _v1.STOP_EVENT_CLASSIFIER_OWNER,
             "stop_metrics": {metric: _STOP_PREDICATES[metric] for metric in STOP_METRICS},
             "stop_reads": "V1's provider rows of the slot's hour and of the exact hour before, under the slot's own hourly "

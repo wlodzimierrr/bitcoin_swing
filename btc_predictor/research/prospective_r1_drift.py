@@ -3351,7 +3351,7 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'detect_weekly_swing_levels',
     ),
     'btc_predictor.portfolio.state_machine': (
-        'ADD', 'ENTER', 'EXIT', 'PositionLifecycle', 'STOP_MOVE',
+        'ADD', 'ENTER', 'EXIT', 'PositionLifecycle', 'STOP_MOVE', 'WATCH',
     ),
     'btc_predictor.quant.comparisons': (
         'decision_greater_equal',
