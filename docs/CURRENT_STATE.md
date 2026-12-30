@@ -2208,8 +2208,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     replay equality, the shared-input rule, the stop identity, the reason
     vocabulary, universe accounting, the generic selection and tier 2's
     origin derivation. Owner ruling Q59: an unclassifiable stop slot with
-    the quorum met is NOT_EVALUABLE, REQUIRED_INPUT_MISSING. **Next:** the
-    fixes, then the re-review; then 5b; then the exact-hash xHigh review.
+    the quorum met is NOT_EVALUABLE, REQUIRED_INPUT_MISSING. The fixes are
+    `1e5c053`: a matrix read only from a minted replay with per-tier
+    requirements, whole-graph and type-strict replay (stage 3's chronology
+    check included), the shared-input rule, a stable stop identity, V1's
+    vocabulary and universe chain per slot, tier 1's chain evidence, and
+    tier 2's sessions at their origins over two months. There are 30
+    stage-5a tests; stage 4b's 181 passed and the regression 506. **Next:**
+    the re-review; then 5b; then the exact-hash xHigh review.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
