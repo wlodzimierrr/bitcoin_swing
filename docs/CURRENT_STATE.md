@@ -2241,9 +2241,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     track's state is checked whole, as its sealed record, exactly the flat
     genesis or with the owner's complete lifecycle; the stage-5b review is
     asked to confirm it, as stage 2's confirmed S1R7-1. There are 34
-    stage-5a tests; stage 4b's 181 passed and the regression 506. **Next:**
-    full suite 28 and the stage 5a closure record; then 5b; then the
-    exact-hash xHigh review.
+    stage-5a tests; stage 4b's 181 passed and the regression 506. Full
+    suite 28 at `24447dd`: 10,496 passed, 3 skipped, 1 xfailed, 0 failed.
+    **Stage 5a is CLOSED (2026-12-30),** after a focused review and four
+    re-reviews (Q59). **Next:** stage 5b (the parent and its children, the
+    semantic diff, the namespace and the freeze) with its focused review;
+    then the exact-hash xHigh review of the frozen whole.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
