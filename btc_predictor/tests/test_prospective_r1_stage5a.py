@@ -180,7 +180,8 @@ def test_tier_two_shows_the_decision_metrics_inclusions_and_exclusions(tier2) ->
     assert warm[v1.REGIME_METRIC]["in_denominator"] is True  # the fixture's history before its start
     setup = warm[v1.SETUP_METRIC]
     assert setup["reason_codes"] == ["CANDIDATE_TRACK_NOT_EVALUABLE", "CONTROL_TRACK_NOT_EVALUABLE"]  # Q27's window
-    assert setup["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, True], [v1.UNIVERSE_SETUP_EVALUABLE, False]]
+    # S5A-R1-3: the setup owner's required inputs are not all present, so the slot is not data-valid
+    assert setup["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, False]]
     missing = _daily_slot(evidence, datetime(2025, 5, 21, 0, 5, tzinfo=UTC))["metrics"]
     for metric in T.DAILY_METRICS:
         assert missing[metric]["state"] == v1.STATE_REFERENCE_UNAVAILABLE and missing[metric]["reason_codes"] == ["CANDIDATE_REFERENCE_UNAVAILABLE"]
@@ -208,6 +209,22 @@ def test_every_record_takes_one_v1_state_and_v1_reasons(tier1, tier2) -> None:
             assert all(member for _, member in path[:-1]) and record["in_universe"] == (path[-1][1] and len(path) == len(chain))
             assert record["in_denominator"] == (record["in_universe"] and record["state"] == v1.STATE_EVALUATED)
             assert isinstance(record["numerator_hit"], bool) == record["in_denominator"]
+
+
+def test_a_session_whose_hour_arrives_after_its_origin_is_absent_whatever_planted_it() -> None:
+    """S5A-R1-4: an unplanted constituent one second late leaves the session absent."""
+
+    market = A.EvaluableMarket()
+    day = datetime(2025, 3, 11, tzinfo=UTC)
+    origin = B.session_origin("1d", day)
+    hours = [bar for bar in market._reference(CONTROL, A.CONTROL_PROVIDER, observed=True) if day <= bar.timestamp < day + timedelta(days=1)]
+    assert len(hours) == 24 and all((A.CONTROL_PROVIDER, bar.timestamp) not in A.PLANTED_HOURS for bar in hours)
+    (session,) = market._sessions(tuple(hours), "1d")
+    assert (session.timestamp, session.ingested_at) == (day, origin)
+    late = [*hours[:-1], dataclasses.replace(hours[-1], ingested_at=origin + timedelta(seconds=1))]
+    assert market._sessions(tuple(late), "1d") == ()
+    on_time = [*hours[:-1], dataclasses.replace(hours[-1], ingested_at=origin)]
+    assert market._sessions(tuple(on_time), "1d") == (session,)
 
 
 def test_tier_two_sessions_are_derived_at_their_origins() -> None:
@@ -254,6 +271,10 @@ def test_a_tampered_graph_refuses_its_replay(graph) -> None:
         A.replay_acceptance_graph(unsealed)
     with pytest.raises(A.AcceptanceRefused, match="exactly its contract, schema, tiers and digest"):
         A.replay_acceptance_graph(_resealed({**built, "extra": 1}))
+    floated = copy.deepcopy(built)
+    floated["tiers"][A.TIER_CHAIN]["metric_evidence"]["aggregates"][v1.REGIME_METRIC]["included_slots"] = 0.0
+    with pytest.raises(A.AcceptanceRefused, match="holds a float"):
+        A.replay_acceptance_graph(floated)
     # resealed: tier 1 replays first, so these refuse before tier 2 runs (S5A-2, S5A-3)
     for change, path in (
         (lambda tier: tier.update(last_decision="2026-04-10T00:05:00+00:00"), "/last_decision"),
@@ -307,18 +328,60 @@ def test_a_tampered_field_of_another_type_or_an_aggregate_refuses(tier2) -> None
         target[path[-1]] = value
         with pytest.raises(T.MetricRefused, match="/" + "/".join(path)):
             _replay(tier2, tampered)
-    assert T.first_difference({"a": [True]}, {"a": [1]}) == "/a[0]" and T.first_difference({"a": 1}, {"a": 1}) is None
+    assert X.first_difference({"a": [True]}, {"a": [1]}) == "/a[0]" and X.first_difference({"a": 1}, {"a": 1}) is None
+    assert X.first_difference({"a": "0.1"}, {"a": 0.1}) == "/a"
+    # S5A-R1-1: a JSON number in place of a decimal text, or a Decimal object, refuses before any comparison
+    hour = next(slot for slot in evidence["stop_slots"] if slot["inputs"] is not None)
+    index = evidence["stop_slots"].index(hour)
+    for value in (float(hour["inputs"]["references"][CONTROL]["open"]), Decimal(hour["inputs"]["references"][CONTROL]["open"])):
+        tampered = copy.deepcopy(evidence)
+        tampered["stop_slots"][index]["inputs"]["references"][CONTROL]["open"] = value
+        with pytest.raises(T.MetricRefused, match=f"holds a {type(value).__name__}"):
+            _replay(tier2, tampered)
 
 
 def test_a_chronology_presenting_a_field_of_another_type_refuses(tier1) -> None:
     source, chronologies, _, _ = tier1
+    kwargs = dict(role=CONTROL, genesis_cutoff=A.CHAIN_GENESIS, last_decision=A.CHAIN_HEAD, inputs=source, config=A.load_strategy_config())
+    index = next(i for i, entry in enumerate(chronologies[CONTROL].entries) if entry["decision"] is not None)
     presented = chronologies[CONTROL].entries
-    index = next(i for i, entry in enumerate(presented) if entry["decision"] is not None)
     assert presented[index]["decision"]["envelope"]["complete"] is False
     presented[index]["decision"]["envelope"]["complete"] = 0  # equal to False, of another type (S5A-3)
     with pytest.raises(X.ChronologyRefused, match=f"at slot {index}"):
-        X.verify_track_chronology(presented, role=CONTROL, genesis_cutoff=A.CHAIN_GENESIS, last_decision=A.CHAIN_HEAD, inputs=source,
-                                  config=A.load_strategy_config())
+        X.verify_track_chronology(presented, **kwargs)
+    # S5A-R1-1: a JSON number in place of the decimal text it reads as
+    presented = chronologies[CONTROL].entries
+    price = presented[index]["decision"]["price"]
+    presented[index]["decision"]["price"] = float(price)
+    with pytest.raises(X.ChronologyRefused, match="holds a float"):
+        X.verify_track_chronology(presented, **kwargs)
+    assert X.verify_track_chronology(chronologies[CONTROL].entries, **kwargs).head_sha256 == chronologies[CONTROL].head_sha256
+
+
+def test_tracks_run_under_different_configurations_are_never_compared(tier1) -> None:
+    """S5A-R1-2: the strategy configuration is a shared exogenous input (V1)."""
+
+    source, chronologies, _, _ = tier1
+    config = A.load_strategy_config()
+    other = dataclasses.replace(config, identity=dataclasses.replace(config.identity, parameter_set_id="synthetic_other_parameters"))
+    assert chronologies[CONTROL].as_record()["strategy_config_sha256"] == M.digest(config)
+    candidate = X.run_track_chronology(role=CANDIDATE, genesis_cutoff=A.CHAIN_GENESIS, last_decision=A.CHAIN_HEAD, inputs=source, config=other)
+    assert candidate.strategy_config_sha256 == M.digest(other) != M.digest(config)
+    assert candidate.entries[-1]["decision"]["shared_inputs_sha256"] == chronologies[CONTROL].entries[-1]["decision"]["shared_inputs_sha256"]
+    evidence = T.build_metric_evidence(control=chronologies[CONTROL], candidate=candidate, stop_source=source, synthetic=True)
+    for metric, record in _records(evidence):
+        assert (record["state"], record["reason_codes"]) == (v1.STATE_NOT_COMPARABLE, [v1.EXOGENOUS_DIVERGENCE_REASON]), metric
+        assert record["universe_path"] == [[ALL, True], [T.universe_chain(metric)[1], False]]
+    assert all(slot["inputs"] is None for slot in evidence["stop_slots"])  # nothing is read for a diverged pair
+
+
+def test_a_track_lacking_its_owners_inputs_is_not_data_valid(graph) -> None:
+    """S5A-R1-3: at tier 1's genesis no component score exists, so no daily metric's slot is data-valid."""
+
+    built, _, _ = graph
+    first = built["tiers"][A.TIER_CHAIN]["metric_evidence"]["daily_slots"][0]["metrics"]
+    for metric in T.DAILY_METRICS:
+        assert first[metric]["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, False]], metric
 
 
 class _AlteredSource:
@@ -419,7 +482,7 @@ def test_each_exclusion_takes_v1s_state_reason_and_universe(tier2) -> None:
     incomplete = copy.deepcopy(control)
     incomplete["decision"]["regime"]["complete"] = False
     regime = T._daily_slot(incomplete, candidate)[v1.REGIME_METRIC]
-    assert regime["reason_codes"] == ["CONTROL_TRACK_NOT_EVALUABLE"] and regime["universe_path"][-1] == [v1.UNIVERSE_REGIME_EVALUABLE, False]
+    assert regime["reason_codes"] == ["CONTROL_TRACK_NOT_EVALUABLE"] and regime["universe_path"] == [[ALL, True], [v1.UNIVERSE_DATA_VALID, False]]
     unresolved = copy.deepcopy(candidate)
     permission = unresolved["decision"]["permission"]
     permission.update(state=M.NOT_COMPARABLE, unresolved=["reference_availability"])

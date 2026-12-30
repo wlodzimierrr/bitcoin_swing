@@ -710,12 +710,12 @@ class AcceptanceReplay:
 def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
     """Rebuild each tier's source from its frozen definition, recompute both tracks, the metric
     evidence and the chain evidence, rebuild the whole graph and compare it with the presented
-    one by canonical text, every field and type included (S5A-2, S5A-3)."""
+    one as presented, every field and JSON type included (S5A-2, S5A-3, S5A-R1-1)."""
 
     try:
-        offered = T.canonical_record(dict(presented), "acceptance graph")
-    except (T.MetricRefused, TypeError, ValueError) as exc:
-        raise AcceptanceRefused("the presented acceptance graph is not a canonical JSON record") from exc
+        offered = X.strict_json(presented, "acceptance graph")
+    except X.ChronologyRefused as exc:
+        raise AcceptanceRefused(f"the presented acceptance graph is not a canonical JSON record: {exc}") from exc
     body = {key: value for key, value in offered.items() if key != DIGEST_FIELD}
     if offered.get(DIGEST_FIELD) != M.digest(body):
         raise AcceptanceRefused("the presented acceptance graph does not reproduce its digest")
@@ -729,14 +729,15 @@ def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
     for tier in TIERS:  # tier 1 first: it is the cheaper to recompute
         chronologies, evidence, chain = _run_tier(tier, _tier_source(tier))
         tiers[tier] = _tier_record(tier, chronologies, evidence, chain)
-        found = T.first_difference(tiers[tier], offered["tiers"][tier])
-        if found is not None or M.canonical_json(tiers[tier]) != M.canonical_json(offered["tiers"][tier]):
+        found = X.first_difference(tiers[tier], offered["tiers"][tier])
+        if found is not None:
             raise AcceptanceRefused(f"the {tier} record differs from the recomputation at {found}")
         replayed[tier] = {"chronology_heads": {role: chronologies[role].head_sha256 for role in (CONTROL, CANDIDATE)},
                           "metric_evidence_sha256": evidence[DIGEST_FIELD], "replayed_and_agreed": True}
     expected = _graph(tiers)
-    if M.canonical_json(expected) != M.canonical_json(offered):
-        raise AcceptanceRefused(f"the presented acceptance graph differs from the recomputation at {T.first_difference(expected, offered)}")
+    found = X.first_difference(expected, offered)
+    if found is not None:
+        raise AcceptanceRefused(f"the presented acceptance graph differs from the recomputation at {found}")
     record = M.sealed({"graph_sha256": expected[DIGEST_FIELD], "schema_version": ACCEPTANCE_VERSION + "_REPLAY", "tiers": replayed})
     return AcceptanceReplay(graph_json=M.canonical_json(expected), record_json=M.canonical_json(record), _mint=_REPLAY_MINT)
 

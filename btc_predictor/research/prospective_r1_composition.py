@@ -1011,6 +1011,8 @@ class _DailyRun:
                 },
                 "shared_inputs_sha256": self.shared.sha256,
                 "sizing": sizing["record"],
+                # the resolved strategy configuration, a shared exogenous input (V1, S5A-R1-2)
+                "strategy_config_sha256": digest(self.config),
                 "track_inputs_sha256": self.track.sha256,
             }
         )
@@ -3554,7 +3556,7 @@ CALL_SITES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ('_ManagementRun.run', ()),
     ('_DailyRun._entry_envelope', (('permission', 'permission'), ('components', 'components'), ('geometry', 'geometry'), ('selection', 'selection'), ('conviction', 'conviction'), ('bucket', 'bucket'))),
     ('ArmedEntry', (('source_id', 'intent.source_id'), ('decision_time', 'self.t'), ('entry_regime', "regime['classification'] if regime['complete'] else None"), ('risk_budget', "sizing['budget']"), ('position_size', "sizing['size']"))),
-    ('sealed', (('payload', "{'components': components, 'composition_version': COMPOSITION_VERSION, 'causes': {key: list(value) for key, value in sorted(self.causes.items())}, 'data_quality': self.quality_record, 'decision_bar': self.track.decision_bar.as_record(), 'decision_time': self.t, 'entry_action': {'bucket': bucket.action, 'complete': bucket.complete, 'score': conviction.score}, 'envelope': envelope, 'features': self.features, 'flags': flags, 'gates': gates['record'], 'geometry': geometry['record'], 'guard_refusals': self.guard_refusals, 'intent': intent.as_record() if intent is not None else None, 'management': management['record'] if management is not None else None, 'owner_results': {label: _summary(result) for label, result in sorted(self.results.items())}, 'pending_add': pending_add.intent.as_record() if pending_add is not None else None, 'permission': permission, 'pre_slot_state_sha256': self.state.as_record()[DIGEST_FIELD], 'price': self.price, 'regime': regime, 'role': self.role, 'schema_version': DECISION_RECORD_VERSION, 'selection': selection['record'], 'setups': {setup: {'evaluable': detector_evaluable(result, ratio_resolved=self.ratio_resolved[setup]), 'ratio_resolved_without_value': self.ratio_resolved[setup], 'missing_inputs': list(detector_missing_inputs(result)), 'record': result.as_record(), 'state': detector_state(result)} for setup, result in setups.items()}, 'shared_inputs_sha256': self.shared.sha256, 'sizing': sizing['record'], 'track_inputs_sha256': self.track.sha256}"),)),
+    ('sealed', (('payload', "{'components': components, 'composition_version': COMPOSITION_VERSION, 'causes': {key: list(value) for key, value in sorted(self.causes.items())}, 'data_quality': self.quality_record, 'decision_bar': self.track.decision_bar.as_record(), 'decision_time': self.t, 'entry_action': {'bucket': bucket.action, 'complete': bucket.complete, 'score': conviction.score}, 'envelope': envelope, 'features': self.features, 'flags': flags, 'gates': gates['record'], 'geometry': geometry['record'], 'guard_refusals': self.guard_refusals, 'intent': intent.as_record() if intent is not None else None, 'management': management['record'] if management is not None else None, 'owner_results': {label: _summary(result) for label, result in sorted(self.results.items())}, 'pending_add': pending_add.intent.as_record() if pending_add is not None else None, 'permission': permission, 'pre_slot_state_sha256': self.state.as_record()[DIGEST_FIELD], 'price': self.price, 'regime': regime, 'role': self.role, 'schema_version': DECISION_RECORD_VERSION, 'selection': selection['record'], 'setups': {setup: {'evaluable': detector_evaluable(result, ratio_resolved=self.ratio_resolved[setup]), 'ratio_resolved_without_value': self.ratio_resolved[setup], 'missing_inputs': list(detector_missing_inputs(result)), 'record': result.as_record(), 'state': detector_state(result)} for setup, result in setups.items()}, 'shared_inputs_sha256': self.shared.sha256, 'sizing': sizing['record'], 'strategy_config_sha256': digest(self.config), 'track_inputs_sha256': self.track.sha256}"),)),
     ('list', (('#0', 'value'),)),
     ('sorted', (('#0', 'self.causes.items()'),)),
     ('self.causes.items', ()),
@@ -3571,6 +3573,7 @@ CALL_SITES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ('result.as_record', ()),
     ('detector_state', (('result', 'result'),)),
     ('setups.items', ()),
+    ('digest', (('value', 'self.config'),)),
     ('DailyDecision', (('record', 'record'), ('intent', 'intent'), ('pending_add', 'pending_add'), ('capitulation_flag', 'self.capitulation_now'), ('funding_health', 'self.funding_score'), ('oi_health', 'self.growth_score'), ('flow', 'self.flow_result'), ('smoothed_regime', "regime['smoothed_score']"), ('armed', 'armed'), ('trail_inputs', "management.get('trail_inputs') if management is not None else None"))),
     ('management.get', (('#0', "'trail_inputs'"),)),
     ('_day_close', (('decision_time', 'self.t'),)),

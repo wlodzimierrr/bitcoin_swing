@@ -239,6 +239,8 @@ class TrackChronology:
     genesis_cutoff: datetime
     last_decision: datetime
     _entries_json: tuple[str, ...]
+    # the resolved strategy configuration's digest, a shared exogenous input (S5A-R1-2)
+    strategy_config_sha256: str = ""
     _mint: InitVar[object] = None
 
     @D.pinned
@@ -264,6 +266,7 @@ class TrackChronology:
                 "last_decision": self.last_decision,
                 "role": self.role,
                 "schema_version": CHRONOLOGY_VERSION,
+                "strategy_config_sha256": self.strategy_config_sha256,
                 "track": self.track,
             }
         )
@@ -463,7 +466,8 @@ def run_track_chronology(
     if stray:
         raise ChronologyRefused("an engine event fell outside every scheduled slot")  # pragma: no cover - by construction
     return TrackChronology(
-        TRACK_BY_ROLE[role], role, M._utc(genesis_cutoff, "genesis"), M._utc(last_decision, "last decision"), tuple(entries), _mint=_MINT
+        TRACK_BY_ROLE[role], role, M._utc(genesis_cutoff, "genesis"), M._utc(last_decision, "last decision"), tuple(entries),
+        M.digest(config), _mint=_MINT,
     )
 
 
@@ -475,6 +479,56 @@ def _daily_slot_id(decision_time: datetime) -> str:
     day_start = decision_time - _v1.DECISION_DELAY - timedelta(days=1)
     (slot,) = _v1.scheduled_decision_slots(day_start, day_start, cadence=_v1.STRATEGY_DAILY_CADENCE)
     return slot["slot_id"]
+
+
+@D.pinned
+def strict_json(value: Any, what: str) -> Any:
+    """A presented record as JSON values of their exact types, copied: objects with text keys,
+    arrays, text, integers, booleans and null. A float, a Decimal, a tuple or any other value
+    refuses, since no canonical record holds one, so a value standing in for another type never
+    reaches a comparison (S5A-3, S5A-R1-1)."""
+
+    def walk(item: Any, depth: int) -> Any:
+        if depth > 256:
+            raise ChronologyRefused(f"the presented {what} nests too deeply")
+        kind = type(item)
+        if kind is dict:
+            if any(type(key) is not str for key in item):
+                raise ChronologyRefused(f"the presented {what} holds a key that is not text")
+            return {key: walk(value, depth + 1) for key, value in item.items()}
+        if kind is list:
+            return [walk(value, depth + 1) for value in item]
+        if item is None or kind is str or kind is int or kind is bool:
+            return item
+        raise ChronologyRefused(f"the presented {what} holds a {kind.__name__}, which no canonical record holds")
+
+    return walk(value, 0)
+
+
+@D.pinned
+def first_difference(mine: Any, theirs: Any, path: str = "") -> str | None:
+    """The first path at which two JSON values differ, their types included (``True`` is not ``1``,
+    nor ``"0.1"`` ``0.1``), or ``None``."""
+
+    if type(mine) is not type(theirs):
+        return path or "/"
+    if type(mine) is dict:
+        for key in sorted(set(mine) | set(theirs)):
+            if key not in mine or key not in theirs:
+                return f"{path}/{key}"
+            found = first_difference(mine[key], theirs[key], f"{path}/{key}")
+            if found is not None:
+                return found
+        return None
+    if type(mine) is list:
+        if len(mine) != len(theirs):
+            return f"{path}[len]"
+        for index, (a, b) in enumerate(zip(mine, theirs)):
+            found = first_difference(a, b, f"{path}[{index}]")
+            if found is not None:
+                return found
+        return None
+    return None if mine == theirs else (path or "/")
 
 
 @D.pinned
@@ -499,12 +553,12 @@ def verify_track_chronology(
         config=config,
     )
     entries = recomputed.entries
-    offered = [json.loads(M.canonical_json(item)) for item in presented]
+    offered = [strict_json(item, "chronology entry") for item in presented]
     if len(offered) != len(entries):
         raise ChronologyRefused("the presented chronology does not cover every scheduled slot")
     for index, (mine, theirs) in enumerate(zip(entries, offered)):
-        # by canonical text, so a field of another type differs (True is not 1, S5A-3)
-        if M.canonical_json(mine) != M.canonical_json(theirs):
+        # as presented, types included: True is not 1, nor "0.0001" 0.0001 (S5A-3, S5A-R1-1)
+        if first_difference(mine, theirs) is not None:
             raise ChronologyRefused(f"the presented chronology differs from the recomputation at slot {index} ({mine['decision_time']})")
     return recomputed
 

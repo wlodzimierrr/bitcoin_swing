@@ -23,14 +23,19 @@ elements count), Q20, Q25 and Q41 (``SETUP_DETECTOR_EVALUABLE_V1``), Q57, Q58 an
   A slot fully evaluated but left out by a universe's own predicate (an hour with no event of
   the metric's class; a sizing slot where the tracks do not both permit an entry) is
   ``EVALUATED`` and outside the universe.
-- **The pair.** A daily slot whose two decision records do not bind one shared-input digest is
-  ``NOT_COMPARABLE`` with V1's ``EXOGENOUS_INPUT_DIVERGED`` (``SHARED_EXOGENOUS_INPUT_RULE``,
-  S5A-4).
+- **The pair.** A daily slot whose two decision records do not bind one shared-input digest and
+  one strategy configuration is ``NOT_COMPARABLE`` with V1's ``EXOGENOUS_INPUT_DIVERGED``
+  (``SHARED_EXOGENOUS_INPUT_RULE``, S5A-4, S5A-R1-2); so is every hourly slot of two tracks run
+  under different configurations.
+- **Data validity** applies V1's definition to each metric's consuming owner: its required
+  inputs present on both tracks. An incomplete owner result fails ``DATA_VALID_DECISION_TIMES``
+  (S5A-R1-3).
 - **Membership** reads each track's own evaluability only, never whether the two tracks agree.
 - **Aggregation** is V1's own: ``aggregate_stage_b_metric`` for the seven rates and
   ``risk_size_p95`` for risk size. A real aggregate refuses before V1's lifecycle permits one.
 - **Replay** recomputes the evidence from the chronologies and the stop source and compares
-  the presented evidence by its canonical text, so a field of another type differs (S5A-3).
+  the presented evidence as presented: it must hold JSON values of their exact types only, and
+  a field of another type differs (S5A-3, S5A-R1-1).
 """
 
 from __future__ import annotations
@@ -286,21 +291,31 @@ def _daily_slot(control_entry: Mapping[str, Any], candidate_entry: Mapping[str, 
         # DATA_VALID needs each consuming owner's required inputs, the decision bar first
         evidence = {"decided": {role: records[role] is not None for role in ROLES}}
         return {metric: _outcome(metric, base, reasons=unavailable, member=False, evidence=evidence) for metric in DAILY_METRICS}
-    shared = {role: records[role]["shared_inputs_sha256"] for role in ROLES}
+    shared = {
+        role: {"shared_inputs_sha256": records[role]["shared_inputs_sha256"],
+               "strategy_config_sha256": records[role]["strategy_config_sha256"]}
+        for role in ROLES
+    }
     if shared[CONTROL] != shared[CANDIDATE]:
-        # V1's SHARED_EXOGENOUS_INPUT_RULE: never compared, recorded NOT_COMPARABLE (S5A-4)
-        evidence = {"shared_inputs_sha256": shared}
-        return {metric: _outcome(metric, base, reasons=[_v1.EXOGENOUS_DIVERGENCE_REASON], member=False, evidence=evidence)
+        # V1's SHARED_EXOGENOUS_INPUT_RULE, the strategy configuration among them: never
+        # compared, recorded NOT_COMPARABLE (S5A-4, S5A-R1-2)
+        return {metric: _outcome(metric, base, reasons=[_v1.EXOGENOUS_DIVERGENCE_REASON], member=False, evidence=shared)
                 for metric in DAILY_METRICS}
+    if any(type(records[role]["data_quality"]["data_quality_fail"]) is not bool for role in ROLES):
+        raise MetricRefused("a decision record resolves its hard data-quality state")
     valid = [ALL_SCHEDULED, DATA_VALID]
     out: dict[str, dict[str, Any]] = {}
 
     def compared(metric: str, view) -> tuple[bool, dict[str, Any]]:
+        """DATA_VALID applies V1's definition to the metric's consuming owner (S5A-R1-3): its
+        required inputs present on both tracks. A track whose owner result is incomplete
+        lacks one, so the slot fails DATA_VALID, naming that track not evaluable."""
+
         facts = {role: view(records[role]) for role in ROLES}
         evidence = {role: facts[role][1] for role in ROLES}
         failing = [_track_not_evaluable(role) for role in ROLES if not facts[role][0]]
         if failing:
-            out[metric] = _outcome(metric, valid, reasons=failing, member=False, evidence=evidence)
+            out[metric] = _outcome(metric, base, reasons=failing, member=False, evidence=evidence)
             return False, evidence
         return True, evidence
 
@@ -326,11 +341,11 @@ def _daily_slot(control_entry: Mapping[str, Any], candidate_entry: Mapping[str, 
     permissions = {role: _permission(records[role]) for role in ROLES}
     evidence = {"permission": permissions}
     eligibility_reasons: list[str] = []
+    # the eligibility owner's inputs include the four detectors' and its own: one missing fails DATA_VALID
+    eligibility_passed = base
     if not setup_ok:
-        eligibility_passed = valid
         eligibility_reasons = setup_failing
     else:
-        eligibility_passed = [*valid, SETUP_EVALUABLE]
         missing = sorted({_reference_unavailable(role) for p in permissions.values()
                           if "reference_availability" in p["unresolved"] for role in p["missing_references"]})
         unresolved = [_track_not_evaluable(role) for role in ROLES if permissions[role]["state"] == M.NOT_COMPARABLE]
@@ -427,10 +442,16 @@ def _stop_slot(
     candidate_state: Mapping[str, Any],
     divergence: datetime | None,
     source: StopSource,
+    configurations: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any] | None, X.StopInputs | None, dict[str, dict[str, Any]]]:
     """The three stop metrics at one hourly slot, anchored to the control track's stop in force."""
 
     base = [ALL_SCHEDULED]
+    if configurations is not None and configurations[CONTROL] != configurations[CANDIDATE]:
+        # V1's SHARED_EXOGENOUS_INPUT_RULE: two tracks run under different strategy
+        # configurations are never compared (S5A-R1-2); nothing is read
+        return None, None, {metric: _outcome(metric, base, reasons=[_v1.EXOGENOUS_DIVERGENCE_REASON], member=False,
+                                             evidence={"strategy_config_sha256": dict(configurations)}) for metric in STOP_METRICS}
     open_quantity = Decimal(str(control_stop["open_quantity"]))
     state_evidence = {"control_state_sha256": control_stop["state_sha256"]}
     if open_quantity <= 0 or control_stop["stop_price"] is None:
@@ -602,6 +623,11 @@ def build_metric_evidence(
                 "metrics": _daily_slot(control_entry, candidate_entry),
             }
         )
+    configurations = {CONTROL: control.strategy_config_sha256, CANDIDATE: candidate.strategy_config_sha256}
+    for chronology, entries in ((control, control_entries), (candidate, candidate_entries)):
+        if any(entry["decision"] is not None and entry["decision"]["strategy_config_sha256"] != chronology.strategy_config_sha256
+               for entry in entries):
+            raise MetricRefused("a decision record binds its chronology's strategy configuration")
     control_states = X.states_at_slot_opens(control)
     candidate_states = X.states_at_slot_opens(candidate)
     divergences = _first_divergences(control_states, candidate_states)
@@ -609,7 +635,8 @@ def build_metric_evidence(
     for entry, (hour, control_state, control_stop), (_, candidate_state, _), divergence in zip(
         control_entries, control_states, candidate_states, divergences, strict=True
     ):
-        anchor, inputs, metrics = _stop_slot(hour, control_state, control_stop, candidate_state, divergence, stop_source)
+        anchor, inputs, metrics = _stop_slot(hour, control_state, control_stop, candidate_state, divergence, stop_source,
+                                             configurations)
         stop_slots.append(
             {
                 "anchor": anchor,
@@ -640,41 +667,6 @@ def build_metric_evidence(
 
 
 @D.pinned
-def first_difference(mine: Any, theirs: Any, path: str = "") -> str | None:
-    """The first path at which two JSON values differ, types included (``True`` is not ``1``), or ``None``."""
-
-    if type(mine) is not type(theirs):
-        return path or "/"
-    if isinstance(mine, dict):
-        for key in sorted(set(mine) | set(theirs)):
-            if key not in mine or key not in theirs:
-                return f"{path}/{key}"
-            found = first_difference(mine[key], theirs[key], f"{path}/{key}")
-            if found is not None:
-                return found
-        return None
-    if isinstance(mine, list):
-        if len(mine) != len(theirs):
-            return f"{path}[len]"
-        for index, (a, b) in enumerate(zip(mine, theirs)):
-            found = first_difference(a, b, f"{path}[{index}]")
-            if found is not None:
-                return found
-        return None
-    return None if mine == theirs else (path or "/")
-
-
-@D.pinned
-def canonical_record(presented: Any, what: str) -> Any:
-    """A presented record as canonical JSON values, refusing anything without that form."""
-
-    try:
-        return json.loads(M.canonical_json(presented))
-    except (TypeError, ValueError) as exc:
-        raise MetricRefused(f"the presented {what} is not a canonical JSON record") from exc
-
-
-@D.pinned
 def replay_metric_evidence(
     presented: Mapping[str, Any],
     *,
@@ -683,12 +675,17 @@ def replay_metric_evidence(
     stop_source: StopSource,
     synthetic: bool,
 ) -> dict[str, Any]:
-    """Replay: recompute the metric evidence and compare every presented field, by canonical text (F4, S5A-3)."""
+    """Replay: recompute the metric evidence and compare every presented field as presented, its JSON
+    type included (F4, S5A-3, S5A-R1-1)."""
 
     recomputed = build_metric_evidence(control=control, candidate=candidate, stop_source=stop_source, synthetic=synthetic)
-    offered = canonical_record(dict(presented), "metric evidence")
-    if M.canonical_json(offered) != M.canonical_json(recomputed):
-        raise MetricRefused(f"the presented metric evidence differs from the recomputation at {first_difference(recomputed, offered)}")
+    try:
+        offered = X.strict_json(presented, "metric evidence")
+    except X.ChronologyRefused as exc:
+        raise MetricRefused(str(exc)) from exc
+    found = X.first_difference(recomputed, offered)
+    if found is not None:
+        raise MetricRefused(f"the presented metric evidence differs from the recomputation at {found}")
     return recomputed
 
 
@@ -756,8 +753,11 @@ def metric_layer_contract() -> dict[str, Any]:
             "daily_pair_rules": {
                 "reference": "a track whose decision bar was absent at the decision is REFERENCE_UNAVAILABLE for every "
                 "decision metric, with its side named, outside DATA_VALID_DECISION_TIMES",
-                "shared_inputs": "a slot whose two decision records bind different shared-input digests is NOT_COMPARABLE "
-                "with EXOGENOUS_INPUT_DIVERGED, outside DATA_VALID_DECISION_TIMES (V1's SHARED_EXOGENOUS_INPUT_RULE)",
+                "shared_inputs": "a slot whose two decision records bind different shared-input digests or strategy "
+                "configurations is NOT_COMPARABLE with EXOGENOUS_INPUT_DIVERGED, outside DATA_VALID_DECISION_TIMES (V1's "
+                "SHARED_EXOGENOUS_INPUT_RULE); every hourly slot of two tracks under different configurations likewise",
+                "data_valid": "V1's definition applied to the metric's consuming owner: its required inputs present on both "
+                "tracks; a track whose owner result is incomplete fails DATA_VALID_DECISION_TIMES, named not evaluable",
             },
             "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
             "reason_states": dict(sorted(_REASON_STATE.items())),
@@ -768,7 +768,8 @@ def metric_layer_contract() -> dict[str, Any]:
                 "the first universe whose predicate the slot fails",
                 "in_denominator": "in the metric's universe and EVALUATED",
             },
-            "replay": "recompute from the recomputed chronologies and the stop source, then compare by canonical text",
+            "replay": "recompute from the recomputed chronologies and the stop source, then compare the presented record as "
+            "presented, JSON values of their exact types only",
             "schema_version": METRIC_LAYER_VERSION,
             "setup_order": list(SETUP_ORDER),
             "stop_anchor": "the control track's stop in force at the bar's open (stop_in_force), with its installer; no "
