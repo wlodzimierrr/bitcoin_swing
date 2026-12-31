@@ -161,8 +161,13 @@ def main(argv):
             return 0
         P = sys.modules[PARENT]  # verify_environment imported it through the guard, from its bound file
         try:
-            if command[0] == "freeze" and (Path(command[1]).exists() or Path(command[1]).is_symlink()):
-                raise P.CorpusRefused(f"the namespace {command[1]} exists already; a frozen namespace is never overwritten")
+            if command[0] == "freeze":
+                try:  # S5B-R1-6: a path that cannot be examined is a typed refusal too
+                    present = Path(command[1]).exists() or Path(command[1]).is_symlink()
+                except OSError as exc:
+                    raise P.CorpusRefused(f"the namespace {command[1]} cannot be examined: {type(exc).__name__}: {exc}") from exc
+                if present:
+                    raise P.CorpusRefused(f"the namespace {command[1]} exists already; a frozen namespace is never overwritten")
             if command[0] == "restore":
                 corpus = P.restore_corpus(Path(command[1]))
                 D.recheck_environment()  # after replay

@@ -911,7 +911,11 @@ def write_corpus(corpus: Corpus, output_dir: Path) -> str:
     if type(corpus) is not Corpus:
         raise CorpusRefused("only a built corpus is written")
     target = Path(output_dir)
-    if target.exists() or target.is_symlink():
+    try:  # S5B-R1-6: the existence check's own filesystem error is typed too
+        present = target.exists() or target.is_symlink()
+    except OSError as exc:
+        raise CorpusRefused(f"the namespace {target} cannot be examined: {type(exc).__name__}: {exc}") from exc
+    if present:
         raise CorpusRefused(f"the namespace {target} exists already; a frozen namespace is never overwritten")
     try:
         target.mkdir()

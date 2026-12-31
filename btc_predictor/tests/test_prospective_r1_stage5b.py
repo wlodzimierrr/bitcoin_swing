@@ -503,6 +503,15 @@ def test_the_writer_refuses_any_existing_path(built, tmp_path: Path) -> None:
             P.write_corpus(corpus, tmp_path / name)
     with pytest.raises(P.CorpusRefused, match="only a built corpus"):
         P.write_corpus(dict(corpus.files), tmp_path / "new")
+    # S5B-R1-6: a destination that cannot even be examined refuses typed
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    shut.chmod(0)
+    try:
+        with pytest.raises(P.CorpusRefused, match="cannot be examined: PermissionError"):
+            P.write_corpus(corpus, shut / "inside" / "namespace")
+    finally:
+        shut.chmod(0o755)
 
 
 def test_the_restore_refuses_any_file_set_but_the_expected_one(built, tmp_path: Path) -> None:
@@ -656,6 +665,19 @@ def test_a_malformed_command_is_a_typed_refusal_of_the_launched_process(tmp_path
         code, out = _launch(*command, cwd=ROOT)
         assert code == 2 and out["refused"] == D.LAUNCH_REQUIRED and "exactly its arguments" in out["detail"], (command, out)
     assert not any(tmp_path.iterdir())
+
+
+def test_a_freeze_destination_that_cannot_be_examined_refuses_typed(tmp_path: Path) -> None:
+    """S5B-R1-6: the launched freeze's preflight converts a filesystem error, before any build."""
+
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    shut.chmod(0)
+    try:
+        code, out = _launch("freeze", str(shut / "inside" / "namespace"), cwd=ROOT)
+    finally:
+        shut.chmod(0o755)
+    assert code == 2 and out["refused"] == "CORPUS_REFUSED" and "cannot be examined: PermissionError" in out["detail"], out
 
 
 def test_the_etf_lookback_moved_refuses_the_launched_build(tmp_path: Path) -> None:
