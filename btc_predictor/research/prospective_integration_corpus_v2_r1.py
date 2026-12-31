@@ -407,10 +407,12 @@ def _indented(payload: Mapping[str, Any]) -> str:
 def _closure_binding() -> dict[str, Any]:
     """The scientific closure: every bound file against the baseline under the reviewed drift table and
     each R1 module's own file, as verified now; the runtime's frozen fields, as verified now; and the
-    closure's values digests as the launch verifies them, before any owner runs (Q54, Q56). They are
-    not recomputed here: running the owners memoizes SQLAlchemy's own private state on the bound
-    tables (``recheck_environment``)."""
+    closure's values digests as this process's launch verified them, before any owner ran (Q54, Q56).
+    They are not recomputed here: running the owners memoizes SQLAlchemy's own private state on the
+    bound tables (``recheck_environment``). Outside a verified launch the binding refuses, with the
+    drift refusal itself, which nothing converts (S5B-4)."""
 
+    values = D.verified_values()
     drift = D.drift_manifest()
     runtime = D.verify_runtime()
     return M.sealed(
@@ -422,7 +424,7 @@ def _closure_binding() -> dict[str, Any]:
             # the runtime's machine-independent fields only: those the frozen runtime defines
             "runtime": {field: runtime[field] for field in sorted(D.FROZEN_RUNTIME)},
             "schema_version": CLOSURE_BINDING_VERSION,
-            "values_sha256_verified_at_launch": dict(sorted(D.VALUES_SHA256.items())),
+            "values_sha256_verified_at_launch": dict(sorted(values.items())),
         }
     )
 

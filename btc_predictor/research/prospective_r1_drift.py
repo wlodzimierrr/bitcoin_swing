@@ -3222,7 +3222,27 @@ def verify_environment() -> dict[str, Any]:
     check_process(verified=verified, root=root)
     check_guard(verified)
     manifest = {"drift": drift, "runtime": runtime, "schema_version": MANIFEST_VERSION, "values": values}
+    global _VERIFIED_VALUES
+    _VERIFIED_VALUES = tuple(sorted(values.items()))  # S5B-4: only once every check above has passed
     return {**manifest, "manifest_sha256": _sha256(_canonical(manifest))}
+
+
+_VERIFIED_VALUES: tuple[tuple[str, str], ...] | None = None  # set by verify_environment alone
+
+
+def verified_values() -> dict[str, str]:
+    """Stage 5b (S5B-4): the closure's values digests as this process's ``verify_environment``
+    verified them, before any owner ran (Q54, Q56). Refuses outside the launched corpus process
+    and before its verification passed, so no other route can state them as verified."""
+
+    check_launch()
+    check_guard()
+    if _VERIFIED_VALUES is None:
+        raise DriftRefused(LAUNCH_REQUIRED, "the environment was not verified in this process; the values are verified at launch")
+    values = dict(_VERIFIED_VALUES)
+    if values != VALUES_SHA256:
+        raise DriftRefused(VALUES_CHANGED, "the values this process verified are not the frozen digests")
+    return values
 
 
 def recheck_environment() -> None:

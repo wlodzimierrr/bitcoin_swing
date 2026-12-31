@@ -26,6 +26,17 @@ from btc_predictor.research import us_equity_market_closures_v2 as t2
 ROOT = D.package_root()
 LAUNCHER = ROOT / "btc_predictor/research/prospective_r1_launch.py"
 T2_NAMESPACE = "prospective_evidence/us_equity_market_closure_table_v2"
+VERIFIED_VALUES = D.verified_values  # the launch's own, before this module's stand-in
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _values_as_a_launch_verifies_them():
+    """No launch verifies this process, so in it the frozen digests stand in for the values a verified
+    launch states; the launched tests run the real verification, and a test below the refusal (S5B-4)."""
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(D, "verified_values", lambda: dict(D.VALUES_SHA256))
+        yield
 
 
 @pytest.fixture(scope="module")
@@ -137,6 +148,30 @@ def test_the_closure_binding_is_the_verified_tree_and_no_machine_path(built) -> 
     assert binding["values_sha256_verified_at_launch"] == dict(sorted(D.VALUES_SHA256.items()))
     for filename, text in corpus.files:
         assert str(Path.home()) not in text and "/home/" not in text and text.isascii(), filename
+
+
+def test_the_values_are_stated_only_as_a_verified_launch_verified_them(monkeypatch) -> None:
+    """S5B-4: outside the launched corpus process, or before its verification passed, the binding refuses."""
+
+    monkeypatch.setattr(D, "verified_values", VERIFIED_VALUES)
+    with pytest.raises(D.DriftRefused) as info:
+        P._closure_binding()
+    assert info.value.reason == D.LAUNCH_REQUIRED
+    # past the launch checks, only a passed verify_environment's own values are stated
+    monkeypatch.setattr(D, "check_launch", lambda root=None: None)
+    monkeypatch.setattr(D, "check_guard", lambda verified=None: None)
+    monkeypatch.setattr(D, "_VERIFIED_VALUES", None)
+    with pytest.raises(D.DriftRefused, match="not verified in this process") as info:
+        D.verified_values()
+    assert info.value.reason == D.LAUNCH_REQUIRED
+    changed = dict(D.VALUES_SHA256)
+    changed[sorted(changed)[0]] = "0" * 64
+    monkeypatch.setattr(D, "_VERIFIED_VALUES", tuple(sorted(changed.items())))
+    with pytest.raises(D.DriftRefused) as info:
+        D.verified_values()
+    assert info.value.reason == D.VALUES_CHANGED
+    monkeypatch.setattr(D, "_VERIFIED_VALUES", tuple(sorted(D.VALUES_SHA256.items())))
+    assert P._closure_binding()["values_sha256_verified_at_launch"] == dict(sorted(D.VALUES_SHA256.items()))
 
 
 def test_the_graph_is_persisted_whole_in_its_canonical_compact_form(built) -> None:
