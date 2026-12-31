@@ -2285,10 +2285,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     traversal and the stop reads whole. Each fix undone fails its own test
     case. Tests: stage 5b 25, 5a 34, 4b 181, regression 506. Re-review 3
     (2026-12-31) **PASSED**, no findings: stage 5b's focused review is
-    complete. **Next:** the freeze of
-    `prospective_evidence/prospective_integration_corpus_v2_r1/`, the
-    corpus hash recorded, then the exact-hash xHigh review of the frozen
-    whole. Collection remains NOT AUTHORIZED.
+    complete. **Frozen** (2026-12-31, `4d27ee5`): the launched freeze
+    wrote `prospective_evidence/prospective_integration_corpus_v2_r1/`, 21
+    files, corpus hash `2b2d0a22...0650c7b9`; a fresh process elsewhere
+    restores it, and a test restores the committed namespace. Status
+    NOT_CERTIFIED. **Next:** full suite 29, then the exact-hash xHigh
+    review of the frozen whole (POSTP1-002V2R1). Collection remains NOT
+    AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
