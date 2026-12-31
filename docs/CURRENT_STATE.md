@@ -2283,9 +2283,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     tied field by field, each event kind's own identity (a trailing stop's
     structure) and the absent-bar marking, the divergence from the
     traversal and the stop reads whole. Each fix undone fails its own test
-    case. Tests: stage 5b 25, 5a 34, 4b 181, regression 506. **Next:**
-    re-review 3; then the freeze and the exact-hash xHigh review of the
-    frozen whole.
+    case. Tests: stage 5b 25, 5a 34, 4b 181, regression 506. Re-review 3
+    (2026-12-31) **PASSED**, no findings: stage 5b's focused review is
+    complete. **Next:** the freeze of
+    `prospective_evidence/prospective_integration_corpus_v2_r1/`, the
+    corpus hash recorded, then the exact-hash xHigh review of the frozen
+    whole. Collection remains NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
