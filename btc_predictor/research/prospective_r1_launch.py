@@ -77,7 +77,7 @@ PIN_RECORD = None
 
 
 class LaunchRefused(RuntimeError):
-    """The pin came after a first-party import, or the command is unknown."""
+    """The pin came after a first-party import."""
 
 
 def _first_party_loaded():
@@ -149,7 +149,10 @@ def main(argv):
 
     command = list(argv)
     if not command or command[0] not in COMMANDS or len(command) != 1 + COMMANDS[command[0]]:
-        raise LaunchRefused(f"unknown command {command}")
+        # S5B-5: typed, as every other refusal of the launch is
+        detail = f"the command is one of {sorted(COMMANDS)} with exactly its arguments, not {command}"
+        print(json.dumps({"detail": detail, "refused": D.LAUNCH_REQUIRED}, sort_keys=True))
+        return EXIT_REFUSED
     try:
         D.install_import_guard()  # every later import is admitted only from a bound file (N7: inside the handler)
         manifest = D.verify_environment()

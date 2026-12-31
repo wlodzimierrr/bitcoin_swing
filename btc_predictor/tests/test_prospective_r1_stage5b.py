@@ -258,6 +258,15 @@ def test_the_restore_refuses_any_file_set_but_the_expected_one(built, tmp_path: 
         P.restore_corpus(target)
     with pytest.raises(P.CorpusRefused, match="not a namespace directory"):
         P.restore_corpus(tmp_path / "missing")
+    # a file that cannot be read is a typed refusal, never an untyped error (S5B-5)
+    moved.unlink()
+    (tmp_path / "aside.json").rename(moved)
+    moved.chmod(0)
+    try:
+        with pytest.raises(P.CorpusRefused, match="cannot be read: PermissionError"):
+            P.restore_corpus(target)
+    finally:
+        moved.chmod(0o644)
 
 
 def test_a_tampered_child_or_parent_refuses_before_any_replay(built, tmp_path: Path, monkeypatch) -> None:
@@ -348,6 +357,15 @@ def test_the_launch_grammar_admits_each_command_with_exactly_its_arguments() -> 
     commands = next(node.value for node in ast.parse(LAUNCHER.read_text()).body
                     if isinstance(node, ast.Assign) and [target.id for target in node.targets] == ["COMMANDS"])
     assert ast.literal_eval(commands) == D.LAUNCH_COMMANDS
+
+
+def test_a_malformed_command_is_a_typed_refusal_of_the_launched_process(tmp_path: Path) -> None:
+    """S5B-5: the launched process itself, not only its grammar, refuses with exit 2 and the JSON refusal."""
+
+    for command in (["freeze"], ["restore"], ["verify", str(tmp_path)], ["publish"], []):
+        code, out = _launch(*command, cwd=ROOT)
+        assert code == 2 and out["refused"] == D.LAUNCH_REQUIRED and "exactly its arguments" in out["detail"], (command, out)
+    assert not any(tmp_path.iterdir())
 
 
 def test_the_etf_lookback_moved_refuses_the_launched_build(tmp_path: Path) -> None:

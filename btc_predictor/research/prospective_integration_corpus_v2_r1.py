@@ -802,12 +802,15 @@ def restore_corpus(output_dir: Path) -> Corpus:
     that replay; and compare each persisted file byte for byte."""
 
     target = Path(output_dir)
-    if target.is_symlink() or not target.is_dir():
-        raise CorpusRefused(f"{target} is not a namespace directory")
-    entries = sorted(target.iterdir(), key=lambda entry: entry.name)
-    if [entry.name for entry in entries] != list(EXPECTED_FILES) or any(entry.is_symlink() or not entry.is_file() for entry in entries):
-        raise CorpusRefused(f"the namespace holds exactly the files {list(EXPECTED_FILES)}, each a regular file")
-    persisted = {entry.name: entry.read_bytes() for entry in entries}
+    try:  # S5B-5: a filesystem error is a typed refusal too
+        if target.is_symlink() or not target.is_dir():
+            raise CorpusRefused(f"{target} is not a namespace directory")
+        entries = sorted(target.iterdir(), key=lambda entry: entry.name)
+        if [entry.name for entry in entries] != list(EXPECTED_FILES) or any(entry.is_symlink() or not entry.is_file() for entry in entries):
+            raise CorpusRefused(f"the namespace holds exactly the files {list(EXPECTED_FILES)}, each a regular file")
+        persisted = {entry.name: entry.read_bytes() for entry in entries}
+    except OSError as exc:
+        raise CorpusRefused(f"the namespace {target} cannot be read: {type(exc).__name__}: {exc}") from exc
     graph = _check_persisted(persisted)
     try:
         replayed = A.replay_acceptance_graph(graph)
