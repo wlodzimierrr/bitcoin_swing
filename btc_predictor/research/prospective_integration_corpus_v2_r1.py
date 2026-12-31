@@ -1,6 +1,7 @@
 """POSTP1-001V2R1 stage 5b: the parent and entry point of ``PROSPECTIVE_INTEGRATION_CORPUS_V2_R1``.
 
-Design references: the brief's F1-F5 and D1-D4, V2's six acceptance obligations, Q57, Q58 and Q60.
+Design references: the brief's F1-F5 and D1-D4, V2's six acceptance obligations, Q57, Q58, Q60 and,
+after the stage-5b review, Q61-Q63.
 
 The parent binds every child by the digest of its exact canonical payload, from one registry:
 
@@ -11,7 +12,8 @@ The parent binds every child by the digest of its exact canonical payload, from 
 - the acceptance graph (Q57), persisted whole as canonical compact JSON (Q60), its replay record and
   the closure matrix computed from that replay;
 - the semantic diff from V1;
-- the acceptance obligations: V2's six and the eight items F1-F5.
+- the acceptance obligations: V2's six and the eight items F1-F5, each shown by the witnesses the
+  replay checked on the recomputed tracks and sources (Q62, Q63), tied to the graph itself.
 
 Every file is produced as its exact text. The restore check replays the persisted acceptance graph
 itself, regenerates every file from that replay and compares each persisted file byte for byte,
@@ -72,6 +74,10 @@ DIGEST_FIELD = M.DIGEST_FIELD
 CLOSURE_BINDING_VERSION = "PROSPECTIVE_R1_SCIENTIFIC_CLOSURE_BINDING_V1"
 SEMANTIC_DIFF_VERSION = "PROSPECTIVE_R1_SEMANTIC_DIFF_FROM_V1_V1"
 OBLIGATIONS_VERSION = "PROSPECTIVE_R1_ACCEPTANCE_OBLIGATIONS_V1"
+OBLIGATIONS_RULE = (
+    "each obligation's facts are the witnesses the replay checked on the recomputed tracks and sources (Q62), and its "
+    "check ties them to what the persisted graph itself shows; the build refuses when any obligation is not shown"
+)
 
 COLLECTION_AUTHORIZED = False
 COLLECTION_ENTRY_REQUIREMENT = (
@@ -293,6 +299,11 @@ RULINGS: tuple[tuple[str, str, str, tuple[tuple[str, ...], ...]], ...] = (
     ("Q56", BINDING, "Q54 reaches every value that can vary between launches", (("child", "drift_contract", "values_rule"),)),
     ("Q59", COMPLETION, "an unclassifiable stop slot with the quorum met is NOT_EVALUABLE, REQUIRED_INPUT_MISSING",
      (("child", "metric_layer_contract", "unclassifiable_rule"),)),
+    ("Q62", COMPLETION, "the obligations are shown by witnesses checked at replay on the recomputed tracks and sources",
+     (("child", "acceptance_contract", "witness_rule"), ("child", "acceptance_contract", "witness_schema_version"),
+      ("child", "acceptance_contract", "certified_selectors"))),
+    ("Q63", COMPLETION, "tier 1's chain-served records are V2_1's exact persisted history, tied per decision and owner",
+     (("child", "acceptance_contract", "persisted_history_rule"),)),
 )
 # Q61: each change to V1's semantics, with V1's own rule and the comparisons it reaches
 SCOPED_CHANGE_SCOPES: dict[str, dict[str, str]] = {
@@ -321,7 +332,7 @@ PROCESS_RULINGS: tuple[tuple[str, str], ...] = (
     ("Q60", "the acceptance graph is persisted whole, as canonical compact JSON"),
     ("Q61", "Q39 is recorded as a scoped change to V1, with V1's own rule and the comparisons it reaches"),
 )
-RULING_COUNT = 61
+RULING_COUNT = 63
 _RULING_REFERENCE = re.compile(r"\bQ(\d+)\b")
 
 # V2's six acceptance obligations (POSTP1-001V2), carried forward, and the eight items R1 corrects
@@ -435,6 +446,9 @@ def _key_exists(children: Mapping[str, Mapping[str, Any]], place: tuple[str, ...
     return place[0] == "module" and len(place) == 2 and place[1] in D.R1_MODULES
 
 
+_DIFF_PRODUCTS = ("acceptance_obligations", "semantic_diff_v1_to_r1")
+
+
 def _citations(children: Mapping[str, Mapping[str, Any]]) -> dict[str, set[tuple[str, str]]]:
     """Each ruling a bound child cites, in any key or string value at any depth, and the child's
     top-level places citing it (S5B-6)."""
@@ -511,7 +525,8 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     # a material drift entry outside the closure table's own frozen files would move science
     owner_source_changes = sum(1 for item in owner_drift if item["classification"] == D.MATERIAL
                                and item["ticket"] != "POSTP1-001V2A-T2")
-    citations = _citations(children)
+    # the children the diff is over: never its own product, nor the obligations derived from it
+    citations = _citations({name: payload for name, payload in children.items() if name not in _DIFF_PRODUCTS})
     rulings, kinds, seen = [], {kind: [] for kind in RULING_KINDS}, set()
     for ruling, kind, statement, places in RULINGS:
         if kind not in RULING_KINDS or ruling in seen:
@@ -529,12 +544,12 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
         if kind == SCOPED_CHANGE:
             item.update(SCOPED_CHANGE_SCOPES.get(ruling, {}))
         rulings.append(item)
-    if sorted(SCOPED_CHANGE_SCOPES) != sorted(kinds[SCOPED_CHANGE]):
-        raise CorpusRefused("each scoped change states V1's own rule and the comparisons it reaches (Q61)")
     process = [ruling for ruling, _ in PROCESS_RULINGS]
     accounted = seen | set(process)
     if len(accounted) != len(seen) + len(process) or accounted != {f"Q{number}" for number in range(1, RULING_COUNT + 1)}:
         raise CorpusRefused(f"every owner ruling Q1-Q{RULING_COUNT} is accounted for exactly once")
+    if sorted(SCOPED_CHANGE_SCOPES) != sorted(kinds[SCOPED_CHANGE]):
+        raise CorpusRefused("each scoped change states V1's own rule and the comparisons it reaches (Q61)")
     uncounted = sorted(set(citations) - accounted, key=lambda name: int(name[1:]))
     if uncounted:
         raise CorpusRefused(f"a bound child cites rulings the semantic diff does not account for: {uncounted}")
@@ -574,81 +589,137 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     )
 
 
-def _obligations(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """Each obligation with the bound children showing it and the fact computed from them."""
+def _graph_counts(tier: Mapping[str, Any]) -> dict[str, Any]:
+    """What a tier of the persisted graph itself shows, to tie each witness to the graph it was
+    computed from."""
 
+    evidence = tier["metric_evidence"]
+    stops = evidence["stop_slots"]
+    return {
+        "classified_stop_slots": sum(1 for slot in stops if slot["anchor"] is not None and slot["anchor"]["classification"] is not None),
+        "daily_slots": len(evidence["daily_slots"]),
+        "entry_counts": {role: tier["chronologies"][role]["entry_count"] for role in sorted(tier["chronologies"])},
+        "heads": {role: tier["chronologies"][role]["head_sha256"] for role in sorted(tier["chronologies"])},
+        "sizing_opportunities": sum(1 for slot in evidence["daily_slots"]
+                                    if slot["metrics"][_v1.RISK_SIZE_METRIC]["in_denominator"] is True),
+        "stop_active_members": sum(1 for slot in stops
+                                   if all(record["universe_path"][1] == [T.STOP_ACTIVE, True] for record in slot["metrics"].values())),
+        "stop_slots": len(stops),
+    }
+
+
+def _obligations(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Each obligation with the bound children showing it, the facts the replay's witnesses computed
+    on the recomputed tracks and sources (Q62, Q63), and its check. Each check also ties the witness
+    to what the persisted graph itself shows, so a witness record of another graph refuses."""
+
+    try:
+        return _obligation_record(children)
+    except (KeyError, TypeError, IndexError) as exc:
+        raise CorpusRefused(f"the replay record holds no complete obligation witnesses: {type(exc).__name__}: {exc}") from exc
+
+
+def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     matrix, record = children["metric_replay_closure_matrix"], children["acceptance_replay_record"]
     graph, diff = children[GRAPH_CHILD], children["semantic_diff_v1_to_r1"]
+    contract = children["acceptance_contract"]
     rows = matrix["rows"]
     chain, evaluable = A.TIER_CHAIN, A.TIER_EVALUABLE
     daily = [metric for metric in _v1.TARGET_METRICS if rows[metric]["cadence"] == "STRATEGY_DAILY"]
-    hourly = [metric for metric in _v1.TARGET_METRICS if rows[metric]["cadence"] == "STOP_HOURLY"]
     agreed = all(record["tiers"][tier]["replayed_and_agreed"] is True for tier in A.TIERS)
+    witness = {tier: record["tiers"][tier]["obligation_witnesses"] for tier in A.TIERS}
+    shown = {tier: _graph_counts(graph["tiers"][tier]) for tier in A.TIERS}
+    if record["graph_sha256"] != graph[DIGEST_FIELD] or any(witness[tier]["schema_version"] != A.WITNESS_VERSION for tier in A.TIERS):
+        raise CorpusRefused("the obligation witnesses are not this graph's replay's")
+    history, census = witness[chain]["history"], witness[chain]["census"]
+    stage4 = graph["tiers"][chain]["chain_evidence"]["stage4_records"]
+    outcomes = census["key_outcomes"]
     ledger, calendar = children["ledger_contract"], children["calendar_contract"]
     genesis = ledger["genesis"]["entry"]["payload"]["definition_sha256"]
     facts = {
-        "V2_1": {"tier_1_daily_slots_excluded": {metric: rows[metric]["tiers"][chain]["excluded_slots"] for metric in daily},
-                 "tracks_recomputed_from_genesis_and_replayed": agreed},
-        "V2_2": {"tier_1_stage4_records": len(graph["tiers"][chain]["chain_evidence"]["stage4_records"]),
-                 "tier_1_exclusions_by_state_and_reason": {metric: rows[metric]["tiers"][chain]["excluded_by_state_and_reason"]
-                                                           for metric in daily}},
-        "V2_3": {"chronology_heads": {tier: record["tiers"][tier]["chronology_heads"] for tier in A.TIERS},
-                 "replayed_and_agreed": agreed},
-        "V2_4": {"tier_2_stop_slots": {metric: rows[metric]["tiers"][evaluable]["slot_count"] for metric in hourly},
-                 "tier_2_stop_slots_included": {metric: rows[metric]["tiers"][evaluable]["included_slots"] for metric in hourly}},
+        "V2_1": {"persisted_history": history, "tier_1_daily_decisions": shown[chain]["daily_slots"],
+                 "tier_1_daily_slots_excluded": {metric: rows[metric]["tiers"][chain]["excluded_slots"] for metric in daily},
+                 "tier_1_stage4_records": len(stage4)},
+        "V2_2": {"census": {key: census[key] for key in ("accounted_attempts", "admitted_attempts", "censuses", "key_outcomes",
+                                                         "scope_keys")},
+                 "families": sorted(census["families"])},
+        "V2_3": {"chains": {tier: witness[tier]["chains"] for tier in A.TIERS}, "graph_heads": {tier: shown[tier]["heads"] for tier in A.TIERS}},
+        "V2_4": {"stops": {tier: {key: witness[tier]["stops"][key] for key in ("openings", "stop_active_members", "stop_active_non_members",
+                                                                               "stop_slots")} for tier in A.TIERS},
+                 "graph_stop_active_members": {tier: shown[tier]["stop_active_members"] for tier in A.TIERS}},
         "V2_5": {"replayable_ratio": matrix["replayable_ratio"], "replay_sha256": matrix["replay_sha256"]},
         "V2_6": {"changes": diff["changes"], "scoped_changes": diff["scoped_changes"]},
         "F1": {"calendar_genesis_sha256": calendar["genesis_definition_sha256"], "ledger_genesis_sha256": genesis,
                "t2_definition_sha256": _t2.DEFINITION_SHA256},
-        "F2": {"families": sorted(children["capture_contract"]["identity_fields"]),
-               "liquidation_selection_rule": children["liquidation_contract"]["selection_rule"],
-               "sql_revision_order": children["sql_projection_contract"]["revision_order"]},
-        "F3": {"families_with_usability_predicates": sorted(children["capture_contract"]["usability_predicates"])},
+        "F2": {"families": {family: {key: item[key] for key in ("certified_selectors", "decisions", "selector_decided", "scope_outcomes")}
+                            for family, item in sorted(census["families"].items())}},
+        "F3": {"eligible_keys_rederived": census["eligible_rederived"],
+               "eligible_keys": outcomes.get(C.OUTCOME_ELIGIBLE_USABLE, 0) + outcomes.get(C.OUTCOME_ELIGIBLE_UNUSABLE, 0)},
         "F4a": {"graph_sha256": matrix["graph_sha256"], "replayable_count": matrix["replayable_count"]},
         "F4b": {"tier_2_daily_slots_included": {metric: rows[metric]["tiers"][evaluable]["included_slots"] for metric in daily}},
-        "F4c": {"stop_classifier": children["metric_layer_contract"]["stop_classifier"]},
-        "F4d": {"tier_2_paired_sizing_opportunities":
-                rows["risk_size_p95_relative_difference"]["tiers"][evaluable]["included_slots"]},
+        "F4c": {"classifier": witness[evaluable]["stops"]["classifier"],
+                "reruns_agreed": {tier: witness[tier]["stops"]["classifier_reruns_agreed"] for tier in A.TIERS},
+                "reruns_by_class": {tier: witness[tier]["stops"]["classifier_reruns_by_class"] for tier in A.TIERS}},
+        "F4d": {"opportunities_bound": {tier: witness[tier]["sizing"]["opportunities_bound"] for tier in A.TIERS},
+                "binding": witness[evaluable]["sizing"]["binding"]},
         "F5": {"baseline_commit": diff["baseline_commit"], "owner_source_changes": diff["owner_source_changes"]},
     }
-    shown_by = {
-        "V2_1": [GRAPH_CHILD, "chronology_contract", "metric_replay_closure_matrix"],
-        "V2_2": ["capture_contract", GRAPH_CHILD, "metric_replay_closure_matrix"],
-        "V2_3": ["acceptance_replay_record", "chronology_contract"],
-        "V2_4": ["chronology_contract", "metric_layer_contract", "metric_replay_closure_matrix"],
-        "V2_5": ["acceptance_replay_record", "metric_replay_closure_matrix"],
-        "V2_6": ["scientific_closure_binding", "semantic_diff_v1_to_r1"],
-        "F1": ["calendar_contract", "ledger_contract", "etf_contract"],
-        "F2": ["capture_contract", "liquidation_contract", "sql_projection_contract"],
-        "F3": ["capture_contract"],
-        "F4a": ["acceptance_replay_record", "metric_replay_closure_matrix"],
-        "F4b": ["composition_contract", "metric_layer_contract", "metric_replay_closure_matrix"],
-        "F4c": ["metric_layer_contract", "metric_replay_closure_matrix"],
-        "F4d": ["metric_layer_contract", "metric_replay_closure_matrix"],
-        "F5": ["drift_contract", "scientific_closure_binding", "semantic_diff_v1_to_r1"],
-    }
+    decisions = shown[chain]["daily_slots"]
     met = {
-        "V2_1": agreed and all(count > 0 for count in facts["V2_1"]["tier_1_daily_slots_excluded"].values()),
-        "V2_2": facts["V2_2"]["tier_1_stage4_records"] > 0,
-        "V2_3": agreed,
-        "V2_4": all(count > 0 for count in facts["V2_4"]["tier_2_stop_slots_included"].values()),
+        "V2_1": agreed and decisions > 0 and history["decisions"] == len(stage4) == decisions
+        and history["input_ties"] == 2 * decisions and history["family_ties"] == 4 * history["input_ties"]
+        and history["owner_results_typed"] > 0 and history["owner_results_incomplete"] > 0
+        and all(count > 0 for count in facts["V2_1"]["tier_1_daily_slots_excluded"].values()),
+        "V2_2": agreed and sorted(census["families"]) == list(C.FAMILIES) and census["censuses"] == len(C.FAMILIES) * decisions
+        and census["admitted_attempts"] == census["accounted_attempts"] > 0 and sum(outcomes.values()) == census["scope_keys"]
+        and all(outcomes.get(name, 0) > 0 for name in (C.OUTCOME_ELIGIBLE_USABLE, C.OUTCOME_ADVERSE, C.OUTCOME_FAILED, C.OUTCOME_UNATTEMPTED)),
+        "V2_3": agreed and all(
+            witness[tier]["chains"][role]["entries"] == witness[tier]["chains"][role]["links_verified"] == shown[tier]["entry_counts"][role]
+            and witness[tier]["chains"][role]["head_sha256"] == shown[tier]["heads"][role] == record["tiers"][tier]["chronology_heads"][role]
+            for tier in A.TIERS for role in shown[tier]["heads"])
+        and all(witness[evaluable]["chains"][role]["transitions_appended"] > 0 for role in shown[evaluable]["heads"]),
+        "V2_4": agreed and all(
+            witness[tier]["stops"]["stop_slots"] == shown[tier]["stop_slots"] == shown[tier]["entry_counts"][A.CONTROL]
+            and witness[tier]["stops"]["stop_active_members"] == shown[tier]["stop_active_members"] for tier in A.TIERS)
+        and witness[evaluable]["stops"]["stop_active_members"] > 0 and witness[evaluable]["stops"]["stop_active_non_members"] > 0
+        and all(opening is not None for opening in witness[evaluable]["stops"]["openings"].values()),
         "V2_5": matrix["replayable_count"] == len(_v1.TARGET_METRICS),
         "V2_6": not any(diff["changes"].values()),
         "F1": genesis == calendar["genesis_definition_sha256"] == _t2.DEFINITION_SHA256,
-        "F2": len(facts["F2"]["families"]) == len(C.FAMILIES),
-        "F3": facts["F3"]["families_with_usability_predicates"] == facts["F2"]["families"],
+        "F2": agreed and contract["certified_selectors"] == {family: item["certified_selectors"] for family, item in census["families"].items()}
+        and all(item["selector_decided"] > 0 for item in census["families"].values()),
+        "F3": agreed and facts["F3"]["eligible_keys_rederived"] == facts["F3"]["eligible_keys"] > 0,
         "F4a": matrix["graph_sha256"] == graph[DIGEST_FIELD] and matrix["replay_sha256"] == record[DIGEST_FIELD],
         "F4b": all(count > 0 for count in facts["F4b"]["tier_2_daily_slots_included"].values()),
-        "F4c": facts["F4c"]["stop_classifier"] == _v1.STOP_EVENT_CLASSIFIER_OWNER,
-        "F4d": facts["F4d"]["tier_2_paired_sizing_opportunities"] > 0,
+        "F4c": agreed and facts["F4c"]["classifier"] == _v1.STOP_EVENT_CLASSIFIER_OWNER == children["metric_layer_contract"]["stop_classifier"]
+        and all(facts["F4c"]["reruns_agreed"][tier] == shown[tier]["classified_stop_slots"] for tier in A.TIERS)
+        and facts["F4c"]["reruns_agreed"][evaluable] > 0,
+        "F4d": agreed and all(facts["F4d"]["opportunities_bound"][tier] == shown[tier]["sizing_opportunities"] for tier in A.TIERS)
+        and facts["F4d"]["opportunities_bound"][evaluable] > 0,
         "F5": diff["owner_source_changes"] == 0,
+    }
+    shown_by = {
+        "V2_1": ["acceptance_replay_record", GRAPH_CHILD, "acceptance_contract", "metric_replay_closure_matrix"],
+        "V2_2": ["acceptance_replay_record", "capture_contract", "acceptance_contract"],
+        "V2_3": ["acceptance_replay_record", GRAPH_CHILD, "chronology_contract"],
+        "V2_4": ["acceptance_replay_record", GRAPH_CHILD, "chronology_contract", "metric_layer_contract"],
+        "V2_5": ["acceptance_replay_record", "metric_replay_closure_matrix"],
+        "V2_6": ["scientific_closure_binding", "semantic_diff_v1_to_r1"],
+        "F1": ["calendar_contract", "ledger_contract", "etf_contract"],
+        "F2": ["acceptance_replay_record", "acceptance_contract", "capture_contract", "sql_projection_contract"],
+        "F3": ["acceptance_replay_record", "capture_contract"],
+        "F4a": ["acceptance_replay_record", "metric_replay_closure_matrix"],
+        "F4b": ["composition_contract", "metric_layer_contract", "metric_replay_closure_matrix"],
+        "F4c": ["acceptance_replay_record", GRAPH_CHILD, "metric_layer_contract"],
+        "F4d": ["acceptance_replay_record", GRAPH_CHILD, "metric_layer_contract"],
+        "F5": ["drift_contract", "scientific_closure_binding", "semantic_diff_v1_to_r1"],
     }
     unmet = sorted(name for name, holds in met.items() if not holds)
     if unmet:
         raise CorpusRefused(f"the acceptance obligations {unmet} are not shown")
     items = [{"fact": facts[name], "obligation": name, "shown_by": shown_by[name], "statement": statement}
              for name, statement in V2_OBLIGATIONS + R1_ITEMS]
-    return M.sealed({"obligations": items, "schema_version": OBLIGATIONS_VERSION})
+    return M.sealed({"obligations": items, "rule": OBLIGATIONS_RULE, "schema_version": OBLIGATIONS_VERSION})
 
 
 def _children(replayed: A.AcceptanceReplay) -> dict[str, dict[str, Any]]:
@@ -791,6 +862,7 @@ def _report(protocol: Mapping[str, Any], children: Mapping[str, Mapping[str, Any
         "## Acceptance obligations",
         "",
     ]
+    lines += ["Each is shown by the witnesses the replay checked on the recomputed tracks and sources, tied to the graph itself.", ""]
     lines += [f"- {item['obligation']}: {item['statement']}" for item in obligations["obligations"]]
     lines += [
         "",

@@ -364,6 +364,7 @@ R1_IMPORTS: dict[str, tuple[str, ...]] = {
         "decimal:Decimal",
         "json",
         "math",
+        "re",
         "typing:Any",
         "typing:Mapping",
         "typing:Sequence",
@@ -3320,8 +3321,8 @@ BOUND_FILES: tuple[str, ...] = (
 
 REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
     'btc_predictor.backtest.engine': (
-        'ADD_ACTION', 'ARM_ENTRY_ACTION', 'BacktestContext', 'BacktestIntent', 'EXIT_ACTION', 'TRAIL_ACTION',
-        'TRIM_ACTION', 'UNEXECUTED', 'run_backtest',
+        'ADD_ACTION', 'APPLIED', 'ARM_ENTRY_ACTION', 'BacktestContext', 'BacktestIntent', 'EXECUTED',
+        'EXIT_ACTION', 'QUEUED', 'RESTING', 'TRAIL_ACTION', 'TRIM_ACTION', 'UNEXECUTED', 'run_backtest',
     ),
     'btc_predictor.config': (
         'load_strategy_config',
@@ -3421,8 +3422,8 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'detect_weekly_swing_levels',
     ),
     'btc_predictor.portfolio.state_machine': (
-        'ADD', 'ENTER', 'EXIT', 'POSITION_STATES', 'PositionLifecycle', 'STOP_MOVE', 'WATCH',
-        'restore_position_lifecycle', 'start_position_lifecycle',
+        'ADD', 'ENTER', 'EXIT', 'POSITION_STATES', 'PRE_POSITION_STATES', 'PositionLifecycle', 'STOP_MOVE',
+        'TERMINAL_POSITION_STATES', 'WATCH', 'restore_position_lifecycle', 'start_position_lifecycle',
     ),
     'btc_predictor.quant.comparisons': (
         'decision_greater_equal',

@@ -31,6 +31,10 @@ against an authorized head supplied out of band (R3-1), which no record here has
 - **The closure matrix** is computed from a replayed graph: per metric, whether its replay ran
   and agreed in both tiers, and its inclusion and exclusion counts. A metric is replayable only
   when its replay agreed and it shows at least one included and one excluded slot.
+- **The obligation witnesses** (stage 5b, Q62, Q63) are checked at replay, on the recomputed
+  tracks and sources, and recorded in the replay record: predecessor links and transitions, the
+  root opening and active-stop membership by traversal, V1's classifier rerun, the sizing
+  bindings, and on the chain path the persisted history and every family's census.
 """
 
 from __future__ import annotations
@@ -39,16 +43,19 @@ import dataclasses
 from dataclasses import InitVar, dataclass
 import json
 import math
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
+from btc_predictor.backtest.engine import APPLIED, EXECUTED, QUEUED, RESTING
 from btc_predictor.config import load_strategy_config
 from btc_predictor.data import EtfFlow, FundingRate, FuturesBasis, OhlcvBar, OpenInterest, PerpVolume
 from btc_predictor.data.generic_series import GenericSeriesObservation
 from btc_predictor.data.ohlcv import build_canonical_market_bars
 from btc_predictor.features.flow import CvdObservation, five_day_etf_flow, twenty_day_etf_flow
 from btc_predictor.features.positioning import MarketCapObservation
+from btc_predictor.portfolio.state_machine import ENTER, PRE_POSITION_STATES, TERMINAL_POSITION_STATES, WATCH, restore_position_lifecycle
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_bars as B
 from btc_predictor.research import prospective_r1_calendar as K
@@ -680,6 +687,404 @@ def build_acceptance_graph() -> dict[str, Any]:
     return _graph({tier: _tier_record(tier, *_run_tier(tier, _tier_source(tier))) for tier in TIERS})
 
 
+# ---------------------------------------------------------------------------
+# The obligation witnesses (Q62, Q63): each obligation's relationship, checked at replay
+# ---------------------------------------------------------------------------
+
+WITNESS_VERSION = "PROSPECTIVE_R1_OBLIGATION_WITNESSES_V1"
+_DERIVATIVES_QUERY = "btc_predictor.data.derivatives.latest_derivatives_available_at"
+# F2 and DR4: each family's certified selector, which the census's own trace must show deciding at
+# every tier-1 decision; the liquidation census selects by R1's own rule, which no owner states
+CERTIFIED_SELECTORS: dict[str, tuple[str, ...]] = {
+    C.FAMILY_BASIS: (_DERIVATIVES_QUERY,),
+    C.FAMILY_CVD: ("btc_predictor.research.prospective_integration_corpus.select_contiguous_cvd_window",),
+    C.FAMILY_ETF: ("btc_predictor.features.flow._latest_available_flows_by_fund_date",),
+    C.FAMILY_FUNDING: (_DERIVATIVES_QUERY,),
+    C.FAMILY_GENERIC: ("btc_predictor.data.generic_series.latest_generic_series_available_at",),
+    C.FAMILY_LIQUIDATIONS: (),
+    C.FAMILY_MARKET_CAP: ("btc_predictor.research.prospective_integration_corpus.select_market_cap_revisions_for_decision",),
+    C.FAMILY_OHLCV: ("btc_predictor.data.ohlcv._source_bar_is_point_in_time_available",
+                     "btc_predictor.data.ohlcv._validate_unique_source_hours"),
+    C.FAMILY_OPEN_INTEREST: (_DERIVATIVES_QUERY,),
+    C.FAMILY_PERP_VOLUME: (_DERIVATIVES_QUERY,),
+}
+_ELIGIBLE = (C.OUTCOME_ELIGIBLE_USABLE, C.OUTCOME_ELIGIBLE_UNUSABLE)
+_REASON_CODE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")  # a refusal's own reason code
+_UNRESOLVING = (QUEUED, RESTING)  # an engine event that resolves nothing
+_CHANGING = (EXECUTED, APPLIED)  # an engine event that changes the lifecycle
+
+
+def _sealed_digest(record: Mapping[str, Any]) -> str:
+    return M.digest({key: value for key, value in record.items() if key != DIGEST_FIELD})
+
+
+def _lifecycle_restores(lifecycle: Mapping[str, Any], what: str) -> None:
+    try:
+        restored = restore_position_lifecycle(lifecycle)
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise AcceptanceRefused(f"{what}: the lifecycle owner does not restore its lifecycle: {exc}") from exc
+    if X.first_difference(json.loads(M.canonical_json(restored.as_record())), lifecycle) is not None:
+        raise AcceptanceRefused(f"{what}: its lifecycle is not the record its transitions replay to")
+
+
+def _chain_witness(role: str, entries: Sequence[Mapping[str, Any]], head: str) -> dict[str, Any]:
+    """V2_3: every resulting state proves its predecessor and the transition that produced it.
+
+    Each entry reproduces its digest and names its predecessor's; each state is sealed; a state
+    without a lifecycle is the frozen flat genesis, and a lifecycle never disappears; each
+    lifecycle is the owner's own replay of its transitions, which extend the predecessor's,
+    or begin afresh after a terminal state (Q39); each new transition is resolved at its own slot
+    by an engine event at its time, and each execution changing the lifecycle appends one; and the
+    open quantity is the lifecycle's."""
+
+    genesis = X.flat_genesis_state()
+    previous: str | None = None
+    before: Mapping[str, Any] | None = None
+    counts = {"fresh_lifecycles": 0, "lifecycles_restored": 0, "lifecycles_started": 0, "links_verified": 0,
+              "transitions_appended": 0, "unchanged_lifecycles": 0}
+    by_event: dict[str, int] = {}
+    for index, entry in enumerate(entries):
+        what = f"the {role} slot {index}"
+        if entry[DIGEST_FIELD] != _sealed_digest(entry) or entry["previous_entry_sha256"] != previous:
+            raise AcceptanceRefused(f"{what} does not reproduce its digest or name its predecessor's")
+        state = entry["state"]
+        if state[DIGEST_FIELD] != _sealed_digest(state):
+            raise AcceptanceRefused(f"{what}'s state is not sealed by its own digest")
+        lifecycle = state["lifecycle"]
+        new: Sequence[Mapping[str, Any]] = ()
+        started = False
+        if lifecycle is None:
+            if before is not None or X.first_difference(genesis, state) is not None:
+                raise AcceptanceRefused(f"{what} has no lifecycle but is not the frozen flat genesis")
+        else:
+            _lifecycle_restores(lifecycle, what)
+            counts["lifecycles_restored"] += 1
+            prior = before["transitions"] if before is not None else []
+            if before is not None and X.first_difference(prior, lifecycle["transitions"][: len(prior)]) is None:
+                new = lifecycle["transitions"][len(prior):]
+            elif before is None or before["state"] in TERMINAL_POSITION_STATES:
+                # the owner's lifecycle begins: at the track's first callback, or afresh after a
+                # close or a missed fill (Q39); its restore above checked it begins pre-position
+                counts["lifecycles_started" if before is None else "fresh_lifecycles"] += 1
+                started, new = True, lifecycle["transitions"]
+            else:
+                raise AcceptanceRefused(f"{what}'s transitions do not extend its predecessor's")
+        resolving = {event["occurred_at"] for event in entry["events"] if event["status"] not in _UNRESOLVING}
+        changing = {event["occurred_at"] for event in entry["events"] if event["status"] in _CHANGING}
+        times = {item["event_time"] for item in new}
+        if not times <= resolving or not changing <= times:
+            raise AcceptanceRefused(f"{what}'s new transitions are not its own engine events'")
+        if not new and lifecycle is not None and not started:
+            if X.first_difference(before, lifecycle) is not None:
+                raise AcceptanceRefused(f"{what}'s lifecycle changed without a transition")
+            counts["unchanged_lifecycles"] += 1
+        for item in new:
+            by_event[item["event"]] = by_event.get(item["event"], 0) + 1
+        counts["transitions_appended"] += len(new)
+        quantity = Decimal(lifecycle["quantity"]) if lifecycle is not None else Decimal(0)
+        if Decimal(str(state["open_quantity"])) != quantity:
+            raise AcceptanceRefused(f"{what}'s open quantity is not its lifecycle's")
+        counts["links_verified"] += 1
+        previous, before = entry[DIGEST_FIELD], lifecycle
+    if previous != head:
+        raise AcceptanceRefused(f"the {role} chain does not end at its head")
+    return {**counts, "entries": len(entries), "head_sha256": head, "transitions_by_event": dict(sorted(by_event.items()))}
+
+
+def _opening(role: str, entries: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """V2_4's root opening: the first slot whose state holds a position, by traversal, and its one
+    accepted ENTER from a pre-position state."""
+
+    if entries[0]["previous_entry_sha256"] is not None:
+        raise AcceptanceRefused(f"the {role} chain's root names a predecessor")
+    for entry in entries:
+        if Decimal(str(entry["state"]["open_quantity"])) > 0:
+            enters = [item for item in entry["state"]["lifecycle"]["transitions"] if item["event"] == ENTER and item["accepted"] is True]
+            if len(enters) != 1 or enters[0]["from_state"] not in PRE_POSITION_STATES:
+                raise AcceptanceRefused(f"the {role} track's first position does not open by one ENTER from a pre-position state")
+            enter = enters[0]
+            return {"event_time": enter["event_time"], "from_state": enter["from_state"], "observation_time": entry["observation_time"],
+                    "sequence": enter["sequence"], "slot_id": entry["slot_id"], "to_state": enter["to_state"]}
+    return None
+
+
+def _in_force(entries: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Each slot's state at its bar's open, by the hour before (``stop_in_force``'s rule): the
+    entry of the previous hour, or the frozen flat genesis before the root."""
+
+    by_hour = {entry["observation_time"]: entry["state"] for entry in entries}
+    first, out = entries[0]["observation_time"], {}
+    for entry in entries:
+        hour = entry["observation_time"]
+        previous = (datetime.fromisoformat(hour) - _HOUR).isoformat()
+        if hour == first:
+            out[hour] = X.flat_genesis_state()
+        elif previous in by_hour:
+            out[hour] = by_hour[previous]
+        else:
+            raise AcceptanceRefused(f"the slot at {hour} has no entry an hour before it")
+    return out
+
+
+def _lifecycle_state(state: Mapping[str, Any]) -> str:
+    return WATCH if state["lifecycle"] is None else state["lifecycle"]["state"]
+
+
+def _stop_witness(source: Any, entries: Mapping[str, Sequence[Mapping[str, Any]]], evidence: Mapping[str, Any]) -> dict[str, Any]:
+    """V2_4 and F4c. Each stop slot's STOP_ACTIVE_EVALUATION_SLOTS membership is the traversal's:
+    the control state in force holds a position, its stop and its installer. Each classified slot
+    is classified again by V1's classifier on the stop source's own reads of the slot, with both
+    tracks' position states in force, and must equal the recorded classification."""
+
+    in_force = {role: _in_force(entries[role]) for role in (CONTROL, CANDIDATE)}
+    slots = evidence["stop_slots"]
+    if [slot["slot_id"] for slot in slots] != [entry["slot_id"] for entry in entries[CONTROL]]:
+        raise AcceptanceRefused("the stop slots are exactly the scheduled slots")
+    members, reruns, classes = 0, 0, {}
+    for slot in slots:
+        hour = slot["observation_time"]
+        state = in_force[CONTROL][hour]
+        active = Decimal(str(state["open_quantity"])) > 0 and state["stop_price"] is not None and state["stop_installer"] is not None
+        if {tuple(record["universe_path"][1]) for record in slot["metrics"].values()} != {(T.STOP_ACTIVE, active)}:
+            raise AcceptanceRefused(f"the stop slot at {hour} is not where the traversal places it")
+        members += int(active)
+        anchor = slot["anchor"]
+        if anchor is None or anchor["classification"] is None:
+            continue
+        recorded = anchor["classification"]
+        if (recorded["control_position_state"], anchor["candidate_position_state"]) != (
+                _lifecycle_state(state), _lifecycle_state(in_force[CANDIDATE][hour])):
+            raise AcceptanceRefused(f"the stop slot at {hour} was classified with other position states than those in force")
+        observation = datetime.fromisoformat(hour)
+        inputs = source.stop_inputs(observation)
+        if inputs.as_record()[DIGEST_FIELD] != slot["inputs"][DIGEST_FIELD]:
+            raise AcceptanceRefused(f"the stop slot at {hour} was classified on other reads than its source's")
+        divergence = recorded["first_divergence_decision_time"]
+        again = _v1.classify_stop_event(_v1.StopEvaluationSlot(
+            observation_time=observation, track=_v1.CONTROL_TRACK, direction=anchor["direction"],
+            active_stop=Decimal(anchor["stop_price"]), active_stop_identity=anchor["active_stop_identity"],
+            control_position_state=recorded["control_position_state"], candidate_position_state=anchor["candidate_position_state"],
+            providers=inputs.providers, prior_providers=inputs.prior_providers,
+            first_divergence_decision_time=None if divergence is None else datetime.fromisoformat(divergence)))
+        if X.first_difference(json.loads(M.canonical_json(again)), recorded) is not None:
+            raise AcceptanceRefused(f"V1's classifier rerun at {hour} differs from the recorded classification")
+        reruns += 1
+        classes[recorded["classification"]] = classes.get(recorded["classification"], 0) + 1
+    return {
+        "classifier": _v1.STOP_EVENT_CLASSIFIER_OWNER,
+        "classifier_reruns_agreed": reruns,
+        "classifier_reruns_by_class": dict(sorted(classes.items())),
+        "openings": {role: _opening(role, entries[role]) for role in (CONTROL, CANDIDATE)},
+        "stop_active_members": members,
+        "stop_active_non_members": len(slots) - members,
+        "stop_slots": len(slots),
+    }
+
+
+def _sizing_witness(source: Any, entries: Mapping[str, Sequence[Mapping[str, Any]]], evidence: Mapping[str, Any]) -> dict[str, Any]:
+    """F4d: each paired sizing opportunity binds both tracks' entries at its decision, each track's
+    own reference bar, both pre-slot portfolio states, every input the source serves each track at
+    that decision, one shared input set and one configuration, and the notionals it compares."""
+
+    by_digest = {role: {entry[DIGEST_FIELD]: entry for entry in entries[role]} for role in (CONTROL, CANDIDATE)}
+    bound = 0
+    for slot in evidence["daily_slots"]:
+        record = slot["metrics"][_v1.RISK_SIZE_METRIC]
+        if record["in_denominator"] is not True:
+            continue
+        decision_time = datetime.fromisoformat(slot["decision_time"])
+        decisions = {}
+        for role, key in ((CONTROL, "control_entry_sha256"), (CANDIDATE, "candidate_entry_sha256")):
+            entry = by_digest[role].get(slot[key])
+            decision = None if entry is None else entry["decision"]
+            if decision is None or entry["decision_time"] != slot["decision_time"] or decision["role"] != role:
+                raise AcceptanceRefused(f"the sizing opportunity at {slot['decision_time']} does not bind the {role} track's decision")
+            if decision["decision_bar"]["provider"] != role or len(decision["pre_slot_state_sha256"]) != 64:
+                raise AcceptanceRefused(f"the sizing opportunity at {slot['decision_time']} does not bind the {role} reference and state")
+            track, shared = source.daily_inputs(decision_time, role)
+            if (decision["track_inputs_sha256"], decision["shared_inputs_sha256"]) != (track.sha256, shared.sha256):
+                raise AcceptanceRefused(f"the sizing opportunity at {slot['decision_time']} does not bind the {role} inputs served")
+            if Decimal(str(decision["sizing"]["size"]["position_notional"])) != Decimal(record["evidence"]["position_notional"][role]):
+                raise AcceptanceRefused(f"the sizing opportunity at {slot['decision_time']} compares another {role} notional")
+            decisions[role] = decision
+        if len({decisions[role]["shared_inputs_sha256"] for role in decisions}) != 1 or len(
+                {decisions[role]["strategy_config_sha256"] for role in decisions}) != 1:
+            raise AcceptanceRefused(f"the sizing opportunity at {slot['decision_time']} does not share one input set and configuration")
+        bound += 1
+    return {"opportunities_bound": bound,
+            "binding": ["both entries", "both reference bars", "both pre-slot states", "every input served", "one shared input set",
+                        "one configuration", "both notionals"]}
+
+
+def _history_witness(source: X.ChainInputSource, entries: Mapping[str, Sequence[Mapping[str, Any]]],
+                     stage4: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """V2_1 under Q63: tier 1's chain-served records are the exact persisted history. At each daily
+    decision: every owner result of each track is a typed result, its completeness and its reasons,
+    never a Boolean; each track's inputs are exactly those the chain source serves at that decision;
+    the shared rows are exactly the stage-4 selections', each selection's census binding the
+    decision's own receipt and plan and being the census its persisted stage-4 record names; and the
+    ETF days are the stage-4 record's."""
+
+    records = {record["decision_time"]: record for record in stage4}
+    chain, plan = source._chain, source.plan
+    counts = {"decisions": 0, "family_ties": 0, "input_ties": 0, "owner_results_incomplete": 0, "owner_results_typed": 0}
+    reasons: dict[str, int] = {}
+    paired = list(zip(entries[CONTROL], entries[CANDIDATE], strict=True))
+    for control, candidate in paired:
+        if (control["decision"] is None) != (candidate["decision"] is None):
+            raise AcceptanceRefused(f"the tracks do not decide together at {control['decision_time']}")
+        if control["decision"] is None:
+            continue
+        decision_time = datetime.fromisoformat(control["decision_time"])
+        record = records.get(control["decision_time"])
+        if record is None:
+            raise AcceptanceRefused(f"the decision at {control['decision_time']} has no persisted stage-4 record")
+        families = source._stage4_families(decision_time)
+        receipt = chain.receipt_at(decision_time)
+        selections = {**families["selections"], C.FAMILY_GENERIC: source._select(C.FAMILY_GENERIC, decision_time)}
+        if sorted(selections) != sorted(record["selections"]):
+            raise AcceptanceRefused(f"the stage-4 record at {control['decision_time']} names other selections")
+        for family, selection in selections.items():
+            census = selection.census
+            if (census is None or census.receipt_sha256 != receipt[DIGEST_FIELD] or census.plan_sha256 != plan[DIGEST_FIELD]
+                    or record["selections"][family]["census_sha256"] != census.as_record()[DIGEST_FIELD]):
+                raise AcceptanceRefused(f"the {family} selection at {control['decision_time']} is not its persisted census's")
+        for entry in (control, candidate):
+            decision, role = entry["decision"], entry["role"]
+            track, shared = source.daily_inputs(decision_time, role)
+            if (decision["track_inputs_sha256"], decision["shared_inputs_sha256"]) != (track.sha256, shared.sha256):
+                raise AcceptanceRefused(f"the {role} decision at {control['decision_time']} was not made on the served history")
+            rows = {C.FAMILY_FUNDING: shared.funding_rates, C.FAMILY_BASIS: shared.futures_basis,
+                    C.FAMILY_OPEN_INTEREST: shared.open_interest, C.FAMILY_PERP_VOLUME: shared.perp_volumes}
+            for family, served in rows.items():
+                if tuple(served) != tuple(families["selections"][family].rows):
+                    raise AcceptanceRefused(f"the {role} {family} rows at {control['decision_time']} are not the stage-4 selection's")
+                counts["family_ties"] += 1
+            if [day.observation_date.isoformat() for day in shared.etf_days] != record["etf_days"]:
+                raise AcceptanceRefused(f"the {role} ETF days at {control['decision_time']} are not the stage-4 record's")
+            counts["input_ties"] += 1
+            for owner, result in decision["owner_results"].items():
+                if type(result) is not dict or type(result.get("complete")) is not bool or type(result.get("reason_codes")) is not list:
+                    raise AcceptanceRefused(f"the {role} owner result {owner} at {control['decision_time']} is not a typed result")
+                counts["owner_results_typed"] += 1
+                if not result["complete"]:
+                    counts["owner_results_incomplete"] += 1
+                    for reason in result["reason_codes"]:
+                        reasons[reason] = reasons.get(reason, 0) + 1
+        counts["decisions"] += 1
+    return {**counts, "incomplete_reasons": dict(sorted(reasons.items()))}
+
+
+def _family_census(source: X.ChainInputSource, family: str, decision: datetime) -> C.CensusResult:
+    """The family's census at a tier-1 decision, as the chain source runs it."""
+
+    kwargs = source._evidence_kwargs()
+    first = X.first_slot_hour(source._chain.genesis_cutoff)
+    last = decision - _DELAY - _HOUR
+    hours = int((last - first) / _HOUR) + 1
+    if family in (C.FAMILY_BASIS, C.FAMILY_FUNDING, C.FAMILY_GENERIC, C.FAMILY_OPEN_INTEREST, C.FAMILY_PERP_VOLUME):
+        return S.select_family(family, decision_time=decision, calendar=source._calendar, **kwargs).census
+    if family == C.FAMILY_MARKET_CAP:
+        return C.run_census(family=family, cutoff=decision, scope_arguments={}, **kwargs)
+    if family == C.FAMILY_CVD:
+        return C.run_census(family=family, cutoff=decision, scope_arguments={"current_observation_time": last}, **kwargs)
+    if family == C.FAMILY_OHLCV:
+        return B.ohlcv_census(cutoff=decision, first_hour=first, hour_count=hours, **kwargs)
+    if family == C.FAMILY_LIQUIDATIONS:
+        return Q.liquidation_census(cutoff=decision, first_hour=first, hour_count=hours, **kwargs)
+    if family == C.FAMILY_ETF:
+        return C.run_census(family=family, cutoff=decision, scope_arguments={"calendar": source._calendar, "roster": source._etf.roster},
+                            adapter=E.ETF_ADAPTER, **kwargs)
+    raise AcceptanceRefused(f"no census is wired for {family}")
+
+
+def _census_witness(source: X.ChainInputSource, decisions: Sequence[datetime]) -> dict[str, Any]:
+    """V2_2, F2 and F3 on tier 1's chain path, for every family at every daily decision:
+    - V2_2: every scheduled key has exactly one outcome, every attempt of the family the receipts
+      admit is accounted for, and the census binds the decision's own receipt;
+    - F2: the family's certified selector decided, under the frozen Decimal context, as the
+      census's own trace shows;
+    - F3: each eligible key's outcome is derived again from its records' own verification."""
+
+    kwargs = source._evidence_kwargs()
+    chain, attempts, resolver = kwargs["chain"], kwargs["attempts"], kwargs["resolver"]
+    families, outcomes, totals = {}, {}, {"admitted_attempts": 0, "accounted_attempts": 0, "censuses": 0, "eligible_rederived": 0,
+                                         "scope_keys": 0}
+    for family in C.FAMILIES:
+        adapter = C.FAMILY_ADAPTERS.get(family) or C.companion_adapter(family)
+        scopes: dict[str, int] = {}
+        decided = 0
+        for decision in decisions:
+            census, calls = D.trace_owner_calls(_family_census, source, family, decision)
+            where = f"the {family} census at {decision.isoformat()}"
+            if sorted(census.key_outcomes) != sorted(census.scope_keys) or census.receipt_sha256 != chain.receipt_at(decision)[DIGEST_FIELD]:
+                raise AcceptanceRefused(f"{where} leaves a scheduled key without an outcome, or binds another receipt")
+            admitted = {sha for sha in chain.admitted_attempts(decision) if attempts[sha]["family"] == family}
+            accounted = {sha for shas in census.attempts_by_key.values() for sha in shas}
+            for listed in (census.unassigned_attempts, census.out_of_scope_attempts, census.pre_epoch_attempts, census.malformed_attempts,
+                           census.contradictory_attempts, census.key_mismatch_attempts):
+                accounted.update(listed)
+            if not admitted <= accounted:
+                raise AcceptanceRefused(f"{where} does not account for every attempt the receipts admit")
+            traced = {f"{module}.{name}" for module, name, _ in calls}
+            if not all(pinned for _, _, pinned in calls):
+                raise AcceptanceRefused(f"{where} invoked an owner outside the frozen Decimal context")
+            # an integrity refusal stops the scope before any selector; every other scope is the selector's
+            if census.scope.outcome != C.SCOPE_INTEGRITY_REFUSED:
+                if not set(CERTIFIED_SELECTORS[family]) <= traced:
+                    raise AcceptanceRefused(f"{where} was not decided by the family's certified selector")
+                decided += 1
+            for key, outcome in census.key_outcomes.items():
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+                if outcome not in _ELIGIBLE:
+                    continue
+                verified = []
+                for sha in census.attempts_by_key.get(key, ()):
+                    native = attempts[sha].get("native_record_sha256")
+                    if native is None or sha in census.malformed_attempts:
+                        continue
+                    try:
+                        result = adapter.verify(native, resolver)
+                    except (C.CaptureRefused, ValueError, TypeError, KeyError):
+                        continue
+                    if C._native_key(family, result) == key and result.available_at <= decision:
+                        verified.append(result)
+                derived = (C.OUTCOME_ELIGIBLE_USABLE if any(result.usable for result in verified)
+                           else C.OUTCOME_ELIGIBLE_UNUSABLE if verified else None)
+                if derived != outcome:
+                    raise AcceptanceRefused(f"{where}: the key {key} is {outcome}, but its records verify to {derived}")
+                totals["eligible_rederived"] += 1
+            code = None if census.scope.reason is None else _REASON_CODE.search(census.scope.reason)
+            scope = census.scope.outcome if code is None else f"{census.scope.outcome}: {code.group(0)}"
+            scopes[scope] = scopes.get(scope, 0) + 1
+            totals["admitted_attempts"] += len(admitted)
+            totals["accounted_attempts"] += len(admitted & accounted)
+            totals["censuses"] += 1
+            totals["scope_keys"] += len(census.scope_keys)
+        if not decided:
+            raise AcceptanceRefused(f"the {family} selector decided at no tier-1 decision")
+        families[family] = {"certified_selectors": list(CERTIFIED_SELECTORS[family]), "decisions": len(decisions),
+                            "selector_decided": decided, "scope_outcomes": dict(sorted(scopes.items()))}
+    return {**totals, "families": families, "key_outcomes": dict(sorted(outcomes.items()))}
+
+
+def _witnesses(tier: str, source: Any, chronologies: Mapping[str, X.TrackChronology], tier_record: Mapping[str, Any]) -> dict[str, Any]:
+    """Every obligation witness a tier supports, each refusing the replay when its relationship fails."""
+
+    entries = {role: chronologies[role].entries for role in (CONTROL, CANDIDATE)}
+    evidence = tier_record["metric_evidence"]
+    out = {
+        "chains": {role: _chain_witness(role, entries[role], chronologies[role].head_sha256) for role in (CONTROL, CANDIDATE)},
+        "sizing": _sizing_witness(source, entries, evidence),
+        "stops": _stop_witness(source, entries, evidence),
+    }
+    if tier == TIER_CHAIN:
+        decisions = [datetime.fromisoformat(entry["decision_time"]) for entry in entries[CONTROL] if entry["daily"] is not None]
+        out["history"] = _history_witness(source, entries, tier_record["chain_evidence"]["stage4_records"])
+        out["census"] = _census_witness(source, decisions)
+    return {**out, "schema_version": WITNESS_VERSION}
+
+
 _REPLAY_MINT = object()  # held by replay_acceptance_graph alone
 
 
@@ -710,7 +1115,8 @@ class AcceptanceReplay:
 def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
     """Rebuild each tier's source from its frozen definition, recompute both tracks, the metric
     evidence and the chain evidence, rebuild the whole graph and compare it with the presented
-    one as presented, every field and JSON type included (S5A-2, S5A-3, S5A-R1-1)."""
+    one as presented, every field and JSON type included (S5A-2, S5A-3, S5A-R1-1). Each tier's
+    obligation witnesses are checked on the recomputed tracks and sources and recorded (Q62)."""
 
     try:
         offered = X.strict_json(presented, "acceptance graph")
@@ -729,13 +1135,16 @@ def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
         raise AcceptanceRefused(f"the acceptance graph holds exactly the tiers {list(TIERS)}")
     tiers, replayed = {}, {}
     for tier in TIERS:  # tier 1 first: it is the cheaper to recompute
-        chronologies, evidence, chain = _run_tier(tier, _tier_source(tier))
+        source = _tier_source(tier)
+        chronologies, evidence, chain = _run_tier(tier, source)
         tiers[tier] = _tier_record(tier, chronologies, evidence, chain)
         found = X.first_difference(tiers[tier], offered["tiers"][tier])
         if found is not None:
             raise AcceptanceRefused(f"the {tier} record differs from the recomputation at {found}")
         replayed[tier] = {"chronology_heads": {role: chronologies[role].head_sha256 for role in (CONTROL, CANDIDATE)},
-                          "metric_evidence_sha256": evidence[DIGEST_FIELD], "replayed_and_agreed": True}
+                          "metric_evidence_sha256": evidence[DIGEST_FIELD], "replayed_and_agreed": True,
+                          # Q62: each obligation's relationship, checked on the recomputed tracks and sources
+                          "obligation_witnesses": _witnesses(tier, source, chronologies, tiers[tier])}
     expected = _graph(tiers)
     found = X.first_difference(expected, offered)
     if found is not None:
@@ -814,6 +1223,7 @@ def metric_replay_closure_matrix(replayed: AcceptanceReplay) -> dict[str, Any]:
 def acceptance_contract() -> dict[str, Any]:
     return M.sealed(
         {
+            "certified_selectors": {family: list(names) for family, names in sorted(CERTIFIED_SELECTORS.items())},
             "closure_rule": "the matrix reads only a graph whose replay ran and agreed in every field; a metric is "
             "replayable only when tier 1 shows at least one excluded slot and tier 2 at least one included and one "
             "excluded slot; it refuses below 8/8",
@@ -821,11 +1231,21 @@ def acceptance_contract() -> dict[str, Any]:
             "under an authorized production head",
             "identities": [identity.as_record() for identity in IDENTITIES],
             "metric_layer_contract_sha256": T.metric_layer_contract()[DIGEST_FIELD],
+            "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily "
+            "decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the "
+            "chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own "
+            "receipt and plan, as its persisted stage-4 record names them",
             "planted_hours": [
                 {"hour": C._iso(hour), "prices": planted if planted == _LATE else list(planted), "provider": provider}
                 for (provider, hour), planted in sorted(PLANTED_HOURS.items(), key=lambda item: (item[0][1], item[0][0]))
             ],
             "schema_version": ACCEPTANCE_VERSION,
+            "witness_rule": "each obligation's relationship is checked at replay on the recomputed tracks and sources, "
+            "refusing the replay when it fails, and recorded in the replay record (Q62): each track's chain of predecessor "
+            "links and lifecycle transitions; the root opening and active-stop membership by traversal, and V1's classifier "
+            "rerun on every classified slot; each paired sizing opportunity's bindings; and, on the chain path, the persisted "
+            "history and every family's census, its certified selector and each eligible key's derived quality",
+            "witness_schema_version": WITNESS_VERSION,
             "tiers": {
                 TIER_CHAIN: {"genesis_cutoff": C._iso(CHAIN_GENESIS), "last_decision": C._iso(CHAIN_HEAD),
                              "late_hour": C._iso(CHAIN_LATE_HOUR), "plan_sha256": _chain_plan()[DIGEST_FIELD],

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import decimal
 import json
 import os
@@ -18,6 +19,8 @@ from btc_predictor.research import prospective_integration_corpus as v1
 from btc_predictor.research import prospective_integration_corpus_v2 as v2
 from btc_predictor.research import prospective_integration_corpus_v2_r1 as P
 from btc_predictor.research import prospective_r1_acceptance as A
+from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_ledger as L
@@ -58,6 +61,33 @@ def frozen(built, tmp_path_factory):
     code, out = _launch("freeze", str(target), cwd=ROOT)
     assert code == 0, out
     return corpus, target, out
+
+
+# an ambient context unlike the frozen one in every parameter that could matter (DR8, S5B-8)
+AMBIENT = decimal.Context(prec=5, rounding=decimal.ROUND_DOWN, Emin=-99, Emax=99, traps=[])
+CONTROL, CANDIDATE = A.CONTROL, A.CANDIDATE
+
+
+def _tier(tier: str):
+    """One tier recomputed under the ambient context, with its source, its record and its witnesses."""
+
+    with decimal.localcontext(AMBIENT):
+        source = A._tier_source(tier)
+        chronologies, evidence, chain = A._run_tier(tier, source)
+        record = A._tier_record(tier, chronologies, evidence, chain)
+        witnesses = D.pinned(A._witnesses)(tier, source, chronologies, record)
+    entries = {role: chronologies[role].entries for role in (CONTROL, CANDIDATE)}
+    return source, chronologies, entries, record, witnesses
+
+
+@pytest.fixture(scope="module")
+def chain_tier():
+    return _tier(A.TIER_CHAIN)
+
+
+@pytest.fixture(scope="module")
+def evaluable_tier():
+    return _tier(A.TIER_EVALUABLE)
 
 
 def _launch(*command: str, cwd: Path, launcher: Path = LAUNCHER) -> tuple[int, dict]:
@@ -184,11 +214,35 @@ def test_the_graph_is_persisted_whole_in_its_canonical_compact_form(built) -> No
             assert other.endswith("\n") and other == json.dumps(json.loads(other), indent=2, sort_keys=True) + "\n"
 
 
-def test_the_build_is_invariant_to_the_ambient_decimal_context(built) -> None:
-    replayed, corpus, _ = built
-    with decimal.localcontext(decimal.Context(prec=5, rounding=decimal.ROUND_DOWN, traps=[])):
+def test_the_build_is_invariant_to_the_ambient_decimal_context(built, chain_tier, evaluable_tier) -> None:
+    """DR8 (S5B-8): each tier constructed and its witnesses checked under another ambient context give
+    the graph's own tier and the replay's own witnesses; the parent and children likewise."""
+
+    replayed, corpus, children = built
+    record = children["acceptance_replay_record"]
+    for tier, (_, _, _, tier_record, witnesses) in ((A.TIER_CHAIN, chain_tier), (A.TIER_EVALUABLE, evaluable_tier)):
+        assert X.first_difference(json.loads(M.canonical_json(tier_record)), children["acceptance_graph"]["tiers"][tier]) is None, tier
+        assert json.loads(M.canonical_json(witnesses)) == record["tiers"][tier]["obligation_witnesses"], tier
+    with decimal.localcontext(AMBIENT):
         again = P._corpus(replayed)
     assert again == corpus
+
+
+def test_the_build_is_invariant_to_the_order_of_the_chain_inputs(chain_tier, monkeypatch) -> None:
+    """S5B-8: the chain path's captured records and attempt groups presented in reverse order
+    construct the same tier and the same witnesses."""
+
+    _, _, _, tier_record, witnesses = chain_tier
+    captures = A._chain_captures
+
+    def reversed_captures(plan):
+        records, groups = captures(plan)
+        return dict(reversed(list(records.items()))), dict(reversed(list(groups.items())))
+
+    monkeypatch.setattr(A, "_chain_captures", reversed_captures)
+    _, _, _, again, witnessed = _tier(A.TIER_CHAIN)
+    assert X.first_difference(json.loads(M.canonical_json(again)), json.loads(M.canonical_json(tier_record))) is None
+    assert json.loads(M.canonical_json(witnessed)) == json.loads(M.canonical_json(witnesses))
 
 
 # --------------------------------------------------------------------------- #
@@ -212,8 +266,7 @@ def test_the_semantic_diff_accounts_for_every_ruling_and_moves_no_science(built)
     assert "NOT_PERMITTED" in q39["v1_rule"] and "a close or a missed fill" in q39["scope"]
     # S5B-6: every place a bound child cites a ruling in, key or value, is among that ruling's places
     named = {item["ruling"]: {tuple(place[1:]) for place in item["carried_by"] if place[0] == "child"} for item in diff["rulings"]}
-    for ruling, places in P._citations({name: children[name] for name in children
-                                        if name not in ("semantic_diff_v1_to_r1", "acceptance_obligations")}).items():
+    for ruling, places in P._citations({name: children[name] for name in children if name not in P._DIFF_PRODUCTS}).items():
         assert ruling in named and places <= named[ruling], (ruling, places)
     assert ("ledger_contract", "epoch_rule") in named["Q26"] and ("composition_contract", "order") in named["Q8"]
     assert ("acceptance_contract", "evidence_class") in named["Q47"]
@@ -272,19 +325,167 @@ def test_an_owner_drift_outside_the_reviewed_table_refuses_the_diff(built) -> No
         P._semantic_diff({**children, "scientific_closure_binding": binding})
 
 
-def test_the_obligations_are_computed_and_refuse_when_unmet(built) -> None:
+def test_the_obligations_are_the_replays_witnesses_and_refuse_when_unmet(built) -> None:
+    """S5B-1 (Q62, Q63): each obligation's facts are the replay's witnesses, tied to the graph itself."""
+
     _, _, children = built
+    record, graph = children["acceptance_replay_record"], children["acceptance_graph"]
     obligations = children["acceptance_obligations"]["obligations"]
     assert [item["obligation"] for item in obligations] == ["V2_1", "V2_2", "V2_3", "V2_4", "V2_5", "V2_6",
                                                             "F1", "F2", "F3", "F4a", "F4b", "F4c", "F4d", "F5"]
     facts = {item["obligation"]: item["fact"] for item in obligations}
-    assert facts["V2_5"]["replayable_ratio"] == "8/8" and facts["F4d"]["tier_2_paired_sizing_opportunities"] > 0
     for item in obligations:
         assert set(item["shown_by"]) <= set(P.CHILD_NAMES), item
+    chain, evaluable = A.TIER_CHAIN, A.TIER_EVALUABLE
+    # V2_1 (Q63): every tier-1 owner result is typed, computed on the history the chain serves
+    history = facts["V2_1"]["persisted_history"]
+    assert history["decisions"] == facts["V2_1"]["tier_1_stage4_records"] == len(graph["tiers"][chain]["metric_evidence"]["daily_slots"])
+    assert history["input_ties"] == 2 * history["decisions"] and history["family_ties"] == 4 * history["input_ties"]
+    assert history["owner_results_typed"] == history["owner_results_incomplete"] > 0  # tier 1 is warmup throughout
+    # V2_2: every family's census at every decision, every admitted attempt accounted for, every outcome kind shown
+    census = facts["V2_2"]["census"]
+    assert facts["V2_2"]["families"] == list(C.FAMILIES) and census["censuses"] == len(C.FAMILIES) * history["decisions"]
+    assert census["admitted_attempts"] == census["accounted_attempts"] > 0
+    assert {"ADVERSE", "ELIGIBLE_USABLE", "FAILED", "UNATTEMPTED"} <= set(census["key_outcomes"])
+    # V2_3: each chain's links, its graph head, and tier 2's transitions, each its engine event's
+    for tier in A.TIERS:
+        for role, chain_witness in facts["V2_3"]["chains"][tier].items():
+            assert chain_witness["links_verified"] == graph["tiers"][tier]["chronologies"][role]["entry_count"]
+            assert chain_witness["head_sha256"] == graph["tiers"][tier]["chronologies"][role]["head_sha256"]
+    assert {role: item["transitions_by_event"] for role, item in facts["V2_3"]["chains"][evaluable].items()} == {
+        role: {"ENTER": 1, "EXIT": 1, "TRIM": 4} for role in (CONTROL, CANDIDATE)}
+    # V2_4: the root openings and the active-stop membership, by traversal
+    stops = facts["V2_4"]["stops"]
+    assert all(opening["from_state"] == "PENDING_ENTRY" for opening in stops[evaluable]["openings"].values())
+    assert stops[chain]["openings"] == {CONTROL: None, CANDIDATE: None}
+    assert stops[evaluable]["stop_active_members"] == facts["V2_4"]["graph_stop_active_members"][evaluable] > 0
+    # F2: each family's certified selector decided; the planted duplicate funding row refuses its scope
+    families = facts["F2"]["families"]
+    assert all(item["selector_decided"] > 0 for item in families.values())
+    assert families["derivatives_funding"]["scope_outcomes"] == {"INTEGRITY_REFUSED: RAW_PRIMARY_KEY_COLLISION": 1, "SELECTED": 2}
+    assert families["liquidations"]["certified_selectors"] == []  # R1's own rule (Q29), which no owner states
+    assert facts["F3"]["eligible_keys_rederived"] == facts["F3"]["eligible_keys"] > 0
+    assert facts["F4c"]["reruns_agreed"][evaluable] == sum(facts["F4c"]["reruns_by_class"][evaluable].values()) > 0
+    assert facts["F4d"]["opportunities_bound"] == {chain: 0, evaluable: 1}
+    assert facts["V2_5"]["replayable_ratio"] == "8/8"
+
+    def tampered(change, child="acceptance_replay_record"):
+        payload = copy.deepcopy(children[child])
+        change(payload)
+        return {**children, child: payload}
+
+    def witnessed(tier):
+        return lambda change: lambda payload: change(payload["tiers"][tier]["obligation_witnesses"])
+
+    on_chain, on_evaluable = witnessed(chain), witnessed(evaluable)
+    cases = [
+        (on_chain(lambda w: w["history"].update(decisions=2)), "V2_1"),
+        (on_chain(lambda w: w["census"].update(accounted_attempts=0)), "V2_2"),
+        (on_evaluable(lambda w: w["chains"][CONTROL].update(head_sha256="0" * 64)), "V2_3"),
+        (on_evaluable(lambda w: w["stops"].update(stop_active_members=0)), "V2_4"),
+        (on_chain(lambda w: w["census"]["families"]["derivatives_funding"].update(certified_selectors=[])), "F2"),
+        (on_chain(lambda w: w["census"].update(eligible_rederived=0)), "F3"),
+        (on_evaluable(lambda w: w["stops"].update(classifier_reruns_agreed=0)), "F4c"),
+        (on_evaluable(lambda w: w["sizing"].update(opportunities_bound=0)), "F4d"),
+    ]
+    for change, name in cases:
+        with pytest.raises(P.CorpusRefused, match=rf"obligations \['{name}'\] are not shown"):
+            P._obligations(tampered(change))
     matrix = copy.deepcopy(children["metric_replay_closure_matrix"])
     matrix["replayable_count"] = 7
     with pytest.raises(P.CorpusRefused, match=r"obligations \['V2_5'\] are not shown"):
         P._obligations({**children, "metric_replay_closure_matrix": matrix})
+    # the review's case: controlled records with no stage-4 evidence, no witnesses, or another graph's
+    emptied = tampered(lambda g: g["tiers"][chain]["chain_evidence"].update(stage4_records=[]), child="acceptance_graph")
+    with pytest.raises(P.CorpusRefused, match=r"obligations \['V2_1'\] are not shown"):
+        P._obligations(emptied)
+    with pytest.raises(P.CorpusRefused, match="no complete obligation witnesses: KeyError"):
+        P._obligations(tampered(lambda r: r["tiers"][chain].pop("obligation_witnesses")))
+    with pytest.raises(P.CorpusRefused, match="not this graph's replay's"):
+        P._obligations(tampered(lambda r: r.update(graph_sha256="0" * 64)))
+
+
+def test_each_witness_refuses_the_replay_when_its_relationship_fails(chain_tier, evaluable_tier, monkeypatch) -> None:
+    """S5B-1 (Q62): each witness checks its relationship on the recomputed tracks and sources itself."""
+
+    source, chronologies, entries, record, _ = chain_tier
+    head = chronologies[CONTROL].head_sha256
+    control = [copy.deepcopy(entry) for entry in entries[CONTROL]]
+    # V2_3: a broken predecessor link; a lifecycle changed without a transition
+    broken = list(control)
+    broken[5] = _reseal({**broken[5], "previous_entry_sha256": "0" * 64})
+    with pytest.raises(A.AcceptanceRefused, match="name its predecessor's"):
+        A._chain_witness(CONTROL, broken, head)
+    last = control[-1]
+    flipped_state = _reseal({**last["state"], "lifecycle": {**last["state"]["lifecycle"], "direction": "short"}})
+    flipped = control[:-1] + [_reseal({**last, "state": flipped_state})]
+    with pytest.raises(A.AcceptanceRefused, match="changed without a transition"):
+        A._chain_witness(CONTROL, flipped, flipped[-1][P.DIGEST_FIELD])
+    # V2_1 (Q63): a Boolean owner result; a stage-4 record naming another census
+    stage4 = record["chain_evidence"]["stage4_records"]
+    booleaned = list(control)
+    first = next(index for index, entry in enumerate(booleaned) if entry["decision"] is not None)
+    owner = sorted(booleaned[first]["decision"]["owner_results"])[0]
+    booleaned[first] = {**booleaned[first], "decision": {**booleaned[first]["decision"], "owner_results": {
+        **booleaned[first]["decision"]["owner_results"], owner: False}}}
+    with pytest.raises(A.AcceptanceRefused, match=f"owner result {owner} .* is not a typed result"):
+        D.pinned(A._history_witness)(source, {CONTROL: booleaned, CANDIDATE: entries[CANDIDATE]}, stage4)
+    other = copy.deepcopy(stage4)
+    other[0]["selections"]["derivatives_funding"]["census_sha256"] = "0" * 64
+    with pytest.raises(A.AcceptanceRefused, match="derivatives_funding selection .* is not its persisted census's"):
+        D.pinned(A._history_witness)(source, entries, other)
+    # V2_2, F2 and F3: an attempt the census does not account for; another selector; a quality not its records'
+    decisions = [A.CHAIN_GENESIS + k * A._DAY for k in range(3)]
+    census = A._family_census
+    for family, fields, reason in (
+        (C.FAMILY_OHLCV, lambda result: {"attempts_by_key": {}}, "does not account for every attempt"),
+        (C.FAMILY_OHLCV, lambda result: {"key_outcomes": {key: C.OUTCOME_ELIGIBLE_UNUSABLE for key in result.key_outcomes}},
+         "but its records verify to ELIGIBLE_USABLE"),
+    ):
+        def run(chain_source, name, decision, family=family, fields=fields):
+            result = census(chain_source, name, decision)
+            return dataclasses.replace(result, **fields(result)) if name == family else result
+
+        monkeypatch.setattr(A, "_family_census", run)
+        with pytest.raises(A.AcceptanceRefused, match=reason):
+            D.pinned(A._census_witness)(source, decisions)
+    monkeypatch.setattr(A, "_family_census", census)
+    monkeypatch.setitem(A.CERTIFIED_SELECTORS, C.FAMILY_FUNDING, ("btc_predictor.data.derivatives.a_selector_never_called",))
+    with pytest.raises(A.AcceptanceRefused, match="derivatives_funding census .* was not decided by the family's certified selector"):
+        D.pinned(A._census_witness)(source, decisions)
+    monkeypatch.undo()
+    # V2_4 and F4c, on tier 2: a membership the traversal does not give, a classification the rerun does
+    # not give, other position states; F4d: another notional, another entry
+    source, _, entries, record, _ = evaluable_tier
+    evidence = record["metric_evidence"]
+    classified = next(index for index, slot in enumerate(evidence["stop_slots"]) if slot["anchor"] is not None)
+
+    def stop_slot(change):
+        tampered = copy.deepcopy(evidence)
+        change(tampered["stop_slots"][classified])
+        return tampered
+
+    def outside(slot):
+        for metric in slot["metrics"].values():
+            metric["universe_path"][1] = [metric["universe_path"][1][0], False]
+
+    for change, reason in (
+        (outside, "is not where the traversal places it"),
+        (lambda slot: slot["anchor"]["classification"].update(consensus_open="1"), "classifier rerun .* differs"),
+        (lambda slot: slot["anchor"].update(candidate_position_state="WATCH"), "other position states"),
+    ):
+        with pytest.raises(A.AcceptanceRefused, match=reason):
+            D.pinned(A._stop_witness)(source, entries, stop_slot(change))
+    sizing = next(index for index, slot in enumerate(evidence["daily_slots"])
+                  if slot["metrics"][v1.RISK_SIZE_METRIC]["in_denominator"] is True)
+    for change, reason in (
+        (lambda slot: slot["metrics"][v1.RISK_SIZE_METRIC]["evidence"]["position_notional"].update({CONTROL: "1"}), "another CONTROL"),
+        (lambda slot: slot.update(control_entry_sha256="0" * 64), "does not bind the CONTROL_REFERENCE track's decision"),
+    ):
+        tampered = copy.deepcopy(evidence)
+        change(tampered["daily_slots"][sizing])
+        with pytest.raises(A.AcceptanceRefused, match=reason):
+            D.pinned(A._sizing_witness)(source, entries, tampered)
 
 
 # --------------------------------------------------------------------------- #
@@ -366,6 +567,33 @@ def test_a_resealed_graph_or_child_refuses_at_the_replay_or_the_byte_comparison(
     (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, "acceptance_graph": graph}))
     with pytest.raises(P.CorpusRefused, match="the persisted acceptance graph does not replay"):
         P.restore_corpus(target)
+    # S5B-8: an ordinary child, or the parent alone, changed and re-sealed, with the parent re-bound and the report
+    # regenerated: every check before the replay passes, and the files regenerated from the replay refuse them.
+    # The graph is the built one, so its replay is the built replay
+    replayed, _, _ = built
+
+    def same_replay(graph):
+        assert graph == children["acceptance_graph"]
+        return replayed
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(A, "replay_acceptance_graph", same_replay)
+        bars = _reseal({**children["bars_contract"], "origin_rule": "another origin"})
+        rebound = copy.deepcopy(corpus.protocol)
+        rebound["child_sha256"]["bars_contract"] = M.digest(bars)
+        rebound = _reseal(rebound)
+        target = _write(corpus, tmp_path / "child")
+        (target / "bars_contract.json").write_text(json.dumps(bars, indent=2, sort_keys=True) + "\n")
+        (target / P.PROTOCOL_FILENAME).write_text(json.dumps(rebound, indent=2, sort_keys=True) + "\n")
+        (target / P.REPORT_FILENAME).write_text(P._report(rebound, {**children, "bars_contract": bars}))
+        with pytest.raises(P.CorpusRefused, match=r"the persisted \S+ does not reproduce"):
+            P.restore_corpus(target)
+        parent = _reseal({**corpus.protocol, "collection_authorized": True})
+        target = _write(corpus, tmp_path / "parent")
+        (target / P.PROTOCOL_FILENAME).write_text(json.dumps(parent, indent=2, sort_keys=True) + "\n")
+        (target / P.REPORT_FILENAME).write_text(P._report(parent, children))
+        with pytest.raises(P.CorpusRefused, match=r"the persisted \S+ does not reproduce"):
+            P.restore_corpus(target)
     # the same graph indented: every check but the byte comparison passes (Q60)
     target = _write(corpus, tmp_path / "indented")
     (target / "acceptance_graph.json").write_text(json.dumps(children["acceptance_graph"], indent=2, sort_keys=True) + "\n")
