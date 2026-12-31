@@ -2259,9 +2259,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     V2_1's evidence of persisted history). Owner rulings Q61-Q63
     (2026-12-31): Q39 is a scoped change; the obligations are shown by
     witnesses computed at replay; tier 1's chain-served records are V2_1's
-    persisted history, tied per decision and owner. **Next:** the fixes and
-    a focused re-review; then the freeze and the exact-hash xHigh review of
-    the frozen whole.
+    persisted history, tied per decision and owner. The fixes are
+    `d1a328a`..`9efcd54`: obligation witnesses checked at replay (S5B-1),
+    Q39 scoped (S5B-2), sufficiency governance in the collection
+    requirement (S5B-3), launch-verified values only (S5B-4), typed launch
+    refusals (S5B-5), complete ruling places (S5B-6), whole stop states
+    (S5B-7) and the tests (S5B-8). Tests: stage 5b 24, 5a 34, 4b 181,
+    regression 506. **Next:** stage 5b re-review 1; then the freeze and the
+    exact-hash xHigh review of the frozen whole.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
