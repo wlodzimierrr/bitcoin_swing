@@ -1,0 +1,92 @@
+{
+  "edge_rules": [
+    {
+      "design": [
+        "RR6",
+        "R2-5",
+        "Q12",
+        "Q19"
+      ],
+      "edge": "a canonical session bar ending at the decision (1d, 1w, 1mo)",
+      "rule": "FRESH_AT_THE_CONSUMING_DECISION",
+      "statement": "derived at its origin, which is this decision, from the hours this receipt admits"
+    },
+    {
+      "design": [
+        "RR6",
+        "R2-5",
+        "R3-4",
+        "Q13"
+      ],
+      "edge": "a canonical session bar feeding a lookback",
+      "rule": "FIXED_AT_ITS_ORIGIN",
+      "statement": "the derivation fixed at its origin, bound by its identity, cutoff and receipt; never rederived, so a bar absent at its origin stays absent"
+    },
+    {
+      "design": [
+        "R3-4",
+        "Q13"
+      ],
+      "edge": "a raw hourly OHLCV read, including the stop classifier's current and prior hours",
+      "rule": "FRESH_AT_THE_CONSUMING_DECISION",
+      "statement": "read under the consuming decision's own receipt"
+    },
+    {
+      "design": [
+        "RR6",
+        "R3-4",
+        "Q13"
+      ],
+      "edge": "an earlier decision's feature values and smoothed states",
+      "rule": "FIXED_AT_ITS_ORIGIN",
+      "statement": "the outputs fixed at their own decisions"
+    },
+    {
+      "design": [
+        "R8-2",
+        "Q28"
+      ],
+      "edge": "the hourly liquidation surface of an hourly decision",
+      "rule": "FIXED_AT_ITS_ORIGIN",
+      "statement": "classified at that hourly decision's receipt cutoff"
+    },
+    {
+      "design": [
+        "R8-2",
+        "R9-1",
+        "Q28"
+      ],
+      "edge": "the daily liquidation value originating at a daily decision",
+      "rule": "FRESH_AT_THE_CONSUMING_DECISION",
+      "statement": "built from surfaces re-derived at the daily decision's receipt cutoff"
+    },
+    {
+      "design": [
+        "R8-2",
+        "Q28"
+      ],
+      "edge": "the liquidation percentile history",
+      "rule": "FIXED_AT_ITS_ORIGIN",
+      "statement": "each earlier day's value as fixed at its own origin"
+    }
+  ],
+  "ohlcv_hour_schema_version": "PROSPECTIVE_OHLCV_HOUR_V1",
+  "ohlcv_point_in_time_rule": "bar close <= decision_time and ingested_at <= decision_time",
+  "origin_rule": "a canonical session originates at the decision five minutes after it closes: STRATEGY_DAILY for a day, Monday 00:05 UTC for a week, the first daily decision of the next month for a month",
+  "record_sha256": "c148efb730fc03e3e5ab58fe28c5077f814b9218817fad403d4558a8705102d4",
+  "schema_version": "PROSPECTIVE_R1_CANONICAL_BAR_ORIGINS_V1",
+  "session_definition": {
+    "daily_session_start_hour_utc": 0,
+    "monthly_session_start_day_utc": 1,
+    "name": "btc_utc",
+    "source_timeframe": "1h",
+    "timezone": "UTC",
+    "weekly_session_start_weekday_utc": 0
+  },
+  "session_derivation_schema_version": "PROSPECTIVE_CANONICAL_SESSION_DERIVATION_V1",
+  "session_timeframes": [
+    "1d",
+    "1w",
+    "1mo"
+  ]
+}

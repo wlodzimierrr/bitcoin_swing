@@ -1,0 +1,215 @@
+{
+  "attempt_kinds": [
+    "ADVERSE",
+    "FAILURE",
+    "OBSERVATION"
+  ],
+  "attempt_schema_version": "PROSPECTIVE_CAPTURE_ATTEMPT_V1",
+  "capture_outcomes_in_order": [
+    "ELIGIBLE_USABLE",
+    "ELIGIBLE_UNUSABLE",
+    "NOT_YET_AVAILABLE",
+    "CONTRADICTORY",
+    "ADVERSE",
+    "FAILED",
+    "UNATTEMPTED"
+  ],
+  "census_order": [
+    "admission: the attempts in the authorized receipt chain up to the decision's receipt",
+    "the family's certified selector or reducer over its full scope, on every admitted observation in native form; its own replay, point-in-time, duplicate and integrity checks run as certified, and R1 removes nothing",
+    "the scope's result is authoritative: a selection, a missing input or a refusal",
+    "labels afterwards, for evidence only: each key's capture outcome and scope role"
+  ],
+  "frozen_families": [
+    "spot_perp_cvd",
+    "liquidations",
+    "btc_market_cap",
+    "raw_provider_ohlcv"
+  ],
+  "frozen_plan_facts": [
+    {
+      "family": "liquidations",
+      "identity": {
+        "instrument": "PI_XBTUSD",
+        "provider": "kraken_futures_websocket_v1_trade",
+        "timeframe": "1h"
+      },
+      "schedule": {
+        "kind": "INTERVAL",
+        "period_seconds": 3600,
+        "phase_seconds": 0
+      }
+    },
+    {
+      "family": "raw_provider_ohlcv",
+      "identity": {
+        "provider": "coinbase",
+        "timeframe": "1h"
+      },
+      "schedule": {
+        "kind": "INTERVAL",
+        "period_seconds": 3600,
+        "phase_seconds": 0
+      }
+    },
+    {
+      "family": "btc_market_cap",
+      "identity": {
+        "provider": "coingecko",
+        "series_id": "BTC_MARKET_CAP_USD",
+        "series_type": "market_cap"
+      },
+      "schedule": {
+        "attempt_offsets_minutes": [
+          0,
+          5,
+          10
+        ],
+        "hard_cutoff_minute": 56,
+        "kind": "DAILY_POLL",
+        "poll_hour": 0,
+        "poll_minute": 45,
+        "response_timeout_seconds": 45
+      }
+    },
+    {
+      "family": "spot_perp_cvd",
+      "identity": {
+        "instrument": "PI_XBTUSD",
+        "market_type": "perp",
+        "provider": "kraken_futures_websocket_v1_trade"
+      },
+      "schedule": {
+        "kind": "INTERVAL",
+        "period_seconds": 3600,
+        "phase_seconds": 0
+      }
+    },
+    {
+      "family": "spot_perp_cvd",
+      "identity": {
+        "instrument": "BTC/USD",
+        "market_type": "spot",
+        "provider": "kraken_spot_websocket_v2_trade"
+      },
+      "schedule": {
+        "kind": "INTERVAL",
+        "period_seconds": 3600,
+        "phase_seconds": 0
+      }
+    },
+    {
+      "family": "raw_provider_ohlcv",
+      "identity": {
+        "provider": "bitfinex",
+        "timeframe": "1h"
+      },
+      "schedule": {
+        "kind": "INTERVAL",
+        "period_seconds": 3600,
+        "phase_seconds": 0
+      }
+    },
+    {
+      "family": "raw_provider_ohlcv",
+      "identity": {
+        "provider": "bitstamp",
+        "timeframe": "1h"
+      },
+      "schedule": {
+        "kind": "INTERVAL",
+        "period_seconds": 3600,
+        "phase_seconds": 0
+      }
+    }
+  ],
+  "identity_fields": {
+    "btc_market_cap": [
+      "series_id",
+      "series_type",
+      "provider"
+    ],
+    "derivatives_funding": [
+      "exchange",
+      "symbol",
+      "instrument",
+      "provider"
+    ],
+    "derivatives_futures_basis": [
+      "exchange",
+      "symbol",
+      "instrument",
+      "expiry",
+      "provider"
+    ],
+    "derivatives_open_interest": [
+      "exchange",
+      "symbol",
+      "instrument",
+      "provider"
+    ],
+    "etf_flows": [
+      "fund",
+      "provider"
+    ],
+    "generic_series": [
+      "series_id",
+      "series_type",
+      "provider"
+    ],
+    "liquidations": [
+      "provider",
+      "instrument",
+      "timeframe"
+    ],
+    "raw_provider_ohlcv": [
+      "provider",
+      "timeframe"
+    ],
+    "spot_perp_cvd": [
+      "market_type",
+      "provider",
+      "instrument"
+    ],
+    "spot_perp_volume_participation": [
+      "exchange",
+      "symbol",
+      "timeframe",
+      "provider"
+    ]
+  },
+  "plan_instance_rule": "R1 freezes the plan's schema, its validation and the facts V1 states. The full plan instance is a separately reviewed version POSTP1-004 supplies before collection; each epoch's genesis receipt binds its digest (owner ruling Q31).",
+  "plan_schema_version": "PROSPECTIVE_CAPTURE_PLAN_V1",
+  "receipt_interval": "PT1H",
+  "receipt_schema_version": "PROSPECTIVE_SNAPSHOT_RECEIPT_V1",
+  "schedule_kinds": [
+    "DAILY_POLL",
+    "INTERVAL",
+    "US_EQUITY_PUBLICATION_DAY"
+  ],
+  "schema_version": "PROSPECTIVE_CAPTURE_CONTRACT_V1",
+  "scope_outcomes": [
+    "INTEGRITY_REFUSED",
+    "MISSING_INPUT",
+    "SELECTED"
+  ],
+  "scope_roles": [
+    "ELIGIBLE_NOT_SELECTED",
+    "NOT_ELIGIBLE",
+    "SCOPE_REFUSED",
+    "SELECTED"
+  ],
+  "trust_obligation": "That a receipt existed at its cutoff and was not made later is an obligation of POSTP1-004's reviewed implementation. R1 verifies the chain, admission and absence deterministically against an authorized head supplied out of band; it does not claim the trust property.",
+  "usability_predicates": {
+    "btc_market_cap": "V1_VALIDATED_MARKET_CAP_RESPONSE_IS_USABLE",
+    "derivatives_funding": "V1_RAW_PIT_TABLE_ROW_IS_USABLE",
+    "derivatives_futures_basis": "V1_RAW_PIT_TABLE_ROW_IS_USABLE",
+    "derivatives_open_interest": "V1_RAW_PIT_TABLE_ROW_IS_USABLE",
+    "etf_flows": "V1_RAW_PIT_TABLE_ROW_IS_USABLE",
+    "generic_series": "V1_RAW_PIT_TABLE_ROW_IS_USABLE",
+    "liquidations": "V1_LIQUIDATION_FEED_STATUS_OBSERVED_AT_THE_REVISIONS_OWN_AVAILABILITY",
+    "raw_provider_ohlcv": "V1_IMMUTABLE_PROVIDER_OHLCV_BAR_IS_USABLE",
+    "spot_perp_cvd": "V1_SELECT_CONTIGUOUS_CVD_WINDOW_REQUIRES_INTERVAL_COMPLETE",
+    "spot_perp_volume_participation": "V1_RAW_PIT_TABLE_ROW_IS_USABLE"
+  }
+}

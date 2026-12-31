@@ -1,0 +1,155 @@
+{
+  "aggregation": {
+    "rates": "btc_predictor.research.prospective_integration_corpus.aggregate_stage_b_metric",
+    "real_aggregate_rule": "refused before V1's lifecycle is SUFFICIENT_FOR_EVALUATION or EVALUATED",
+    "risk_size": "btc_predictor.research.prospective_integration_corpus.risk_size_p95"
+  },
+  "census": "every scheduled daily decision for the decision metrics; every scheduled hourly slot for the stop metrics",
+  "daily_metrics": {
+    "regime_classification_disagreement_rate": {
+      "numerator": "the two tracks' categorical regime labels differ",
+      "universe": "data-valid, and each track's regime complete with a classification; otherwise NOT_COMPARABLE, naming each track not evaluable"
+    },
+    "risk_size_p95_relative_difference": {
+      "numerator": "not a count: V1's nearest-rank p95 of |candidate - control| / control",
+      "universe": "eligibility-evaluable, trade-eligible in both tracks, each with a complete strictly positive position notional; one permitting while the other holds a position is NOT_COMPARABLE (ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT), or while the other's risk capacity gave no positive size (ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE); otherwise EVALUATED outside the universe"
+    },
+    "setup_classification_disagreement_rate": {
+      "numerator": "the two tracks' ordered four-detector state vectors differ in any component",
+      "universe": "data-valid, and each track holds all four detectors evaluable under SETUP_DETECTOR_EVALUABLE_V1"
+    },
+    "trade_action_disagreement_rate": {
+      "numerator": "the ordered envelopes differ in action, acceptance state or lifecycle event, suppressed elements included (Q17)",
+      "universe": "data-valid, and each track's ordered action envelope is complete, flat or in position"
+    },
+    "trade_eligibility_disagreement_rate": {
+      "numerator": "the two tracks disagree on whether a new entry is permitted",
+      "universe": "setup-evaluable, and each track's permission resolves to PERMITTED or NOT_PERMITTED; an unavailable reference is REFERENCE_UNAVAILABLE with its side named, never 'not permitted'"
+    }
+  },
+  "daily_pair_rules": {
+    "data_valid": "V1's definition applied to the metric's consuming owner: its required inputs present on both tracks; a track whose owner result is incomplete fails DATA_VALID_DECISION_TIMES, named not evaluable",
+    "reference": "a track whose decision bar was absent at the decision is REFERENCE_UNAVAILABLE for every decision metric, with its side named, outside DATA_VALID_DECISION_TIMES",
+    "shared_inputs": "a slot whose two decision records bind different shared-input digests or strategy configurations is NOT_COMPARABLE with EXOGENOUS_INPUT_DIVERGED, outside DATA_VALID_DECISION_TIMES (V1's SHARED_EXOGENOUS_INPUT_RULE); the hourly slot decided at that same instant, and every hourly slot of two tracks under different configurations, likewise, each placed by the control track's own stop in force; a missing decision bar records a known configuration divergence beside it"
+  },
+  "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
+  "reason_states": {
+    "CANDIDATE_REFERENCE_UNAVAILABLE": "REFERENCE_UNAVAILABLE",
+    "CANDIDATE_TRACK_NOT_EVALUABLE": "NOT_COMPARABLE",
+    "CONTROL_REFERENCE_UNAVAILABLE": "REFERENCE_UNAVAILABLE",
+    "CONTROL_STOP_IDENTITY_UNAVAILABLE": "NOT_COMPARABLE",
+    "CONTROL_TRACK_HAS_NO_ACTIVE_STOP": "NOT_COMPARABLE",
+    "CONTROL_TRACK_NOT_EVALUABLE": "NOT_COMPARABLE",
+    "EXOGENOUS_INPUT_DIVERGED": "NOT_COMPARABLE",
+    "HARD_DATA_QUALITY_GATE_FAILED": "DATA_QUALITY_FAIL",
+    "NO_PRIOR_OBSERVABLE_REFERENCE_PRICE": "NOT_COMPARABLE",
+    "ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT": "NOT_COMPARABLE",
+    "ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE": "NOT_COMPARABLE",
+    "PRIOR_REFERENCE_SESSION_MISSING": "NOT_COMPARABLE",
+    "PROVIDER_QUORUM_ABSENT": "NOT_COMPARABLE",
+    "REQUIRED_INPUT_MISSING": "NOT_EVALUABLE",
+    "REQUIRED_INPUT_NOT_YET_AVAILABLE_AT_DECISION_TIME": "NOT_EVALUABLE",
+    "WARMUP_HISTORY_INCOMPLETE": "NOT_EVALUABLE"
+  },
+  "reason_vocabulary": [
+    "CANDIDATE_REFERENCE_UNAVAILABLE",
+    "CANDIDATE_TRACK_NOT_EVALUABLE",
+    "CONTROL_REFERENCE_UNAVAILABLE",
+    "CONTROL_STOP_IDENTITY_UNAVAILABLE",
+    "CONTROL_TRACK_HAS_NO_ACTIVE_STOP",
+    "CONTROL_TRACK_NOT_EVALUABLE",
+    "EXOGENOUS_INPUT_DIVERGED",
+    "HARD_DATA_QUALITY_GATE_FAILED",
+    "NO_PRIOR_OBSERVABLE_REFERENCE_PRICE",
+    "ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT",
+    "ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE",
+    "PRIOR_REFERENCE_SESSION_MISSING",
+    "PROVIDER_QUORUM_ABSENT",
+    "REQUIRED_INPUT_MISSING",
+    "REQUIRED_INPUT_NOT_YET_AVAILABLE_AT_DECISION_TIME",
+    "WARMUP_HISTORY_INCOMPLETE"
+  ],
+  "record": {
+    "in_denominator": "in the metric's universe and EVALUATED",
+    "state": "exactly one of V1's observation states; EVALUATED exactly when no reason applies",
+    "universe_path": "V1's universe chain from ALL_SCHEDULED_DECISION_TIMES, to the metric's universe or the first universe whose predicate the slot fails"
+  },
+  "record_sha256": "24f48ca8889f57f8d4a69f8e65437a5aa641d781d4ce1485e89bd5500ecfc104",
+  "replay": "recompute from the recomputed chronologies and the stop source, then compare the presented record as presented, JSON values of their exact types only",
+  "schema_version": "PROSPECTIVE_METRIC_LAYER_V1",
+  "setup_order": [
+    "BULL_TREND_CONTINUATION",
+    "BULLISH_RESET",
+    "CAPITULATION_REVERSAL",
+    "BEARISH_DISTRIBUTION"
+  ],
+  "stop_anchor": "the control track's stop in force at the bar's open (stop_in_force), with its installer; no open position or no stop is NOT_COMPARABLE (CONTROL_TRACK_HAS_NO_ACTIVE_STOP), no installer CONTROL_STOP_IDENTITY_UNAVAILABLE; the identity binds the installer, the stop price, the direction and the track",
+  "stop_candidate_position_state": "the candidate track's lifecycle state at the bar's open, evidence only; a track still at the frozen flat genesis is in the lifecycle owner's starting state, WATCH; a diverged slot reads no candidate state",
+  "stop_classifier": "btc_predictor.research.prospective_integration_corpus.classify_stop_event",
+  "stop_metrics": {
+    "cross_market_confirmed_stop_preservation_rate": {
+      "numerator": "the candidate reference hour's stop-relevant extreme reaches the control stop",
+      "universe": "stop-active, and the classifier labels the slot CROSS_MARKET_CONFIRMED_STOP_EVENT"
+    },
+    "gap_through_stop_consensus_agreement_rate": {
+      "numerator": "the candidate reference hour's open reaches the control stop (TRIGGERED)",
+      "universe": "stop-active, and the classifier's gap-through state is GAP_THROUGH_STOP_EVENT; with no prior required-provider consensus close, NOT_COMPARABLE with NO_PRIOR_OBSERVABLE_REFERENCE_PRICE and PRIOR_REFERENCE_SESSION_MISSING"
+    },
+    "isolated_venue_stop_suppression_rate": {
+      "numerator": "the candidate reference hour's stop-relevant extreme does not reach the control stop",
+      "universe": "stop-active, and the classifier labels the slot ISOLATED_VENUE_STOP_EVENT"
+    }
+  },
+  "stop_position_state_record": "each track's state at the bar's open is its sealed state record; one without a lifecycle is exactly the frozen flat genesis, and any lifecycle is the lifecycle owner's complete record with its own state and direction; anything else refuses",
+  "stop_reads": "V1's provider rows of the slot's hour and of the exact hour before, under the slot's own hourly decision's receipt, and each role's reference hour fixed at that decision; an event without both reference hours is REFERENCE_UNAVAILABLE",
+  "unclassifiable_rule": "Q59: a NOT_CLASSIFIABLE slot below the provider quorum is NOT_COMPARABLE with PROVIDER_QUORUM_ABSENT; with the quorum met but a missing venue blocking the class, NOT_EVALUABLE with REQUIRED_INPUT_MISSING; the classifier's own codes stay in its record",
+  "universe_chains": {
+    "cross_market_confirmed_stop_preservation_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "STOP_ACTIVE_EVALUATION_SLOTS",
+      "CROSS_MARKET_CONFIRMED_STOP_EVENTS"
+    ],
+    "gap_through_stop_consensus_agreement_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "STOP_ACTIVE_EVALUATION_SLOTS",
+      "GAP_THROUGH_STOP_EVENTS"
+    ],
+    "isolated_venue_stop_suppression_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "STOP_ACTIVE_EVALUATION_SLOTS",
+      "ISOLATED_VENUE_STOP_EVENTS"
+    ],
+    "regime_classification_disagreement_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "DATA_VALID_DECISION_TIMES",
+      "REGIME_EVALUABLE_DECISION_TIMES"
+    ],
+    "risk_size_p95_relative_difference": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "DATA_VALID_DECISION_TIMES",
+      "SETUP_EVALUABLE_DECISION_TIMES",
+      "ELIGIBILITY_EVALUABLE_DECISION_TIMES",
+      "TRADE_ELIGIBLE_DECISION_TIMES",
+      "SIZING_EVALUABLE_DECISION_TIMES"
+    ],
+    "setup_classification_disagreement_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "DATA_VALID_DECISION_TIMES",
+      "SETUP_EVALUABLE_DECISION_TIMES"
+    ],
+    "trade_action_disagreement_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "DATA_VALID_DECISION_TIMES",
+      "ACTION_EVALUABLE_DECISION_TIMES"
+    ],
+    "trade_eligibility_disagreement_rate": [
+      "ALL_SCHEDULED_DECISION_TIMES",
+      "DATA_VALID_DECISION_TIMES",
+      "SETUP_EVALUABLE_DECISION_TIMES",
+      "ELIGIBILITY_EVALUABLE_DECISION_TIMES"
+    ]
+  },
+  "v1_decision_universe_sha256": "b78abe4e34dfdcd097523dc80548bc452c4a5eb787fda4ea82ba47784a36c3ce",
+  "v1_metric_contracts_sha256": "98746db2d5d8d9a7d2d5846a83333ff356c6747f39949c2c0bdae38f799e3c98",
+  "v1_stop_event_taxonomy_sha256": "ebd2d322db1994332844a6a597fcad7673b61632fb34f1361e758546af6e971e"
+}

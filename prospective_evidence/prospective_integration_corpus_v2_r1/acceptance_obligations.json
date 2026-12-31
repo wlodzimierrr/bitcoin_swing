@@ -1,0 +1,542 @@
+{
+  "obligations": [
+    {
+      "fact": {
+        "persisted_history": {
+          "decisions": 3,
+          "family_ties": 24,
+          "incomplete_reasons": {
+            "BEARISH_DISTRIBUTION_INPUT_MISSING": 6,
+            "BULLISH_RESET_ENTRY_TRIGGER_NOT_CONFIRMED": 6,
+            "BULLISH_RESET_FLOW_ACCEL_HISTORY_INSUFFICIENT": 6,
+            "BULLISH_RESET_FUNDING_HEALTH_HISTORY_INSUFFICIENT": 6,
+            "BULLISH_RESET_INPUT_MISSING": 6,
+            "BULLISH_RESET_OI_HEALTH_HISTORY_INSUFFICIENT": 6,
+            "BULL_TREND_CONTINUATION_INPUT_MISSING": 6,
+            "CAPITULATION_INPUT_MISSING": 6,
+            "CAPITULATION_REVERSAL_CONFIRMATION_MISSING": 6,
+            "CAPITULATION_REVERSAL_INPUT_MISSING": 6,
+            "CROWDING_INPUT_MISSING": 6,
+            "ENTRY_ACTION_SCORE_MISSING": 6,
+            "ENTRY_CONVICTION_INPUT_MISSING": 6,
+            "ETF_FLOW_ACCEL_INPUT_MISSING": 6,
+            "ETF_FLOW_AUM_MISSING": 12,
+            "ETF_FLOW_INPUT_MISSING": 18,
+            "EUPHORIA_INPUT_MISSING": 6,
+            "FLOW_SCORE_CORE_INPUT_MISSING": 6,
+            "FLOW_SCORE_P1_INPUT_MISSING": 6,
+            "FUNDING_HEALTH_INSUFFICIENT_HISTORY": 4,
+            "FUNDING_RATE_INPUT_MISSING": 2,
+            "FUTURES_BASIS_INSUFFICIENT_HISTORY": 6,
+            "INITIAL_STOP_BUFFER_INCOMPLETE": 24,
+            "INITIAL_STOP_INVALIDATION_INCOMPLETE": 24,
+            "LEVEL_CLUSTER_INPUT_MISSING": 6,
+            "OI_GROWTH_PRIOR_INPUT_MISSING": 6,
+            "OI_INTENSITY_MARKET_CAP_INPUT_MISSING": 6,
+            "ORDERLINESS_INPUT_MISSING": 6,
+            "PERP_CVD_INPUT_MISSING": 6,
+            "PERP_VOLUME_INPUT_MISSING": 2,
+            "POSITIONING_SCORE_INPUT_MISSING": 6,
+            "REALIZED_VOLATILITY_INPUT_MISSING": 6,
+            "REALIZED_VOLATILITY_INSUFFICIENT_HISTORY": 12,
+            "REGIME_CLASSIFICATION_SCORE_MISSING": 6,
+            "REGIME_SCORE_CORE_INPUT_MISSING": 6,
+            "REGIME_SCORE_P1_INPUT_MISSING": 6,
+            "REGIME_SMOOTHING_NEW_SCORE_MISSING": 6,
+            "REWARD_RISK_INPUT_MISSING": 24,
+            "SPOT_CVD_INPUT_MISSING": 6,
+            "SPOT_PERP_CVD_SPREAD_INSUFFICIENT_HISTORY": 6,
+            "SPOT_PERP_PARTICIPATION_INSUFFICIENT_HISTORY": 6,
+            "STRESS_INPUT_MISSING": 6,
+            "STRUCTURAL_INVALIDATION_INPUT_MISSING": 24,
+            "VOLATILITY_BUFFER_INVALIDATION_INCOMPLETE": 24,
+            "VOLATILITY_REGIME_UNKNOWN": 6,
+            "VOLATILITY_SCORE_INPUT_MISSING": 6,
+            "VOL_COMPRESSION_INPUT_MISSING": 6,
+            "VOL_PERCENTILE_INPUT_MISSING": 6
+          },
+          "input_ties": 6,
+          "owner_censuses": 6,
+          "owner_results_incomplete": 288,
+          "owner_results_typed": 288,
+          "shared_ties": 42
+        },
+        "tier_1_daily_decisions": 3,
+        "tier_1_daily_slots_excluded": {
+          "regime_classification_disagreement_rate": 3,
+          "risk_size_p95_relative_difference": 3,
+          "setup_classification_disagreement_rate": 3,
+          "trade_action_disagreement_rate": 3,
+          "trade_eligibility_disagreement_rate": 3
+        },
+        "tier_1_stage4_records": 3
+      },
+      "obligation": "V2_1",
+      "shown_by": [
+        "acceptance_replay_record",
+        "acceptance_graph",
+        "acceptance_contract",
+        "metric_replay_closure_matrix"
+      ],
+      "statement": "every owner-specific warmup result is regenerated from exact persisted history rather than a Boolean"
+    },
+    {
+      "fact": {
+        "census": {
+          "accounted_attempts": 493,
+          "admitted_attempts": 493,
+          "censuses": 30,
+          "key_outcomes": {
+            "ADVERSE": 6,
+            "ELIGIBLE_USABLE": 342,
+            "FAILED": 156,
+            "UNATTEMPTED": 23
+          },
+          "scope_keys": 527
+        },
+        "families": [
+          "btc_market_cap",
+          "derivatives_funding",
+          "derivatives_futures_basis",
+          "derivatives_open_interest",
+          "etf_flows",
+          "generic_series",
+          "liquidations",
+          "raw_provider_ohlcv",
+          "spot_perp_cvd",
+          "spot_perp_volume_participation"
+        ]
+      },
+      "obligation": "V2_2",
+      "shown_by": [
+        "acceptance_replay_record",
+        "capture_contract",
+        "acceptance_contract"
+      ],
+      "statement": "an omitted qualifying or adverse observation cannot hide inside a self-hashed manifest"
+    },
+    {
+      "fact": {
+        "chains": {
+          "TIER_1_CHAIN_PATH": {
+            "CANDIDATE_REFERENCE": {
+              "absent_bars_carried": 0,
+              "cash_reconciled": 49,
+              "entries": 49,
+              "fresh_lifecycles": 0,
+              "head_sha256": "a828a7158460c913df85b19ef7f09b943fd149a04da57f80721fa193392fd7e5",
+              "lifecycles_restored": 49,
+              "lifecycles_started": 1,
+              "links_verified": 49,
+              "navs_marked": 49,
+              "transitions_appended": 0,
+              "transitions_by_event": {},
+              "transitions_identified": 0,
+              "unchanged_lifecycles": 48
+            },
+            "CONTROL_REFERENCE": {
+              "absent_bars_carried": 1,
+              "cash_reconciled": 49,
+              "entries": 49,
+              "fresh_lifecycles": 0,
+              "head_sha256": "1bb3ee64aa9cba7fff3985146e845e08682040f5d2d1c810b5c9cfc8abbfe92a",
+              "lifecycles_restored": 49,
+              "lifecycles_started": 1,
+              "links_verified": 49,
+              "navs_marked": 48,
+              "transitions_appended": 0,
+              "transitions_by_event": {},
+              "transitions_identified": 0,
+              "unchanged_lifecycles": 48
+            }
+          },
+          "TIER_2_EVALUABLE_RUN": {
+            "CANDIDATE_REFERENCE": {
+              "absent_bars_carried": 2,
+              "cash_reconciled": 1465,
+              "entries": 1465,
+              "fresh_lifecycles": 0,
+              "head_sha256": "139300de8bf4d07b33af358f3b443dc53747d9e6f0df08e4b359de1c5b94760c",
+              "lifecycles_restored": 1465,
+              "lifecycles_started": 1,
+              "links_verified": 1465,
+              "navs_marked": 1463,
+              "transitions_appended": 6,
+              "transitions_by_event": {
+                "ENTER": 1,
+                "EXIT": 1,
+                "TRIM": 4
+              },
+              "transitions_identified": 6,
+              "unchanged_lifecycles": 1458
+            },
+            "CONTROL_REFERENCE": {
+              "absent_bars_carried": 0,
+              "cash_reconciled": 1465,
+              "entries": 1465,
+              "fresh_lifecycles": 0,
+              "head_sha256": "f6f58f906105a6e4066676440fe1b692b02abe17cb9a0c2c0882a21e3ec30ce9",
+              "lifecycles_restored": 1465,
+              "lifecycles_started": 1,
+              "links_verified": 1465,
+              "navs_marked": 1465,
+              "transitions_appended": 6,
+              "transitions_by_event": {
+                "ENTER": 1,
+                "EXIT": 1,
+                "TRIM": 4
+              },
+              "transitions_identified": 6,
+              "unchanged_lifecycles": 1458
+            }
+          }
+        },
+        "graph_heads": {
+          "TIER_1_CHAIN_PATH": {
+            "CANDIDATE_REFERENCE": "a828a7158460c913df85b19ef7f09b943fd149a04da57f80721fa193392fd7e5",
+            "CONTROL_REFERENCE": "1bb3ee64aa9cba7fff3985146e845e08682040f5d2d1c810b5c9cfc8abbfe92a"
+          },
+          "TIER_2_EVALUABLE_RUN": {
+            "CANDIDATE_REFERENCE": "139300de8bf4d07b33af358f3b443dc53747d9e6f0df08e4b359de1c5b94760c",
+            "CONTROL_REFERENCE": "f6f58f906105a6e4066676440fe1b692b02abe17cb9a0c2c0882a21e3ec30ce9"
+          }
+        }
+      },
+      "obligation": "V2_3",
+      "shown_by": [
+        "acceptance_replay_record",
+        "acceptance_graph",
+        "chronology_contract"
+      ],
+      "statement": "every resulting portfolio state proves its exact predecessor record and the transition that produced it"
+    },
+    {
+      "fact": {
+        "graph_stop_active_members": {
+          "TIER_1_CHAIN_PATH": 0,
+          "TIER_2_EVALUABLE_RUN": 201
+        },
+        "stops": {
+          "TIER_1_CHAIN_PATH": {
+            "anchors_verified": 0,
+            "openings": {
+              "CANDIDATE_REFERENCE": null,
+              "CONTROL_REFERENCE": null
+            },
+            "stop_active_members": 0,
+            "stop_active_non_members": 49,
+            "stop_slots": 49
+          },
+          "TIER_2_EVALUABLE_RUN": {
+            "anchors_verified": 201,
+            "openings": {
+              "CANDIDATE_REFERENCE": {
+                "event_time": "2025-05-04T02:00:00+00:00",
+                "from_state": "PENDING_ENTRY",
+                "observation_time": "2025-05-04T01:00:00+00:00",
+                "sequence": 1,
+                "slot_id": "ef5279c8ce40d3c82f7bb828b73261cb20436f385b6f60b891d6aedc9b87f749",
+                "to_state": "OPEN_INITIAL"
+              },
+              "CONTROL_REFERENCE": {
+                "event_time": "2025-05-04T02:00:00+00:00",
+                "from_state": "PENDING_ENTRY",
+                "observation_time": "2025-05-04T01:00:00+00:00",
+                "sequence": 1,
+                "slot_id": "ef5279c8ce40d3c82f7bb828b73261cb20436f385b6f60b891d6aedc9b87f749",
+                "to_state": "OPEN_INITIAL"
+              }
+            },
+            "stop_active_members": 201,
+            "stop_active_non_members": 1264,
+            "stop_slots": 1465
+          }
+        }
+      },
+      "obligation": "V2_4",
+      "shown_by": [
+        "acceptance_replay_record",
+        "acceptance_graph",
+        "chronology_contract",
+        "metric_layer_contract"
+      ],
+      "statement": "the root opening transition and active-stop membership are traversal results, not governance surrogates"
+    },
+    {
+      "fact": {
+        "replay_sha256": "8b3de38050006730e9b4e6f998d7e20ce498460fb69e7f369171a0d7bd6cb27c",
+        "replayable_ratio": "8/8"
+      },
+      "obligation": "V2_5",
+      "shown_by": [
+        "acceptance_replay_record",
+        "metric_replay_closure_matrix"
+      ],
+      "statement": "all eight Stage-B universe, comparability and denominator facts are replayable from the parent evidence"
+    },
+    {
+      "fact": {
+        "changes": {
+          "acquisition_source_changes": 0,
+          "decision_rule_changes": 0,
+          "feature_formula_changes": 0,
+          "metric_intent_changes": 0,
+          "risk_changes": 0,
+          "stage_b_direction_changes": 0,
+          "stage_b_hard_role_changes": 0,
+          "stage_b_threshold_changes": 0,
+          "stop_event_definition_changes": 0
+        },
+        "scoped_changes": [
+          "Q20",
+          "Q25",
+          "Q39",
+          "Q41"
+        ]
+      },
+      "obligation": "V2_6",
+      "shown_by": [
+        "scientific_closure_binding",
+        "semantic_diff_v1_to_r1"
+      ],
+      "statement": "no trading, source, metric, threshold, risk or stop-event science moves"
+    },
+    {
+      "fact": {
+        "calendar_genesis_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+        "ledger_genesis_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+        "t2_definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a"
+      },
+      "obligation": "F1",
+      "shown_by": [
+        "calendar_contract",
+        "ledger_contract",
+        "etf_contract"
+      ],
+      "statement": "the closure table owns market_holidays"
+    },
+    {
+      "fact": {
+        "families": {
+          "btc_market_cap": {
+            "certified_selectors": [
+              "btc_predictor.research.prospective_integration_corpus.select_market_cap_revisions_for_decision"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "MISSING_INPUT: MARKET_CAP_REQUIRED_OBSERVATION_MISSING": 3
+            },
+            "selector_decided": 3
+          },
+          "derivatives_funding": {
+            "certified_selectors": [
+              "btc_predictor.data.derivatives.latest_derivatives_available_at"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "INTEGRITY_REFUSED: RAW_PRIMARY_KEY_COLLISION": 1,
+              "SELECTED": 2
+            },
+            "selector_decided": 2
+          },
+          "derivatives_futures_basis": {
+            "certified_selectors": [
+              "btc_predictor.data.derivatives.latest_derivatives_available_at"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          },
+          "derivatives_open_interest": {
+            "certified_selectors": [
+              "btc_predictor.data.derivatives.latest_derivatives_available_at"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          },
+          "etf_flows": {
+            "certified_selectors": [
+              "btc_predictor.features.flow._latest_available_flows_by_fund_date"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          },
+          "generic_series": {
+            "certified_selectors": [
+              "btc_predictor.data.generic_series.latest_generic_series_available_at"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          },
+          "liquidations": {
+            "certified_selectors": [],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          },
+          "raw_provider_ohlcv": {
+            "certified_selectors": [
+              "btc_predictor.data.ohlcv._source_bar_is_point_in_time_available",
+              "btc_predictor.data.ohlcv._validate_unique_source_hours"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          },
+          "spot_perp_cvd": {
+            "certified_selectors": [
+              "btc_predictor.research.prospective_integration_corpus.select_contiguous_cvd_window"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "MISSING_INPUT: CVD_CONTIGUOUS_GRID_INCOMPLETE": 3
+            },
+            "selector_decided": 3
+          },
+          "spot_perp_volume_participation": {
+            "certified_selectors": [
+              "btc_predictor.data.derivatives.latest_derivatives_available_at"
+            ],
+            "decisions": 3,
+            "scope_outcomes": {
+              "SELECTED": 3
+            },
+            "selector_decided": 3
+          }
+        }
+      },
+      "obligation": "F2",
+      "shown_by": [
+        "acceptance_replay_record",
+        "acceptance_contract",
+        "capture_contract",
+        "sql_projection_contract"
+      ],
+      "statement": "each family keeps its certified revision and selection rule"
+    },
+    {
+      "fact": {
+        "eligible_keys": 342,
+        "keys_rederived": 527,
+        "scope_keys": 527,
+        "selections_identified": 336
+      },
+      "obligation": "F3",
+      "shown_by": [
+        "acceptance_replay_record",
+        "capture_contract"
+      ],
+      "statement": "quality is derived from the family's own evidence, never asserted"
+    },
+    {
+      "fact": {
+        "graph_sha256": "64ff83d36314bf6dedde56eea009fb46bdb9dbec7f0232bbdd1730db13231ca2",
+        "replayable_count": 8
+      },
+      "obligation": "F4a",
+      "shown_by": [
+        "acceptance_replay_record",
+        "metric_replay_closure_matrix"
+      ],
+      "statement": "the closure matrix is a result of executed replays"
+    },
+    {
+      "fact": {
+        "tier_2_daily_slots_included": {
+          "regime_classification_disagreement_rate": 60,
+          "risk_size_p95_relative_difference": 1,
+          "setup_classification_disagreement_rate": 27,
+          "trade_action_disagreement_rate": 27,
+          "trade_eligibility_disagreement_rate": 27
+        }
+      },
+      "obligation": "F4b",
+      "shown_by": [
+        "composition_contract",
+        "metric_layer_contract",
+        "metric_replay_closure_matrix"
+      ],
+      "statement": "the daily owners' outputs are rerun, never taken as asserted"
+    },
+    {
+      "fact": {
+        "classifier": "btc_predictor.research.prospective_integration_corpus.classify_stop_event",
+        "reruns_agreed": {
+          "TIER_1_CHAIN_PATH": 0,
+          "TIER_2_EVALUABLE_RUN": 201
+        },
+        "reruns_by_class": {
+          "TIER_1_CHAIN_PATH": {},
+          "TIER_2_EVALUABLE_RUN": {
+            "CROSS_MARKET_CONFIRMED_STOP_EVENT": 1,
+            "ISOLATED_VENUE_STOP_EVENT": 1,
+            "NOT_CLASSIFIABLE": 2,
+            "NO_STOP_EVENT": 197
+          }
+        }
+      },
+      "obligation": "F4c",
+      "shown_by": [
+        "acceptance_replay_record",
+        "acceptance_graph",
+        "metric_layer_contract"
+      ],
+      "statement": "the stop classification is rerun with V1's classifier"
+    },
+    {
+      "fact": {
+        "binding": [
+          "both entries",
+          "both reference bars served",
+          "both pre-slot states read, the tracks' own",
+          "every input served",
+          "one shared input set",
+          "one configuration",
+          "both notionals"
+        ],
+        "opportunities_bound": {
+          "TIER_1_CHAIN_PATH": 0,
+          "TIER_2_EVALUABLE_RUN": 1
+        }
+      },
+      "obligation": "F4d",
+      "shown_by": [
+        "acceptance_replay_record",
+        "acceptance_graph",
+        "metric_layer_contract"
+      ],
+      "statement": "a paired sizing opportunity binds both references, both states and every scientific input"
+    },
+    {
+      "fact": {
+        "baseline_commit": "946e393b9750aa775054ac49316c4e5465152966",
+        "owner_source_changes": 0
+      },
+      "obligation": "F5",
+      "shown_by": [
+        "drift_contract",
+        "scientific_closure_binding",
+        "semantic_diff_v1_to_r1"
+      ],
+      "statement": "drift is measured on the owners themselves"
+    }
+  ],
+  "record_sha256": "f4f67916e612e5b535812723fec6b0112af532caced36622630d04735a322466",
+  "rule": "each obligation's facts are the witnesses the replay checked on the recomputed tracks and sources (Q62), and its check ties them to what the persisted graph itself shows; the build refuses when any obligation is not shown",
+  "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_OBLIGATIONS_V1"
+}

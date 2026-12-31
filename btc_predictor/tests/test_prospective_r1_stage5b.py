@@ -894,7 +894,19 @@ def test_the_etf_lookback_moved_refuses_the_launched_build(tmp_path: Path) -> No
     assert code == 2 and out["refused"] == D.UNLISTED_DIFFERENCE and "btc_predictor/features/flow.py" in out["detail"]
 
 
-def test_the_freeze_has_not_happened_before_its_review() -> None:
-    """The namespace is written only after stage 5b's focused review passes (the plan's timing)."""
+# the corpus hash the launched freeze recorded at 6fb4ba5, on 2026-12-31
+FROZEN_CORPUS_SHA256 = "2b2d0a222f67977057f5eb5c94ceebb77e11730c87297bc37ef1d1110650c7b9"
 
-    assert not (ROOT / P.OUTPUT_NAMESPACE).exists()
+
+def test_the_persisted_namespace_restores_to_the_frozen_corpus(built, tmp_path: Path) -> None:
+    """S5B-8: the namespace the freeze wrote, restored by a fresh launched process that replays its
+    persisted acceptance graph, is exactly the corpus the module builds, at the hash the freeze
+    recorded; and it holds exactly the expected files."""
+
+    _, corpus, _ = built
+    namespace = ROOT / P.OUTPUT_NAMESPACE
+    assert sorted(path.name for path in namespace.iterdir()) == sorted(name for name, _ in corpus.files)
+    code, out = _launch("restore", str(namespace), cwd=tmp_path)
+    assert code == 0 and out == {"command": "restore", "corpus_sha256": FROZEN_CORPUS_SHA256,
+                                 "manifest_sha256": out["manifest_sha256"]}
+    assert corpus.corpus_sha256 == FROZEN_CORPUS_SHA256

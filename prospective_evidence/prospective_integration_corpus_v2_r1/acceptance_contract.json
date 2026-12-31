@@ -1,0 +1,232 @@
+{
+  "certified_selectors": {
+    "btc_market_cap": [
+      "btc_predictor.research.prospective_integration_corpus.select_market_cap_revisions_for_decision"
+    ],
+    "derivatives_funding": [
+      "btc_predictor.data.derivatives.latest_derivatives_available_at"
+    ],
+    "derivatives_futures_basis": [
+      "btc_predictor.data.derivatives.latest_derivatives_available_at"
+    ],
+    "derivatives_open_interest": [
+      "btc_predictor.data.derivatives.latest_derivatives_available_at"
+    ],
+    "etf_flows": [
+      "btc_predictor.features.flow._latest_available_flows_by_fund_date"
+    ],
+    "generic_series": [
+      "btc_predictor.data.generic_series.latest_generic_series_available_at"
+    ],
+    "liquidations": [],
+    "raw_provider_ohlcv": [
+      "btc_predictor.data.ohlcv._source_bar_is_point_in_time_available",
+      "btc_predictor.data.ohlcv._validate_unique_source_hours"
+    ],
+    "spot_perp_cvd": [
+      "btc_predictor.research.prospective_integration_corpus.select_contiguous_cvd_window"
+    ],
+    "spot_perp_volume_participation": [
+      "btc_predictor.data.derivatives.latest_derivatives_available_at"
+    ]
+  },
+  "closure_rule": "the matrix reads only a graph whose replay ran and agreed in every field; a metric is replayable only when tier 1 shows at least one excluded slot and tier 2 at least one included and one excluded slot; it refuses below 8/8",
+  "evidence_class": "SYNTHETIC_ACCEPTANCE_ONLY: closed-form records under synthetic identities, never admitted under an authorized production head",
+  "identities": [
+    {
+      "builder": "SYNTHETIC_SINGLE_PROVIDER_PASS_THROUGH_V1",
+      "builder_contract_sha256": "f0a6ec0031b9ecd29f9a4491073b2a8d0bd5fc63487f3037868974838e801ae0",
+      "record_sha256": "63b8c2e017b38a2015a1342342b8345dd560bf465313db422b75f1f5b4e20843",
+      "role": "CONTROL_REFERENCE",
+      "schema_version": "PROSPECTIVE_REFERENCE_IDENTITY_V1",
+      "settings": {
+        "provider": "bitstamp"
+      }
+    },
+    {
+      "builder": "SYNTHETIC_SINGLE_PROVIDER_PASS_THROUGH_V1",
+      "builder_contract_sha256": "f0a6ec0031b9ecd29f9a4491073b2a8d0bd5fc63487f3037868974838e801ae0",
+      "record_sha256": "b131892b45f6671103859199c8b0305f018a9e034ef863bba7171e139fe53fee",
+      "role": "CANDIDATE_REFERENCE",
+      "schema_version": "PROSPECTIVE_REFERENCE_IDENTITY_V1",
+      "settings": {
+        "provider": "coinbase"
+      }
+    }
+  ],
+  "metric_layer_contract_sha256": "24f48ca8889f57f8d4a69f8e65437a5aa641d781d4ce1485e89bd5500ecfc104",
+  "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own receipt and plan, as its persisted stage-4 record names them",
+  "planted_hours": [
+    {
+      "hour": "2025-05-07T15:00:00Z",
+      "prices": "LATE",
+      "provider": "bitfinex"
+    },
+    {
+      "hour": "2025-05-08T12:00:00Z",
+      "prices": [
+        "54548.30",
+        "54800.00",
+        "51500.00",
+        "54665.60"
+      ],
+      "provider": "bitfinex"
+    },
+    {
+      "hour": "2025-05-09T08:00:00Z",
+      "prices": "LATE",
+      "provider": "bitfinex"
+    },
+    {
+      "hour": "2025-05-09T08:00:00Z",
+      "prices": "LATE",
+      "provider": "coinbase"
+    },
+    {
+      "hour": "2025-05-12T10:00:00Z",
+      "prices": [
+        "51395.00",
+        "51475.00",
+        "51295.00",
+        "51445.00"
+      ],
+      "provider": "bitfinex"
+    },
+    {
+      "hour": "2025-05-12T10:00:00Z",
+      "prices": [
+        "51400.00",
+        "51480.00",
+        "51300.00",
+        "51450.00"
+      ],
+      "provider": "bitstamp"
+    },
+    {
+      "hour": "2025-05-12T10:00:00Z",
+      "prices": [
+        "51410.00",
+        "51490.00",
+        "51310.00",
+        "51460.00"
+      ],
+      "provider": "coinbase"
+    },
+    {
+      "hour": "2025-05-20T23:00:00Z",
+      "prices": "LATE",
+      "provider": "coinbase"
+    }
+  ],
+  "record_sha256": "b79fa83b916d4c0ed9881da80d9ce919412346a4bd949403da55390b10494cda",
+  "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_GRAPH_V1",
+  "tiers": {
+    "TIER_1_CHAIN_PATH": {
+      "genesis_cutoff": "2026-04-07T00:05:00Z",
+      "last_decision": "2026-04-09T00:05:00Z",
+      "late_hour": "2026-04-08T06:00:00Z",
+      "plan_sha256": "0b4c0e3c5a9a0544b9224684b54404ecaa84c5b3499bb7155cb3c99a509475d5",
+      "source": "prospective_r1_chronology.ChainInputSource"
+    },
+    "TIER_2_EVALUABLE_RUN": {
+      "genesis_cutoff": "2025-04-19T00:05:00Z",
+      "history_start": "2023-01-02T00:00:00Z",
+      "last_decision": "2025-06-19T00:05:00Z",
+      "source": "prospective_r1_acceptance.EvaluableSource",
+      "venues": {
+        "bitfinex": "29995.0",
+        "bitstamp": "30000.0",
+        "coinbase": "30010.0"
+      }
+    }
+  },
+  "witness_owner_census": {
+    "core": [
+      "buffer:BEARISH_DISTRIBUTION",
+      "buffer:BULLISH_RESET",
+      "buffer:BULL_TREND_CONTINUATION",
+      "buffer:CAPITULATION_REVERSAL",
+      "capitulation",
+      "clusters",
+      "crowding",
+      "cvd_spread",
+      "entry_action",
+      "entry_conviction",
+      "etf_flow_20d",
+      "etf_flow_5d",
+      "etf_flow_acceleration",
+      "euphoria",
+      "flow_score",
+      "funding_health",
+      "futures_basis_health",
+      "invalidation:BEARISH_DISTRIBUTION",
+      "invalidation:BULLISH_RESET",
+      "invalidation:BULL_TREND_CONTINUATION",
+      "invalidation:CAPITULATION_REVERSAL",
+      "open_interest_growth_health",
+      "open_interest_intensity",
+      "orderliness",
+      "positioning_score",
+      "regime_classification",
+      "regime_score",
+      "regime_smoothing",
+      "reward_risk:BEARISH_DISTRIBUTION",
+      "reward_risk:BULLISH_RESET",
+      "reward_risk:BULL_TREND_CONTINUATION",
+      "reward_risk:CAPITULATION_REVERSAL",
+      "rv_20",
+      "rv_60",
+      "rv_7",
+      "setup:BEARISH_DISTRIBUTION",
+      "setup:BULLISH_RESET",
+      "setup:BULL_TREND_CONTINUATION",
+      "setup:CAPITULATION_REVERSAL",
+      "spot_perp_participation",
+      "stop:BEARISH_DISTRIBUTION",
+      "stop:BULLISH_RESET",
+      "stop:BULL_TREND_CONTINUATION",
+      "stop:CAPITULATION_REVERSAL",
+      "stress",
+      "volatility_compression",
+      "volatility_percentile",
+      "volatility_score"
+    ],
+    "groups": {
+      "higher_low": {
+        "absent_when": "causes:structure",
+        "owners": [
+          "higher_low_trigger"
+        ]
+      },
+      "sizing": {
+        "absent_when": "selection:none",
+        "owners": [
+          "exposure",
+          "hard_veto",
+          "initial_tranche",
+          "no_chase",
+          "position_size",
+          "risk_budget"
+        ]
+      },
+      "structure": {
+        "absent_when": "causes:structure",
+        "owners": [
+          "level_strength",
+          "structure:BULLISH_RESET",
+          "structure:BULL_TREND_CONTINUATION",
+          "structure:CAPITULATION_REVERSAL",
+          "structure_selection"
+        ]
+      },
+      "trend": {
+        "absent_when": "causes:trend",
+        "owners": [
+          "trend_score"
+        ]
+      }
+    }
+  },
+  "witness_rule": "each obligation's relationship is checked at replay on the recomputed tracks and sources, refusing the replay when it fails, and recorded in the replay record (Q62): each track's chain of predecessor links, lifecycle transitions identified with their engine events, and its cash and marked NAV; the root opening, active-stop membership and each anchor by traversal, and V1's classifier rerun on every classified slot; each paired sizing opportunity's bindings; and, on the chain path, the persisted history with its owner census and every family's census, its certified selector and every key's derived outcome. Each witness ties every field its obligation names, by exact identity, to the recomputed or re-read source record or to an owner's own rerun; none re-implements an owner's internal logic or R1's reviewed census and selection code",
+  "witness_schema_version": "PROSPECTIVE_R1_OBLIGATION_WITNESSES_V1"
+}

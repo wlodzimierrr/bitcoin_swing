@@ -1,0 +1,38 @@
+{
+  "aum_rule": "each cohort fund's latest non-null AUM at or before the earlier of the endpoint and its end session (_latest_aum_by_fund), summed in the owner's own order",
+  "citation_fields": [
+    "document_title",
+    "publisher",
+    "retrieved_at",
+    "retrieved_sha256",
+    "url"
+  ],
+  "cohort_rule": "each window takes every roster fund active in at least one of its sessions (Q10)",
+  "decision_schema_version": "PROSPECTIVE_ETF_DECISION_WINDOWS_V1",
+  "fixed_rule": "each daily decision's windows are derived once under its own receipt; an earlier day contributes the record of its origin, the first decision whose endpoint it is (Q49)",
+  "native_schema_version": "PROSPECTIVE_ETF_FLOW_ROW_V1",
+  "outcomes": [
+    "DERIVED",
+    "REFUSED"
+  ],
+  "record_choice": "btc_predictor.features.flow._latest_available_flows_by_fund_date",
+  "record_sha256": "c23fe4f585a3ca610d06049738336f48af2e3e5eef571473d216ae28560bb1f0",
+  "refusal_causes": [
+    "ETF_FLOW_OUTSIDE_ROSTER_LIFE",
+    "RAW_PRIMARY_KEY_COLLISION",
+    "CAPTURE_OFF_SCHEDULE_OBSERVATION"
+  ],
+  "roster_fund_fields": [
+    "citations",
+    "end_session",
+    "first_session",
+    "fund"
+  ],
+  "roster_schema_version": "PROSPECTIVE_ETF_ROSTER_V1",
+  "schema_version": "PROSPECTIVE_R1_ETF_WINDOWS_V1",
+  "unplanned_rule": "a fund the roster does not list is audited out of scope and unused until a new roster version lists it (Q7, Q52)",
+  "window_sessions": [
+    5,
+    20
+  ]
+}

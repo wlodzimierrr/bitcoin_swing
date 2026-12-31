@@ -1,0 +1,123 @@
+{
+  "families": {
+    "derivatives_funding": {
+      "primary_key": [
+        "observation_time",
+        "exchange",
+        "symbol",
+        "instrument",
+        "provider"
+      ],
+      "query": "btc_predictor.data.derivatives.latest_derivatives_available_at",
+      "row_type": "btc_predictor.data.derivatives.FundingRate",
+      "schedule_kinds": [
+        "INTERVAL"
+      ],
+      "schema_version": "PROSPECTIVE_FUNDING_RATE_ROW_V1",
+      "table": "raw.funding_rates",
+      "text_times": []
+    },
+    "derivatives_futures_basis": {
+      "primary_key": [
+        "observation_time",
+        "exchange",
+        "symbol",
+        "instrument",
+        "expiry",
+        "provider"
+      ],
+      "query": "btc_predictor.data.derivatives.latest_derivatives_available_at",
+      "row_type": "btc_predictor.data.derivatives.FuturesBasis",
+      "schedule_kinds": [
+        "INTERVAL"
+      ],
+      "schema_version": "PROSPECTIVE_FUTURES_BASIS_ROW_V1",
+      "table": "raw.futures_basis",
+      "text_times": [
+        "expiry"
+      ]
+    },
+    "derivatives_open_interest": {
+      "primary_key": [
+        "observation_time",
+        "exchange",
+        "symbol",
+        "instrument",
+        "provider"
+      ],
+      "query": "btc_predictor.data.derivatives.latest_derivatives_available_at",
+      "row_type": "btc_predictor.data.derivatives.OpenInterest",
+      "schedule_kinds": [
+        "INTERVAL"
+      ],
+      "schema_version": "PROSPECTIVE_OPEN_INTEREST_ROW_V1",
+      "table": "raw.open_interest",
+      "text_times": []
+    },
+    "generic_series": {
+      "primary_key": [
+        "series_id",
+        "observation_time",
+        "provider",
+        "revision",
+        "available_at"
+      ],
+      "query": "btc_predictor.data.generic_series.latest_generic_series_available_at",
+      "row_type": "btc_predictor.data.generic_series.GenericSeriesObservation",
+      "schedule_kinds": [
+        "INTERVAL",
+        "US_EQUITY_PUBLICATION_DAY"
+      ],
+      "schema_version": "PROSPECTIVE_GENERIC_SERIES_ROW_V1",
+      "table": "raw.generic_series",
+      "text_times": []
+    },
+    "spot_perp_volume_participation": {
+      "primary_key": [
+        "observation_time",
+        "exchange",
+        "symbol",
+        "timeframe",
+        "provider"
+      ],
+      "query": "btc_predictor.data.derivatives.latest_derivatives_available_at",
+      "row_type": "btc_predictor.data.derivatives.PerpVolume",
+      "schedule_kinds": [
+        "INTERVAL"
+      ],
+      "schema_version": "PROSPECTIVE_PERP_VOLUME_ROW_V1",
+      "table": "raw.perp_volume",
+      "text_times": []
+    }
+  },
+  "key_rule": "only primary-key columns are read; naive datetimes are rebuilt as UTC; values come from the admitted original under that key",
+  "record_sha256": "50204b628ff89d056decf2e5d07986ba28cdcdf6fd5000e59af02859b614b846",
+  "refusal_causes": [
+    "RAW_PRIMARY_KEY_COLLISION",
+    "CAPTURE_OFF_SCHEDULE_OBSERVATION",
+    "RAW_TABLE_CONSTRAINT"
+  ],
+  "revision_order": "Unicode code point (SQLite BINARY, PostgreSQL C)",
+  "row_order": "ascending primary key, in the raw table's own key order",
+  "schema_version": "PROSPECTIVE_R1_SQL_KEY_PROJECTION_V1",
+  "table_checks": {
+    "etf_flows": {
+      "ck_etf_flows_etf_flows_aum_usd_non_negative": "aum_usd is null or aum_usd >= 0"
+    },
+    "funding_rates": {
+      "ck_funding_rates_funding_interval_hours_positive": "funding_interval_hours > 0"
+    },
+    "futures_basis": {},
+    "generic_series": {
+      "ck_generic_series_generic_series_type_valid": "series_type in ('macro', 'liquidity', 'onchain', 'market_proxy')"
+    },
+    "open_interest": {
+      "ck_open_interest_open_interest_non_negative": "open_interest >= 0"
+    },
+    "perp_volume": {
+      "ck_perp_volume_perp_volume_non_negative": "volume >= 0",
+      "ck_perp_volume_perp_volume_notional_usd_non_negative": "notional_usd is null or notional_usd >= 0"
+    }
+  },
+  "unplanned_rule": "a record of an identity the plan does not name is audited out of scope (Q52)"
+}

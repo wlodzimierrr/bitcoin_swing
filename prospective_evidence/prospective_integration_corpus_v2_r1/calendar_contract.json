@@ -1,0 +1,20 @@
+{
+  "consultation_rule": "each consultation binds, within the epoch's chain as bound in the decision's receipt, the earliest admissible version whose coverage contains every date it consults; past the last admissible coverage it refuses, and an uncovered date is never implied open",
+  "endpoint_rule": "the most recent US session before the decision's UTC date (Q2)",
+  "epoch_rule": "a capture chain's epoch id is its ledger epoch's id (Q51)",
+  "genesis_definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+  "history_rule": "the walk lists every session from the epoch's first publication date through the endpoint, the history the decision reads (Q49)",
+  "record_sha256": "13f89fedbc4f229e054808682f13a8a09c560ee050d9ec6143cde8c64e25f3fa",
+  "refusal_reasons": [
+    "CLOSURE_TABLE_BEYOND_ADMISSIBLE_COVERAGE",
+    "CLOSURE_TABLE_VENUE_DISAGREEMENT"
+  ],
+  "schema_version": "PROSPECTIVE_US_PUBLICATION_CALENDAR_V1",
+  "session_rule": "a weekday that is not an ALL_VENUES_CLOSED row; a VENUE_DISAGREEMENT row in a window walk or its endpoint search refuses it, and earlier in the epoch's history it is unsettled: never a publication day, and a record on it is never judged off its schedule",
+  "walk_owner": "btc_predictor.features.flow._trailing_publication_dates",
+  "walk_schema_version": "PROSPECTIVE_US_PUBLICATION_WALK_V1",
+  "window_sessions": [
+    5,
+    20
+  ]
+}

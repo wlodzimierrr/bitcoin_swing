@@ -1,0 +1,29 @@
+{
+  "authorized_builders": "bind at use through their own registry, under the reissued governance",
+  "builder_interface": "build(settings, hour, provider records) -> open, high, low, close and the cited selected source records, or none; R1 checks the sources, the bar and the observed availability (the latest cited source's), passed through",
+  "builder_registry": {
+    "builders": {
+      "SYNTHETIC_SINGLE_PROVIDER_PASS_THROUGH_V1": "f0a6ec0031b9ecd29f9a4491073b2a8d0bd5fc63487f3037868974838e801ae0"
+    },
+    "record_sha256": "1cbc2f305beeac3955be539f0a59fba9d14e6e3dafdf8c17a08f4a206b2f63ce",
+    "schema_version": "PROSPECTIVE_REFERENCE_BUILDER_REGISTRY_V1"
+  },
+  "engine_bar_rule": "the reference hour built at the hour's own hourly decision (its origin), presented to the engine ingested at its close (Q42); absent at its origin, absent forever",
+  "record_sha256": "b16cf204fa267ff98f06dc4611f2d1cfef431b98b0cea5f70c5d983b711fd345",
+  "reference_exchange": "prospective_reference",
+  "reference_identity_requirements": [
+    "Both roles must be deterministic functions of the persisted raw provider observations available at the same decision_time.",
+    "Both identities must be frozen and hashed before the first derived evaluation record binds them.",
+    "Neither identity may be chosen, changed, or re-selected after any Stage-B aggregate has been observed.",
+    "The raw corpus never stores either identity, so a later authorized candidate is evaluated without rewriting one historical observation."
+  ],
+  "reference_roles": [
+    "CANDIDATE_REFERENCE",
+    "CONTROL_REFERENCE"
+  ],
+  "reference_symbol": "BTC-USD",
+  "reference_volume": "0",
+  "reference_volume_rule": "the reference defines no volume; no consumer reads it (the engine reads none, level volume is Bitstamp's under Q36, SPOT_DOMINANCE's spot side is Bitstamp's under Q38)",
+  "schema_version": "PROSPECTIVE_R1_REFERENCE_INTERFACE_V1",
+  "session_rule": "derived once at the session's origin from the reference hours its receipt admits, by build_canonical_market_bars with data_available_at equal to the origin; never rederived"
+}

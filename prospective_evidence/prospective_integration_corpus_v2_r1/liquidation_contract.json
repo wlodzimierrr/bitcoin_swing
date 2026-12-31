@@ -1,0 +1,22 @@
+{
+  "daily_cutoff_derivation_schema_version": "PROSPECTIVE_LIQUIDATION_DAILY_CUTOFF_SURFACE_DERIVATION_V1",
+  "day_census_definition_sha256": "7180ad6cb78f2abe03308618ab369e94509bb20c3f4bb8b7ac9535abb190a4a2",
+  "day_schema_version": "PROSPECTIVE_LIQUIDATION_DAY_V1",
+  "hourly_output_schema_version": "PROSPECTIVE_LIQUIDATION_HOURLY_OUTPUT_V1",
+  "percentile_adapter_definition_sha256": "606e3930d32f13550b86c6db918782274bd1758a5548dea147771eb766b215b7",
+  "percentile_schema_version": "PROSPECTIVE_LIQUIDATION_PERCENTILE_V1",
+  "record_sha256": "e36e94e6a8c4b7ff344ba68d1c133cac8167c271d95c8859bc059126c0d47f8f",
+  "revision_schema_version": "PROSPECTIVE_LIQUIDATION_HOUR_REVISION_V1",
+  "schema_version": "PROSPECTIVE_R1_LIQUIDATION_PATH_V1",
+  "selection_causes": {
+    "REVISION_CONFLICT": "LIQUIDATION_REVISION_CONFLICT",
+    "REVISION_TIE": "LIQUIDATION_REVISION_TIE"
+  },
+  "selection_outcomes": [
+    "NONE",
+    "REVISION_CONFLICT",
+    "REVISION_TIE",
+    "SELECTED"
+  ],
+  "selection_rule": "per interval, among revisions available at the cutoff: one revision identity with different content is a conflict; otherwise the latest available_at wins, and distinct revisions tied at it refuse the hour"
+}

@@ -1,0 +1,55 @@
+{
+  "admission_rule": "A release is admissible only with a review record of its own EPIC X ticket, verdict PASS, supplied through the authorized record set, whose release_payload_sha256 and definition_sha256 equal the release's.",
+  "continuity_rule": "Each capture receipt binds the ledger head current at its cutoff. A later receipt's head must be the head of a prefix at least as long as the earlier one's.",
+  "digest_order": [
+    "CLOSURE_TABLE_RELEASE_PAYLOAD_V1",
+    "CLOSURE_TABLE_RELEASE_REVIEW_RECORD_V1",
+    "CLOSURE_TABLE_RELEASE_LEDGER_ENTRY_V1"
+  ],
+  "epoch_rule": "An EXTENSION reproduces the rows of its epoch's baseline and of the earlier extensions in that epoch. An AMENDMENT names the version it supersedes and opens a new epoch, whose baseline it becomes; the old epoch keeps its binding.",
+  "genesis": {
+    "entry": {
+      "payload": {
+        "coverage_end": "2027-12-31",
+        "coverage_start": "2023-01-01",
+        "definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+        "epoch": "EPOCH_0",
+        "kind": "GENESIS",
+        "predecessor_version_id": null,
+        "record_sha256": "ffc77f316d5e18727009a36e93180e6f9cfc9d9775feb84177ad4c70e805a5fe",
+        "schema_version": "CLOSURE_TABLE_RELEASE_PAYLOAD_V1",
+        "supersedes_version_id": null,
+        "version_id": "US_EQUITY_MARKET_CLOSURE_TABLE_V2"
+      },
+      "record_sha256": "2a51a09e7e604b990f6662483f365bca8a849305bd0c82a0ec719c8a5e6512ab",
+      "review_record_sha256": "d35132e8293d950836f792eb407dc860a2653de861063c1c6a4ba6c79762f3ac",
+      "schema_version": "CLOSURE_TABLE_RELEASE_LEDGER_ENTRY_V1",
+      "sequence": 0
+    },
+    "payload": {
+      "coverage_end": "2027-12-31",
+      "coverage_start": "2023-01-01",
+      "definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+      "epoch": "EPOCH_0",
+      "kind": "GENESIS",
+      "predecessor_version_id": null,
+      "record_sha256": "ffc77f316d5e18727009a36e93180e6f9cfc9d9775feb84177ad4c70e805a5fe",
+      "schema_version": "CLOSURE_TABLE_RELEASE_PAYLOAD_V1",
+      "supersedes_version_id": null,
+      "version_id": "US_EQUITY_MARKET_CLOSURE_TABLE_V2"
+    },
+    "review_record": {
+      "definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+      "record_sha256": "d35132e8293d950836f792eb407dc860a2653de861063c1c6a4ba6c79762f3ac",
+      "release_payload_sha256": "ffc77f316d5e18727009a36e93180e6f9cfc9d9775feb84177ad4c70e805a5fe",
+      "review_date": "2026-12-19",
+      "review_session": "01a28e54-b13d-7d53-ba08-96fb4e8badaa",
+      "schema_version": "CLOSURE_TABLE_RELEASE_REVIEW_RECORD_V1",
+      "ticket": "POSTP1-002V2A-T2",
+      "verdict": "PASS"
+    }
+  },
+  "schema_version": "CLOSURE_TABLE_RELEASE_LEDGER_V1",
+  "selection_rule": "A decision takes, within its epoch's chain as bound in its receipt, the earliest admissible version whose coverage contains every date it consults; otherwise it refuses beyond coverage.",
+  "successor_rule_version": "CLOSURE_TABLE_SUCCESSOR_RULE_V1"
+}

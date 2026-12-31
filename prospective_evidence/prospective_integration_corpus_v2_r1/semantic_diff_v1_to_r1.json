@@ -1,0 +1,1170 @@
+{
+  "baseline_commit": "946e393b9750aa775054ac49316c4e5465152966",
+  "changes": {
+    "acquisition_source_changes": 0,
+    "decision_rule_changes": 0,
+    "feature_formula_changes": 0,
+    "metric_intent_changes": 0,
+    "risk_changes": 0,
+    "stage_b_direction_changes": 0,
+    "stage_b_hard_role_changes": 0,
+    "stage_b_threshold_changes": 0,
+    "stop_event_definition_changes": 0
+  },
+  "owner_drift": [
+    {
+      "change": "MODIFIED",
+      "classification": "NOT_MATERIAL",
+      "path": "btc_predictor/db/__init__.py",
+      "reason": "re-exports the research schema's trusted-acquisition table (TRUSTED_ACQUISITION_PRIMARY_KEY, etf_calendar_trusted_acquisitions, research_metadata); no raw table, row type or query changes",
+      "ticket": "POSTP1-001V2B"
+    },
+    {
+      "change": "ADDED",
+      "classification": "NOT_MATERIAL",
+      "path": "btc_predictor/db/research.py",
+      "reason": "the research schema's own MetaData and its one ETF-calendar acquisition table; R1 reads only raw tables, each created alone from the raw MetaData, so nothing R1 derives reads it",
+      "ticket": "POSTP1-001V2B"
+    },
+    {
+      "change": "ADDED",
+      "classification": "MATERIAL",
+      "path": "btc_predictor/research/us_equity_market_closures_v2.py",
+      "reason": "the closure table T2 (Q15), the genesis of R1's release ledger, reviewed by POSTP1-002V2A-T2",
+      "ticket": "POSTP1-001V2A-T2"
+    },
+    {
+      "change": "ADDED",
+      "classification": "MATERIAL",
+      "path": "prospective_evidence/us_equity_market_closure_table_v2/closure_table.json",
+      "reason": "T2's frozen closure rows, read through its loader's own hash binding",
+      "ticket": "POSTP1-001V2A-T2"
+    },
+    {
+      "change": "ADDED",
+      "classification": "MATERIAL",
+      "path": "prospective_evidence/us_equity_market_closure_table_v2/source_index.json",
+      "reason": "T2's frozen source index, read through its loader's own hash binding",
+      "ticket": "POSTP1-001V2A-T2"
+    },
+    {
+      "change": "ADDED",
+      "classification": "MATERIAL",
+      "path": "prospective_evidence/us_equity_market_closure_table_v2/us_equity_market_closure_table_v2_definition.json",
+      "reason": "T2's frozen definition, read through its loader's own hash binding",
+      "ticket": "POSTP1-001V2A-T2"
+    }
+  ],
+  "owner_source_changes": 0,
+  "process_rulings": [
+    {
+      "ruling": "Q30",
+      "statement": "each stage is reviewed"
+    },
+    {
+      "ruling": "Q34",
+      "statement": "stage 3 stays one stage"
+    },
+    {
+      "ruling": "Q46",
+      "statement": "stage 3's review scope is bounded to a stated invariant"
+    },
+    {
+      "ruling": "Q48",
+      "statement": "stage 4 is split into 4a and 4b"
+    },
+    {
+      "ruling": "Q50",
+      "statement": "the EPIC Y guard names R1"
+    },
+    {
+      "ruling": "Q57",
+      "statement": "the acceptance graph has two tiers"
+    },
+    {
+      "ruling": "Q58",
+      "statement": "stage 5 is split into 5a and 5b"
+    },
+    {
+      "ruling": "Q60",
+      "statement": "the acceptance graph is persisted whole, as canonical compact JSON"
+    },
+    {
+      "ruling": "Q61",
+      "statement": "Q39 is recorded as a scoped change to V1, with V1's own rule and the comparisons it reaches"
+    },
+    {
+      "ruling": "Q64",
+      "statement": "the witnesses' depth is bounded: exact identity with re-read sources and owner reruns, never a re-implementation of an owner's internals or of R1's reviewed census and selection code"
+    }
+  ],
+  "record_sha256": "ea109206af55aafd8889d37269cba72a49e0bc332bbca09db16c633149bdaaef",
+  "rule": "V1's gates are compared with the frozen commitment, never with a second reading of V1; every bound file is its baseline or a reviewed drift entry; every ruling names the bound places carrying it, every place citing it among them, and every ruling a bound child cites, in a key or a value, is accounted for. Only the scoped changes, each with its ruling, V1's own rule and the comparisons it reaches, change V1's semantics; any other change refuses",
+  "rulings": [
+    {
+      "carried_by": [
+        [
+          "child",
+          "capture_contract",
+          "census_order"
+        ],
+        [
+          "child",
+          "capture_contract",
+          "schedule_kinds"
+        ],
+        [
+          "child",
+          "sql_projection_contract",
+          "families"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q1",
+      "statement": "each family keeps its certified selection; a family without a V1 completeness verifier takes its expected set from its frozen cadence schedule, as a capture census"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "calendar_contract",
+          "endpoint_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q2",
+      "statement": "the ETF window ends at the most recent completed US trading session before the decision date"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q3",
+      "statement": "the daily composition is wired from V1's contract text and the Phase-1 owners' public functions"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "drift_contract",
+          "baseline_commit"
+        ],
+        [
+          "child",
+          "drift_contract",
+          "baseline_sha256"
+        ],
+        [
+          "child",
+          "drift_contract",
+          "bound_files"
+        ],
+        [
+          "child",
+          "drift_contract",
+          "closure_modules"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q4",
+      "statement": "the drift check binds 946e393 and the scientific closure"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q5",
+      "statement": "R1's own composition wiring, not EPIC Y's composers"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "capture_contract",
+          "plan_schema_version"
+        ],
+        [
+          "child",
+          "capture_contract",
+          "trust_obligation"
+        ],
+        [
+          "child",
+          "capture_contract",
+          "attempt_schema_version"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q6",
+      "statement": "a versioned capture plan, and an observation captured only with a trusted persistence record committed before the decision"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "etf_contract",
+          "roster_schema_version"
+        ],
+        [
+          "child",
+          "etf_contract",
+          "roster_fund_fields"
+        ],
+        [
+          "child",
+          "etf_contract",
+          "unplanned_rule"
+        ],
+        [
+          "child",
+          "etf_contract",
+          "refusal_causes"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q7",
+      "statement": "a frozen, dated ETF roster: a fund is required for every session of its life, and a launch or a closure needs a new roster version"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "long_setup_order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q8",
+      "statement": "simultaneous long setups in a fixed order; a geometry conflict trades nothing"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "capture_contract",
+          "attempt_kinds"
+        ],
+        [
+          "child",
+          "capture_contract",
+          "capture_outcomes_in_order"
+        ],
+        [
+          "child",
+          "capture_contract",
+          "receipt_schema_version"
+        ],
+        [
+          "child",
+          "capture_contract",
+          "receipt_interval"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q9",
+      "statement": "a typed capture-and-cutoff contract: positive, adverse and failure records, and a receipt per cutoff"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "etf_contract",
+          "cohort_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q10",
+      "statement": "each ETF window takes a per-window cohort"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "setups"
+        ]
+      ],
+      "kind": "RESTATES_V1",
+      "ruling": "Q11",
+      "statement": "the bearish-distribution setup is compared and never executed"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "bars_contract",
+          "edge_rules"
+        ]
+      ],
+      "kind": "RESTATES_V1",
+      "ruling": "Q12",
+      "statement": "warmup is prospective only, as V1 freezes it"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "bars_contract",
+          "edge_rules"
+        ]
+      ],
+      "kind": "RESTATES_V1",
+      "ruling": "Q13",
+      "statement": "late raw inputs follow V1's rule: only an earlier decision's derived output is fixed"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q14",
+      "statement": "management timing: one intent per decision, EXIT > TRIM > TRAIL/ADD"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "drift_contract",
+          "drift_table"
+        ],
+        [
+          "child",
+          "ledger_contract",
+          "genesis"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q15",
+      "statement": "R1 binds the closure table T2"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q16",
+      "statement": "no measured move is passed"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "metric_layer_contract",
+          "daily_metrics"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ]
+      ],
+      "kind": "RESTATES_V1",
+      "ruling": "Q17",
+      "statement": "a suppressed-only difference is an action disagreement"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "ledger_contract",
+          "successor_rule_version"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q18",
+      "statement": "successor closure tables bind at use"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "bars_contract",
+          "edge_rules"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q19",
+      "statement": "the level families are swings and breakouts"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "setup_evaluability_rule"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "SCOPED_CHANGE_TO_V1",
+      "ruling": "Q20",
+      "scope": "the setup universe and every comparison downstream of setup evaluability: setup, action, eligibility and sizing",
+      "statement": "V1's setup universe leaves out the bearish detector's two ownerless short-only flags",
+      "v1_rule": "UNIVERSE_SETUP_EVALUABLE: both tracks hold the complete input set of all four setup detectors"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q21",
+      "statement": "reward tier 3 stays empty"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "ledger_contract",
+          "selection_rule"
+        ],
+        [
+          "child",
+          "ledger_contract",
+          "continuity_rule"
+        ],
+        [
+          "child",
+          "ledger_contract",
+          "digest_order"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q22",
+      "statement": "an append-only closure-table release ledger, committed in the receipts"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q23",
+      "statement": "the local high is the trailing 52-week high distance, sign flipped"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q24",
+      "statement": "severe crowding is the CROWDING flag"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "setup_evaluability_rule"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ]
+      ],
+      "kind": "SCOPED_CHANGE_TO_V1",
+      "ruling": "Q25",
+      "scope": "the setup universe and every comparison downstream of setup evaluability: setup, action, eligibility and sizing",
+      "statement": "a detector missing only event times that a resolved False flag makes inapplicable is evaluable, NOT_DETECTED",
+      "v1_rule": "UNIVERSE_SETUP_EVALUABLE: both tracks hold the complete input set of all four setup detectors"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "ledger_contract",
+          "admission_rule"
+        ],
+        [
+          "child",
+          "ledger_contract",
+          "continuity_rule"
+        ],
+        [
+          "child",
+          "ledger_contract",
+          "epoch_rule"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q26",
+      "statement": "a release is admitted by a review PASS, and an amendment sets its epoch's baseline"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q27",
+      "statement": "the capitulation episode and its confirmation"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "bars_contract",
+          "edge_rules"
+        ]
+      ],
+      "kind": "RESTATES_V1",
+      "ruling": "Q28",
+      "statement": "a late hour is classified at the daily decision's cutoff, following Q13"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "liquidation_contract",
+          "selection_rule"
+        ],
+        [
+          "child",
+          "liquidation_contract",
+          "selection_causes"
+        ],
+        [
+          "child",
+          "liquidation_contract",
+          "selection_outcomes"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q29",
+      "statement": "a liquidation tie refuses the hour, as V1's CVD and market-cap selectors do"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "capture_contract",
+          "plan_instance_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q31",
+      "statement": "the capture plan instance binds at use"
+    },
+    {
+      "carried_by": [
+        [
+          "module",
+          "btc_predictor.research.prospective_r1_capture"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q32",
+      "statement": "pre-epoch inputs are outside every census scope"
+    },
+    {
+      "carried_by": [
+        [
+          "module",
+          "btc_predictor.research.prospective_r1_liquidation"
+        ],
+        [
+          "module",
+          "btc_predictor.research.prospective_r1_bars"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q33",
+      "statement": "the liquidation and session stores are complete from the genesis"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "adopted_constants"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q35",
+      "statement": "EPIC Y's composition rules adopted as EPIC X's own where EPIC X is silent"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "reference_contract",
+          "reference_volume_rule"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q36",
+      "statement": "level volume is Bitstamp's, for both tracks"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q37",
+      "statement": "the flow owner selects core ETF flow"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "reference_contract",
+          "reference_volume_rule"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "call_sites"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q38",
+      "statement": "SPOT_DOMINANCE's spot side is Bitstamp's"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "eligibility_owner"
+        ]
+      ],
+      "kind": "SCOPED_CHANGE_TO_V1",
+      "ruling": "Q39",
+      "scope": "the eligibility, action and sizing comparisons of a track flat after a close or a missed fill",
+      "statement": "a flat track is pre-position: V1's NOT_PERMITTED for an open, closed or missed track applies only while a position is open, so a track flat after a close or a missed fill evaluates its next entry from a fresh WATCH lifecycle (Q61)",
+      "v1_rule": "UNIVERSE_ELIGIBILITY_EVALUABLE: an open, closed or missed track is deterministically NOT_PERMITTED for a new entry"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "watch_bucket"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q40",
+      "statement": "WATCH is a ready setup in the WATCH band"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "setup_evaluability_rule"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ]
+      ],
+      "kind": "SCOPED_CHANGE_TO_V1",
+      "ruling": "Q41",
+      "scope": "the setup universe and every comparison downstream of setup evaluability: setup, action, eligibility and sizing",
+      "statement": "a detector whose only extra missing input is a geometry-caused reward/risk ratio is evaluable, NOT_DETECTED",
+      "v1_rule": "UNIVERSE_SETUP_EVALUABLE: both tracks hold the complete input set of all four setup detectors"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "reference_contract",
+          "engine_bar_rule"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ],
+        [
+          "child",
+          "composition_contract",
+          "producers"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q42",
+      "statement": "the engine runs on the close clock, with intents handed over one bar later"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "order"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q43",
+      "statement": "geometry before conviction, in the frozen executed order"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "composition_contract",
+          "call_sites"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q44",
+      "statement": "one perp-volume timeframe per plan"
+    },
+    {
+      "carried_by": [
+        [
+          "module",
+          "btc_predictor.research.prospective_r1_chronology"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q45",
+      "statement": "the chain source refuses a record it cannot hold as an isolated exact copy when first read"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "etf_contract",
+          "roster_schema_version"
+        ],
+        [
+          "child",
+          "etf_contract",
+          "roster_fund_fields"
+        ],
+        [
+          "child",
+          "acceptance_contract",
+          "evidence_class"
+        ],
+        [
+          "module",
+          "btc_predictor.research.prospective_r1_etf"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q47",
+      "statement": "the ETF roster is synthetic now and a reviewed child later: the acceptance graph's roster is synthetic, and collection needs the reviewed roster"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "etf_contract",
+          "fixed_rule"
+        ],
+        [
+          "child",
+          "calendar_contract",
+          "history_rule"
+        ]
+      ],
+      "kind": "RESTATES_V1",
+      "ruling": "Q49",
+      "statement": "an ETF publication day's windows are fixed at their origin, applying Q13"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "calendar_contract",
+          "epoch_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q51",
+      "statement": "one shared epoch id"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "etf_contract",
+          "unplanned_rule"
+        ],
+        [
+          "child",
+          "sql_projection_contract",
+          "unplanned_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q52",
+      "statement": "unplanned records are audited out of scope"
+    },
+    {
+      "carried_by": [
+        [
+          "module",
+          "btc_predictor.research.prospective_r1_etf"
+        ],
+        [
+          "child",
+          "calendar_contract",
+          "session_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q53",
+      "statement": "a record on an unsettled date is audited and supplies no values"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "drift_contract",
+          "values_rule"
+        ],
+        [
+          "child",
+          "drift_contract",
+          "values_sha256"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q54",
+      "statement": "the material constants and effective defaults are bound by value"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "drift_contract",
+          "bootstrap_rule"
+        ],
+        [
+          "child",
+          "drift_contract",
+          "values_rule"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q55",
+      "statement": "the trusted bootstrap is named"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "drift_contract",
+          "values_rule"
+        ]
+      ],
+      "kind": "BINDS_AN_AUTHORITY",
+      "ruling": "Q56",
+      "statement": "Q54 reaches every value that can vary between launches"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "metric_layer_contract",
+          "unclassifiable_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q59",
+      "statement": "an unclassifiable stop slot with the quorum met is NOT_EVALUABLE, REQUIRED_INPUT_MISSING"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "acceptance_contract",
+          "witness_rule"
+        ],
+        [
+          "child",
+          "acceptance_contract",
+          "witness_schema_version"
+        ],
+        [
+          "child",
+          "acceptance_contract",
+          "certified_selectors"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q62",
+      "statement": "the obligations are shown by witnesses checked at replay on the recomputed tracks and sources"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "acceptance_contract",
+          "persisted_history_rule"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q63",
+      "statement": "tier 1's chain-served records are V2_1's exact persisted history, tied per decision and owner"
+    }
+  ],
+  "rulings_by_kind": {
+    "BINDS_AN_AUTHORITY": [
+      "Q4",
+      "Q15",
+      "Q18",
+      "Q22",
+      "Q26",
+      "Q54",
+      "Q55",
+      "Q56"
+    ],
+    "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q14",
+      "Q16",
+      "Q19",
+      "Q21",
+      "Q23",
+      "Q24",
+      "Q27",
+      "Q29",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q35",
+      "Q36",
+      "Q37",
+      "Q38",
+      "Q40",
+      "Q42",
+      "Q43",
+      "Q44",
+      "Q45",
+      "Q47",
+      "Q51",
+      "Q52",
+      "Q53",
+      "Q59",
+      "Q62",
+      "Q63"
+    ],
+    "RESTATES_V1": [
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q17",
+      "Q28",
+      "Q49"
+    ],
+    "SCOPED_CHANGE_TO_V1": [
+      "Q20",
+      "Q25",
+      "Q39",
+      "Q41"
+    ]
+  },
+  "schema_version": "PROSPECTIVE_R1_SEMANTIC_DIFF_FROM_V1_V1",
+  "scoped_changes": [
+    "Q20",
+    "Q25",
+    "Q39",
+    "Q41"
+  ],
+  "stage_b_gates": {
+    "cross_market_confirmed_stop_preservation_rate": {
+      "cadence": "STOP_HOURLY",
+      "direction": "minimum",
+      "evidence_owner": "btc_predictor.research.prospective_integration_corpus.classify_stop_event",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "1.0",
+      "universe": "CROSS_MARKET_CONFIRMED_STOP_EVENTS"
+    },
+    "gap_through_stop_consensus_agreement_rate": {
+      "cadence": "STOP_HOURLY",
+      "direction": "minimum",
+      "evidence_owner": "btc_predictor.research.prospective_integration_corpus.classify_stop_event",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "0.99",
+      "universe": "GAP_THROUGH_STOP_EVENTS"
+    },
+    "isolated_venue_stop_suppression_rate": {
+      "cadence": "STOP_HOURLY",
+      "direction": "minimum",
+      "evidence_owner": "btc_predictor.research.prospective_integration_corpus.classify_stop_event",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "0.95",
+      "universe": "ISOLATED_VENUE_STOP_EVENTS"
+    },
+    "regime_classification_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "direction": "maximum",
+      "evidence_owner": "btc_predictor.features.regime.calculate_regime_classification",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "0.02",
+      "universe": "REGIME_EVALUABLE_DECISION_TIMES"
+    },
+    "risk_size_p95_relative_difference": {
+      "cadence": "STRATEGY_DAILY",
+      "direction": "maximum",
+      "evidence_owner": "btc_predictor.risk.sizing.calculate_initial_position_size",
+      "hard": true,
+      "statistic": "nearest_rank_p95_of_the_absolute_relative_differences",
+      "threshold": "0.10",
+      "universe": "SIZING_EVALUABLE_DECISION_TIMES"
+    },
+    "setup_classification_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "direction": "maximum",
+      "evidence_owner": "btc_predictor.features.setup",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "0.01",
+      "universe": "SETUP_EVALUABLE_DECISION_TIMES"
+    },
+    "trade_action_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "direction": "maximum",
+      "evidence_owner": "btc_predictor.research.prospective_integration_corpus.TRADE_ACTION_COMPARISON_OWNER_V1",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "0.01",
+      "universe": "ACTION_EVALUABLE_DECISION_TIMES"
+    },
+    "trade_eligibility_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "direction": "maximum",
+      "evidence_owner": "btc_predictor.research.prospective_integration_corpus.TRADE_ELIGIBILITY_COMPOSITE_OWNER_V1",
+      "hard": true,
+      "statistic": "rate",
+      "threshold": "0.01",
+      "universe": "ELIGIBILITY_EVALUABLE_DECISION_TIMES"
+    }
+  },
+  "target_metrics": [
+    "cross_market_confirmed_stop_preservation_rate",
+    "gap_through_stop_consensus_agreement_rate",
+    "isolated_venue_stop_suppression_rate",
+    "regime_classification_disagreement_rate",
+    "risk_size_p95_relative_difference",
+    "setup_classification_disagreement_rate",
+    "trade_action_disagreement_rate",
+    "trade_eligibility_disagreement_rate"
+  ]
+}

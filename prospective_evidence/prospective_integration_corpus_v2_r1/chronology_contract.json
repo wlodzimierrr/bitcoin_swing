@@ -1,0 +1,24 @@
+{
+  "execution_owner": "btc_predictor.backtest.engine.run_backtest",
+  "initial_portfolio_state": {
+    "cash_balance": "1000000",
+    "currency": "USD",
+    "nav": "1000000",
+    "open_positions": [],
+    "pending_orders": [],
+    "previous_adds": [],
+    "previous_stops": [],
+    "previous_trims": [],
+    "realized_pnl": "0",
+    "state_version": "PROSPECTIVE_INTEGRATION_INITIAL_PORTFOLIO_STATE_V1"
+  },
+  "record_sha256": "dce8ddac91f105cb1baa5b85f950d3b6c1d3733fdeccc541650faf362b09f722",
+  "same_instant_order": "the engine's per-bar order: funding, the resting stop, the pending intent; then the strategy's callback, which resolves a deferred ADD before a daily decision",
+  "schema_version": "PROSPECTIVE_TRACK_CHRONOLOGY_V1",
+  "slot_entry_schema_version": "PROSPECTIVE_TRACK_SLOT_V1",
+  "stop_in_force_rule": "the recomputed state after every execution resolved before the bar's open",
+  "tracks": {
+    "CANDIDATE_REFERENCE": "CANDIDATE_REFERENCE_TRACK",
+    "CONTROL_REFERENCE": "CONTROL_REFERENCE_TRACK"
+  }
+}

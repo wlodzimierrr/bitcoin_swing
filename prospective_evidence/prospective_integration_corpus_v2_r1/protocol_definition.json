@@ -1,0 +1,125 @@
+{
+  "btc019": {
+    "reopened": false,
+    "sealed_data_accessed": false,
+    "sealed_sample_collected": false,
+    "sealed_sample_opened": false,
+    "terminal_classification": "BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE"
+  },
+  "certification": {
+    "certification_authority": "Only an independent exact-hash xHigh review may certify R1. This module may classify itself no higher than PROSPECTIVE_INTEGRATION_CORPUS_V2_R1_READY_FOR_XHIGH_REVIEW.",
+    "certification_state": "NOT_CERTIFIED_PENDING_INDEPENDENT_EXACT_HASH_XHIGH_REVIEW",
+    "certified": false,
+    "final_classification": "PROSPECTIVE_INTEGRATION_CORPUS_V2_R1_READY_FOR_XHIGH_REVIEW"
+  },
+  "child_enumeration": "the single registry: the thirteen R1 contracts and the six derived children",
+  "child_sha256": {
+    "acceptance_contract": "9cdb771bf8c2789077b0c5520ea429e84c6439e924b7279b5693265c679989d5",
+    "acceptance_graph": "8066219d8b498be0be7bf43a3e5f073d705f4822d5f5ee1b5bbfeb74736f6f8d",
+    "acceptance_obligations": "5a875257f4eed6c4782918b27796ac1d8502e054d09d8c1418a7a6e20afed2bd",
+    "acceptance_replay_record": "64856d99024c0271841fbfaf71f601b19b4d314c65a7e1c938ac0707ab5952a3",
+    "bars_contract": "9063b615916a714881ef75bb9aeafccd6e7a96c0ad399acaa08580e74e221066",
+    "calendar_contract": "3e34a3531fdbd7fd8a2382b94f33aa9faa26db12fbbb24b44a1771aa84309369",
+    "capture_contract": "721e9388e47e91a52e12dfc4ec37326718318341553c40afbbe5c8b1fae586c5",
+    "chronology_contract": "f8c45b1d220c7f665e24f57bc0dd84d6e6e6afcdf43cb16fccece3e4580cdf55",
+    "composition_contract": "eb93abc5f13301fac23272a983ef2d24ff63c23c3db7c115d5a7522d10e87c63",
+    "drift_contract": "728f4f2bd3c5816bb657c634414900174727e048f33cd079e7e85af3b823de7b",
+    "etf_contract": "9b929d7f3db70ab20d4b427776ce8f3e53982f94387d4c8e929a18715dc7b49d",
+    "ledger_contract": "a04fa0177c68c01a97b194a0b5e2300c855210124b037c5b584ec86acae5bb8e",
+    "liquidation_contract": "f13fc69a412f5184e51a2ac4f88a7fe96774264a5261f9bbf583406218c1481c",
+    "metric_layer_contract": "1d2c29c454ce646d21c272a5b50dbeed0b57479fa57fcfd0fcaf9e5672849897",
+    "metric_replay_closure_matrix": "8482e099b5e1d8e3bffc6533ae3f2dbc7ff9e4101d08dd4aea516a5b66ca7e89",
+    "reference_contract": "d13baf9046d18166b6391463bf8104a6d724f6a8eaf98a50f9e97192ad89089c",
+    "scientific_closure_binding": "5b6a3cbae21b26a3e1312996fa9c84d27dceba991bca0d615bf4141b6dc832a1",
+    "semantic_diff_v1_to_r1": "54292d33546a53d17541ec6281103e6142ed323086e4f602e86e9b6191715132",
+    "sql_projection_contract": "93b7e800cd8d4c2c1e1f3c51ef0dab171a6c2a4a86b23f722eaf854bb7f6ded1"
+  },
+  "collection_authorized": false,
+  "collection_entry_requirement": "Collection stays NOT AUTHORIZED. It needs this corpus certified by its exact-hash xHigh review; sufficiency governance (POSTP1-003) reissued against this corpus hash and certified by its own exact-hash independent xHigh review, as V1 and V2 require (S5B-3); the reviewed capture plan instance (Q31), the reviewed ETF roster (Q47), an authorized reference instance (RR4) and POSTP1-004's reviewed implementation of the capture contract (Q9).",
+  "epic_t": {
+    "modified": false,
+    "re_review_required": false
+  },
+  "lineage": {
+    "closure_tables": {
+      "ledger_genesis_definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+      "t1_definition_sha256": "2292388e4a91c1617275ac20ed9d6b45e4b9678525c020e1ccc6fc36a01d1710",
+      "t1_review": "POSTP1-002V2A-T1 PASS",
+      "t2_definition_sha256": "070ad1d89e392e9cb0f19fcd5b27b37ca1d4f52c55f4a73d85e26f54848b5e5a",
+      "t2_review": "POSTP1-002V2A-T2 PASS"
+    },
+    "v1": {
+      "artifact_directory": "prospective_evidence/prospective_integration_corpus_v1",
+      "certification": "POSTP1-002R5 PASS",
+      "classification_after_r1_review_pass": "SUPERSEDED_PRE_COLLECTION_BY_CORRECTED_V2_R1",
+      "classification_now": "IMMUTABLE_CERTIFIED_LINEAGE_COLLECTION_AUTHORITY_UNCHANGED_UNTIL_R1_REVIEW_PASS",
+      "definition_sha256": "8915d991fde536450a959a350f1a619544289ea0b9544f308b184cf7fbfac7d7",
+      "mutated_by_r1": false,
+      "version": "PROSPECTIVE_INTEGRATION_CORPUS_V1"
+    },
+    "v2": {
+      "artifact_directory": "prospective_evidence/prospective_integration_corpus_v2",
+      "classification": "IMMUTABLE_FAILED_PRE_DATA_CANDIDATE",
+      "definition_sha256": "488251df7bc1b49f801caa0dc28eb5224836574b154db9e4a70d4be670ec0b6d",
+      "mutated_by_r1": false,
+      "review": "POSTP1-002V2 FAIL: five findings, read as the eight items F1, F2, F3, F4a-F4d and F5 (D4)"
+    }
+  },
+  "material_child_count": 19,
+  "no_threshold_authored": true,
+  "numerical_standards": {
+    "frozen_decimal_context": {
+      "Emax": 999999,
+      "Emin": -999999,
+      "capitals": 1,
+      "clamp": 0,
+      "flags": [],
+      "prec": 28,
+      "rounding": "ROUND_HALF_EVEN",
+      "traps": [
+        "DivisionByZero",
+        "InvalidOperation",
+        "Overflow"
+      ]
+    },
+    "invariant_to": [
+      "ambient Decimal context",
+      "PYTHONHASHSEED",
+      "the working directory",
+      "process restart",
+      "input ordering permutations"
+    ],
+    "pinning_rule": "every public callable of R1 runs inside the frozen Decimal context and refuses a changed default or owner-local context (S4B-4): each module-level function whose name does not start with an underscore, and each such method of a class at module level, with __init__, __post_init__ and __call__, properties aside, in every R1 module but the verifier and the launcher, and the verifier's contract; a call nested in an enclosing pin must find that pin's own context current, with every frozen setting and trap, and the default and owner-local contexts frozen, at its entry and at every exit, and runs straight on it; a pin's context must still be current and frozen at every exit, an exception's included; no R1 module but the launcher's pin and the verifier's scope, and no closure module, writes a Decimal context; the corpus process's launcher pins the default before any first-party module is imported"
+  },
+  "program_ticket": "POSTP1-001V2R1",
+  "protocol_version": "PROSPECTIVE_INTEGRATION_CORPUS_V2_R1",
+  "record_sha256": "2b2d0a222f67977057f5eb5c94ceebb77e11730c87297bc37ef1d1110650c7b9",
+  "safety": {
+    "btc019_sealed_data_accessed": false,
+    "new_market_evidence_collected": false,
+    "persistent_live_collection_started": false,
+    "qualifying_observations_collected": false,
+    "real_stage_b_evaluated": false,
+    "synthetic_evidence_only": true
+  },
+  "schema_version": "PROSPECTIVE_INTEGRATION_CORPUS_V2_R1_PROTOCOL_DEFINITION_V1",
+  "status": "FROZEN_PRE_DATA_CORRECTED_PARENT_V2_R1_AWAITING_EXACT_HASH_XHIGH_REVIEW",
+  "sufficiency_governance": {
+    "issued_here": false,
+    "required_before_collection": "POSTP1-003 governance reissued against this corpus hash, certified by its own exact-hash independent xHigh review"
+  },
+  "target_metrics": [
+    "cross_market_confirmed_stop_preservation_rate",
+    "gap_through_stop_consensus_agreement_rate",
+    "isolated_venue_stop_suppression_rate",
+    "regime_classification_disagreement_rate",
+    "risk_size_p95_relative_difference",
+    "setup_classification_disagreement_rate",
+    "trade_action_disagreement_rate",
+    "trade_eligibility_disagreement_rate"
+  ],
+  "workstream": {
+    "epic": "EPIC X",
+    "name": "PROSPECTIVE INTEGRATION EVIDENCE"
+  }
+}

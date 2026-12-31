@@ -1,0 +1,613 @@
+{
+  "graph_sha256": "64ff83d36314bf6dedde56eea009fb46bdb9dbec7f0232bbdd1730db13231ca2",
+  "metric_count": 8,
+  "record_sha256": "b0492f97093795440c65e68212edba02d4b44bd0435dc232780c0a8032487eb6",
+  "replay_sha256": "8b3de38050006730e9b4e6f998d7e20ce498460fb69e7f369171a0d7bd6cb27c",
+  "replayable_count": 8,
+  "replayable_ratio": "8/8",
+  "rows": {
+    "cross_market_confirmed_stop_preservation_rate": {
+      "cadence": "STOP_HOURLY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 49
+          },
+          "excluded_slots": 49,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 49,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 49,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "minimum",
+            "metric": "cross_market_confirmed_stop_preservation_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "1.0",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {
+            "CROSS_MARKET_CONFIRMED_STOP_EVENTS": 198
+          },
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 1264,
+            "NOT_COMPARABLE:PROVIDER_QUORUM_ABSENT": 1,
+            "NOT_EVALUABLE:REQUIRED_INPUT_MISSING": 1
+          },
+          "excluded_slots": 1266,
+          "included_slots": 1,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 1465,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 199,
+            "NOT_COMPARABLE": 1265,
+            "NOT_EVALUABLE": 1,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 1,
+            "direction": "minimum",
+            "metric": "cross_market_confirmed_stop_preservation_rate",
+            "numerator": 1,
+            "synthetic": true,
+            "threshold": "1.0",
+            "undefined_reason": null,
+            "value": "1"
+          }
+        }
+      },
+      "universe": "CROSS_MARKET_CONFIRMED_STOP_EVENTS"
+    },
+    "gap_through_stop_consensus_agreement_rate": {
+      "cadence": "STOP_HOURLY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 49
+          },
+          "excluded_slots": 49,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 49,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 49,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "minimum",
+            "metric": "gap_through_stop_consensus_agreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.99",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {
+            "GAP_THROUGH_STOP_EVENTS": 197
+          },
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 1264,
+            "NOT_COMPARABLE:NO_PRIOR_OBSERVABLE_REFERENCE_PRICE": 1,
+            "NOT_COMPARABLE:PRIOR_REFERENCE_SESSION_MISSING": 1,
+            "NOT_COMPARABLE:PROVIDER_QUORUM_ABSENT": 1,
+            "NOT_EVALUABLE:REQUIRED_INPUT_MISSING": 1
+          },
+          "excluded_slots": 1267,
+          "included_slots": 1,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 1465,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 198,
+            "NOT_COMPARABLE": 1266,
+            "NOT_EVALUABLE": 1,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 1,
+            "direction": "minimum",
+            "metric": "gap_through_stop_consensus_agreement_rate",
+            "numerator": 1,
+            "synthetic": true,
+            "threshold": "0.99",
+            "undefined_reason": null,
+            "value": "1"
+          }
+        }
+      },
+      "universe": "GAP_THROUGH_STOP_EVENTS"
+    },
+    "isolated_venue_stop_suppression_rate": {
+      "cadence": "STOP_HOURLY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 49
+          },
+          "excluded_slots": 49,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 49,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 49,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "minimum",
+            "metric": "isolated_venue_stop_suppression_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.95",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {
+            "ISOLATED_VENUE_STOP_EVENTS": 198
+          },
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CONTROL_TRACK_HAS_NO_ACTIVE_STOP": 1264,
+            "NOT_COMPARABLE:PROVIDER_QUORUM_ABSENT": 1,
+            "NOT_EVALUABLE:REQUIRED_INPUT_MISSING": 1
+          },
+          "excluded_slots": 1266,
+          "included_slots": 1,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 1465,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 199,
+            "NOT_COMPARABLE": 1265,
+            "NOT_EVALUABLE": 1,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 1,
+            "direction": "minimum",
+            "metric": "isolated_venue_stop_suppression_rate",
+            "numerator": 1,
+            "synthetic": true,
+            "threshold": "0.95",
+            "undefined_reason": null,
+            "value": "1"
+          }
+        }
+      },
+      "universe": "ISOLATED_VENUE_STOP_EVENTS"
+    },
+    "regime_classification_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 3,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 3
+          },
+          "excluded_slots": 3,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 3,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 3,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "maximum",
+            "metric": "regime_classification_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.02",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 1,
+            "REFERENCE_UNAVAILABLE:CANDIDATE_REFERENCE_UNAVAILABLE": 1
+          },
+          "excluded_slots": 2,
+          "included_slots": 60,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 62,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 60,
+            "NOT_COMPARABLE": 1,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 1
+          },
+          "statistic": {
+            "denominator": 60,
+            "direction": "maximum",
+            "metric": "regime_classification_disagreement_rate",
+            "numerator": 6,
+            "synthetic": true,
+            "threshold": "0.02",
+            "undefined_reason": null,
+            "value": "0.1"
+          }
+        }
+      },
+      "universe": "REGIME_EVALUABLE_DECISION_TIMES"
+    },
+    "risk_size_p95_relative_difference": {
+      "cadence": "STRATEGY_DAILY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 3,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 3
+          },
+          "excluded_slots": 3,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 3,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 3,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "metric": "risk_size_p95_relative_difference",
+            "statistic": "nearest_rank_p95_of_the_absolute_relative_differences",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {
+            "TRADE_ELIGIBLE_DECISION_TIMES": 26
+          },
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 34,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 15,
+            "REFERENCE_UNAVAILABLE:CANDIDATE_REFERENCE_UNAVAILABLE": 1
+          },
+          "excluded_slots": 35,
+          "included_slots": 1,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 62,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 27,
+            "NOT_COMPARABLE": 34,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 1
+          },
+          "statistic": {
+            "denominator": 1,
+            "metric": "risk_size_p95_relative_difference",
+            "statistic": "nearest_rank_p95_of_the_absolute_relative_differences",
+            "undefined_reason": null,
+            "value": "0.00000718383242223489868039839648781831840959828460901414697800715"
+          }
+        }
+      },
+      "universe": "SIZING_EVALUABLE_DECISION_TIMES"
+    },
+    "setup_classification_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 3,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 3
+          },
+          "excluded_slots": 3,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 3,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 3,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "maximum",
+            "metric": "setup_classification_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.01",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 34,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 15,
+            "REFERENCE_UNAVAILABLE:CANDIDATE_REFERENCE_UNAVAILABLE": 1
+          },
+          "excluded_slots": 35,
+          "included_slots": 27,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 62,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 27,
+            "NOT_COMPARABLE": 34,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 1
+          },
+          "statistic": {
+            "denominator": 27,
+            "direction": "maximum",
+            "metric": "setup_classification_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.01",
+            "undefined_reason": null,
+            "value": "0"
+          }
+        }
+      },
+      "universe": "SETUP_EVALUABLE_DECISION_TIMES"
+    },
+    "trade_action_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 3,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 3
+          },
+          "excluded_slots": 3,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 3,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 3,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "maximum",
+            "metric": "trade_action_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.01",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 34,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 15,
+            "REFERENCE_UNAVAILABLE:CANDIDATE_REFERENCE_UNAVAILABLE": 1
+          },
+          "excluded_slots": 35,
+          "included_slots": 27,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 62,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 27,
+            "NOT_COMPARABLE": 34,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 1
+          },
+          "statistic": {
+            "denominator": 27,
+            "direction": "maximum",
+            "metric": "trade_action_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.01",
+            "undefined_reason": null,
+            "value": "0"
+          }
+        }
+      },
+      "universe": "ACTION_EVALUABLE_DECISION_TIMES"
+    },
+    "trade_eligibility_disagreement_rate": {
+      "cadence": "STRATEGY_DAILY",
+      "replay_ran_and_agreed": true,
+      "replayable": "YES",
+      "tiers": {
+        "TIER_1_CHAIN_PATH": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 3,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 3
+          },
+          "excluded_slots": 3,
+          "included_slots": 0,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "excluded"
+          ],
+          "slot_count": 3,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 0,
+            "NOT_COMPARABLE": 3,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 0
+          },
+          "statistic": {
+            "denominator": 0,
+            "direction": "maximum",
+            "metric": "trade_eligibility_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.01",
+            "undefined_reason": "UNDEFINED_INSUFFICIENT_EVIDENCE",
+            "value": null
+          }
+        },
+        "TIER_2_EVALUABLE_RUN": {
+          "evaluated_outside_universe_by_universe": {},
+          "excluded_by_state_and_reason": {
+            "NOT_COMPARABLE:CANDIDATE_TRACK_NOT_EVALUABLE": 34,
+            "NOT_COMPARABLE:CONTROL_TRACK_NOT_EVALUABLE": 15,
+            "REFERENCE_UNAVAILABLE:CANDIDATE_REFERENCE_UNAVAILABLE": 1
+          },
+          "excluded_slots": 35,
+          "included_slots": 27,
+          "meets_tier_requirement": true,
+          "replayed_and_agreed": true,
+          "requirement": [
+            "included",
+            "excluded"
+          ],
+          "slot_count": 62,
+          "states": {
+            "DATA_QUALITY_FAIL": 0,
+            "EVALUATED": 27,
+            "NOT_COMPARABLE": 34,
+            "NOT_EVALUABLE": 0,
+            "REFERENCE_UNAVAILABLE": 1
+          },
+          "statistic": {
+            "denominator": 27,
+            "direction": "maximum",
+            "metric": "trade_eligibility_disagreement_rate",
+            "numerator": 0,
+            "synthetic": true,
+            "threshold": "0.01",
+            "undefined_reason": null,
+            "value": "0"
+          }
+        }
+      },
+      "universe": "ELIGIBILITY_EVALUABLE_DECISION_TIMES"
+    }
+  },
+  "schema_version": "PROSPECTIVE_R1_METRIC_REPLAY_CLOSURE_MATRIX_V1",
+  "tier_requirements": {
+    "TIER_1_CHAIN_PATH": [
+      "excluded"
+    ],
+    "TIER_2_EVALUABLE_RUN": [
+      "included",
+      "excluded"
+    ]
+  },
+  "v1_metric_contracts_sha256": "98746db2d5d8d9a7d2d5846a83333ff356c6747f39949c2c0bdae38f799e3c98"
+}
