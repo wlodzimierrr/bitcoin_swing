@@ -548,8 +548,14 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     accounted = seen | set(process)
     if len(accounted) != len(seen) + len(process) or accounted != {f"Q{number}" for number in range(1, RULING_COUNT + 1)}:
         raise CorpusRefused(f"every owner ruling Q1-Q{RULING_COUNT} is accounted for exactly once")
-    if sorted(SCOPED_CHANGE_SCOPES) != sorted(kinds[SCOPED_CHANGE]):
+    if sorted(SCOPED_CHANGE_SCOPES) != sorted(kinds[SCOPED_CHANGE]) or any(
+            sorted(entry) != ["scope", "v1_rule"] or not all(isinstance(text, str) and text.strip() for text in entry.values())
+            for entry in SCOPED_CHANGE_SCOPES.values()):
         raise CorpusRefused("each scoped change states V1's own rule and the comparisons it reaches (Q61)")
+    # S5B-R1-8: a process ruling governs the work and carries no semantics, so no bound child cites it
+    cited_process = sorted(set(citations) & set(process), key=lambda name: int(name[1:]))
+    if cited_process:
+        raise CorpusRefused(f"a bound child cites the process rulings {cited_process}, which carry no semantics")
     uncounted = sorted(set(citations) - accounted, key=lambda name: int(name[1:]))
     if uncounted:
         raise CorpusRefused(f"a bound child cites rulings the semantic diff does not account for: {uncounted}")

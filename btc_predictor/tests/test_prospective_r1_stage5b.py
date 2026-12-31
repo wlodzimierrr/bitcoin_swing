@@ -294,10 +294,17 @@ def test_the_semantic_diff_refuses_a_moved_gate_and_an_unaccounted_ruling(built,
         P._semantic_diff(children)
     monkeypatch.undo()
     # Q61: a scoped change without V1's rule and its scope refuses
-    monkeypatch.setattr(P, "SCOPED_CHANGE_SCOPES", {k: v for k, v in P.SCOPED_CHANGE_SCOPES.items() if k != "Q39"})
-    with pytest.raises(P.CorpusRefused, match="each scoped change states V1's own rule"):
-        P._semantic_diff(children)
-    monkeypatch.undo()
+    for scopes in ({k: v for k, v in P.SCOPED_CHANGE_SCOPES.items() if k != "Q39"},
+                   {**P.SCOPED_CHANGE_SCOPES, "Q39": {}},  # S5B-R1-8: an empty entry refuses too
+                   {**P.SCOPED_CHANGE_SCOPES, "Q39": {"scope": " ", "v1_rule": "x"}}):
+        monkeypatch.setattr(P, "SCOPED_CHANGE_SCOPES", scopes)
+        with pytest.raises(P.CorpusRefused, match="each scoped change states V1's own rule"):
+            P._semantic_diff(children)
+        monkeypatch.undo()
+    # S5B-R1-8: a bound child citing a process ruling refuses, whatever the place
+    governed = {**children, "bars_contract": {**children["bars_contract"], "note": "persisted whole (Q60)"}}
+    with pytest.raises(P.CorpusRefused, match=r"cites the process rulings \['Q60'\]"):
+        P._semantic_diff(governed)
     # S5B-6: a place citing a ruling that the ruling does not name refuses, and so does a citation in a key
     named = {**children, "ledger_contract": {**children["ledger_contract"], "note": "an amendment opens an epoch (Q26)"}}
     with pytest.raises(P.CorpusRefused, match=r"Q26 is cited by \[\['ledger_contract', 'note'\]\]"):
