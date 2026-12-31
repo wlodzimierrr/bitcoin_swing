@@ -2275,8 +2275,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     census, the selections and every shared input; every key's outcome
     derived again; each transition one event's own, with the cash and the
     NAV reconciled; the sizing bar and pre-slot state; the anchors. Tests:
-    stage 5b 25, 5a 34, 4b 181, regression 506. **Next:** re-review 2;
-    then the freeze and the exact-hash xHigh review of the frozen whole.
+    stage 5b 25, 5a 34, 4b 181, regression 506. Re-review 2 (2026-12-31)
+    **FAILED**: S5B-R2-1 (P1, a selection identified by its key, not its
+    record), R2-2..4 (P2: the persisted ETF days, transition identity as a
+    class, the classifier's inputs); no owner questions. **Next:** the
+    fixes and re-review 3; then the freeze and the exact-hash xHigh review
+    of the frozen whole.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
