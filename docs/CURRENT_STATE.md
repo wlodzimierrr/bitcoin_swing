@@ -2265,8 +2265,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     requirement (S5B-3), launch-verified values only (S5B-4), typed launch
     refusals (S5B-5), complete ruling places (S5B-6), whole stop states
     (S5B-7) and the tests (S5B-8). Tests: stage 5b 24, 5a 34, 4b 181,
-    regression 506. **Next:** stage 5b re-review 1; then the freeze and the
-    exact-hash xHigh review of the frozen whole.
+    regression 506. Re-review 1 (2026-12-31) **FAILED**: S5B-R1-1..4 (P1,
+    witnesses not yet tying every field), R1-5..6 (P2), R1-7..8 (P3). Owner
+    ruling Q64: fix all eight, then bound the witnesses' depth to exact
+    identity with re-read sources and owner reruns, as Q46 did. **Next:**
+    the fixes and re-review 2; then the freeze and the exact-hash xHigh
+    review of the frozen whole.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
