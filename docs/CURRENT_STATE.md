@@ -2289,9 +2289,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     wrote `prospective_evidence/prospective_integration_corpus_v2_r1/`, 21
     files, corpus hash `2b2d0a22...0650c7b9`; a fresh process elsewhere
     restores it, and a test restores the committed namespace. Status
-    NOT_CERTIFIED. **Next:** full suite 29, then the exact-hash xHigh
-    review of the frozen whole (POSTP1-002V2R1). Collection remains NOT
-    AUTHORIZED.
+    NOT_CERTIFIED. Full suite 29 at `4004271`: 10,521 passed, 3 skipped,
+    1 xfailed, 0 failed (suite 28 plus the 25 stage-5b tests). **Next:**
+    the exact-hash xHigh review of the frozen whole (POSTP1-002V2R1), in
+    a fresh Codex session. Collection remains NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
