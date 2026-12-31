@@ -75,10 +75,12 @@ OBLIGATIONS_VERSION = "PROSPECTIVE_R1_ACCEPTANCE_OBLIGATIONS_V1"
 
 COLLECTION_AUTHORIZED = False
 COLLECTION_ENTRY_REQUIREMENT = (
-    "Collection stays NOT AUTHORIZED. It needs this corpus certified by its exact-hash xHigh review, the reviewed "
-    "capture plan instance (Q31), the reviewed ETF roster (Q47), an authorized reference instance (RR4) and "
-    "POSTP1-004's reviewed implementation of the capture contract (Q9)."
+    "Collection stays NOT AUTHORIZED. It needs this corpus certified by its exact-hash xHigh review; sufficiency "
+    "governance (POSTP1-003) reissued against this corpus hash and certified by its own exact-hash independent xHigh "
+    "review, as V1 and V2 require (S5B-3); the reviewed capture plan instance (Q31), the reviewed ETF roster (Q47), "
+    "an authorized reference instance (RR4) and POSTP1-004's reviewed implementation of the capture contract (Q9)."
 )
+SUFFICIENCY_GOVERNANCE_ISSUED_HERE = False
 
 # ---------------------------------------------------------------------------
 # Lineage: V1 certified and V2 failed stay immutable, neither edited nor rehashed
@@ -670,6 +672,12 @@ def protocol_definition(children: Mapping[str, Mapping[str, Any]]) -> dict[str, 
             },
             "schema_version": PROTOCOL_SCHEMA_VERSION,
             "status": PROTOCOL_STATUS,
+            # S5B-3: no governance is issued here; collection needs it reissued against this hash
+            "sufficiency_governance": {
+                "issued_here": SUFFICIENCY_GOVERNANCE_ISSUED_HERE,
+                "required_before_collection": "POSTP1-003 governance reissued against this corpus hash, certified by "
+                "its own exact-hash independent xHigh review",
+            },
             "target_metrics": list(_v1.TARGET_METRICS),
             "workstream": {"epic": WORKSTREAM, "name": WORKSTREAM_NAME},
         }

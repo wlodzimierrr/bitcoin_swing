@@ -114,6 +114,10 @@ def test_the_lineage_is_v1s_live_hash_and_the_closure_tables(built, monkeypatch)
     protocol = corpus.protocol
     assert protocol["collection_authorized"] is False and protocol["certification"]["certified"] is False
     assert protocol["safety"]["synthetic_evidence_only"] is True and protocol["btc019"]["sealed_sample_opened"] is False
+    # S5B-3: collection also needs sufficiency governance reissued against this hash, with its own review
+    assert protocol["sufficiency_governance"]["issued_here"] is False
+    assert "sufficiency governance (POSTP1-003) reissued against this corpus hash" in protocol["collection_entry_requirement"]
+    assert "own exact-hash independent xHigh review" in protocol["collection_entry_requirement"]
     monkeypatch.setattr(P, "V1_DEFINITION_SHA256", "0" * 64)
     with pytest.raises(P.CorpusRefused, match="V1's certified parent no longer reproduces its hash"):
         P.protocol_definition(children)
