@@ -624,9 +624,20 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     anchor, inputs, outcome = T._stop_slot(flat_hour, *opens[flat_hour], candidates[flat_hour], None, source)
     assert (anchor, inputs, source.calls) == (None, None, [])
     assert outcome[v1.GAP_THROUGH_METRIC]["reason_codes"] == ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"]
-    orphan = {**stop, "installer": None}
-    outcome = T._stop_slot(hour, state, orphan, candidates[hour], None, source)[2]
+
+    def resealed(record: dict, **changes) -> dict:
+        return M.sealed({key: value for key, value in {**record, **changes}.items() if key != M.DIGEST_FIELD})
+
+    def own_stop(control: dict) -> dict:
+        return X._stop_record(control, hour, X.TRACK_BY_ROLE[CONTROL])
+
+    orphan = resealed(state, stop_installer=None)  # an open stop whose state names no installer
+    outcome = T._stop_slot(hour, orphan, own_stop(orphan), candidates[hour], None, source)[2]
     assert outcome[v1.CROSS_MARKET_METRIC]["reason_codes"] == ["CONTROL_STOP_IDENTITY_UNAVAILABLE"]
+    # S5B-7: the control stop is its state's own, field for field, before anything is decided
+    for field, value in (("installer", None), ("stop_price", "1"), ("open_quantity", "0"), ("track", CANDIDATE), ("bar_start", flat_hour)):
+        with pytest.raises(T.MetricRefused, match="the control stop is its own state's"):
+            T._stop_slot(hour, state, {**stop, field: value}, candidates[hour], None, source)
     # S5A-R3-1: a candidate still at its frozen flat genesis has no lifecycle; the control stop places the slot
     genesis = next(state for start, state, _ in X.states_at_slot_opens(chronologies[CANDIDATE]))
     assert genesis["lifecycle"] is None and Decimal(genesis["open_quantity"]) == 0
@@ -640,10 +651,6 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     assert outcome[v1.ISOLATED_VENUE_METRIC]["in_denominator"] is True
     # S5A-R4-1: each track's state is its sealed record, exactly the flat genesis or with the owner's whole lifecycle
     assert genesis == X.flat_genesis_state()
-
-    def resealed(record: dict, **changes) -> dict:
-        return M.sealed({key: value for key, value in {**record, **changes}.items() if key != M.DIGEST_FIELD})
-
     held = next(state for _, state, _ in X.states_at_slot_opens(chronologies[CANDIDATE]) if state["lifecycle"] is not None)
     life = held["lifecycle"]
     malformed = [
@@ -656,16 +663,28 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
         (resealed(held, lifecycle={"direction": life["direction"], "state": life["state"]}), "complete record"),
         (resealed(held, lifecycle={**life, "state": "NOT_A_STATE"}), "state and direction"),
         (resealed(held, lifecycle={**life, "direction": "sideways"}), "state and direction"),
+        # S5B-7: the lifecycle owner's own restore replays every lifecycle and must reproduce it exactly
+        (resealed(held, lifecycle={**life, "transitions": None}), "not one the lifecycle owner restores"),
+        (resealed(held, lifecycle={**life, "quantity": "999"}), "not one the lifecycle owner restores"),
+        (resealed(held, lifecycle={**life, "tranche_count": bool(life["tranche_count"])}), "not the record its own transitions replay to"),
     ]
     for candidate, reason in malformed:
         with pytest.raises(T.MetricRefused, match=reason):
             T._stop_slot(hour, state, stop, candidate, None, classified)
         # a diverged slot reads no candidate state (S5A-R3-1)
         assert T._stop_slot(hour, state, stop, candidate, None, classified, None, True)[1] is None
+    control_life = state["lifecycle"]
     for control, reason in ((resealed(state, lifecycle={"state": life["state"]}), "complete record"),
-                            ({**state, "nav": "1"}, "sealed by its own digest")):
+                            ({**state, "nav": "1"}, "sealed by its own digest"),
+                            (resealed(state, lifecycle={**control_life, "transitions": None}), "not one the lifecycle owner restores")):
         with pytest.raises(T.MetricRefused, match=reason):
             T._stop_slot(hour, control, {**stop, "state_sha256": control[M.DIGEST_FIELD]}, held, None, classified)
+    # S5B-7: checked before the early returns too: a slot with no active stop still checks its control state
+    flat_state, _ = opens[flat_hour]
+    assert flat_state["lifecycle"] is not None and Decimal(flat_state["open_quantity"]) == 0
+    broken = resealed(flat_state, lifecycle={**flat_state["lifecycle"], "transitions": None})
+    with pytest.raises(T.MetricRefused, match="not one the lifecycle owner restores"):
+        T._stop_slot(flat_hour, broken, X._stop_record(broken, flat_hour, X.TRACK_BY_ROLE[CONTROL]), candidates[flat_hour], None, source)
     with pytest.raises(T.MetricRefused, match="its own state"):
         T._stop_slot(hour, state, {**stop, "state_sha256": "0" * 64}, held, None, classified)
     # S5A-R2-1 and S5A-R2-3: a diverged pair keeps the open control stop's membership and reads nothing

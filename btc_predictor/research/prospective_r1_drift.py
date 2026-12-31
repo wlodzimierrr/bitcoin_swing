@@ -3422,7 +3422,7 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
     ),
     'btc_predictor.portfolio.state_machine': (
         'ADD', 'ENTER', 'EXIT', 'POSITION_STATES', 'PositionLifecycle', 'STOP_MOVE', 'WATCH',
-        'start_position_lifecycle',
+        'restore_position_lifecycle', 'start_position_lifecycle',
     ),
     'btc_predictor.quant.comparisons': (
         'decision_greater_equal',

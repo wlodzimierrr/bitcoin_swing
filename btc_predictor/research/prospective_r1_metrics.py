@@ -47,7 +47,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Protocol, Sequence
 
-from btc_predictor.portfolio.state_machine import POSITION_STATES, WATCH, start_position_lifecycle
+from btc_predictor.portfolio.state_machine import POSITION_STATES, WATCH, restore_position_lifecycle, start_position_lifecycle
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
@@ -458,7 +458,9 @@ def _position_state(state: Any, role: str) -> tuple[str, str | None]:
     """A track's position state at a slot's open, and its direction while one is held: the
     sealed state record ``states_at_slot_opens`` presents. A track without a lifecycle is at
     the frozen flat genesis, exactly, and so in the lifecycle owner's starting state ``WATCH``;
-    any other lifecycle is the owner's complete record (S5A-R3-1, S5A-R4-1)."""
+    any other lifecycle is the owner's complete record, which the owner's own
+    ``restore_position_lifecycle`` replays from its transitions and reproduces exactly
+    (S5A-R3-1, S5A-R4-1, S5B-7)."""
 
     genesis = X.flat_genesis_state()
     if type(state) is not dict or sorted(state) != sorted(genesis):
@@ -474,6 +476,12 @@ def _position_state(state: Any, role: str) -> tuple[str, str | None]:
         raise MetricRefused(f"the {role} track's lifecycle is the lifecycle owner's complete record")
     if lifecycle["state"] not in POSITION_STATES or lifecycle["direction"] not in INVALIDATION_DIRECTIONS:
         raise MetricRefused(f"the {role} track's lifecycle holds the owner's state and direction")
+    try:
+        restored = restore_position_lifecycle(lifecycle)
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise MetricRefused(f"the {role} track's lifecycle is not one the lifecycle owner restores: {exc}") from exc
+    if X.first_difference(json.loads(M.canonical_json(restored.as_record())), lifecycle) is not None:
+        raise MetricRefused(f"the {role} track's lifecycle is not the record its own transitions replay to")
     return lifecycle["state"], lifecycle["direction"]
 
 
@@ -497,6 +505,12 @@ def _stop_slot(
     """
 
     base = [ALL_SCHEDULED]
+    # S5B-7: before anything is decided, the control state is checked whole and its stop is that
+    # state's own, field for field: its hour, track, quantity, price, installer and digest
+    control_position, direction = _position_state(control_state, CONTROL)
+    own = X._stop_record(control_state, hour, X.TRACK_BY_ROLE[CONTROL])
+    if X.first_difference(json.loads(M.canonical_json(own)), json.loads(M.canonical_json(control_stop))) is not None:
+        raise MetricRefused("the control stop is its own state's at the slot's open")
     exogenous: list[str] = []
     state_evidence: dict[str, Any] = {"control_state_sha256": control_stop["state_sha256"]}
     if configurations is not None and configurations[CONTROL] != configurations[CANDIDATE]:
@@ -512,8 +526,7 @@ def _stop_slot(
     if control_stop["installer"] is None:
         return None, None, {metric: _outcome(metric, base, reasons=["CONTROL_STOP_IDENTITY_UNAVAILABLE", *exogenous], member=False,
                                              evidence=state_evidence) for metric in STOP_METRICS}
-    control_position, direction = _position_state(control_state, CONTROL)
-    if direction is None or control_stop["state_sha256"] != control_state[DIGEST_FIELD]:
+    if direction is None:
         raise MetricRefused("an open control stop is read from its own state, which carries its lifecycle")
     stop = Decimal(str(control_stop["stop_price"]))
     anchor = {
