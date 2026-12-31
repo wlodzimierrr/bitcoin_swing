@@ -187,79 +187,128 @@ RULING_KINDS = (BINDING, COMPLETION, RESTATES, SCOPED_CHANGE)
 _CAPTURE = "btc_predictor.research.prospective_r1_capture"
 RULINGS: tuple[tuple[str, str, str, tuple[tuple[str, ...], ...]], ...] = (
     ("Q1", COMPLETION, "each family keeps its certified selection; a family without a V1 completeness verifier takes "
-     "its expected set from its frozen cadence schedule, as a capture census", (("child", "capture_contract", "census_order"),)),
+     "its expected set from its frozen cadence schedule, as a capture census",
+     (("child", "capture_contract", "census_order"), ("child", "capture_contract", "schedule_kinds"),
+      ("child", "sql_projection_contract", "families"))),
     ("Q2", COMPLETION, "the ETF window ends at the most recent completed US trading session before the decision date",
      (("child", "calendar_contract", "endpoint_rule"),)),
     ("Q3", COMPLETION, "the daily composition is wired from V1's contract text and the Phase-1 owners' public functions",
-     (("child", "composition_contract", "producers"),)),
-    ("Q4", BINDING, "the drift check binds 946e393 and the scientific closure", (("child", "drift_contract", "baseline_commit"),)),
-    ("Q5", COMPLETION, "R1's own composition wiring, not EPIC Y's composers", (("child", "composition_contract", "order"),)),
+     (("child", "composition_contract", "order"), ("child", "composition_contract", "producers"))),
+    ("Q4", BINDING, "the drift check binds 946e393 and the scientific closure",
+     (("child", "drift_contract", "baseline_commit"), ("child", "drift_contract", "baseline_sha256"),
+      ("child", "drift_contract", "bound_files"), ("child", "drift_contract", "closure_modules"))),
+    ("Q5", COMPLETION, "R1's own composition wiring, not EPIC Y's composers",
+     (("child", "composition_contract", "order"), ("child", "composition_contract", "producers"))),
     ("Q6", COMPLETION, "a versioned capture plan, and an observation captured only with a trusted persistence record "
-     "committed before the decision", (("child", "capture_contract", "plan_schema_version"), ("child", "capture_contract", "trust_obligation"))),
-    ("Q7", COMPLETION, "a frozen, dated ETF roster", (("child", "etf_contract", "roster_schema_version"),)),
+     "committed before the decision",
+     (("child", "capture_contract", "plan_schema_version"), ("child", "capture_contract", "trust_obligation"),
+      ("child", "capture_contract", "attempt_schema_version"))),
+    ("Q7", COMPLETION, "a frozen, dated ETF roster: a fund is required for every session of its life, and a launch or a "
+     "closure needs a new roster version",
+     (("child", "etf_contract", "roster_schema_version"), ("child", "etf_contract", "roster_fund_fields"),
+      ("child", "etf_contract", "unplanned_rule"), ("child", "etf_contract", "refusal_causes"))),
     ("Q8", COMPLETION, "simultaneous long setups in a fixed order; a geometry conflict trades nothing",
-     (("child", "composition_contract", "long_setup_order"),)),
+     (("child", "composition_contract", "long_setup_order"), ("child", "composition_contract", "order"),
+      ("child", "composition_contract", "producers"))),
     ("Q9", COMPLETION, "a typed capture-and-cutoff contract: positive, adverse and failure records, and a receipt per cutoff",
-     (("child", "capture_contract", "capture_outcomes_in_order"), ("child", "capture_contract", "receipt_schema_version"))),
+     (("child", "capture_contract", "attempt_kinds"), ("child", "capture_contract", "capture_outcomes_in_order"),
+      ("child", "capture_contract", "receipt_schema_version"), ("child", "capture_contract", "receipt_interval"))),
     ("Q10", COMPLETION, "each ETF window takes a per-window cohort", (("child", "etf_contract", "cohort_rule"),)),
-    ("Q11", RESTATES, "the bearish-distribution setup is compared and never executed", (("child", "composition_contract", "order"),)),
+    ("Q11", RESTATES, "the bearish-distribution setup is compared and never executed",
+     (("child", "composition_contract", "order"), ("child", "composition_contract", "setups"))),
     ("Q12", RESTATES, "warmup is prospective only, as V1 freezes it", (("child", "bars_contract", "edge_rules"),)),
     ("Q13", RESTATES, "late raw inputs follow V1's rule: only an earlier decision's derived output is fixed",
      (("child", "bars_contract", "edge_rules"),)),
     ("Q14", COMPLETION, "management timing: one intent per decision, EXIT > TRIM > TRAIL/ADD", (("child", "composition_contract", "order"),)),
     ("Q15", BINDING, "R1 binds the closure table T2", (("child", "drift_contract", "drift_table"), ("child", "ledger_contract", "genesis"))),
     ("Q16", COMPLETION, "no measured move is passed", (("child", "composition_contract", "producers"),)),
-    ("Q17", RESTATES, "a suppressed-only difference is an action disagreement", (("child", "metric_layer_contract", "daily_metrics"),)),
+    ("Q17", RESTATES, "a suppressed-only difference is an action disagreement",
+     (("child", "metric_layer_contract", "daily_metrics"), ("child", "composition_contract", "order"))),
     ("Q18", BINDING, "successor closure tables bind at use", (("child", "ledger_contract", "successor_rule_version"),)),
-    ("Q19", COMPLETION, "the level families are swings and breakouts", (("child", "composition_contract", "producers"),)),
+    ("Q19", COMPLETION, "the level families are swings and breakouts",
+     (("child", "composition_contract", "producers"), ("child", "composition_contract", "order"), ("child", "bars_contract", "edge_rules"))),
     ("Q20", SCOPED_CHANGE, "V1's setup universe leaves out the bearish detector's two ownerless short-only flags",
-     (("child", "composition_contract", "setup_evaluability_rule"),)),
+     (("child", "composition_contract", "setup_evaluability_rule"), ("child", "composition_contract", "order"),
+      ("child", "composition_contract", "producers"))),
     ("Q21", COMPLETION, "reward tier 3 stays empty", (("child", "composition_contract", "producers"),)),
     ("Q22", BINDING, "an append-only closure-table release ledger, committed in the receipts",
-     (("child", "ledger_contract", "selection_rule"),)),
+     (("child", "ledger_contract", "selection_rule"), ("child", "ledger_contract", "continuity_rule"),
+      ("child", "ledger_contract", "digest_order"))),
     ("Q23", COMPLETION, "the local high is the trailing 52-week high distance, sign flipped", (("child", "composition_contract", "producers"),)),
-    ("Q24", COMPLETION, "severe crowding is the CROWDING flag", (("child", "composition_contract", "producers"),)),
+    ("Q24", COMPLETION, "severe crowding is the CROWDING flag",
+     (("child", "composition_contract", "producers"), ("child", "composition_contract", "order"))),
     ("Q25", SCOPED_CHANGE, "a detector missing only event times that a resolved False flag makes inapplicable is evaluable, "
-     "NOT_DETECTED", (("child", "composition_contract", "setup_evaluability_rule"),)),
+     "NOT_DETECTED", (("child", "composition_contract", "setup_evaluability_rule"), ("child", "composition_contract", "order"))),
     ("Q26", BINDING, "a release is admitted by a review PASS, and an amendment sets its epoch's baseline",
-     (("child", "ledger_contract", "admission_rule"), ("child", "ledger_contract", "continuity_rule"))),
+     (("child", "ledger_contract", "admission_rule"), ("child", "ledger_contract", "continuity_rule"),
+      ("child", "ledger_contract", "epoch_rule"))),
     ("Q27", COMPLETION, "the capitulation episode and its confirmation", (("child", "composition_contract", "producers"),)),
     ("Q28", RESTATES, "a late hour is classified at the daily decision's cutoff, following Q13", (("child", "bars_contract", "edge_rules"),)),
     ("Q29", COMPLETION, "a liquidation tie refuses the hour, as V1's CVD and market-cap selectors do",
-     (("child", "liquidation_contract", "selection_rule"),)),
+     (("child", "liquidation_contract", "selection_rule"), ("child", "liquidation_contract", "selection_causes"),
+      ("child", "liquidation_contract", "selection_outcomes"))),
     ("Q31", COMPLETION, "the capture plan instance binds at use", (("child", "capture_contract", "plan_instance_rule"),)),
     ("Q32", COMPLETION, "pre-epoch inputs are outside every census scope", (("module", _CAPTURE),)),
     ("Q33", COMPLETION, "the liquidation and session stores are complete from the genesis",
      (("module", "btc_predictor.research.prospective_r1_liquidation"), ("module", "btc_predictor.research.prospective_r1_bars"))),
     ("Q35", COMPLETION, "EPIC Y's composition rules adopted as EPIC X's own where EPIC X is silent",
      (("child", "composition_contract", "adopted_constants"),)),
-    ("Q36", COMPLETION, "level volume is Bitstamp's, for both tracks", (("child", "reference_contract", "reference_volume_rule"),)),
-    ("Q37", COMPLETION, "the flow owner selects core ETF flow", (("child", "composition_contract", "order"),)),
-    ("Q38", COMPLETION, "SPOT_DOMINANCE's spot side is Bitstamp's", (("child", "reference_contract", "reference_volume_rule"),)),
-    ("Q39", COMPLETION, "a flat track is pre-position", (("child", "composition_contract", "order"),)),
-    ("Q40", COMPLETION, "WATCH is a ready setup in the WATCH band", (("child", "composition_contract", "order"),)),
+    ("Q36", COMPLETION, "level volume is Bitstamp's, for both tracks",
+     (("child", "reference_contract", "reference_volume_rule"), ("child", "composition_contract", "producers"))),
+    ("Q37", COMPLETION, "the flow owner selects core ETF flow",
+     (("child", "composition_contract", "order"), ("child", "composition_contract", "producers"))),
+    ("Q38", COMPLETION, "SPOT_DOMINANCE's spot side is Bitstamp's",
+     (("child", "reference_contract", "reference_volume_rule"), ("child", "composition_contract", "call_sites"))),
+    ("Q39", SCOPED_CHANGE, "a flat track is pre-position: V1's NOT_PERMITTED for an open, closed or missed track applies "
+     "only while a position is open, so a track flat after a close or a missed fill evaluates its next entry from a fresh "
+     "WATCH lifecycle (Q61)",
+     (("child", "composition_contract", "order"), ("child", "composition_contract", "producers"),
+      ("child", "composition_contract", "eligibility_owner"))),
+    ("Q40", COMPLETION, "WATCH is a ready setup in the WATCH band",
+     (("child", "composition_contract", "order"), ("child", "composition_contract", "watch_bucket"))),
     ("Q41", SCOPED_CHANGE, "a detector whose only extra missing input is a geometry-caused reward/risk ratio is evaluable, "
-     "NOT_DETECTED", (("child", "composition_contract", "setup_evaluability_rule"),)),
+     "NOT_DETECTED", (("child", "composition_contract", "setup_evaluability_rule"), ("child", "composition_contract", "order"))),
     ("Q42", COMPLETION, "the engine runs on the close clock, with intents handed over one bar later",
-     (("child", "reference_contract", "engine_bar_rule"),)),
+     (("child", "reference_contract", "engine_bar_rule"), ("child", "composition_contract", "order"),
+      ("child", "composition_contract", "producers"))),
     ("Q43", COMPLETION, "geometry before conviction, in the frozen executed order", (("child", "composition_contract", "order"),)),
     ("Q44", COMPLETION, "one perp-volume timeframe per plan", (("child", "composition_contract", "call_sites"),)),
     ("Q45", COMPLETION, "the chain source refuses a record it cannot hold as an isolated exact copy when first read",
      (("module", "btc_predictor.research.prospective_r1_chronology"),)),
-    ("Q47", COMPLETION, "the ETF roster is synthetic now and a reviewed child later", (("child", "etf_contract", "roster_schema_version"),)),
+    ("Q47", COMPLETION, "the ETF roster is synthetic now and a reviewed child later: the acceptance graph's roster is "
+     "synthetic, and collection needs the reviewed roster",
+     (("child", "etf_contract", "roster_schema_version"), ("child", "etf_contract", "roster_fund_fields"),
+      ("child", "acceptance_contract", "evidence_class"), ("module", "btc_predictor.research.prospective_r1_etf"))),
     ("Q49", RESTATES, "an ETF publication day's windows are fixed at their origin, applying Q13",
      (("child", "etf_contract", "fixed_rule"), ("child", "calendar_contract", "history_rule"))),
     ("Q51", COMPLETION, "one shared epoch id", (("child", "calendar_contract", "epoch_rule"),)),
     ("Q52", COMPLETION, "unplanned records are audited out of scope",
      (("child", "etf_contract", "unplanned_rule"), ("child", "sql_projection_contract", "unplanned_rule"))),
     ("Q53", COMPLETION, "a record on an unsettled date is audited and supplies no values",
-     (("module", "btc_predictor.research.prospective_r1_etf"),)),
-    ("Q54", BINDING, "the material constants and effective defaults are bound by value", (("child", "drift_contract", "values_rule"),)),
-    ("Q55", BINDING, "the trusted bootstrap is named", (("child", "drift_contract", "bootstrap_rule"),)),
+     (("module", "btc_predictor.research.prospective_r1_etf"), ("child", "calendar_contract", "session_rule"))),
+    ("Q54", BINDING, "the material constants and effective defaults are bound by value",
+     (("child", "drift_contract", "values_rule"), ("child", "drift_contract", "values_sha256"))),
+    ("Q55", BINDING, "the trusted bootstrap is named",
+     (("child", "drift_contract", "bootstrap_rule"), ("child", "drift_contract", "values_rule"))),
     ("Q56", BINDING, "Q54 reaches every value that can vary between launches", (("child", "drift_contract", "values_rule"),)),
     ("Q59", COMPLETION, "an unclassifiable stop slot with the quorum met is NOT_EVALUABLE, REQUIRED_INPUT_MISSING",
      (("child", "metric_layer_contract", "unclassifiable_rule"),)),
 )
+# Q61: each change to V1's semantics, with V1's own rule and the comparisons it reaches
+SCOPED_CHANGE_SCOPES: dict[str, dict[str, str]] = {
+    "Q20": {"v1_rule": "UNIVERSE_SETUP_EVALUABLE: both tracks hold the complete input set of all four setup detectors",
+            "scope": "the setup universe and every comparison downstream of setup evaluability: setup, action, "
+            "eligibility and sizing"},
+    "Q25": {"v1_rule": "UNIVERSE_SETUP_EVALUABLE: both tracks hold the complete input set of all four setup detectors",
+            "scope": "the setup universe and every comparison downstream of setup evaluability: setup, action, "
+            "eligibility and sizing"},
+    "Q39": {"v1_rule": "UNIVERSE_ELIGIBILITY_EVALUABLE: an open, closed or missed track is deterministically NOT_PERMITTED "
+            "for a new entry",
+            "scope": "the eligibility, action and sizing comparisons of a track flat after a close or a missed fill"},
+    "Q41": {"v1_rule": "UNIVERSE_SETUP_EVALUABLE: both tracks hold the complete input set of all four setup detectors",
+            "scope": "the setup universe and every comparison downstream of setup evaluability: setup, action, "
+            "eligibility and sizing"},
+}
 # the rulings that govern the work, not its semantics
 PROCESS_RULINGS: tuple[tuple[str, str], ...] = (
     ("Q30", "each stage is reviewed"),
@@ -270,8 +319,9 @@ PROCESS_RULINGS: tuple[tuple[str, str], ...] = (
     ("Q57", "the acceptance graph has two tiers"),
     ("Q58", "stage 5 is split into 5a and 5b"),
     ("Q60", "the acceptance graph is persisted whole, as canonical compact JSON"),
+    ("Q61", "Q39 is recorded as a scoped change to V1, with V1's own rule and the comparisons it reaches"),
 )
-RULING_COUNT = 60
+RULING_COUNT = 61
 _RULING_REFERENCE = re.compile(r"\bQ(\d+)\b")
 
 # V2's six acceptance obligations (POSTP1-001V2), carried forward, and the eight items R1 corrects
@@ -383,22 +433,32 @@ def _key_exists(children: Mapping[str, Mapping[str, Any]], place: tuple[str, ...
     return place[0] == "module" and len(place) == 2 and place[1] in D.R1_MODULES
 
 
-def _cited_rulings(children: Mapping[str, Mapping[str, Any]]) -> set[str]:
-    cited: set[str] = set()
+def _citations(children: Mapping[str, Mapping[str, Any]]) -> dict[str, set[tuple[str, str]]]:
+    """Each ruling a bound child cites, in any key or string value at any depth, and the child's
+    top-level places citing it (S5B-6)."""
 
-    def walk(value: Any) -> None:
+    found: dict[str, set[tuple[str, str]]] = {}
+
+    def cite(text: str, place: tuple[str, str]) -> None:
+        for number in _RULING_REFERENCE.findall(text):
+            found.setdefault(f"Q{number}", set()).add(place)
+
+    def walk(value: Any, place: tuple[str, str]) -> None:
         if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
+            for key, item in value.items():
+                cite(key, place)
+                walk(item, place)
         elif isinstance(value, list):
             for item in value:
-                walk(item)
+                walk(item, place)
         elif isinstance(value, str):
-            cited.update(f"Q{number}" for number in _RULING_REFERENCE.findall(value))
+            cite(value, place)
 
-    for payload in children.values():
-        walk(payload)
-    return cited
+    for name, payload in children.items():
+        for key, value in payload.items():
+            cite(key, (name, key))
+            walk(value, (name, key))
+    return found
 
 
 def _gate_rows(matrix: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
@@ -449,6 +509,7 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     # a material drift entry outside the closure table's own frozen files would move science
     owner_source_changes = sum(1 for item in owner_drift if item["classification"] == D.MATERIAL
                                and item["ticket"] != "POSTP1-001V2A-T2")
+    citations = _citations(children)
     rulings, kinds, seen = [], {kind: [] for kind in RULING_KINDS}, set()
     for ruling, kind, statement, places in RULINGS:
         if kind not in RULING_KINDS or ruling in seen:
@@ -456,14 +517,23 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
         missing = [list(place) for place in places if not _key_exists(children, place)]
         if not places or missing:
             raise CorpusRefused(f"the ruling {ruling} names no bound place carrying it: {missing}")
+        # S5B-6: every bound place citing the ruling is one of the places it names
+        unnamed = sorted(citations.get(ruling, set()) - {(place[1], place[2]) for place in places if place[0] == "child"})
+        if unnamed:
+            raise CorpusRefused(f"the ruling {ruling} is cited by {[list(place) for place in unnamed]}, places it does not name")
         seen.add(ruling)
         kinds[kind].append(ruling)
-        rulings.append({"carried_by": [list(place) for place in places], "kind": kind, "ruling": ruling, "statement": statement})
+        item = {"carried_by": [list(place) for place in places], "kind": kind, "ruling": ruling, "statement": statement}
+        if kind == SCOPED_CHANGE:
+            item.update(SCOPED_CHANGE_SCOPES.get(ruling, {}))
+        rulings.append(item)
+    if sorted(SCOPED_CHANGE_SCOPES) != sorted(kinds[SCOPED_CHANGE]):
+        raise CorpusRefused("each scoped change states V1's own rule and the comparisons it reaches (Q61)")
     process = [ruling for ruling, _ in PROCESS_RULINGS]
     accounted = seen | set(process)
     if len(accounted) != len(seen) + len(process) or accounted != {f"Q{number}" for number in range(1, RULING_COUNT + 1)}:
-        raise CorpusRefused("every owner ruling Q1-Q60 is accounted for exactly once")
-    uncounted = sorted(_cited_rulings(children) - accounted)
+        raise CorpusRefused(f"every owner ruling Q1-Q{RULING_COUNT} is accounted for exactly once")
+    uncounted = sorted(set(citations) - accounted, key=lambda name: int(name[1:]))
     if uncounted:
         raise CorpusRefused(f"a bound child cites rulings the semantic diff does not account for: {uncounted}")
     families = {
@@ -488,8 +558,9 @@ def _semantic_diff(children: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
             "owner_source_changes": owner_source_changes,
             "process_rulings": [{"ruling": ruling, "statement": statement} for ruling, statement in PROCESS_RULINGS],
             "rule": "V1's gates are compared with the frozen commitment, never with a second reading of V1; every bound "
-            "file is its baseline or a reviewed drift entry; every ruling names a bound place carrying it, and every "
-            "ruling a bound child cites is accounted for. Only the scoped changes, each with its ruling, change V1's "
+            "file is its baseline or a reviewed drift entry; every ruling names the bound places carrying it, every "
+            "place citing it among them, and every ruling a bound child cites, in a key or a value, is accounted for. "
+            "Only the scoped changes, each with its ruling, V1's own rule and the comparisons it reaches, change V1's "
             "semantics; any other change refuses",
             "rulings": rulings,
             "rulings_by_kind": kinds,

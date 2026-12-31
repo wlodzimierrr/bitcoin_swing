@@ -165,12 +165,23 @@ def test_the_semantic_diff_accounts_for_every_ruling_and_moves_no_science(built)
     _, _, children = built
     diff = children["semantic_diff_v1_to_r1"]
     assert not any(diff["changes"].values()) and diff["owner_source_changes"] == 0
-    assert diff["scoped_changes"] == ["Q20", "Q25", "Q41"]
+    assert diff["scoped_changes"] == ["Q20", "Q25", "Q39", "Q41"]  # Q61: Q39 is a scoped change
     listed = [item["ruling"] for item in diff["rulings"]] + [item["ruling"] for item in diff["process_rulings"]]
-    assert sorted(listed, key=lambda name: int(name[1:])) == [f"Q{number}" for number in range(1, 61)]
+    assert sorted(listed, key=lambda name: int(name[1:])) == [f"Q{number}" for number in range(1, P.RULING_COUNT + 1)]
     for item in diff["rulings"]:
         for place in item["carried_by"]:
             assert (place[2] in children[place[1]]) if place[0] == "child" else (place[1] in D.R1_MODULES), item
+        if item["kind"] == P.SCOPED_CHANGE:  # each scoped change states V1's own rule and its scope
+            assert item["v1_rule"].startswith("UNIVERSE_") and item["scope"], item
+    q39 = next(item for item in diff["rulings"] if item["ruling"] == "Q39")
+    assert "NOT_PERMITTED" in q39["v1_rule"] and "a close or a missed fill" in q39["scope"]
+    # S5B-6: every place a bound child cites a ruling in, key or value, is among that ruling's places
+    named = {item["ruling"]: {tuple(place[1:]) for place in item["carried_by"] if place[0] == "child"} for item in diff["rulings"]}
+    for ruling, places in P._citations({name: children[name] for name in children
+                                        if name not in ("semantic_diff_v1_to_r1", "acceptance_obligations")}).items():
+        assert ruling in named and places <= named[ruling], (ruling, places)
+    assert ("ledger_contract", "epoch_rule") in named["Q26"] and ("composition_contract", "order") in named["Q8"]
+    assert ("acceptance_contract", "evidence_class") in named["Q47"]
     assert {item["path"] for item in diff["owner_drift"]} == set(D.DRIFT_TABLE)
     # the frozen commitment is V1's live authority, and the same as V2's own transcription
     authority, contracts = v1.historical_gate_authority(), v1.metric_evidence_contracts()["contracts"]
@@ -191,17 +202,29 @@ def test_the_semantic_diff_refuses_a_moved_gate_and_an_unaccounted_ruling(built,
         P._semantic_diff(children)
     monkeypatch.undo()
     monkeypatch.setattr(P, "RULINGS", tuple(item for item in P.RULINGS if item[0] != "Q20"))
-    with pytest.raises(P.CorpusRefused, match="Q1-Q60 is accounted for exactly once"):
+    with pytest.raises(P.CorpusRefused, match=rf"Q1-Q{P.RULING_COUNT} is accounted for exactly once"):
         P._semantic_diff(children)
     monkeypatch.undo()
+    # Q61: a scoped change without V1's rule and its scope refuses
+    monkeypatch.setattr(P, "SCOPED_CHANGE_SCOPES", {k: v for k, v in P.SCOPED_CHANGE_SCOPES.items() if k != "Q39"})
+    with pytest.raises(P.CorpusRefused, match="each scoped change states V1's own rule"):
+        P._semantic_diff(children)
+    monkeypatch.undo()
+    # S5B-6: a place citing a ruling that the ruling does not name refuses, and so does a citation in a key
+    named = {**children, "ledger_contract": {**children["ledger_contract"], "note": "an amendment opens an epoch (Q26)"}}
+    with pytest.raises(P.CorpusRefused, match=r"Q26 is cited by \[\['ledger_contract', 'note'\]\]"):
+        P._semantic_diff(named)
+    keyed = {**children, "bars_contract": {**children["bars_contract"], "rules": {"Q64 rule": "x"}}}
+    with pytest.raises(P.CorpusRefused, match=r"does not account for: \['Q64'\]"):
+        P._semantic_diff(keyed)
     absent = tuple((name, kind, text, (("child", "composition_contract", "no_such_key"),)) if name == "Q20" else (name, kind, text, places)
                    for name, kind, text, places in P.RULINGS)
     monkeypatch.setattr(P, "RULINGS", absent)
     with pytest.raises(P.CorpusRefused, match="Q20 names no bound place"):
         P._semantic_diff(children)
     monkeypatch.undo()
-    cited = {**children, "bars_contract": {**children["bars_contract"], "note": "a rule from Q61"}}
-    with pytest.raises(P.CorpusRefused, match=r"does not account for: \['Q61'\]"):
+    cited = {**children, "bars_contract": {**children["bars_contract"], "note": "a rule from Q64"}}
+    with pytest.raises(P.CorpusRefused, match=r"does not account for: \['Q64'\]"):
         P._semantic_diff(cited)
 
 
