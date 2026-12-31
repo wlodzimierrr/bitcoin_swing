@@ -11,10 +11,14 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+from btc_predictor.backtest.engine import APPLIED
+from btc_predictor.portfolio.state_machine import STOP_MOVE, apply_position_event, restore_position_lifecycle
 from btc_predictor.research import prospective_integration_corpus as v1
 from btc_predictor.research import prospective_integration_corpus_v2 as v2
 from btc_predictor.research import prospective_integration_corpus_v2_r1 as P
@@ -25,6 +29,7 @@ from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_ledger as L
 from btc_predictor.research import us_equity_market_closures_v2 as t2
+from btc_predictor.risk.trailing import TRAILING_STOP_FEATURE_ID
 
 ROOT = D.package_root()
 LAUNCHER = ROOT / "btc_predictor/research/prospective_r1_launch.py"
@@ -446,8 +451,9 @@ def _rebound(entries, index, change):
 
 
 def test_each_witness_refuses_the_replay_when_its_relationship_fails(chain_tier, evaluable_tier, monkeypatch) -> None:
-    """S5B-1 and S5B-R1-1..5 (Q62, Q64): each witness checks its relationship itself, by exact identity
-    with the recomputed or re-read source record or an owner's own rerun; each case is the review's."""
+    """S5B-1, S5B-R1-1..5 and S5B-R2-1..4 (Q62, Q64): each witness checks its relationship itself, by
+    exact identity with the recomputed or re-read source record or an owner's own rerun; each case is
+    the review's."""
 
     source, chronologies, entries, record, _ = chain_tier
     chronology = chronologies[CONTROL]
@@ -507,6 +513,18 @@ def test_each_witness_refuses_the_replay_when_its_relationship_fails(chain_tier,
     with pytest.raises(A.AcceptanceRefused, match="the Bitstamp volume served are not their persisted origin's"):
         history(source, entries, stage4)
     monkeypatch.setattr(A, "_family_census", census)
+    # S5B-R2-2: a persisted stage-4 record, resealed, whose publication days, audit or fields are not its origin's;
+    # and a decision without its record
+    assert stage4[-1]["etf_days"]
+    for change in (lambda item: item.update(etf_days=[]), lambda item: item.update(etf_audit_census_sha256="0" * 64),
+                   lambda item: item.update(note="x")):
+        other = copy.deepcopy(stage4)
+        change(other[-1])
+        other[-1] = _reseal(other[-1])
+        with pytest.raises(A.AcceptanceRefused, match="the persisted stage-4 record at .* is not its origin's"):
+            history(source, entries, other)
+    with pytest.raises(A.AcceptanceRefused, match="not exactly one per daily decision"):
+        history(source, entries, stage4[:-1])
     # V2_2, F2 and F3 (S5B-R1-2): an unaccounted attempt; a usable key labelled adverse; a selection that is
     # no usable record; another certified selector
     decisions = [A.CHAIN_GENESIS + k * A._DAY for k in range(3)]
@@ -524,6 +542,35 @@ def test_each_witness_refuses_the_replay_when_its_relationship_fails(chain_tier,
         with pytest.raises(A.AcceptanceRefused, match=reason):
             D.pinned(A._census_witness)(source, decisions)
     monkeypatch.setattr(A, "_family_census", census)
+    # S5B-R2-1: a usable key's other record, itself available only after the decision, named as the selection
+    family, last = C.FAMILY_FUNDING, decisions[-1]
+    attempts = source._evidence_kwargs()["attempts"]
+    natives = next(found for found in (
+        sorted({attempts[sha]["native_record_sha256"] for sha in shas if attempts[sha].get("native_record_sha256")})
+        for _, shas in sorted(D.pinned(census)(source, family, last).attempts_by_key.items())) if len(found) > 1)
+    adapter = A._adapter(family)
+    early, late = natives
+
+    def verify(native, resolver):
+        result = adapter.verify(native, resolver)
+        return dataclasses.replace(result, available_at=last + A._HOUR) if native == late else result
+
+    late_adapter = dataclasses.replace(adapter, verify=verify)
+    own_adapter = A._adapter
+    monkeypatch.setattr(A, "_adapter", lambda name: late_adapter if name == family else own_adapter(name))
+
+    def selecting(native):
+        def run(chain_source, name, decision):
+            result = census(chain_source, name, decision)
+            return dataclasses.replace(result, selected_native_sha256s=(native,)) if (name, decision) == (family, last) else result
+        return run
+
+    monkeypatch.setattr(A, "_family_census", selecting(late))
+    with pytest.raises(A.AcceptanceRefused, match="selected a record that is no usable record of its scope"):
+        D.pinned(A._census_witness)(source, decisions)
+    monkeypatch.setattr(A, "_family_census", selecting(early))
+    assert D.pinned(A._census_witness)(source, decisions)["keys_rederived"] > 0  # the key's usable record is its selection
+    monkeypatch.undo()
     monkeypatch.setitem(A.CERTIFIED_SELECTORS, C.FAMILY_FUNDING, ("btc_predictor.data.derivatives.a_selector_never_called",))
     with pytest.raises(A.AcceptanceRefused, match="derivatives_funding census .* was not decided by the family's certified selector"):
         D.pinned(A._census_witness)(source, decisions)
@@ -542,6 +589,55 @@ def test_each_witness_refuses_the_replay_when_its_relationship_fails(chain_tier,
 
     with pytest.raises(A.AcceptanceRefused, match="ENTER transition is not the engine's TRIM_EXECUTION event"):
         chain_witness(CONTROL, chronology, _rebound(entries[CONTROL], entered, another_event), bars)
+
+    # S5B-R2-3: an entry event carrying another action; another execution; a slot marked absent whose bar the
+    # source serves, and one marked present whose bar it does not
+    def another_action(entry):
+        for event in entry["events"]:
+            if event["event_type"] == "ENTRY_EXECUTION":
+                event["action"] = "TRIM"
+
+    def another_execution(entry):
+        for event in entry["events"]:
+            if event["event_type"] == "ENTRY_EXECUTION":
+                event["evidence"]["feature_id"] = "ANOTHER_EXECUTION"
+
+    for change, reason in ((another_action, "ENTER transition is not the engine's ENTRY_EXECUTION event"),
+                           (another_execution, "ENTER transition does not name its execution")):
+        with pytest.raises(A.AcceptanceRefused, match=reason):
+            chain_witness(CONTROL, chronology, _rebound(entries[CONTROL], entered, change), bars)
+    candidate = chronologies[CANDIDATE]
+    candidate_bars = _bars(source, candidate)
+    absent = next(index for index, entry in enumerate(entries[CANDIDATE]) if entry["bar"] == X.SLOT_BAR_ABSENT)
+    before_absent = entries[CANDIDATE][absent - 1]["observation_time"]
+    assert chain_witness(CANDIDATE, candidate, entries[CANDIDATE], candidate_bars)["absent_bars_carried"] > 0
+    served = {**candidate_bars, entries[CANDIDATE][absent]["observation_time"]: candidate_bars[before_absent]}
+    with pytest.raises(A.AcceptanceRefused, match="is marked BAR_ABSENT_AT_ORIGIN where the source serves a bar"):
+        chain_witness(CANDIDATE, candidate, entries[CANDIDATE], served)
+    unserved = {hour: bar for hour, bar in candidate_bars.items() if hour != before_absent}
+    with pytest.raises(A.AcceptanceRefused, match="is marked BAR_PRESENT where the source serves no bar"):
+        chain_witness(CANDIDATE, candidate, entries[CANDIDATE], unserved)
+    # S5B-R2-3: a trailing stop's transition, by the lifecycle owner, names the structure its result selected,
+    # which the engine's event carries in its evidence; its source id is the queued trail intent's
+    held = next(entry["state"] for entry in entries[CONTROL] if Decimal(str(entry["state"]["open_quantity"])) > 0)
+    lifecycle = restore_position_lifecycle(held["lifecycle"])
+    stop = lifecycle.stop_price + (1 if lifecycle.direction == "long" else -1)
+    moved = apply_position_event(lifecycle, event=STOP_MOVE, event_time=lifecycle.transitions[-1].event_time + timedelta(hours=1),
+                                 stop_price=stop, source_feature_id=TRAILING_STOP_FEATURE_ID, source_record_id="structure-1")
+    transition = json.loads(M.canonical_json(moved.as_record()["transitions"][-1]))
+    trail = {"action": "TRAIL", "event_type": "TRAILING_STOP", "occurred_at": transition["event_time"], "source_id": "trail-intent-1",
+             "status": APPLIED, "evidence": {"advanced": True, "stop_price": str(stop), "structure_id": "structure-1"}}
+    A._transition_is_event(transition, trail, "a trailing stop")
+    for change, reason in (
+        (lambda event: event["evidence"].update(structure_id="trail-intent-1"), "is not its trailing-stop result's structure and stop"),
+        (lambda event: event["evidence"].update(stop_price=str(stop + 1)), "is not its trailing-stop result's structure and stop"),
+        (lambda event: event["evidence"].update(advanced=False), "is not its trailing-stop result's structure and stop"),
+        (lambda event: event.update(action="EXIT"), "STOP_MOVE transition is not the engine's TRAILING_STOP event"),
+    ):
+        other = copy.deepcopy(trail)
+        change(other)
+        with pytest.raises(A.AcceptanceRefused, match=reason):
+            A._transition_is_event(transition, other, "a trailing stop")
     # V2_4, F4c and S5B-R1-5: a membership, an anchor, a classification and position states the traversal does not give
     evidence = record["metric_evidence"]
     classified = next(index for index, slot in enumerate(evidence["stop_slots"]) if slot["anchor"] is not None)
@@ -560,6 +656,10 @@ def test_each_witness_refuses_the_replay_when_its_relationship_fails(chain_tier,
         (lambda slot: slot["anchor"].update(stop_price="1"), "anchored to another stop than the traversed state's"),
         (lambda slot: slot["anchor"]["classification"].update(consensus_open="1"), "classifier rerun .* differs"),
         (lambda slot: slot["anchor"].update(candidate_position_state="WATCH"), "other position states"),
+        # S5B-R2-4: a first divergence the traversed states do not give; recorded reads other than the source's,
+        # their digest kept
+        (lambda slot: slot["anchor"]["classification"].update(first_divergence_decision_time=None), "classifier rerun .* differs"),
+        (lambda slot: slot["inputs"].update(refusal="another read"), "classified on other reads than its source's"),
     ):
         with pytest.raises(A.AcceptanceRefused, match=reason):
             D.pinned(A._stop_witness)(source, entries, stop_slot(change))

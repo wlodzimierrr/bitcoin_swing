@@ -3506,7 +3506,7 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
         'initial_stop_for_setup',
     ),
     'btc_predictor.risk.trailing': (
-        'ConfirmedTrailingStructure', 'HIGHER_LOW', 'trail_stop_for_position',
+        'ConfirmedTrailingStructure', 'HIGHER_LOW', 'TRAILING_STOP_FEATURE_ID', 'trail_stop_for_position',
     ),
     'btc_predictor.risk.tranches': (
         'calculate_tranche_size', 'next_tranche_for_position',

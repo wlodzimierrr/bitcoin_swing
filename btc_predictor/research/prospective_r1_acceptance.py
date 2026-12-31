@@ -48,7 +48,9 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
-from btc_predictor.backtest.engine import APPLIED, EXECUTED, QUEUED, RESTING
+from btc_predictor.backtest.engine import (
+    ADD_ACTION, APPLIED, ARM_ENTRY_ACTION, EXECUTED, EXIT_ACTION, QUEUED, RESTING, TRAIL_ACTION, TRIM_ACTION,
+)
 from btc_predictor.config import load_strategy_config
 from btc_predictor.data import EtfFlow, FundingRate, FuturesBasis, OhlcvBar, OpenInterest, PerpVolume
 from btc_predictor.data.generic_series import GenericSeriesObservation
@@ -59,6 +61,7 @@ from btc_predictor.portfolio.state_machine import (
     ADD, ENTER, EXIT, PRE_POSITION_STATES, STOP_MOVE, TERMINAL_POSITION_STATES, TRIM, WATCH, restore_position_lifecycle,
 )
 from btc_predictor.quant.portfolio import unrealized_pnl
+from btc_predictor.risk.trailing import TRAILING_STOP_FEATURE_ID
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_bars as B
 from btc_predictor.research import prospective_r1_calendar as K
@@ -741,6 +744,9 @@ OWNER_GROUPS: tuple[tuple[str, frozenset[str], str], ...] = (
 _TRANSITION_OF = {"ENTRY_EXECUTION": ENTER, "ADD_EXECUTION": ADD, "TRIM_EXECUTION": TRIM, "STOP_EXECUTION": EXIT,
                   "EXIT_EXECUTION": EXIT, "TRAILING_STOP": STOP_MOVE}
 _FILLS = frozenset({"ENTRY_EXECUTION", "ADD_EXECUTION", "TRIM_EXECUTION", "STOP_EXECUTION", "EXIT_EXECUTION"})
+# S5B-R2-3: the action the engine records on each lifecycle-changing event
+_ACTION_OF = {"ENTRY_EXECUTION": ARM_ENTRY_ACTION, "ADD_EXECUTION": ADD_ACTION, "TRIM_EXECUTION": TRIM_ACTION,
+              "STOP_EXECUTION": EXIT_ACTION, "EXIT_EXECUTION": EXIT_ACTION, "TRAILING_STOP": TRAIL_ACTION}
 _ELIGIBLE = (C.OUTCOME_ELIGIBLE_USABLE, C.OUTCOME_ELIGIBLE_UNUSABLE)
 _REASON_CODE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")  # a refusal's own reason code
 
@@ -792,6 +798,33 @@ def _cash_after(cash: Decimal, event: Mapping[str, Any], what: str) -> Decimal:
     if status in (EXECUTED, APPLIED) and kind != "TRAILING_STOP":
         raise AcceptanceRefused(f"{what} holds an engine event the witness does not reconcile: {kind} {status}")
     return cash
+
+
+def _transition_is_event(transition: Mapping[str, Any], event: Mapping[str, Any], what: str) -> None:
+    """V2_3 (S5B-R1-3, S5B-R2-3): a new transition is its engine event's own, by exact identity:
+    - every kind: the transition's event is the one the event's type appends, accepted, at the
+      event's time, and the event carries the engine's own action for its type;
+    - a fill: the transition names the execution the event records (its id, the event's source, and
+      its feature), at the fill's price and quantity;
+    - a trailing stop: the transition names the structure the event's trailing-stop result selected,
+      as the trailing-stop owner records it, at that result's stop, the result having advanced."""
+
+    kind, evidence = event["event_type"], event["evidence"]
+    if (transition["accepted"] is not True or transition["event"] != _TRANSITION_OF[kind]
+            or transition["event_time"] != event["occurred_at"] or event["action"] != _ACTION_OF[kind]):
+        raise AcceptanceRefused(f"{what}'s {transition['event']} transition is not the engine's {kind} event")
+    if kind in _FILLS:
+        if (transition["source_record_id"] != event["source_id"] or evidence["intent"]["execution_id"] != event["source_id"]
+                or transition["source_feature_id"] != evidence["feature_id"]):
+            raise AcceptanceRefused(f"{what}'s {transition['event']} transition does not name its execution")
+        if (Decimal(evidence["average_fill_price"]) != Decimal(transition["price"])
+                or Decimal(evidence["filled_quantity"]) != abs(Decimal(transition["quantity_delta"]))):
+            raise AcceptanceRefused(f"{what}'s {transition['event']} transition is not its fill's price and quantity")
+        return
+    if (evidence["advanced"] is not True or transition["source_feature_id"] != TRAILING_STOP_FEATURE_ID
+            or transition["source_record_id"] != evidence["structure_id"]
+            or Decimal(transition["stop_price"]) != Decimal(evidence["stop_price"])):
+        raise AcceptanceRefused(f"{what}'s {transition['event']} transition is not its trailing-stop result's structure and stop")
 
 
 def _chain_witness(role: str, chronology: X.TrackChronology, entries: Sequence[Mapping[str, Any]],
@@ -849,13 +882,7 @@ def _chain_witness(role: str, chronology: X.TrackChronology, entries: Sequence[M
         if len(changing) != len(new):
             raise AcceptanceRefused(f"{what}'s new transitions are not its own engine events'")
         for transition, event in zip(new, changing, strict=True):  # the engine appends in its event order
-            if (transition["accepted"] is not True or transition["event"] != _TRANSITION_OF[event["event_type"]]
-                    or transition["event_time"] != event["occurred_at"] or transition["source_record_id"] != event["source_id"]):
-                raise AcceptanceRefused(f"{what}'s {transition['event']} transition is not the engine's {event['event_type']} event")
-            if event["event_type"] in _FILLS and (
-                    Decimal(event["evidence"]["average_fill_price"]) != Decimal(transition["price"])
-                    or Decimal(event["evidence"]["filled_quantity"]) != abs(Decimal(transition["quantity_delta"]))):
-                raise AcceptanceRefused(f"{what}'s {transition['event']} transition is not its fill's price and quantity")
+            _transition_is_event(transition, event, what)
             counts["transitions_identified"] += 1
         if not new and lifecycle is not None and not started:
             if X.first_difference(before, lifecycle) is not None:
@@ -864,14 +891,14 @@ def _chain_witness(role: str, chronology: X.TrackChronology, entries: Sequence[M
         for item in new:
             by_event[item["event"]] = by_event.get(item["event"], 0) + 1
         counts["transitions_appended"] += len(new)
+        bar = bars.get(entry["observation_time"])
+        if entry["bar"] not in (X.SLOT_BAR_ABSENT, X.SLOT_BAR_PRESENT) or (entry["bar"] == X.SLOT_BAR_PRESENT) != (bar is not None):
+            raise AcceptanceRefused(f"{what} is marked {entry['bar']} where the source serves {'a' if bar is not None else 'no'} bar")
         if entry["bar"] == X.SLOT_BAR_ABSENT:
             if events or not _same(prior_state, state):
                 raise AcceptanceRefused(f"{what} has no bar but does not carry its predecessor's state")
             counts["absent_bars_carried"] += 1
         else:
-            bar = bars.get(entry["observation_time"])
-            if bar is None:
-                raise AcceptanceRefused(f"{what} names a bar the source does not serve")
             if Decimal(str(state["nav"])) != Decimal(str(state["cash"])) + _marked(lifecycle, bar.close):
                 raise AcceptanceRefused(f"{what}'s NAV is not its cash and its position marked at the bar's close")
             counts["navs_marked"] += 1
@@ -933,9 +960,16 @@ def _stop_witness(source: Any, entries: Mapping[str, Sequence[Mapping[str, Any]]
     the control state in force holds a position, its stop and its installer. An active slot's anchor
     is that state's own stop, direction, installer, track, digest and identity (S5B-R1-5). Each
     classified slot is classified again by V1's classifier on the stop source's own reads of the
-    slot, with both tracks' position states in force, and must equal the recorded classification."""
+    slot, the recorded reads being exactly those (S5B-R2-4), with both tracks' position states in
+    force and the first divergence of those traversed states (S5B-R2-4), and must equal the recorded
+    classification."""
 
     in_force = {role: _in_force(entries[role]) for role in (CONTROL, CANDIDATE)}
+    opens = {role: [(datetime.fromisoformat(entry["observation_time"]), in_force[role][entry["observation_time"]], None)
+                    for entry in entries[role]] for role in (CONTROL, CANDIDATE)}
+    # S5B-R2-4: the first divergence of the traversed states, by the metric layer's own rule
+    divergences = dict(zip((entry["observation_time"] for entry in entries[CONTROL]),
+                           T._first_divergences(opens[CONTROL], opens[CANDIDATE]), strict=True))
     slots = evidence["stop_slots"]
     if [slot["slot_id"] for slot in slots] != [entry["slot_id"] for entry in entries[CONTROL]]:
         raise AcceptanceRefused("the stop slots are exactly the scheduled slots")
@@ -968,15 +1002,15 @@ def _stop_witness(source: Any, entries: Mapping[str, Sequence[Mapping[str, Any]]
             raise AcceptanceRefused(f"the stop slot at {hour} was classified with other position states than those in force")
         observation = datetime.fromisoformat(hour)
         inputs = source.stop_inputs(observation)
-        if inputs.as_record()[DIGEST_FIELD] != slot["inputs"][DIGEST_FIELD]:
+        if not _same(inputs.as_record(), slot["inputs"]):  # S5B-R2-4: the whole record, not its digest alone
             raise AcceptanceRefused(f"the stop slot at {hour} was classified on other reads than its source's")
-        divergence = recorded["first_divergence_decision_time"]
+        divergence = divergences[hour]
         again = _v1.classify_stop_event(_v1.StopEvaluationSlot(
             observation_time=observation, track=_v1.CONTROL_TRACK, direction=direction, active_stop=Decimal(stop),
             active_stop_identity=own["active_stop_identity"], control_position_state=_lifecycle_state(state),
             candidate_position_state=_lifecycle_state(in_force[CANDIDATE][hour]),
             providers=inputs.providers, prior_providers=inputs.prior_providers,
-            first_divergence_decision_time=None if divergence is None else datetime.fromisoformat(divergence)))
+            first_divergence_decision_time=divergence))
         if not _same(again, recorded):
             raise AcceptanceRefused(f"V1's classifier rerun at {hour} differs from the recorded classification")
         reruns += 1
@@ -1040,6 +1074,10 @@ def _sizing_witness(source: Any, chronologies: Mapping[str, X.TrackChronology], 
                         "every input served", "one shared input set", "one configuration", "both notionals"]}
 
 
+_STAGE4_FIELDS = frozenset({DIGEST_FIELD, "current_etf_sha256", "decision_time", "etf_audit_census_sha256", "etf_days",
+                            "fixed_etf_sha256s", "schema_version", "selections"})
+
+
 def _owner_census(decision: Mapping[str, Any], what: str) -> None:
     """V2_1 (S5B-R1-1): the decision holds every core owner's result, each conditional group whole or
     not at all, and every absent group explained by the decision itself."""
@@ -1074,9 +1112,15 @@ def _history_witness(source: X.ChainInputSource, entries: Mapping[str, Sequence[
       decision records' windows, the liquidation percentile the fixed days', the Bitstamp volume and
       spot bars the OHLCV census's, the reference availability each role's decision hour;
     - each stage-4 selection is exactly the persisted stage-4 record's, every field, its census
-      binding the decision's own receipt and plan, and the ETF records are the persisted ones."""
+      binding the decision's own receipt and plan, and the ETF records are the persisted ones;
+    - every other field of the persisted stage-4 record is its origin's (S5B-R2-2): its publication
+      days the decision's windows' own days, its ETF audit, its schema and its own digest, and the
+      persisted records are exactly one per daily decision."""
 
     records = {record["decision_time"]: record for record in stage4}
+    daily = {entry["decision_time"] for entry in entries[CONTROL] if entry["daily"] is not None}
+    if len(records) != len(stage4) or set(records) != daily:
+        raise AcceptanceRefused("the persisted stage-4 records are not exactly one per daily decision")
     chain, plan = source._chain, source.plan
     counts = {"decisions": 0, "family_ties": 0, "input_ties": 0, "owner_censuses": 0, "owner_results_incomplete": 0,
               "owner_results_typed": 0, "shared_ties": 0}
@@ -1107,6 +1151,13 @@ def _history_witness(source: X.ChainInputSource, entries: Mapping[str, Sequence[
         if record["current_etf_sha256"] != (None if current is None else current[DIGEST_FIELD]) or record["fixed_etf_sha256s"] != fixed:
             raise AcceptanceRefused(f"the ETF records at {when} are not the persisted ones")
         days = () if current is None else E._publication_days(decision_time=decision_time, current=current, fixed=etf.fixed, chain=chain)
+        # S5B-R2-2: the persisted record's every other field, against its origin
+        audit = None if etf is not None else E.audit_etf(decision_time=decision_time, **source._evidence_kwargs()).as_record()[DIGEST_FIELD]
+        if (set(record) != _STAGE4_FIELDS or record[DIGEST_FIELD] != _sealed_digest(record) or record["schema_version"] != X.STAGE4_RECORD_VERSION
+                or record["etf_audit_census_sha256"] != audit
+                or record["etf_days"] != json.loads(M.canonical_json([day for day, _, _ in days]))):
+            raise AcceptanceRefused(f"the persisted stage-4 record at {when} is not its origin's: its publication days, its audit, "
+                                    "its schema or its digest")
         caps = _family_census(source, C.FAMILY_MARKET_CAP, decision_time)
         cvd = _family_census(source, C.FAMILY_CVD, decision_time)
         ohlcv = _family_census(source, C.FAMILY_OHLCV, decision_time)
@@ -1180,12 +1231,20 @@ def _family_census(source: X.ChainInputSource, family: str, decision: datetime) 
     raise AcceptanceRefused(f"no census is wired for {family}")
 
 
-def _key_outcome(family: str, adapter: C.FamilyAdapter, key: str, shas: Sequence[str], attempts: Mapping[str, Mapping[str, Any]],
-                 resolver: Any, decision: datetime) -> str:
-    """V2_2 and F3 (S5B-R1-2): a key's outcome from its own attempts, re-read: each attempt carrying a
-    native record judged by the family's own verification of that record, any other by its kind."""
+def _adapter(family: str) -> C.FamilyAdapter:
+    """The family's own adapter, whose verification judges each of its records."""
 
-    matching, contradictory = [], False
+    return C.FAMILY_ADAPTERS.get(family) or C.companion_adapter(family)
+
+
+def _key_outcome(family: str, adapter: C.FamilyAdapter, key: str, shas: Sequence[str], attempts: Mapping[str, Mapping[str, Any]],
+                 resolver: Any, decision: datetime) -> tuple[str, frozenset[str]]:
+    """V2_2 and F3 (S5B-R1-2): a key's outcome from its own attempts, re-read: each attempt carrying a
+    native record judged by the family's own verification of that record, any other by its kind.
+    With it, the key's usable records (S5B-R2-1): each native record verified as the key's own,
+    available by the decision and usable, record by record."""
+
+    matching, contradictory, usable = [], False, set()
     for sha in sorted(shas):
         record = attempts[sha]
         if C._attempt_envelope_problem(record) is not None or record.get("family") != family:
@@ -1203,20 +1262,22 @@ def _key_outcome(family: str, adapter: C.FamilyAdapter, key: str, shas: Sequence
             contradictory = True
             continue
         matching.append(result)
-    if any(result.available_at <= decision and result.usable for result in matching):
-        return C.OUTCOME_ELIGIBLE_USABLE
+        if result.available_at <= decision and result.usable:
+            usable.add(native)
+    if usable:
+        return C.OUTCOME_ELIGIBLE_USABLE, frozenset(usable)
     if any(result.available_at <= decision for result in matching):
-        return C.OUTCOME_ELIGIBLE_UNUSABLE
+        return C.OUTCOME_ELIGIBLE_UNUSABLE, frozenset()
     if matching:
-        return C.OUTCOME_NOT_YET_AVAILABLE
+        return C.OUTCOME_NOT_YET_AVAILABLE, frozenset()
     if contradictory:
-        return C.OUTCOME_CONTRADICTORY
+        return C.OUTCOME_CONTRADICTORY, frozenset()
     kinds = {attempts[sha].get("kind") for sha in shas}
     if C.ATTEMPT_ADVERSE in kinds:
-        return C.OUTCOME_ADVERSE
+        return C.OUTCOME_ADVERSE, frozenset()
     if C.ATTEMPT_FAILURE in kinds:
-        return C.OUTCOME_FAILED
-    return C.OUTCOME_UNATTEMPTED
+        return C.OUTCOME_FAILED, frozenset()
+    return C.OUTCOME_UNATTEMPTED, frozenset()
 
 
 def _census_witness(source: X.ChainInputSource, decisions: Sequence[datetime]) -> dict[str, Any]:
@@ -1224,8 +1285,9 @@ def _census_witness(source: X.ChainInputSource, decisions: Sequence[datetime]) -
     - V2_2: every scheduled key has exactly one outcome; its attempts are exactly the in-scope
       attempts the receipts admit claiming it; every attempt of the family the receipts admit is
       accounted for; and the census binds the decision's own receipt;
-    - F3 (S5B-R1-2): every key's outcome, whatever it is, is derived again from its own attempts
-      and its records' own verification, and each selected record is a usable record of the scope;
+    - F3 (S5B-R1-2, S5B-R2-1): every key's outcome, whatever it is, is derived again from its own
+      attempts and its records' own verification, and each selected record is itself a record its
+      key's verification finds usable and available by the decision;
     - F2: the family's certified selector decided, under the frozen Decimal context, as the census's
       own trace shows. That its result is the selection rests on R1's reviewed selection code (Q64)."""
 
@@ -1235,7 +1297,7 @@ def _census_witness(source: X.ChainInputSource, decisions: Sequence[datetime]) -
     totals = {"admitted_attempts": 0, "accounted_attempts": 0, "censuses": 0, "keys_rederived": 0, "scope_keys": 0,
               "selections_identified": 0}
     for family in C.FAMILIES:
-        adapter = C.FAMILY_ADAPTERS.get(family) or C.companion_adapter(family)
+        adapter = _adapter(family)
         scopes: dict[str, int] = {}
         decided = 0
         for decision in decisions:
@@ -1265,15 +1327,15 @@ def _census_witness(source: X.ChainInputSource, decisions: Sequence[datetime]) -
                 claiming = sorted(sha for sha in admitted_all if sha not in outside and key in (attempts[sha].get("covered_key_ids") or ()))
                 if sorted(census.attempts_by_key.get(key, ())) != claiming:
                     raise AcceptanceRefused(f"{where}: the key {key}'s attempts are not those the receipts admit claiming it")
-                derived = _key_outcome(family, adapter, key, claiming, attempts, resolver, decision)
+                derived, usable = _key_outcome(family, adapter, key, claiming, attempts, resolver, decision)
                 if derived != census.key_outcomes[key]:
                     raise AcceptanceRefused(f"{where}: the key {key} is {census.key_outcomes[key]}, but its attempts give {derived}")
                 outcomes[derived] = outcomes.get(derived, 0) + 1
                 totals["keys_rederived"] += 1
-                if derived == C.OUTCOME_ELIGIBLE_USABLE:
-                    usable_natives.update(attempts[sha]["native_record_sha256"] for sha in claiming if attempts[sha].get("native_record_sha256"))
+                usable_natives.update(usable)  # S5B-R2-1: record by record, never the key's every record
             if census.selected_native_sha256s and not set(census.selected_native_sha256s) <= usable_natives:
-                raise AcceptanceRefused(f"{where} selected a record that is no usable record of its scope")
+                raise AcceptanceRefused(f"{where} selected a record that is no usable record of its scope: not one its key's "
+                                        "verification finds available by the decision and usable")
             totals["selections_identified"] += len(census.selected_native_sha256s)
             code = None if census.scope.reason is None else _REASON_CODE.search(census.scope.reason)
             scope = census.scope.outcome if code is None else f"{census.scope.outcome}: {code.group(0)}"
