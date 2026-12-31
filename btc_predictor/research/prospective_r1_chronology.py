@@ -596,6 +596,45 @@ def stop_in_force(chronology: TrackChronology, bar_start: datetime) -> dict[str,
 
 
 @D.pinned
+def stop_installer_of(lifecycle: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Stage 5b (S5B-R1-7): a lifecycle record's stop installer, by the rule a state record names
+    it with: while a position is open, the latest accepted ``ENTER`` or ``STOP_MOVE`` of the open
+    episode, which begins at its accepted ``ENTER``; otherwise none."""
+
+    if Decimal(lifecycle["quantity"]) <= 0:
+        return None
+    episode: list[Mapping[str, Any]] = []
+    for transition in lifecycle["transitions"]:
+        if transition["accepted"] is not True:
+            continue
+        if transition["event"] == ENTER:
+            episode = [transition]
+        elif episode:
+            episode.append(transition)
+    changes = [item for item in episode if item["event"] in (ENTER, STOP_MOVE)]
+    if not changes:
+        return None
+    latest = changes[-1]
+    return {"event": latest["event"], "event_time": latest["event_time"], "source_record_id": latest["source_record_id"],
+            "stop_price": latest["stop_price"]}
+
+
+@D.pinned
+def position_fields_match(state: Mapping[str, Any]) -> bool:
+    """Stage 5b (S5B-R1-7): a state record's position fields are its lifecycle's own: the open
+    quantity, the stop while a position is open, the average entry price and the stop installer."""
+
+    lifecycle = state["lifecycle"]
+    if lifecycle is None:
+        return False
+    quantity = Decimal(lifecycle["quantity"])
+    return (Decimal(str(state["open_quantity"])) == quantity
+            and state["stop_price"] == (lifecycle["stop_price"] if quantity > 0 else None)
+            and state["average_entry_price"] == lifecycle["average_entry_price"]
+            and first_difference(stop_installer_of(lifecycle), state["stop_installer"]) is None)
+
+
+@D.pinned
 def flat_genesis_state() -> dict[str, Any]:
     """Stage 5a: a copy of the frozen flat state every track holds before its genesis, in the
     record form ``states_at_slot_opens`` presents (S5A-R4-1)."""

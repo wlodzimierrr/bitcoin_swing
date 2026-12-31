@@ -459,8 +459,8 @@ def _position_state(state: Any, role: str) -> tuple[str, str | None]:
     sealed state record ``states_at_slot_opens`` presents. A track without a lifecycle is at
     the frozen flat genesis, exactly, and so in the lifecycle owner's starting state ``WATCH``;
     any other lifecycle is the owner's complete record, which the owner's own
-    ``restore_position_lifecycle`` replays from its transitions and reproduces exactly
-    (S5A-R3-1, S5A-R4-1, S5B-7)."""
+    ``restore_position_lifecycle`` replays from its transitions and reproduces exactly, and the
+    outer position fields are that lifecycle's own (S5A-R3-1, S5A-R4-1, S5B-7, S5B-R1-7)."""
 
     genesis = X.flat_genesis_state()
     if type(state) is not dict or sorted(state) != sorted(genesis):
@@ -482,6 +482,8 @@ def _position_state(state: Any, role: str) -> tuple[str, str | None]:
         raise MetricRefused(f"the {role} track's lifecycle is not one the lifecycle owner restores: {exc}") from exc
     if X.first_difference(json.loads(M.canonical_json(restored.as_record())), lifecycle) is not None:
         raise MetricRefused(f"the {role} track's lifecycle is not the record its own transitions replay to")
+    if not X.position_fields_match(state):  # S5B-R1-7: the outer fields are the lifecycle's own
+        raise MetricRefused(f"the {role} track's position fields are not its lifecycle's")
     return lifecycle["state"], lifecycle["direction"]
 
 

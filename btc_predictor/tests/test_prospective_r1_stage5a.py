@@ -631,9 +631,11 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
     def own_stop(control: dict) -> dict:
         return X._stop_record(control, hour, X.TRACK_BY_ROLE[CONTROL])
 
-    orphan = resealed(state, stop_installer=None)  # an open stop whose state names no installer
-    outcome = T._stop_slot(hour, orphan, own_stop(orphan), candidates[hour], None, source)[2]
-    assert outcome[v1.CROSS_MARKET_METRIC]["reason_codes"] == ["CONTROL_STOP_IDENTITY_UNAVAILABLE"]
+    # an open stop whose state names no installer contradicts its own lifecycle, whose ENTER installs
+    # one, so it refuses before any slot is decided (S5B-R1-7): a consistent open state always has one
+    orphan = resealed(state, stop_installer=None)
+    with pytest.raises(T.MetricRefused, match="position fields are not its lifecycle's"):
+        T._stop_slot(hour, orphan, own_stop(orphan), candidates[hour], None, source)
     # S5B-7: the control stop is its state's own, field for field, before anything is decided
     for field, value in (("installer", None), ("stop_price", "1"), ("open_quantity", "0"), ("track", CANDIDATE), ("bar_start", flat_hour)):
         with pytest.raises(T.MetricRefused, match="the control stop is its own state's"):
@@ -667,6 +669,9 @@ def test_the_stop_metrics_anchor_to_the_control_stop_and_compare_the_candidate_r
         (resealed(held, lifecycle={**life, "transitions": None}), "not one the lifecycle owner restores"),
         (resealed(held, lifecycle={**life, "quantity": "999"}), "not one the lifecycle owner restores"),
         (resealed(held, lifecycle={**life, "tranche_count": bool(life["tranche_count"])}), "not the record its own transitions replay to"),
+        # S5B-R1-7: a valid lifecycle inside outer fields that contradict it
+        (resealed(held, open_quantity="1", stop_price="50000"), "position fields are not its lifecycle's"),
+        (resealed(held, average_entry_price="1"), "position fields are not its lifecycle's"),
     ]
     for candidate, reason in malformed:
         with pytest.raises(T.MetricRefused, match=reason):
