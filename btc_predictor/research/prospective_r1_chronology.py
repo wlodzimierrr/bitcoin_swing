@@ -241,6 +241,9 @@ class TrackChronology:
     _entries_json: tuple[str, ...]
     # the resolved strategy configuration's digest, a shared exogenous input (S5A-R1-2)
     strategy_config_sha256: str = ""
+    # stage 5b (S5B-R1-4): each daily decision's pre-slot state record, as the composition read it;
+    # held beside the entries for the replay's witnesses, never part of the chronology's record
+    _pre_slot_json: tuple[tuple[str, str], ...] = ()
     _mint: InitVar[object] = None
 
     @D.pinned
@@ -255,6 +258,12 @@ class TrackChronology:
     @property
     def head_sha256(self) -> str:
         return json.loads(self._entries_json[-1])[M.DIGEST_FIELD]
+
+    @property
+    def pre_slot_states(self) -> dict[str, dict[str, Any]]:
+        """Each daily decision's pre-slot state record, by its decision time."""
+
+        return {decision: json.loads(text) for decision, text in self._pre_slot_json}
 
     @D.pinned
     def as_record(self) -> dict[str, Any]:
@@ -295,6 +304,7 @@ def run_track_chronology(
 
     held: dict[str, Any] = {}
     expiries: dict[datetime, dict[str, Any]] = {}  # a missed hand-off, recorded at the slot it missed (S3-7)
+    pre_slots: dict[datetime, str] = {}
 
     def _handoff(item: Mapping[str, Any], outcome: str, reasons: Sequence[str]) -> dict[str, Any]:
         return M.sealed(
@@ -351,6 +361,7 @@ def run_track_chronology(
             if track_inputs.decision_bar != bar:
                 raise ChronologyRefused("the decision bar is not the engine's bar at the decision")
             state = memory.pre_slot_state(receipt, context)
+            pre_slots[receipt] = M.canonical_json(state.as_record())
             decision = M.compose_daily_decision(track_inputs, shared, state, config=config, rv20_cache=rv20_cache)
             memory.decisions[receipt] = decision
             if decision.armed is not None:
@@ -467,7 +478,7 @@ def run_track_chronology(
         raise ChronologyRefused("an engine event fell outside every scheduled slot")  # pragma: no cover - by construction
     return TrackChronology(
         TRACK_BY_ROLE[role], role, M._utc(genesis_cutoff, "genesis"), M._utc(last_decision, "last decision"), tuple(entries),
-        M.digest(config), _mint=_MINT,
+        M.digest(config), tuple((instant.isoformat(), text) for instant, text in sorted(pre_slots.items())), _mint=_MINT,
     )
 
 

@@ -3423,10 +3423,13 @@ REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
     ),
     'btc_predictor.portfolio.state_machine': (
         'ADD', 'ENTER', 'EXIT', 'POSITION_STATES', 'PRE_POSITION_STATES', 'PositionLifecycle', 'STOP_MOVE',
-        'TERMINAL_POSITION_STATES', 'WATCH', 'restore_position_lifecycle', 'start_position_lifecycle',
+        'TERMINAL_POSITION_STATES', 'TRIM', 'WATCH', 'restore_position_lifecycle', 'start_position_lifecycle',
     ),
     'btc_predictor.quant.comparisons': (
         'decision_greater_equal',
+    ),
+    'btc_predictor.quant.portfolio': (
+        'unrealized_pnl',
     ),
     'btc_predictor.quant.transforms': (
         'normal_cdf_score',

@@ -331,8 +331,10 @@ PROCESS_RULINGS: tuple[tuple[str, str], ...] = (
     ("Q58", "stage 5 is split into 5a and 5b"),
     ("Q60", "the acceptance graph is persisted whole, as canonical compact JSON"),
     ("Q61", "Q39 is recorded as a scoped change to V1, with V1's own rule and the comparisons it reaches"),
+    ("Q64", "the witnesses' depth is bounded: exact identity with re-read sources and owner reruns, never a "
+     "re-implementation of an owner's internals or of R1's reviewed census and selection code"),
 )
-RULING_COUNT = 63
+RULING_COUNT = 64
 _RULING_REFERENCE = re.compile(r"\bQ(\d+)\b")
 
 # V2's six acceptance obligations (POSTP1-001V2), carried forward, and the eight items R1 corrects
@@ -650,8 +652,8 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
                                                          "scope_keys")},
                  "families": sorted(census["families"])},
         "V2_3": {"chains": {tier: witness[tier]["chains"] for tier in A.TIERS}, "graph_heads": {tier: shown[tier]["heads"] for tier in A.TIERS}},
-        "V2_4": {"stops": {tier: {key: witness[tier]["stops"][key] for key in ("openings", "stop_active_members", "stop_active_non_members",
-                                                                               "stop_slots")} for tier in A.TIERS},
+        "V2_4": {"stops": {tier: {key: witness[tier]["stops"][key] for key in ("anchors_verified", "openings", "stop_active_members",
+                                                                               "stop_active_non_members", "stop_slots")} for tier in A.TIERS},
                  "graph_stop_active_members": {tier: shown[tier]["stop_active_members"] for tier in A.TIERS}},
         "V2_5": {"replayable_ratio": matrix["replayable_ratio"], "replay_sha256": matrix["replay_sha256"]},
         "V2_6": {"changes": diff["changes"], "scoped_changes": diff["scoped_changes"]},
@@ -659,8 +661,9 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
                "t2_definition_sha256": _t2.DEFINITION_SHA256},
         "F2": {"families": {family: {key: item[key] for key in ("certified_selectors", "decisions", "selector_decided", "scope_outcomes")}
                             for family, item in sorted(census["families"].items())}},
-        "F3": {"eligible_keys_rederived": census["eligible_rederived"],
-               "eligible_keys": outcomes.get(C.OUTCOME_ELIGIBLE_USABLE, 0) + outcomes.get(C.OUTCOME_ELIGIBLE_UNUSABLE, 0)},
+        "F3": {"eligible_keys": outcomes.get(C.OUTCOME_ELIGIBLE_USABLE, 0) + outcomes.get(C.OUTCOME_ELIGIBLE_UNUSABLE, 0),
+               "keys_rederived": census["keys_rederived"], "scope_keys": census["scope_keys"],
+               "selections_identified": census["selections_identified"]},
         "F4a": {"graph_sha256": matrix["graph_sha256"], "replayable_count": matrix["replayable_count"]},
         "F4b": {"tier_2_daily_slots_included": {metric: rows[metric]["tiers"][evaluable]["included_slots"] for metric in daily}},
         "F4c": {"classifier": witness[evaluable]["stops"]["classifier"],
@@ -674,19 +677,25 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
     met = {
         "V2_1": agreed and decisions > 0 and history["decisions"] == len(stage4) == decisions
         and history["input_ties"] == 2 * decisions and history["family_ties"] == 4 * history["input_ties"]
+        and history["owner_censuses"] == history["input_ties"] and history["shared_ties"] == 7 * history["input_ties"]
         and history["owner_results_typed"] > 0 and history["owner_results_incomplete"] > 0
         and all(count > 0 for count in facts["V2_1"]["tier_1_daily_slots_excluded"].values()),
         "V2_2": agreed and sorted(census["families"]) == list(C.FAMILIES) and census["censuses"] == len(C.FAMILIES) * decisions
         and census["admitted_attempts"] == census["accounted_attempts"] > 0 and sum(outcomes.values()) == census["scope_keys"]
+        == census["keys_rederived"]
         and all(outcomes.get(name, 0) > 0 for name in (C.OUTCOME_ELIGIBLE_USABLE, C.OUTCOME_ADVERSE, C.OUTCOME_FAILED, C.OUTCOME_UNATTEMPTED)),
         "V2_3": agreed and all(
             witness[tier]["chains"][role]["entries"] == witness[tier]["chains"][role]["links_verified"] == shown[tier]["entry_counts"][role]
             and witness[tier]["chains"][role]["head_sha256"] == shown[tier]["heads"][role] == record["tiers"][tier]["chronology_heads"][role]
+            and witness[tier]["chains"][role]["transitions_identified"] == witness[tier]["chains"][role]["transitions_appended"]
+            and witness[tier]["chains"][role]["cash_reconciled"] == shown[tier]["entry_counts"][role]
+            == witness[tier]["chains"][role]["navs_marked"] + witness[tier]["chains"][role]["absent_bars_carried"]
             for tier in A.TIERS for role in shown[tier]["heads"])
         and all(witness[evaluable]["chains"][role]["transitions_appended"] > 0 for role in shown[evaluable]["heads"]),
         "V2_4": agreed and all(
             witness[tier]["stops"]["stop_slots"] == shown[tier]["stop_slots"] == shown[tier]["entry_counts"][A.CONTROL]
-            and witness[tier]["stops"]["stop_active_members"] == shown[tier]["stop_active_members"] for tier in A.TIERS)
+            and witness[tier]["stops"]["stop_active_members"] == shown[tier]["stop_active_members"]
+            == witness[tier]["stops"]["anchors_verified"] for tier in A.TIERS)
         and witness[evaluable]["stops"]["stop_active_members"] > 0 and witness[evaluable]["stops"]["stop_active_non_members"] > 0
         and all(opening is not None for opening in witness[evaluable]["stops"]["openings"].values()),
         "V2_5": matrix["replayable_count"] == len(_v1.TARGET_METRICS),
@@ -694,7 +703,8 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
         "F1": genesis == calendar["genesis_definition_sha256"] == _t2.DEFINITION_SHA256,
         "F2": agreed and contract["certified_selectors"] == {family: item["certified_selectors"] for family, item in census["families"].items()}
         and all(item["selector_decided"] > 0 for item in census["families"].values()),
-        "F3": agreed and facts["F3"]["eligible_keys_rederived"] == facts["F3"]["eligible_keys"] > 0,
+        "F3": agreed and facts["F3"]["keys_rederived"] == facts["F3"]["scope_keys"] > 0 and facts["F3"]["eligible_keys"] > 0
+        and facts["F3"]["selections_identified"] > 0,
         "F4a": matrix["graph_sha256"] == graph[DIGEST_FIELD] and matrix["replay_sha256"] == record[DIGEST_FIELD],
         "F4b": all(count > 0 for count in facts["F4b"]["tier_2_daily_slots_included"].values()),
         "F4c": agreed and facts["F4c"]["classifier"] == _v1.STOP_EVENT_CLASSIFIER_OWNER == children["metric_layer_contract"]["stop_classifier"]
