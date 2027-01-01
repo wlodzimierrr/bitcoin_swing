@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2026-12-31
+- **Last updated:** 2027-01-01
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -2297,8 +2297,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     the owner as Q65, since Q63 answered that question), XR1-2 (P1, the
     acceptance receipt chain supplies its own authorized head), XR1-3 (P2,
     the regime scores) and XR1-4 (P2, the trade-action reproduction
-    evidence, found while verifying). **Next:** Q65, the fixes, a
-    refreeze and the re-review. Collection remains NOT AUTHORIZED.
+    evidence, found while verifying). Owner rulings Q65-Q66
+    (2027-01-01): both tiers' records are persisted in the namespace, and
+    tier 1's restore replays from its persisted history; tier 2 persists
+    its entries, pre-slot states and its sizing opportunity's inputs.
+    **Next:** the fixes, a refreeze and the re-review. Collection remains
+    NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
