@@ -258,7 +258,7 @@ def test_the_build_is_invariant_to_the_order_of_the_chain_inputs(chain_tier, mon
     chain = A._verified_chain(plan, captured["receipts"])
     attempts = {item[P.DIGEST_FIELD]: item for item in reversed(captured["attempts"])}
     records = {record["record_sha256"]: record for record in reversed([A.native_from_persisted(f) for f in captured["native_records"]])}
-    source = A._chain_source(plan, chain, attempts, records)
+    source = A._chain_source(plan, chain, attempts, records, captured["roster"])
     monkeypatch.setattr(A, "_tier_source", lambda tier: source)
     _, _, _, again, witnessed = _tier(A.TIER_CHAIN)
     assert X.first_difference(json.loads(M.canonical_json(again)), json.loads(M.canonical_json(tier_record))) is None
@@ -422,6 +422,17 @@ def test_the_obligations_are_the_replays_witnesses_and_refuse_when_unmet(built) 
         (on_evaluable(lambda w: w["stops"].update(anchors_verified=0)), "V2_4"),
         (on_evaluable(lambda w: w["stops"].update(classifier_reruns_agreed=0)), "F4c"),
         (on_evaluable(lambda w: w["sizing"].update(opportunities_bound=0)), "F4d"),
+    ]
+
+    def persisted(tier):
+        return lambda change: lambda payload: change(payload["tiers"][tier]["persisted_history"])
+
+    # XR1-R1-1: the persisted liquidation days, tier 1 rerunning nothing, and every digest classified and resolved
+    cases += [
+        (persisted(chain)(lambda h: h.update(liquidation_days=0)), "V2_1"),
+        (persisted(chain)(lambda h: h["references"].update(rerun=1)), "V2_1"),
+        (persisted(evaluable)(lambda h: h["references"].update(rerun=0)), "V2_3"),
+        (persisted(evaluable)(lambda h: h["references"].update(record=0)), "V2_3"),
     ]
     for change, name in cases:
         with pytest.raises(P.CorpusRefused, match=rf"obligations \['{name}'\] are not shown"):

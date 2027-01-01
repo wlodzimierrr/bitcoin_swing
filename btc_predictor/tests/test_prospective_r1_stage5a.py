@@ -5,17 +5,21 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
+from btc_predictor.config import load_strategy_config
 from btc_predictor.research import prospective_integration_corpus as v1
 from btc_predictor.research import prospective_r1_acceptance as A
 from btc_predictor.research import prospective_r1_bars as B
 from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_etf as E
+from btc_predictor.research import prospective_r1_ledger as L
 from btc_predictor.research import prospective_r1_metrics as T
 
 HOUR = timedelta(hours=1)
@@ -917,12 +921,12 @@ def _natives(captured: dict) -> list[dict]:
 
 
 def _recaptured(captured: dict, **changes) -> dict:
-    """A captured history with its attempts or native records replaced, in its canonical form."""
+    """A captured history with its attempts, native records, receipts or roster replaced, in its canonical form."""
 
     plan, receipts = captured["plan"], captured["receipts"]
     attempts = changes.get("attempts", captured["attempts"])
     records = changes.get("records", _natives(captured))
-    return A._captured(plan, changes.get("receipts", receipts), attempts, records)
+    return A._captured(plan, changes.get("receipts", receipts), attempts, records, changes.get("roster", captured["roster"]))
 
 
 def test_a_native_record_persists_losslessly_and_only_in_its_owners_own_form() -> None:
@@ -1009,9 +1013,22 @@ def test_tier_one_is_built_from_its_persisted_history_alone() -> None:
     cases.append((_recaptured(captured, receipts=A._chain_receipts(plan, substitute),
                               attempts=[a for a in captured["attempts"] if a[M.DIGEST_FIELD] != dropped[M.DIGEST_FIELD]]),
                   "does not end at the authorized head"))
+    # XR1-R1-1: the ETF roster is persisted, exactly its owner's own record
+    roster = captured["roster"]
+    cases += [
+        ({key: value for key, value in captured.items() if key != "roster"}, "holds exactly"),
+        ({**captured, "roster": {**roster, "roster_id": "another"}}, "the persisted ETF roster is not its owner's own record"),
+        ({**captured, "roster": C._sealed({**{k: v for k, v in roster.items() if k != M.DIGEST_FIELD}, "note": 1})},
+         "the persisted ETF roster is not its owner's own record"),
+    ]
     for presented, match in cases:
         with pytest.raises(A.AcceptanceRefused, match=match):
             A.chain_source_from_history(presented)
+    # the source reads its funds from the persisted roster, never from the fixture's
+    other = E.build_roster(roster["roster_id"], [{**fund, "citations": [{**fund["citations"][0], "retrieved_sha256": "1" * 64}]}
+                                                 for fund in roster["funds"]])
+    source, canonical = A._chain_from_history(_recaptured(captured, roster=other))
+    assert source._etf.roster[M.DIGEST_FIELD] == other[M.DIGEST_FIELD] == canonical["roster"][M.DIGEST_FIELD] != roster[M.DIGEST_FIELD]
 
 
 def test_a_malformed_persisted_history_is_a_typed_refusal(monkeypatch) -> None:
@@ -1066,11 +1083,23 @@ def test_the_replay_refuses_persisted_records_that_are_not_the_recomputed_ones(g
         (lambda record: record["derived"]["censuses"].pop(), "/derived/censuses"),
         (lambda record: record["derived"]["inputs"]["track"].pop(), "/derived/inputs/track"),
         (lambda record: record["derived"]["etf_decisions"].pop(), "/derived/etf_decisions"),
+        # XR1-R1-1: the fixed liquidation days, each day's census and the flat genesis state are persisted records
+        (lambda record: record["derived"]["liquidation_days"].pop(), "/derived/liquidation_days"),
+        (lambda record: record["derived"]["liquidation_day_censuses"].pop(), "/derived/liquidation_day_censuses"),
+        (lambda record: record["chronologies"][CONTROL]["genesis_state"].update(nav="1"), "/chronologies/CONTROL_REFERENCE/genesis_state"),
     ):
         tampered = copy.deepcopy(chain)
         change(tampered)
         with pytest.raises(A.AcceptanceRefused, match=f"the persisted {A.CHAIN_HISTORY} differs from the recomputation at {path}"):
             A.replay_acceptance_graph(built, {**histories, A.CHAIN_HISTORY: _resealed(tampered)})
+    # tier 1 runs on the persisted roster: another owner-built roster gives another tier record
+    roster = chain["captured"]["roster"]
+    other = E.build_roster(roster["roster_id"], [{**fund, "citations": [{**fund["citations"][0], "retrieved_sha256": "1" * 64}]}
+                                                 for fund in roster["funds"]])
+    tampered = copy.deepcopy(chain)
+    tampered["captured"] = _recaptured(chain["captured"], roster=other)
+    with pytest.raises(A.AcceptanceRefused, match=f"the {A.TIER_CHAIN} record differs from the recomputation at"):
+        A.replay_acceptance_graph(built, {**histories, A.CHAIN_HISTORY: _resealed(tampered)})
 
 
 def test_tier_one_replays_without_the_fixture_and_tier_two_reproduces_its_records(graph, monkeypatch) -> None:
@@ -1084,6 +1113,9 @@ def test_tier_one_replays_without_the_fixture_and_tier_two_reproduces_its_record
     assert chain["source"] == A.PERSISTED_CHAIN_SOURCE and chain["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
     assert (chain["receipts"], chain["censuses"], chain["shared_inputs"], chain["track_inputs"]) == (49, 30, 3, 6)
     assert chain["attempts"] > 0 and chain["native_records"] > 0 and chain["digests_resolved"] > 0
+    assert chain["liquidation_days"] == 3 and chain["roster_sha256"] == histories[A.CHAIN_HISTORY]["captured"]["roster"][M.DIGEST_FIELD]
+    assert chain["references"][A.REFERENCE_RERUN] == 0 and chain["references"][A.REFERENCE_RECORD] > 0
+    assert evaluable["references"][A.REFERENCE_RERUN] == evaluable["input_digests_resolved_by_rerun"]
     assert evaluable["source"] == A.CLOSED_FORM_SOURCE and evaluable["sizing_opportunities"] == 1
     assert evaluable["entries"] == {CONTROL: 1465, CANDIDATE: 1465} and evaluable["input_digests_resolved_by_rerun"] > 0
     # the sizing opportunity's persisted inputs are the ones its decisions bind (Q66)
@@ -1102,15 +1134,101 @@ def test_tier_one_replays_without_the_fixture_and_tier_two_reproduces_its_record
         A.replay_acceptance_graph(built, {**histories, name: _resealed(tampered)})
 
 
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def _digests_named(node, field=None):
+    """This test's own walk: every digest string at any depth, under its nearest field, a record's own aside."""
+
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key != M.DIGEST_FIELD:
+                yield from _digests_named(value, field if _DIGEST.fullmatch(key) else key)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _digests_named(value, field)
+    elif isinstance(node, str) and _DIGEST.fullmatch(node):
+        yield field, node
+
+
+def _records_held(node, held):
+    if isinstance(node, dict):
+        if isinstance(node.get(M.DIGEST_FIELD), str):
+            held.add(node[M.DIGEST_FIELD])
+        for value in node.values():
+            _records_held(value, held)
+    elif isinstance(node, list):
+        for value in node:
+            _records_held(value, held)
+    return held
+
+
 def test_every_digest_a_tier_names_resolves_inside_its_persisted_records(graph) -> None:
-    """Q65, Q66: a record a tier names by digest that its persisted records do not hold refuses."""
+    """Q65, Q66, XR1-R1-1: every digest a tier's graph record and persisted records name, walked by this
+    test on its own, is a record they hold, a bound owner's value, an identifier, or on tier 2 one of
+    Q66's rerun inputs; and a record a tier names that its persisted records do not hold refuses."""
 
     _, replayed, _ = graph
     histories, tiers = replayed.histories, replayed.graph["tiers"]
+    _, _, ledger_entry = L.genesis_release()
+    owners = {"definition_sha256": {L.GENESIS_DEFINITION_SHA256}, "identity_sha256": {i.identity_sha256 for i in A.IDENTITIES},
+              "layer_contract_sha256": {T.metric_layer_contract()[M.DIGEST_FIELD]}, "ledger_entry_sha256": {ledger_entry[L.DIGEST_FIELD]},
+              "ledger_head_sha256": {L.ledger_head([ledger_entry])}, "retrieved_sha256": {A._CITATION["retrieved_sha256"]},
+              "strategy_config_sha256": {M.digest(load_strategy_config())},
+              "v1_metric_contracts_sha256": {v1.metric_evidence_contracts()["definition_sha256"]}}
+    identifiers = {"active_stop_identity", "covered_key_ids", "daily_slot_id", "event_id", "scope_keys", "slot_id"}
     for tier in A.TIERS:
         names = [name for name in A.HISTORY_CHILDREN if (name == A.CHAIN_HISTORY) == (tier == A.TIER_CHAIN)]
         expected = {name: histories[name] for name in names}
         assert A._resolution_witness(tier, tiers[tier], expected) == replayed.record["tiers"][tier]["persisted_history"]
+        nodes = [tiers[tier], *expected.values()]
+        if tier == A.TIER_CHAIN:
+            nodes.append([A.native_from_persisted(fields) for fields in expected[A.CHAIN_HISTORY]["captured"]["native_records"]])
+        held = set()
+        for node in nodes:
+            _records_held(node, held)
+        rerun = 0
+        for node in nodes:
+            for field, digest in _digests_named(node):
+                if digest in held or field in identifiers or digest in owners.get(field, ()):
+                    continue
+                assert tier == A.TIER_EVALUABLE and field in ("shared_inputs_sha256", "track_inputs_sha256"), (tier, field, digest)
+                rerun += 1
+        assert rerun == (242 if tier == A.TIER_EVALUABLE else 0)
+        # the review's five: each stop path's first slot names the flat genesis state, now held
+        genesis = X.flat_genesis_state()[M.DIGEST_FIELD]
+        first = tiers[tier]["metric_evidence"]["stop_slots"][0]["metrics"]
+        assert {item["evidence"]["control_state_sha256"] for item in first.values()} == {genesis}
+        assert all(record["genesis_state"][M.DIGEST_FIELD] == genesis for record in
+                   ([expected[A.CHAIN_HISTORY]["chronologies"][role] for role in (CONTROL, CANDIDATE)] if tier == A.TIER_CHAIN
+                    else [expected[A.EVALUABLE_HISTORIES[role]] for role in (CONTROL, CANDIDATE)]))
+    chain = histories[A.CHAIN_HISTORY]
+    days = {record[M.DIGEST_FIELD] for record in chain["derived"]["liquidation_days"]}
+    assert {item["record"]["liquidation_percentile"]["current_day_sha256"] for item in chain["derived"]["inputs"]["shared"]} <= days
+    assert len(days) == 3
+    assert {record["census_sha256"] for record in chain["derived"]["liquidation_days"]} == {
+        item["census"][M.DIGEST_FIELD] for item in chain["derived"]["liquidation_day_censuses"]}
+    assert {record["roster_sha256"] for record in chain["derived"]["etf_decisions"]} == {chain["captured"]["roster"][M.DIGEST_FIELD]}
+    # the census refuses a record its persisted records lack, a value not its owner's, and a field it cannot classify
+    for change, match in (
+        (lambda record: record["derived"].update(liquidation_days=[]), "current_day_sha256 .* does not resolve"),
+        (lambda record: record["derived"].update(liquidation_day_censuses=[]), "census_sha256 .* does not resolve"),
+        (lambda record: record["captured"].update(roster={**record["captured"]["roster"], M.DIGEST_FIELD: "0" * 64}),
+         "roster_sha256 .* does not resolve"),
+        (lambda record: [record["chronologies"][role].pop("genesis_state") for role in (CONTROL, CANDIDATE)],
+         "control_state_sha256 .* does not resolve"),
+        (lambda record: record["captured"]["receipts"][0].update(ledger_head_sha256="0" * 64), "ledger_head_sha256 .* bound owner's value"),
+        (lambda record: record["derived"].update(note_sha256="a" * 64), "field note_sha256 holds a digest the reference table does not classify"),
+    ):
+        tampered = copy.deepcopy(chain)
+        change(tampered)
+        with pytest.raises(A.AcceptanceRefused, match=match):
+            A._resolution_witness(A.TIER_CHAIN, tiers[A.TIER_CHAIN], {A.CHAIN_HISTORY: tampered})
+    evaluable = {name: copy.deepcopy(histories[name]) for name in A.HISTORY_CHILDREN if name != A.CHAIN_HISTORY}
+    evaluable[A.EVALUABLE_HISTORIES[CANDIDATE]]["genesis_state"][M.DIGEST_FIELD] = "0" * 64
+    evaluable[A.EVALUABLE_HISTORIES[CONTROL]]["genesis_state"][M.DIGEST_FIELD] = "0" * 64
+    with pytest.raises(A.AcceptanceRefused, match=f"the {A.TIER_EVALUABLE} control_state_sha256 .* does not resolve"):
+        A._resolution_witness(A.TIER_EVALUABLE, tiers[A.TIER_EVALUABLE], evaluable)
     chain = copy.deepcopy(histories[A.CHAIN_HISTORY])
     chain["chronologies"][CONTROL]["pre_slot_states"].popitem()
     with pytest.raises(A.AcceptanceRefused, match="CONTROL_REFERENCE pre-slot state .* does not resolve"):

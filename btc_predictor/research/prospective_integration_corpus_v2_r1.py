@@ -662,7 +662,7 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
                  "families": sorted(census["families"]),
                  "persisted": {key: persisted[chain][key] for key in ("attempts", "censuses", "native_records", "receipts")}},
         "V2_3": {"chains": {tier: witness[tier]["chains"] for tier in A.TIERS}, "graph_heads": {tier: shown[tier]["heads"] for tier in A.TIERS},
-                 "persisted": {tier: {key: persisted[tier][key] for key in ("digests_resolved", "entries", "pre_slot_states")}
+                 "persisted": {tier: {key: persisted[tier][key] for key in ("digests_resolved", "entries", "pre_slot_states", "references")}
                                for tier in A.TIERS}},
         "V2_4": {"stops": {tier: {key: witness[tier]["stops"][key] for key in ("anchors_verified", "openings", "stop_active_members",
                                                                                "stop_active_non_members", "stop_slots")} for tier in A.TIERS},
@@ -698,7 +698,9 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
         and persisted[chain]["source"] == A.PERSISTED_CHAIN_SOURCE
         and persisted[chain]["authorized_head_sha256"] == contract["tiers"][chain]["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
         and persisted[chain]["track_inputs"] == history["input_ties"] and persisted[chain]["shared_inputs"] == decisions
-        and persisted[chain]["native_records"] > 0 and persisted[chain]["receipts"] > 0,
+        and persisted[chain]["native_records"] > 0 and persisted[chain]["receipts"] > 0
+        # XR1-R1-1: the fixed liquidation days its inputs read are persisted, and tier 1 reruns nothing
+        and persisted[chain]["liquidation_days"] > 0 and persisted[chain]["references"][A.REFERENCE_RERUN] == 0,
         "V2_2": agreed and sorted(census["families"]) == list(C.FAMILIES) and census["censuses"] == len(C.FAMILIES) * decisions
         and census["admitted_attempts"] == census["accounted_attempts"] > 0 and sum(outcomes.values()) == census["scope_keys"]
         == census["keys_rederived"]
@@ -713,7 +715,10 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
             for tier in A.TIERS for role in shown[tier]["heads"])
         and all(witness[evaluable]["chains"][role]["transitions_appended"] > 0 for role in shown[evaluable]["heads"])
         and all(persisted[tier]["entries"][role] == shown[tier]["entry_counts"][role] for tier in A.TIERS for role in shown[tier]["heads"])
-        and all(persisted[tier]["digests_resolved"] > 0 for tier in A.TIERS),
+        and all(persisted[tier]["digests_resolved"] > 0 for tier in A.TIERS)
+        # XR1-R1-1: every digest classified and resolved, tier 2's reruns exactly Q66's input digests
+        and all(persisted[tier]["references"][A.REFERENCE_RECORD] > 0 for tier in A.TIERS)
+        and persisted[evaluable]["references"][A.REFERENCE_RERUN] == persisted[evaluable]["input_digests_resolved_by_rerun"],
         "V2_4": agreed and all(
             witness[tier]["stops"]["stop_slots"] == shown[tier]["stop_slots"] == shown[tier]["entry_counts"][A.CONTROL]
             and witness[tier]["stops"]["stop_active_members"] == shown[tier]["stop_active_members"]
