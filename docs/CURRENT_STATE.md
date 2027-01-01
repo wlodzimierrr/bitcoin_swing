@@ -2324,8 +2324,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     identifier or one of Q66's rerun inputs). Tests: stage 5a 43, 4b
     181, regression 506, 5b 25. **Refrozen 2** (2027-01-01, `31b2956`): 25
     files, 36.3 MB, corpus hash `6ca0c63c...be249fc`; a fresh process
-    elsewhere restores it. **Next:** full suite 31, then re-review 2 in
-    the same Codex session. Collection remains NOT AUTHORIZED.
+    elsewhere restores it. Full suite 31 at `d82126b`: 10,530 passed, 3
+    skipped, 1 xfailed, 0 failed (suite 30 plus the new stage-5a test).
+    **Next:** re-review 2 in the same Codex session. Collection remains
+    NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
