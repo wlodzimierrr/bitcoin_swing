@@ -940,6 +940,9 @@ def test_a_native_record_persists_losslessly_and_only_in_its_owners_own_form() -
          "canonical form"),
         (sample + [sample[0]], "one named"),
         ({"fields": sample}, "a list of fields"),
+        # XR1-R1-3: a type tag that is not a string refuses before it is looked up
+        (swapped(at["decimal"], [name, ["decimal"], text]), "one named"),
+        (swapped(at["decimal"], [name, {"decimal": text}, text]), "one named"),
     ):
         with pytest.raises(A.AcceptanceRefused, match=match):
             A.native_from_persisted(fields)
@@ -996,6 +999,34 @@ def test_tier_one_is_built_from_its_persisted_history_alone() -> None:
     for presented, match in cases:
         with pytest.raises(A.AcceptanceRefused, match=match):
             A.chain_source_from_history(presented)
+
+
+def test_a_malformed_persisted_history_is_a_typed_refusal(monkeypatch) -> None:
+    """XR1-R1-3: a persisted history malformed in its structure refuses as a typed refusal, never as
+    an untyped error: each malformed shape by its own check, and any structural error inside the
+    checks by the boundary."""
+
+    captured = A.chain_captured()
+    cases = []
+    for index, tag in ((0, ["decimal"]), (1, {"decimal": 1})):
+        changed = copy.deepcopy(captured)
+        changed["native_records"][index][1][1] = tag
+        cases.append((changed, "one named"))
+    cases += [
+        ({**captured, "attempts": [[1, 2], *captured["attempts"][1:]]}, "a persisted attempt is not a record"),
+        ({**captured, "receipts": ["x", *captured["receipts"][1:]]}, "receipt 0 is not a record"),
+        ({**captured, "plan": [1]}, "capture plan is not a record"),
+    ]
+    for presented, match in cases:
+        with pytest.raises(A.AcceptanceRefused, match=match):
+            A.chain_source_from_history(presented)
+
+    def structural(*args, **kwargs):
+        raise TypeError("unhashable type: 'list'")
+
+    monkeypatch.setattr(C, "_check_sealed", structural)
+    with pytest.raises(A.AcceptanceRefused, match="a persisted chain history is malformed: TypeError: unhashable"):
+        A.chain_source_from_history(captured)
 
 
 def test_the_replay_refuses_persisted_records_that_are_not_the_recomputed_ones(graph) -> None:

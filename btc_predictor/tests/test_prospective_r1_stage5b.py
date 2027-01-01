@@ -797,19 +797,28 @@ def test_a_resealed_graph_or_child_refuses_at_the_replay_or_the_byte_comparison(
     (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, "acceptance_graph": graph}))
     with pytest.raises(P.CorpusRefused, match="the persisted acceptance graph does not replay"):
         P.restore_corpus(target)
-    # Q65: a persisted history changed and re-sealed, the parent re-bound: tier 1 is built from it, and refuses
-    history = copy.deepcopy(children[A.CHAIN_HISTORY])
-    history["captured"]["authorized_head_sha256"] = "0" * 64
-    history = _reseal(history)
-    protocol = copy.deepcopy(corpus.protocol)
-    protocol["child_sha256"][A.CHAIN_HISTORY] = M.digest(history)
-    protocol = _reseal(protocol)
-    target = _write(corpus, tmp_path / "history")
-    (target / f"{A.CHAIN_HISTORY}.json").write_text(M.canonical_json(history))
-    (target / P.PROTOCOL_FILENAME).write_text(json.dumps(protocol, indent=2, sort_keys=True) + "\n")
-    (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, A.CHAIN_HISTORY: history}))
-    with pytest.raises(P.CorpusRefused, match="does not replay: AcceptanceRefused: a persisted chain history names another authorized head"):
-        P.restore_corpus(target)
+    # Q65: a persisted history changed and re-sealed, the parent re-bound: tier 1 is built from it, and refuses,
+    # typed even when a native field's type tag is malformed (XR1-R1-3)
+    def head(history: dict) -> None:
+        history["captured"]["authorized_head_sha256"] = "0" * 64
+
+    def tag(history: dict) -> None:
+        history["captured"]["native_records"][0][1][1] = ["decimal"]
+
+    for label, change, match in (("head", head, "a persisted chain history names another authorized head"),
+                                 ("tag", tag, "a persisted native field is one named")):
+        history = copy.deepcopy(children[A.CHAIN_HISTORY])
+        change(history)
+        history = _reseal(history)
+        protocol = copy.deepcopy(corpus.protocol)
+        protocol["child_sha256"][A.CHAIN_HISTORY] = M.digest(history)
+        protocol = _reseal(protocol)
+        target = _write(corpus, tmp_path / f"history_{label}")
+        (target / f"{A.CHAIN_HISTORY}.json").write_text(M.canonical_json(history))
+        (target / P.PROTOCOL_FILENAME).write_text(json.dumps(protocol, indent=2, sort_keys=True) + "\n")
+        (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, A.CHAIN_HISTORY: history}))
+        with pytest.raises(P.CorpusRefused, match=f"does not replay: AcceptanceRefused: {match}"):
+            P.restore_corpus(target)
     # S5B-8: an ordinary child, or the parent alone, changed and re-sealed, with the parent re-bound and the report
     # regenerated: every check before the replay passes, and the files regenerated from the replay refuse them.
     # The graph is the built one, so its replay is the built replay

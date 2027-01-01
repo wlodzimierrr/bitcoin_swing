@@ -672,7 +672,8 @@ def native_from_persisted(fields: Any) -> dict[str, Any]:
         raise AcceptanceRefused("a persisted native record is a list of fields")
     record: dict[str, Any] = {}
     for item in fields:
-        if type(item) is not list or len(item) != 3 or type(item[0]) is not str or item[0] in record:
+        # XR1-R1-3: the name and the type tag are strings before either is looked up
+        if type(item) is not list or len(item) != 3 or type(item[0]) is not str or type(item[1]) is not str or item[0] in record:
             raise AcceptanceRefused("a persisted native field is one named [name, type, text] triple")
         name, kind, text = item
         try:
@@ -774,7 +775,22 @@ def _chain_from_history(captured: Any) -> tuple[X.ChainInputSource, dict[str, An
     - the native records are exactly the ones the attempts name, each reproducing its digest and each
       exactly its family owner's own record, every field of its owner's type, since a digest alone
       does not tell a Decimal from its text;
-    - the attempts and the native records are each listed once, in digest order."""
+    - the attempts and the native records are each listed once, in digest order.
+
+    A history malformed in its structure refuses as a typed refusal, as every other presented record
+    does (XR1-R1-3)."""
+
+    try:
+        plan, chain, attempts, records = _verified_history(captured)
+    except (AttributeError, IndexError, KeyError, TypeError) as exc:
+        raise AcceptanceRefused(f"a persisted chain history is malformed: {type(exc).__name__}: {exc}") from exc
+    canonical = _captured(plan, chain.receipts, list(attempts.values()), list(records.values()))
+    return _chain_source(plan, chain, attempts, records), canonical
+
+
+def _verified_history(captured: Any) -> tuple[dict[str, Any], C.VerifiedReceiptChain, dict[str, dict[str, Any]],
+                                              dict[str, dict[str, Any]]]:
+    """The checks of ``_chain_from_history``, on the history as presented."""
 
     if type(captured) is not dict or sorted(captured) != sorted(CAPTURED_FIELDS):
         raise AcceptanceRefused(f"a persisted chain history holds exactly {list(CAPTURED_FIELDS)}")
@@ -813,8 +829,7 @@ def _chain_from_history(captured: Any) -> tuple[X.ChainInputSource, dict[str, An
     named = {attempt["native_record_sha256"] for attempt in attempts.values() if attempt["native_record_sha256"] is not None}
     if set(records) != named:
         raise AcceptanceRefused("the persisted native records are not exactly the ones the attempts name")
-    canonical = _captured(plan, chain.receipts, list(attempts.values()), list(records.values()))
-    return _chain_source(plan, chain, attempts, records), canonical
+    return plan, chain, attempts, records
 
 
 @D.pinned
