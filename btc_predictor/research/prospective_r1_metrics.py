@@ -233,7 +233,10 @@ def _decision(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
 def _regime(record: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
     regime = record["regime"]
     evaluable = regime["complete"] is True and regime["classification"] is not None
-    return evaluable, {"classification": regime["classification"], "complete": regime["complete"]}
+    # V1's regime contract (XR1-3): the raw and smoothed scores are persisted beside the compared
+    # categorical label, as evidence; they are never the compared field
+    return evaluable, {"classification": regime["classification"], "complete": regime["complete"], "score": regime["score"],
+                       "smoothed_score": regime["smoothed_score"]}
 
 
 def _setups(record: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -842,6 +845,10 @@ def metric_layer_contract() -> dict[str, Any]:
                 "missing decision bar records a known configuration divergence beside it",
                 "data_valid": "V1's definition applied to the metric's consuming owner: its required inputs present on both "
                 "tracks; a track whose owner result is incomplete fails DATA_VALID_DECISION_TIMES, named not evaluable",
+            },
+            "evidence_beside": {
+                _v1.REGIME_METRIC: "each track's raw and smoothed regime scores, beside the compared categorical label and "
+                "never compared (V1's regime contract)",
             },
             "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
             "reason_states": dict(sorted(_REASON_STATE.items())),

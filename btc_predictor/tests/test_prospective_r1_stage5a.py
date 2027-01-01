@@ -518,6 +518,32 @@ def test_changing_a_compared_outcome_moves_the_numerator_never_the_membership(ti
     assert held["in_denominator"] is True and held["numerator_hit"] is False
 
 
+def test_the_regime_evidence_holds_both_scores_beside_the_compared_label(tier2) -> None:
+    """V1's regime contract (XR1-3): each track's raw and smoothed scores are persisted beside the
+    categorical label, exactly its decision record's, and never compared."""
+
+    _, chronologies, evidence = tier2
+    decisions = {role: {entry["decision_time"]: entry["decision"] for entry in chronologies[role].entries if entry["decision"]}
+                 for role in (CONTROL, CANDIDATE)}
+    included = [slot for slot in evidence["daily_slots"] if slot["metrics"][v1.REGIME_METRIC]["in_denominator"]]
+    assert included
+    for slot in included:
+        for role in (CONTROL, CANDIDATE):
+            regime = decisions[role][slot["decision_time"]]["regime"]
+            held = slot["metrics"][v1.REGIME_METRIC]["evidence"][role]
+            assert held == {"classification": regime["classification"], "complete": regime["complete"], "score": regime["score"],
+                            "smoothed_score": regime["smoothed_score"]}
+            assert held["score"] is not None and held["smoothed_score"] is not None
+    control, candidate = _pair(tier2, ENTRY_DAY)
+    base = T._daily_slot(control, candidate)[v1.REGIME_METRIC]
+    rescored = copy.deepcopy(candidate)
+    rescored["decision"]["regime"]["score"] = str(Decimal(rescored["decision"]["regime"]["score"]) + 1)
+    after = T._daily_slot(control, rescored)[v1.REGIME_METRIC]
+    assert after["numerator_hit"] is base["numerator_hit"] and after["universe_path"] == base["universe_path"]
+    assert after["evidence"][CANDIDATE]["score"] != base["evidence"][CANDIDATE]["score"]
+    assert "evidence_beside" in T.metric_layer_contract() and v1.REGIME_METRIC in T.metric_layer_contract()["evidence_beside"]
+
+
 def test_one_suppressed_element_on_one_track_is_an_action_disagreement(tier2) -> None:
     """Q17: both tracks emit the same element; one also records a suppressed one."""
 
