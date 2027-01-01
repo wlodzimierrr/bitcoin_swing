@@ -276,7 +276,7 @@ RULINGS: tuple[tuple[str, str, str, tuple[tuple[str, ...], ...]], ...] = (
      "NOT_DETECTED", (("child", "composition_contract", "setup_evaluability_rule"), ("child", "composition_contract", "order"))),
     ("Q42", COMPLETION, "the engine runs on the close clock, with intents handed over one bar later",
      (("child", "reference_contract", "engine_bar_rule"), ("child", "composition_contract", "order"),
-      ("child", "composition_contract", "producers"))),
+      ("child", "composition_contract", "producers"), ("child", "metric_layer_contract", "evidence_beside"))),
     ("Q43", COMPLETION, "geometry before conviction, in the frozen executed order", (("child", "composition_contract", "order"),)),
     ("Q44", COMPLETION, "one perp-volume timeframe per plan", (("child", "composition_contract", "call_sites"),)),
     ("Q45", COMPLETION, "the chain source refuses a record it cannot hold as an isolated exact copy when first read",
