@@ -2315,8 +2315,17 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     1's liquidation days and ETF roster, the flat genesis state),
     XR1-R1-2 (P2, an intent's resolution time is its bar's start, not the
     engine's close) and XR1-R1-3 (P3, a malformed native type tag escapes
-    the typed refusal); no owner questions. **Next:** the fixes, a
-    refreeze and re-review 2. Collection remains NOT AUTHORIZED.
+    the typed refusal); no owner questions. Fixed, each in its own
+    commit: XR1-R1-3 `060f5c7` (a typed refusal at one boundary),
+    XR1-R1-2 `a7eb2b9` (each intent resolves at the time its owner
+    records, under Q42) and XR1-R1-1 `a610256` (the five records
+    persisted, and a closed reference census: every digest a tier
+    names is a persisted record, a bound child or owner's value, an
+    identifier or one of Q66's rerun inputs). Tests: stage 5a 43, 4b
+    181, regression 506, 5b 25. **Refrozen 2** (2027-01-01, `31b2956`): 25
+    files, 36.3 MB, corpus hash `6ca0c63c...be249fc`; a fresh process
+    elsewhere restores it. **Next:** full suite 31, then re-review 2 in
+    the same Codex session. Collection remains NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
