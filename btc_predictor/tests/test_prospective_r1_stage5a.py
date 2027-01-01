@@ -35,8 +35,10 @@ def _resealed(record: dict) -> dict:
 
 @pytest.fixture(scope="module")
 def graph():
-    built = A.build_acceptance_graph()
-    replayed = A.replay_acceptance_graph(built)
+    build = A.build_acceptance()
+    built = build.graph
+    replayed = A.replay_acceptance_graph(built, build.histories)
+    assert replayed.histories_json == build.histories_json
     return built, replayed, A.metric_replay_closure_matrix(replayed)
 
 
@@ -132,7 +134,7 @@ def test_the_chain_is_admitted_against_the_frozen_authorized_head() -> None:
 
     plan = A._chain_plan()
     _, groups = A._chain_captures(plan)
-    chain = A._chain_receipts(plan, groups)
+    chain = A._verified_chain(plan, A._chain_receipts(plan, groups))
     assert chain.head_sha256 == A.CHAIN_AUTHORIZED_HEAD_SHA256
     assert A.acceptance_contract()["tiers"][A.TIER_CHAIN]["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
     # the substitute: one committed attempt dropped, every receipt from its cutoff on rebuilt consistently
@@ -140,7 +142,7 @@ def test_the_chain_is_admitted_against_the_frozen_authorized_head() -> None:
     substitute = {cutoff: list(group) for cutoff, group in groups.items()}
     substitute[first] = substitute[first][1:]
     with pytest.raises(C.CaptureRefused, match="does not end at the authorized head"):
-        A._chain_receipts(plan, substitute)
+        A._verified_chain(plan, A._chain_receipts(plan, substitute))
 
 
 def test_tier_two_shows_each_stop_class_at_its_planted_hour(tier2) -> None:
@@ -278,24 +280,25 @@ def test_the_closure_matrix_reads_only_a_replayed_graph_and_applies_each_tiers_r
         with pytest.raises(A.AcceptanceRefused, match="replayed acceptance graph"):
             A.metric_replay_closure_matrix(presented)
     with pytest.raises(A.AcceptanceRefused, match="only from replay_acceptance_graph"):
-        A.AcceptanceReplay(M.canonical_json(built), M.canonical_json(record))
+        A.AcceptanceReplay(M.canonical_json(built), M.canonical_json(record), replayed.histories_json)
 
 
 def test_a_tampered_graph_refuses_its_replay(graph) -> None:
-    built, _, _ = graph
+    built, replayed, _ = graph
+    histories = replayed.histories
     unsealed = copy.deepcopy(built)
     unsealed["tiers"][A.TIER_CHAIN]["last_decision"] = "2026-04-10T00:05:00+00:00"
     with pytest.raises(A.AcceptanceRefused, match="digest"):
-        A.replay_acceptance_graph(unsealed)
+        A.replay_acceptance_graph(unsealed, histories)
     with pytest.raises(A.AcceptanceRefused, match="exactly its contract, schema, tiers and digest"):
-        A.replay_acceptance_graph(_resealed({**built, "extra": 1}))
+        A.replay_acceptance_graph(_resealed({**built, "extra": 1}), histories)
     for root in ([], 1, None, "graph"):
         with pytest.raises(A.AcceptanceRefused, match="is a JSON object"):
-            A.replay_acceptance_graph(root)
+            A.replay_acceptance_graph(root, histories)
     floated = copy.deepcopy(built)
     floated["tiers"][A.TIER_CHAIN]["metric_evidence"]["aggregates"][v1.REGIME_METRIC]["included_slots"] = 0.0
     with pytest.raises(A.AcceptanceRefused, match="holds a float"):
-        A.replay_acceptance_graph(floated)
+        A.replay_acceptance_graph(floated, histories)
     # resealed: tier 1 replays first, so these refuse before tier 2 runs (S5A-2, S5A-3)
     for change, path in (
         (lambda tier: tier.update(last_decision="2026-04-10T00:05:00+00:00"), "/last_decision"),
@@ -307,11 +310,11 @@ def test_a_tampered_graph_refuses_its_replay(graph) -> None:
         tampered = copy.deepcopy(built)
         change(tampered["tiers"][A.TIER_CHAIN])
         with pytest.raises(A.AcceptanceRefused, match=f"TIER_1_CHAIN_PATH record differs from the recomputation at {path}"):
-            A.replay_acceptance_graph(_resealed(tampered))
+            A.replay_acceptance_graph(_resealed(tampered), histories)
     with pytest.raises(A.AcceptanceRefused, match="exactly the tiers"):
-        A.replay_acceptance_graph(_resealed({**built, "tiers": {A.TIER_CHAIN: built["tiers"][A.TIER_CHAIN]}}))
+        A.replay_acceptance_graph(_resealed({**built, "tiers": {A.TIER_CHAIN: built["tiers"][A.TIER_CHAIN]}}), histories)
     with pytest.raises(A.AcceptanceRefused, match="this contract's"):
-        A.replay_acceptance_graph(_resealed({**built, "acceptance_contract_sha256": "0" * 64}))
+        A.replay_acceptance_graph(_resealed({**built, "acceptance_contract_sha256": "0" * 64}), histories)
 
 
 # --------------------------------------------------------------------------- #
@@ -889,3 +892,199 @@ def test_the_contracts_are_sealed_and_bind_v1s() -> None:
         A.EvaluableSource(object())
     with pytest.raises(A.AcceptanceRefused, match="unknown tier"):
         A._tier_source("TIER_3")
+
+
+# --------------------------------------------------------------------------- #
+# E. The persisted records (Q65, Q66, XR1-1)
+# --------------------------------------------------------------------------- #
+
+
+def _natives(captured: dict) -> list[dict]:
+    return [A.native_from_persisted(fields) for fields in captured["native_records"]]
+
+
+def _recaptured(captured: dict, **changes) -> dict:
+    """A captured history with its attempts or native records replaced, in its canonical form."""
+
+    plan, receipts = captured["plan"], captured["receipts"]
+    attempts = changes.get("attempts", captured["attempts"])
+    records = changes.get("records", _natives(captured))
+    return A._captured(plan, changes.get("receipts", receipts), attempts, records)
+
+
+def test_a_native_record_persists_losslessly_and_only_in_its_owners_own_form() -> None:
+    plan = A._chain_plan()
+    records, _ = A._chain_captures(plan)
+    for record in records.values():
+        again = A.native_from_persisted(A.persisted_native(record))
+        assert again == record and list(again) == list(record)
+        assert [type(value) for value in again.values()] == [type(value) for value in record.values()]
+    captured = A.chain_captured()
+    assert captured == json.loads(M.canonical_json(captured))
+    assert [A.persisted_native(record) for record in sorted(records.values(), key=lambda r: r["record_sha256"])] == captured["native_records"]
+    sample = next(fields for fields in captured["native_records"] if any(kind == "decimal" for _, kind, _ in fields))
+    at = {kind: next(i for i, field in enumerate(sample) if field[1] == kind) for kind in ("decimal", "datetime")}
+
+    def swapped(index: int, field: list) -> list:
+        changed = copy.deepcopy(sample)
+        changed[index] = field
+        return changed
+
+    name, _, text = sample[at["decimal"]]
+    for fields, match in (
+        (swapped(at["decimal"], [name, "decimal", "+" + text]), "canonical form"),  # a text Decimal reads but never writes
+        (swapped(at["decimal"], [name, "decimal", "NaN"]), "no persisted form"),
+        (swapped(at["decimal"], [name, "float", 1.5]), "no type 'float'"),
+        (swapped(at["decimal"], [name, "decimal", "x"]), "is not a decimal"),
+        (swapped(at["datetime"], [sample[at["datetime"]][0], "datetime", sample[at["datetime"]][2].replace("Z", "+00:00")]),
+         "canonical form"),
+        (sample + [sample[0]], "one named"),
+        ({"fields": sample}, "a list of fields"),
+    ):
+        with pytest.raises(A.AcceptanceRefused, match=match):
+            A.native_from_persisted(fields)
+    # a Decimal persisted as its text: the digest cannot tell them apart, its owner can
+    retyped = copy.deepcopy(captured)
+    index = retyped["native_records"].index(sample)
+    retyped["native_records"][index][at["decimal"]][1] = "str"
+    assert A.native_from_persisted(retyped["native_records"][index])[name] == text
+    with pytest.raises(A.AcceptanceRefused, match="is not its owner's own record"):
+        A.chain_source_from_history(retyped)
+
+
+def test_tier_one_is_built_from_its_persisted_history_alone() -> None:
+    """Q65: the persisted captured history verifies against the frozen head (XR1-2), its attempts are
+    exactly the ones the receipts admit and its records exactly the ones the attempts name."""
+
+    captured = A.chain_captured()
+    assert captured["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
+    assert sorted(captured) == list(A.CAPTURED_FIELDS)
+    source, canonical = A._chain_from_history(captured)
+    assert canonical == captured and isinstance(source, X.ChainInputSource)
+    natives = _natives(captured)
+    observed = next(a for a in captured["attempts"] if a["native_record_sha256"] is not None)
+    cases = [
+        ({**captured, "authorized_head_sha256": "0" * 64}, "another authorized head"),
+        ({**captured, "note": 1}, "holds exactly"),
+        ({**captured, "receipts": {}}, "are lists"),
+        (_recaptured(captured, attempts=captured["attempts"][1:]), "not exactly the ones the receipts admit"),
+        (_recaptured(captured, records=[r for r in natives if r["record_sha256"] != observed["native_record_sha256"]]),
+         "not exactly the ones the attempts name"),
+        ({**captured, "attempts": list(reversed(captured["attempts"]))}, "in digest order"),
+        ({**captured, "native_records": list(reversed(captured["native_records"]))}, "in digest order"),
+        ({**captured, "attempts": [{**captured["attempts"][0], "reason": "another"}] + captured["attempts"][1:]},
+         "does not reproduce its digest"),
+    ]
+    # a native record changed in value: its digest no longer reproduces
+    changed = copy.deepcopy(captured)
+    field = next(item for item in changed["native_records"][0] if item[1] == "decimal")
+    field[2] = str(Decimal(field[2]) + 1)
+    cases.append((changed, "does not reproduce its digest"))
+    # an extra record, its owner's own, that no attempt names
+    hour = next(r for r in natives if r["schema_version"] == C.OHLCV_HOUR_SCHEMA_VERSION)
+    extra = B.build_ohlcv_hour(B.ohlcv_bar_from_record({**hour, "volume": hour["volume"] + 1}))
+    cases.append((_recaptured(captured, records=[*natives, extra]), "not exactly the ones the attempts name"))
+    # a substitute history: one attempt dropped and every receipt rebuilt consistently, under the frozen head
+    plan = A._chain_plan()
+    _, groups = A._chain_captures(plan)
+    first = min(cutoff for cutoff, group in groups.items() if group)
+    dropped = groups[first][0]
+    substitute = {cutoff: [a for a in group if a is not dropped] for cutoff, group in groups.items()}
+    cases.append((_recaptured(captured, receipts=A._chain_receipts(plan, substitute),
+                              attempts=[a for a in captured["attempts"] if a[M.DIGEST_FIELD] != dropped[M.DIGEST_FIELD]]),
+                  "does not end at the authorized head"))
+    for presented, match in cases:
+        with pytest.raises(A.AcceptanceRefused, match=match):
+            A.chain_source_from_history(presented)
+
+
+def test_the_replay_refuses_persisted_records_that_are_not_the_recomputed_ones(graph) -> None:
+    """The persisted children as presented, then each tier-1 record: every one the replay recomputes
+    must equal its persisted one; tier 1 replays first, so these refuse before tier 2 runs."""
+
+    built, replayed, _ = graph
+    histories = replayed.histories
+    assert sorted(histories) == list(A.HISTORY_CHILDREN)
+    for presented, match in (
+        ({name: histories[name] for name in A.HISTORY_CHILDREN[1:]}, "exactly the children"),
+        ({**histories, "extra": {}}, "exactly the children"),
+        ({**histories, A.CHAIN_HISTORY: {**histories[A.CHAIN_HISTORY], "tier": "x"}}, "does not reproduce its digest"),
+        ({**histories, A.SIZING_INPUTS: _resealed({**histories[A.SIZING_INPUTS], "schema_version": "X"})}, "is not a"),
+        ({**histories, A.CHAIN_HISTORY: _resealed({k: v for k, v in histories[A.CHAIN_HISTORY].items() if k != "captured"})},
+         "holds its captured records"),
+    ):
+        with pytest.raises(A.AcceptanceRefused, match=match):
+            A.replay_acceptance_graph(built, presented)
+    chain = histories[A.CHAIN_HISTORY]
+    for change, path in (
+        (lambda record: record["chronologies"][CONTROL]["entries"][-1].update(bar="ABSENT"), "/chronologies/CONTROL_REFERENCE/entries"),
+        (lambda record: record["chronologies"][CANDIDATE]["pre_slot_states"].popitem(), "/chronologies/CANDIDATE_REFERENCE/pre_slot_states"),
+        (lambda record: record["derived"]["censuses"].pop(), "/derived/censuses"),
+        (lambda record: record["derived"]["inputs"]["track"].pop(), "/derived/inputs/track"),
+        (lambda record: record["derived"]["etf_decisions"].pop(), "/derived/etf_decisions"),
+    ):
+        tampered = copy.deepcopy(chain)
+        change(tampered)
+        with pytest.raises(A.AcceptanceRefused, match=f"the persisted {A.CHAIN_HISTORY} differs from the recomputation at {path}"):
+            A.replay_acceptance_graph(built, {**histories, A.CHAIN_HISTORY: _resealed(tampered)})
+
+
+def test_tier_one_replays_without_the_fixture_and_tier_two_reproduces_its_records(graph, monkeypatch) -> None:
+    """Q65: with the fixture's captures unavailable, tier 1 still replays, from the persisted history;
+    tier 2 then refuses a persisted entry its replay does not reproduce."""
+
+    built, replayed, _ = graph
+    histories = replayed.histories
+    record = replayed.record["tiers"]
+    chain, evaluable = record[A.TIER_CHAIN]["persisted_history"], record[A.TIER_EVALUABLE]["persisted_history"]
+    assert chain["source"] == A.PERSISTED_CHAIN_SOURCE and chain["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
+    assert (chain["receipts"], chain["censuses"], chain["shared_inputs"], chain["track_inputs"]) == (49, 30, 3, 6)
+    assert chain["attempts"] > 0 and chain["native_records"] > 0 and chain["digests_resolved"] > 0
+    assert evaluable["source"] == A.CLOSED_FORM_SOURCE and evaluable["sizing_opportunities"] == 1
+    assert evaluable["entries"] == {CONTROL: 1465, CANDIDATE: 1465} and evaluable["input_digests_resolved_by_rerun"] > 0
+    # the sizing opportunity's persisted inputs are the ones its decisions bind (Q66)
+    (opportunity,) = histories[A.SIZING_INPUTS]["opportunities"]
+    for role in (CONTROL, CANDIDATE):
+        entries = histories[A.EVALUABLE_HISTORIES[role]]["entries"]
+        decision = next(e for e in entries if e["decision_time"] == opportunity["decision_time"])["decision"]
+        assert decision["track_inputs_sha256"] == opportunity["track_inputs"][role][M.DIGEST_FIELD]
+        assert decision["shared_inputs_sha256"] == opportunity["shared_inputs"][M.DIGEST_FIELD]
+    monkeypatch.setattr(A, "chain_captured", lambda: pytest.fail("the replay read the fixture's history"))
+    monkeypatch.setattr(A, "_chain_captures", lambda plan: pytest.fail("the replay read the fixture's captures"))
+    tampered = copy.deepcopy(histories[A.EVALUABLE_HISTORIES[CANDIDATE]])
+    tampered["entries"][700]["bar"] = "ABSENT" if tampered["entries"][700]["bar"] != "ABSENT" else "PRESENT"
+    name = A.EVALUABLE_HISTORIES[CANDIDATE]
+    with pytest.raises(A.AcceptanceRefused, match=f"the persisted {name} differs from the recomputation at /entries"):
+        A.replay_acceptance_graph(built, {**histories, name: _resealed(tampered)})
+
+
+def test_every_digest_a_tier_names_resolves_inside_its_persisted_records(graph) -> None:
+    """Q65, Q66: a record a tier names by digest that its persisted records do not hold refuses."""
+
+    _, replayed, _ = graph
+    histories, tiers = replayed.histories, replayed.graph["tiers"]
+    for tier in A.TIERS:
+        names = [name for name in A.HISTORY_CHILDREN if (name == A.CHAIN_HISTORY) == (tier == A.TIER_CHAIN)]
+        expected = {name: histories[name] for name in names}
+        assert A._resolution_witness(tier, tiers[tier], expected) == replayed.record["tiers"][tier]["persisted_history"]
+    chain = copy.deepcopy(histories[A.CHAIN_HISTORY])
+    chain["chronologies"][CONTROL]["pre_slot_states"].popitem()
+    with pytest.raises(A.AcceptanceRefused, match="CONTROL_REFERENCE pre-slot state .* does not resolve"):
+        A._resolution_witness(A.TIER_CHAIN, tiers[A.TIER_CHAIN], {A.CHAIN_HISTORY: chain})
+    chain = copy.deepcopy(histories[A.CHAIN_HISTORY])
+    named = tiers[A.TIER_CHAIN]["chain_evidence"]["stage4_records"][0]["selections"]["derivatives_open_interest"]["census_sha256"]
+    chain["derived"]["censuses"] = [item for item in chain["derived"]["censuses"] if item["census"][M.DIGEST_FIELD] != named]
+    with pytest.raises(A.AcceptanceRefused, match="stage-4 selection's census .* does not resolve"):
+        A._resolution_witness(A.TIER_CHAIN, tiers[A.TIER_CHAIN], {A.CHAIN_HISTORY: chain})
+    chain = copy.deepcopy(histories[A.CHAIN_HISTORY])
+    chain["derived"]["inputs"]["shared"].pop()
+    with pytest.raises(A.AcceptanceRefused, match="shared_inputs_sha256 .* does not resolve"):
+        A._resolution_witness(A.TIER_CHAIN, tiers[A.TIER_CHAIN], {A.CHAIN_HISTORY: chain})
+    evaluable = {name: copy.deepcopy(histories[name]) for name in A.HISTORY_CHILDREN if name != A.CHAIN_HISTORY}
+    evaluable[A.SIZING_INPUTS]["opportunities"][0]["track_inputs"][CONTROL][M.DIGEST_FIELD] = "0" * 64
+    with pytest.raises(A.AcceptanceRefused, match="sizing opportunity's CONTROL_REFERENCE track_inputs_sha256 .* does not resolve"):
+        A._resolution_witness(A.TIER_EVALUABLE, tiers[A.TIER_EVALUABLE], evaluable)
+    evaluable = {name: copy.deepcopy(histories[name]) for name in A.HISTORY_CHILDREN if name != A.CHAIN_HISTORY}
+    evaluable[A.EVALUABLE_HISTORIES[CANDIDATE]]["entries"].pop()
+    with pytest.raises(A.AcceptanceRefused, match="CANDIDATE_REFERENCE chronology head .* does not resolve"):
+        A._resolution_witness(A.TIER_EVALUABLE, tiers[A.TIER_EVALUABLE], evaluable)

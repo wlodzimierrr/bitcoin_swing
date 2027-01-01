@@ -304,6 +304,11 @@ RULINGS: tuple[tuple[str, str, str, tuple[tuple[str, ...], ...]], ...] = (
       ("child", "acceptance_contract", "certified_selectors"))),
     ("Q63", COMPLETION, "tier 1's chain-served records are V2_1's exact persisted history, tied per decision and owner",
      (("child", "acceptance_contract", "persisted_history_rule"),)),
+    ("Q65", COMPLETION, "both tiers' records are persisted in the namespace, and tier 1 replays from its persisted history",
+     (("child", "acceptance_contract", "persisted_history_rule"), ("child", "acceptance_contract", "persisted_children"),
+      ("child", "acceptance_contract", "history_schema_version"))),
+    ("Q66", COMPLETION, "tier 2 persists the input records its paired sizing opportunities bind, not all its inputs",
+     (("child", "acceptance_contract", "persisted_history_rule"), ("child", "acceptance_contract", "persisted_children"))),
 )
 # Q61: each change to V1's semantics, with V1's own rule and the comparisons it reaches
 SCOPED_CHANGE_SCOPES: dict[str, dict[str, str]] = {
@@ -334,7 +339,7 @@ PROCESS_RULINGS: tuple[tuple[str, str], ...] = (
     ("Q64", "the witnesses' depth is bounded: exact identity with re-read sources and owner reruns, never a "
      "re-implementation of an owner's internals or of R1's reviewed census and selection code"),
 )
-RULING_COUNT = 64
+RULING_COUNT = 66
 _RULING_REFERENCE = re.compile(r"\bQ(\d+)\b")
 
 # V2's six acceptance obligations (POSTP1-001V2), carried forward, and the eight items R1 corrects
@@ -376,14 +381,17 @@ CONTRACT_CHILDREN: tuple[tuple[str, Callable[[], dict[str, Any]]], ...] = (
     ("reference_contract", R.reference_contract),
     ("sql_projection_contract", S.sql_projection_contract),
 )
-DERIVED_CHILDREN: tuple[str, ...] = (
+DERIVED_CHILDREN: tuple[str, ...] = tuple(sorted((
     "acceptance_graph",
     "acceptance_obligations",
     "acceptance_replay_record",
     "metric_replay_closure_matrix",
     "scientific_closure_binding",
     "semantic_diff_v1_to_r1",
-)
+    # Q65, Q66: the persisted records, in the graph's canonical compact form (Q60)
+    *A.HISTORY_CHILDREN,
+)))
+CANONICAL_CHILDREN: tuple[str, ...] = (GRAPH_CHILD, *A.HISTORY_CHILDREN)
 CHILD_NAMES: tuple[str, ...] = tuple(sorted([name for name, _ in CONTRACT_CHILDREN] + list(DERIVED_CHILDREN)))
 EXPECTED_FILES: tuple[str, ...] = tuple(sorted([f"{name}.json" for name in CHILD_NAMES] + [PROTOCOL_FILENAME, REPORT_FILENAME]))
 
@@ -636,6 +644,7 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
     daily = [metric for metric in _v1.TARGET_METRICS if rows[metric]["cadence"] == "STRATEGY_DAILY"]
     agreed = all(record["tiers"][tier]["replayed_and_agreed"] is True for tier in A.TIERS)
     witness = {tier: record["tiers"][tier]["obligation_witnesses"] for tier in A.TIERS}
+    persisted = {tier: record["tiers"][tier]["persisted_history"] for tier in A.TIERS}  # Q65, Q66
     shown = {tier: _graph_counts(graph["tiers"][tier]) for tier in A.TIERS}
     if record["graph_sha256"] != graph[DIGEST_FIELD] or any(witness[tier]["schema_version"] != A.WITNESS_VERSION for tier in A.TIERS):
         raise CorpusRefused("the obligation witnesses are not this graph's replay's")
@@ -645,13 +654,16 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
     ledger, calendar = children["ledger_contract"], children["calendar_contract"]
     genesis = ledger["genesis"]["entry"]["payload"]["definition_sha256"]
     facts = {
-        "V2_1": {"persisted_history": history, "tier_1_daily_decisions": shown[chain]["daily_slots"],
+        "V2_1": {"persisted_history": history, "persisted_records": persisted[chain], "tier_1_daily_decisions": shown[chain]["daily_slots"],
                  "tier_1_daily_slots_excluded": {metric: rows[metric]["tiers"][chain]["excluded_slots"] for metric in daily},
                  "tier_1_stage4_records": len(stage4)},
         "V2_2": {"census": {key: census[key] for key in ("accounted_attempts", "admitted_attempts", "censuses", "key_outcomes",
                                                          "scope_keys")},
-                 "families": sorted(census["families"])},
-        "V2_3": {"chains": {tier: witness[tier]["chains"] for tier in A.TIERS}, "graph_heads": {tier: shown[tier]["heads"] for tier in A.TIERS}},
+                 "families": sorted(census["families"]),
+                 "persisted": {key: persisted[chain][key] for key in ("attempts", "censuses", "native_records", "receipts")}},
+        "V2_3": {"chains": {tier: witness[tier]["chains"] for tier in A.TIERS}, "graph_heads": {tier: shown[tier]["heads"] for tier in A.TIERS},
+                 "persisted": {tier: {key: persisted[tier][key] for key in ("digests_resolved", "entries", "pre_slot_states")}
+                               for tier in A.TIERS}},
         "V2_4": {"stops": {tier: {key: witness[tier]["stops"][key] for key in ("anchors_verified", "openings", "stop_active_members",
                                                                                "stop_active_non_members", "stop_slots")} for tier in A.TIERS},
                  "graph_stop_active_members": {tier: shown[tier]["stop_active_members"] for tier in A.TIERS}},
@@ -670,7 +682,9 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
                 "reruns_agreed": {tier: witness[tier]["stops"]["classifier_reruns_agreed"] for tier in A.TIERS},
                 "reruns_by_class": {tier: witness[tier]["stops"]["classifier_reruns_by_class"] for tier in A.TIERS}},
         "F4d": {"opportunities_bound": {tier: witness[tier]["sizing"]["opportunities_bound"] for tier in A.TIERS},
-                "binding": witness[evaluable]["sizing"]["binding"]},
+                "binding": witness[evaluable]["sizing"]["binding"],
+                "persisted_sizing_inputs": persisted[evaluable]["sizing_opportunities"],
+                "input_digests_resolved_by_rerun": persisted[evaluable]["input_digests_resolved_by_rerun"]},
         "F5": {"baseline_commit": diff["baseline_commit"], "owner_source_changes": diff["owner_source_changes"]},
     }
     decisions = shown[chain]["daily_slots"]
@@ -679,11 +693,17 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
         and history["input_ties"] == 2 * decisions and history["family_ties"] == 4 * history["input_ties"]
         and history["owner_censuses"] == history["input_ties"] and history["shared_ties"] == 7 * history["input_ties"]
         and history["owner_results_typed"] > 0 and history["owner_results_incomplete"] > 0
-        and all(count > 0 for count in facts["V2_1"]["tier_1_daily_slots_excluded"].values()),
+        and all(count > 0 for count in facts["V2_1"]["tier_1_daily_slots_excluded"].values())
+        # Q65: tier 1 ran on its persisted history, under the frozen head, with every decision's inputs persisted
+        and persisted[chain]["source"] == A.PERSISTED_CHAIN_SOURCE
+        and persisted[chain]["authorized_head_sha256"] == contract["tiers"][chain]["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
+        and persisted[chain]["track_inputs"] == history["input_ties"] and persisted[chain]["shared_inputs"] == decisions
+        and persisted[chain]["native_records"] > 0 and persisted[chain]["receipts"] > 0,
         "V2_2": agreed and sorted(census["families"]) == list(C.FAMILIES) and census["censuses"] == len(C.FAMILIES) * decisions
         and census["admitted_attempts"] == census["accounted_attempts"] > 0 and sum(outcomes.values()) == census["scope_keys"]
         == census["keys_rederived"]
-        and all(outcomes.get(name, 0) > 0 for name in (C.OUTCOME_ELIGIBLE_USABLE, C.OUTCOME_ADVERSE, C.OUTCOME_FAILED, C.OUTCOME_UNATTEMPTED)),
+        and all(outcomes.get(name, 0) > 0 for name in (C.OUTCOME_ELIGIBLE_USABLE, C.OUTCOME_ADVERSE, C.OUTCOME_FAILED, C.OUTCOME_UNATTEMPTED))
+        and persisted[chain]["censuses"] == census["censuses"] and persisted[chain]["attempts"] > 0,
         "V2_3": agreed and all(
             witness[tier]["chains"][role]["entries"] == witness[tier]["chains"][role]["links_verified"] == shown[tier]["entry_counts"][role]
             and witness[tier]["chains"][role]["head_sha256"] == shown[tier]["heads"][role] == record["tiers"][tier]["chronology_heads"][role]
@@ -691,7 +711,9 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
             and witness[tier]["chains"][role]["cash_reconciled"] == shown[tier]["entry_counts"][role]
             == witness[tier]["chains"][role]["navs_marked"] + witness[tier]["chains"][role]["absent_bars_carried"]
             for tier in A.TIERS for role in shown[tier]["heads"])
-        and all(witness[evaluable]["chains"][role]["transitions_appended"] > 0 for role in shown[evaluable]["heads"]),
+        and all(witness[evaluable]["chains"][role]["transitions_appended"] > 0 for role in shown[evaluable]["heads"])
+        and all(persisted[tier]["entries"][role] == shown[tier]["entry_counts"][role] for tier in A.TIERS for role in shown[tier]["heads"])
+        and all(persisted[tier]["digests_resolved"] > 0 for tier in A.TIERS),
         "V2_4": agreed and all(
             witness[tier]["stops"]["stop_slots"] == shown[tier]["stop_slots"] == shown[tier]["entry_counts"][A.CONTROL]
             and witness[tier]["stops"]["stop_active_members"] == shown[tier]["stop_active_members"]
@@ -711,13 +733,15 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
         and all(facts["F4c"]["reruns_agreed"][tier] == shown[tier]["classified_stop_slots"] for tier in A.TIERS)
         and facts["F4c"]["reruns_agreed"][evaluable] > 0,
         "F4d": agreed and all(facts["F4d"]["opportunities_bound"][tier] == shown[tier]["sizing_opportunities"] for tier in A.TIERS)
-        and facts["F4d"]["opportunities_bound"][evaluable] > 0,
+        and facts["F4d"]["opportunities_bound"][evaluable] > 0
+        and facts["F4d"]["persisted_sizing_inputs"] == facts["F4d"]["opportunities_bound"][evaluable],
         "F5": diff["owner_source_changes"] == 0,
     }
     shown_by = {
-        "V2_1": ["acceptance_replay_record", GRAPH_CHILD, "acceptance_contract", "metric_replay_closure_matrix"],
-        "V2_2": ["acceptance_replay_record", "capture_contract", "acceptance_contract"],
-        "V2_3": ["acceptance_replay_record", GRAPH_CHILD, "chronology_contract"],
+        "V2_1": ["acceptance_replay_record", GRAPH_CHILD, A.CHAIN_HISTORY, "acceptance_contract", "metric_replay_closure_matrix"],
+        "V2_2": ["acceptance_replay_record", A.CHAIN_HISTORY, "capture_contract", "acceptance_contract"],
+        "V2_3": ["acceptance_replay_record", GRAPH_CHILD, A.CHAIN_HISTORY, A.EVALUABLE_HISTORIES[A.CONTROL],
+                 A.EVALUABLE_HISTORIES[A.CANDIDATE], "chronology_contract"],
         "V2_4": ["acceptance_replay_record", GRAPH_CHILD, "chronology_contract", "metric_layer_contract"],
         "V2_5": ["acceptance_replay_record", "metric_replay_closure_matrix"],
         "V2_6": ["scientific_closure_binding", "semantic_diff_v1_to_r1"],
@@ -727,7 +751,7 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
         "F4a": ["acceptance_replay_record", "metric_replay_closure_matrix"],
         "F4b": ["composition_contract", "metric_layer_contract", "metric_replay_closure_matrix"],
         "F4c": ["acceptance_replay_record", GRAPH_CHILD, "metric_layer_contract"],
-        "F4d": ["acceptance_replay_record", GRAPH_CHILD, "metric_layer_contract"],
+        "F4d": ["acceptance_replay_record", GRAPH_CHILD, A.SIZING_INPUTS, "metric_layer_contract"],
         "F5": ["drift_contract", "scientific_closure_binding", "semantic_diff_v1_to_r1"],
     }
     unmet = sorted(name for name, holds in met.items() if not holds)
@@ -741,6 +765,8 @@ def _obligation_record(children: Mapping[str, Mapping[str, Any]]) -> dict[str, A
 def _children(replayed: A.AcceptanceReplay) -> dict[str, dict[str, Any]]:
     children: dict[str, dict[str, Any]] = {name: _json_child(name, builder()) for name, builder in CONTRACT_CHILDREN}
     children[GRAPH_CHILD] = _json_child(GRAPH_CHILD, replayed.graph)
+    for name, record in replayed.histories.items():
+        children[name] = _json_child(name, record)
     children["acceptance_replay_record"] = _json_child("acceptance_replay_record", replayed.record)
     children["metric_replay_closure_matrix"] = _json_child("metric_replay_closure_matrix", A.metric_replay_closure_matrix(replayed))
     children["scientific_closure_binding"] = _json_child("scientific_closure_binding", _closure_binding())
@@ -783,7 +809,8 @@ def protocol_definition(children: Mapping[str, Mapping[str, Any]]) -> dict[str, 
                 "final_classification": FINAL_CLASSIFICATION,
             },
             "child_sha256": {name: M.digest(children[name]) for name in CHILD_NAMES},
-            "child_enumeration": "the single registry: the thirteen R1 contracts and the six derived children",
+            "child_enumeration": "the single registry: the thirteen R1 contracts and the ten derived children, four of "
+            "them the persisted records",
             "collection_authorized": COLLECTION_AUTHORIZED,
             "collection_entry_requirement": COLLECTION_ENTRY_REQUIREMENT,
             "epic_t": {"modified": False, "re_review_required": False},
@@ -897,10 +924,13 @@ def _report(protocol: Mapping[str, Any], children: Mapping[str, Mapping[str, Any
 def _corpus(replayed: A.AcceptanceReplay) -> Corpus:
     children = _children(replayed)
     protocol = _json_child("protocol_definition", protocol_definition(children))
-    files = {f"{name}.json": _indented(payload) for name, payload in children.items()}
-    files[f"{GRAPH_CHILD}.json"] = replayed.graph_json  # Q60: the exact canonical form its digest is computed over
-    if M.digest(json.loads(files[f"{GRAPH_CHILD}.json"])) != protocol["child_sha256"][GRAPH_CHILD]:
-        raise CorpusRefused("the persisted acceptance graph is not the bound one")
+    files = {f"{name}.json": _indented(payload) for name, payload in children.items() if name not in CANONICAL_CHILDREN}
+    # Q60, Q65: the graph and the persisted records in the exact canonical form their digests are computed over
+    canonical = {GRAPH_CHILD: replayed.graph_json, **dict(replayed.histories_json)}
+    for name in CANONICAL_CHILDREN:
+        files[f"{name}.json"] = canonical[name]
+        if M.digest(json.loads(canonical[name])) != protocol["child_sha256"][name]:
+            raise CorpusRefused(f"the persisted {name} is not the bound one")
     files[PROTOCOL_FILENAME] = _indented(protocol)
     files[REPORT_FILENAME] = _report(protocol, children)
     if tuple(sorted(files)) != EXPECTED_FILES:
@@ -913,7 +943,8 @@ def build_corpus() -> Corpus:
     """Build the acceptance graph, replay it, and build every child and the parent from that replay."""
 
     try:
-        return _corpus(A.replay_acceptance_graph(A.build_acceptance_graph()))
+        built = A.build_acceptance()
+        return _corpus(A.replay_acceptance_graph(built.graph, built.histories))
     except CorpusRefused:
         raise
     except ValueError as exc:  # every R1 refusal is one; a drift refusal is not, and stops the process
@@ -942,9 +973,10 @@ def write_corpus(corpus: Corpus, output_dir: Path) -> str:
     return corpus.corpus_sha256
 
 
-def _check_persisted(persisted: Mapping[str, bytes]) -> dict[str, Any]:
+def _check_persisted(persisted: Mapping[str, bytes]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Before any replay: the parent reproduces its own digest, each persisted child is the one it
-    binds, and the report is the one they give. Returns the persisted acceptance graph."""
+    binds, and the report is the one they give. Returns the persisted acceptance graph and the persisted
+    records (Q65)."""
 
     try:
         protocol = X.strict_json(json.loads(persisted[PROTOCOL_FILENAME].decode("ascii")), "parent")
@@ -965,14 +997,15 @@ def _check_persisted(persisted: Mapping[str, bytes]) -> dict[str, Any]:
         raise CorpusRefused(f"the persisted namespace gives no report: {type(exc).__name__}: {exc}") from exc
     if persisted[REPORT_FILENAME] != report.encode("ascii"):
         raise CorpusRefused(f"the persisted {REPORT_FILENAME} does not reproduce")
-    return children[GRAPH_CHILD]
+    return children[GRAPH_CHILD], {name: children[name] for name in A.HISTORY_CHILDREN}
 
 
 @D.pinned
 def restore_corpus(output_dir: Path) -> Corpus:
     """In a directory holding exactly the expected files: check the persisted parent, its children's
-    binding and the report; replay the persisted acceptance graph itself; regenerate every file from
-    that replay; and compare each persisted file byte for byte."""
+    binding and the report; replay the persisted acceptance graph itself, tier 1 from its persisted
+    history (Q65); regenerate every file from that replay; and compare each persisted file byte for
+    byte."""
 
     target = Path(output_dir)
     try:  # S5B-5: a filesystem error is a typed refusal too
@@ -984,9 +1017,10 @@ def restore_corpus(output_dir: Path) -> Corpus:
         persisted = {entry.name: entry.read_bytes() for entry in entries}
     except OSError as exc:
         raise CorpusRefused(f"the namespace {target} cannot be read: {type(exc).__name__}: {exc}") from exc
-    graph = _check_persisted(persisted)
+    graph, histories = _check_persisted(persisted)
     try:
-        replayed = A.replay_acceptance_graph(graph)
+        # Q65: tier 1 replays from the persisted history itself
+        replayed = A.replay_acceptance_graph(graph, histories)
     except ValueError as exc:  # a decoding error, malformed JSON or the replay's own refusal
         raise CorpusRefused(f"the persisted acceptance graph does not replay: {type(exc).__name__}: {exc}") from exc
     try:

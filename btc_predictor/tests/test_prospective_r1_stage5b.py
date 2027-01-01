@@ -51,7 +51,8 @@ def _values_as_a_launch_verifies_them():
 def built():
     """The graph built and replayed once, and the corpus built from that replay, as ``build_corpus`` does."""
 
-    replayed = A.replay_acceptance_graph(A.build_acceptance_graph())
+    build = A.build_acceptance()
+    replayed = A.replay_acceptance_graph(build.graph, build.histories)
     corpus = P._corpus(replayed)
     children = {name: json.loads(dict(corpus.files)[f"{name}.json"]) for name in P.CHILD_NAMES}
     return replayed, corpus, children
@@ -120,7 +121,7 @@ def _reseal(payload: dict) -> dict:
 def test_the_parent_binds_every_child_from_one_registry(built) -> None:
     _, corpus, children = built
     protocol = corpus.protocol
-    assert sorted(protocol["child_sha256"]) == list(P.CHILD_NAMES) and protocol["material_child_count"] == 19
+    assert sorted(protocol["child_sha256"]) == list(P.CHILD_NAMES) and protocol["material_child_count"] == 23
     for name, payload in children.items():
         assert protocol["child_sha256"][name] == M.digest(payload)
     assert sorted(dict(corpus.files)) == list(P.EXPECTED_FILES)
@@ -209,13 +210,17 @@ def test_the_values_are_stated_only_as_a_verified_launch_verified_them(monkeypat
     assert P._closure_binding()["values_sha256_verified_at_launch"] == dict(sorted(D.VALUES_SHA256.items()))
 
 
-def test_the_graph_is_persisted_whole_in_its_canonical_compact_form(built) -> None:
+def test_the_graph_and_the_persisted_records_are_whole_in_their_canonical_compact_form(built) -> None:
     replayed, corpus, children = built
-    text = dict(corpus.files)["acceptance_graph.json"]
-    assert text == replayed.graph_json == M.canonical_json(children["acceptance_graph"])  # Q60
-    assert "\n" not in text and corpus.protocol["child_sha256"]["acceptance_graph"] == M.digest(json.loads(text))
+    files = dict(corpus.files)
+    canonical = {"acceptance_graph": replayed.graph_json, **dict(replayed.histories_json)}
+    assert P.CANONICAL_CHILDREN == ("acceptance_graph", *A.HISTORY_CHILDREN)
+    for name in P.CANONICAL_CHILDREN:  # Q60, Q65
+        text = files[f"{name}.json"]
+        assert text == canonical[name] == M.canonical_json(children[name]), name
+        assert "\n" not in text and corpus.protocol["child_sha256"][name] == M.digest(json.loads(text)), name
     for filename, other in corpus.files:
-        if filename.endswith(".json") and filename != "acceptance_graph.json":
+        if filename.endswith(".json") and filename[: -len(".json")] not in P.CANONICAL_CHILDREN:
             assert other.endswith("\n") and other == json.dumps(json.loads(other), indent=2, sort_keys=True) + "\n"
 
 
@@ -234,17 +239,27 @@ def test_the_build_is_invariant_to_the_ambient_decimal_context(built, chain_tier
 
 
 def test_the_build_is_invariant_to_the_order_of_the_chain_inputs(chain_tier, monkeypatch) -> None:
-    """S5B-8: the chain path's captured records and attempt groups presented in reverse order
-    construct the same tier and the same witnesses."""
+    """S5B-8: the chain path's captured records and attempt groups captured in reverse order persist as
+    the same canonical history (Q65); and a source holding them in reverse order constructs the same
+    tier and the same witnesses."""
 
     _, _, _, tier_record, witnesses = chain_tier
+    captured = A.chain_captured()
     captures = A._chain_captures
 
     def reversed_captures(plan):
         records, groups = captures(plan)
         return dict(reversed(list(records.items()))), dict(reversed(list(groups.items())))
 
-    monkeypatch.setattr(A, "_chain_captures", reversed_captures)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(A, "_chain_captures", reversed_captures)
+        assert A.chain_captured() == captured
+    plan = A._chain_plan()
+    chain = A._verified_chain(plan, captured["receipts"])
+    attempts = {item[P.DIGEST_FIELD]: item for item in reversed(captured["attempts"])}
+    records = {record["record_sha256"]: record for record in reversed([A.native_from_persisted(f) for f in captured["native_records"]])}
+    source = A._chain_source(plan, chain, attempts, records)
+    monkeypatch.setattr(A, "_tier_source", lambda tier: source)
     _, _, _, again, witnessed = _tier(A.TIER_CHAIN)
     assert X.first_difference(json.loads(M.canonical_json(again)), json.loads(M.canonical_json(tier_record))) is None
     assert json.loads(M.canonical_json(witnessed)) == json.loads(M.canonical_json(witnesses))
@@ -743,7 +758,7 @@ def test_the_restore_refuses_any_file_set_but_the_expected_one(built, tmp_path: 
 
 def test_a_tampered_child_or_parent_refuses_before_any_replay(built, tmp_path: Path, monkeypatch) -> None:
     _, corpus, _ = built
-    monkeypatch.setattr(A, "replay_acceptance_graph", lambda graph: pytest.fail("the replay ran"))
+    monkeypatch.setattr(A, "replay_acceptance_graph", lambda graph, histories: pytest.fail("the replay ran"))
     target = _write(corpus, tmp_path / "child")
     path = target / "capture_contract.json"
     path.write_text(path.read_text().replace("PT1H", "PT2H"))
@@ -757,6 +772,12 @@ def test_a_tampered_child_or_parent_refuses_before_any_replay(built, tmp_path: P
     target = _write(corpus, tmp_path / "report")
     (target / P.REPORT_FILENAME).write_text("# another report\n")
     with pytest.raises(P.CorpusRefused, match="REPORT.md does not reproduce"):
+        P.restore_corpus(target)
+    # Q65: a persisted record changed, its parent binding untouched
+    target = _write(corpus, tmp_path / "history")
+    path = target / f"{A.CHAIN_HISTORY}.json"
+    path.write_text(path.read_text().replace('"authorized_head_sha256":"1', '"authorized_head_sha256":"2', 1))
+    with pytest.raises(P.CorpusRefused, match=f"{A.CHAIN_HISTORY}.json is not the child the parent binds"):
         P.restore_corpus(target)
 
 
@@ -776,13 +797,27 @@ def test_a_resealed_graph_or_child_refuses_at_the_replay_or_the_byte_comparison(
     (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, "acceptance_graph": graph}))
     with pytest.raises(P.CorpusRefused, match="the persisted acceptance graph does not replay"):
         P.restore_corpus(target)
+    # Q65: a persisted history changed and re-sealed, the parent re-bound: tier 1 is built from it, and refuses
+    history = copy.deepcopy(children[A.CHAIN_HISTORY])
+    history["captured"]["authorized_head_sha256"] = "0" * 64
+    history = _reseal(history)
+    protocol = copy.deepcopy(corpus.protocol)
+    protocol["child_sha256"][A.CHAIN_HISTORY] = M.digest(history)
+    protocol = _reseal(protocol)
+    target = _write(corpus, tmp_path / "history")
+    (target / f"{A.CHAIN_HISTORY}.json").write_text(M.canonical_json(history))
+    (target / P.PROTOCOL_FILENAME).write_text(json.dumps(protocol, indent=2, sort_keys=True) + "\n")
+    (target / P.REPORT_FILENAME).write_text(P._report(protocol, {**children, A.CHAIN_HISTORY: history}))
+    with pytest.raises(P.CorpusRefused, match="does not replay: AcceptanceRefused: a persisted chain history names another authorized head"):
+        P.restore_corpus(target)
     # S5B-8: an ordinary child, or the parent alone, changed and re-sealed, with the parent re-bound and the report
     # regenerated: every check before the replay passes, and the files regenerated from the replay refuse them.
     # The graph is the built one, so its replay is the built replay
     replayed, _, _ = built
 
-    def same_replay(graph):
+    def same_replay(graph, histories):
         assert graph == children["acceptance_graph"]
+        assert histories == {name: children[name] for name in A.HISTORY_CHILDREN}
         return replayed
 
     with pytest.MonkeyPatch.context() as patch:

@@ -26,8 +26,15 @@ against an authorized head supplied out of band (R3-1), which no record here has
   through the stop on every venue, and the candidate reference's decision hour arriving after
   its decision.
 - **The graph** holds, per tier, both tracks' chronology records and the metric evidence.
-- **Replay** rebuilds each tier's source from its frozen definition, recomputes both tracks and
-  the metric evidence, and compares every field.
+- **The persisted records** (Q65, Q66) are children beside the graph, in its canonical compact
+  form. Tier 1 persists its captured history (the plan, the receipts, the attempts and the native
+  records, under the frozen authorized head), what that history gives at each daily decision (the
+  censuses, the ETF decision records, the inputs), and both chronologies whole. Tier 2 persists
+  both chronologies whole and the input records of each paired sizing opportunity.
+- **Replay** builds tier 1's source from its persisted history alone, verified against the frozen
+  authorized head (XR1-2), and tier 2's from its closed-form market. It recomputes both tracks, the
+  metric evidence and every persisted record, compares every field, and resolves each digest a
+  tier names inside its persisted records.
 - **The closure matrix** is computed from a replayed graph: per metric, whether its replay ran
   and agreed in both tiers, and its inclusion and exclusion counts. A metric is replayable only
   when its replay agreed and it shows at least one included and one excluded slot.
@@ -596,7 +603,9 @@ def _chain_captures(plan: Mapping[str, Any]) -> tuple[dict[str, dict[str, Any]],
     return records, groups
 
 
-def _chain_receipts(plan: Mapping[str, Any], groups: Mapping[datetime, Sequence[Mapping[str, Any]]]) -> C.VerifiedReceiptChain:
+def _chain_receipts(plan: Mapping[str, Any], groups: Mapping[datetime, Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    """The fixture's hourly receipts from the genesis to the head, each committing its cutoff's attempts."""
+
     head = L.ledger_head([L.genesis_release()[2]])
     receipts, previous, cutoff = [], None, CHAIN_GENESIS
     while cutoff <= CHAIN_HEAD:
@@ -608,20 +617,139 @@ def _chain_receipts(plan: Mapping[str, Any], groups: Mapping[datetime, Sequence[
         cutoff += _HOUR
     if not set(groups) <= {CHAIN_GENESIS + k * _HOUR for k in range(len(receipts))}:
         raise AcceptanceRefused("an attempt group falls outside the tier-1 chain")
-    return C.verify_receipt_chain(receipts, authorized_head_sha256=CHAIN_AUTHORIZED_HEAD_SHA256, epoch_id=L.GENESIS_EPOCH,
+    return receipts
+
+
+def _verified_chain(plan: Mapping[str, Any], receipts: Sequence[Mapping[str, Any]]) -> C.VerifiedReceiptChain:
+    """R3-1 (XR1-2): the receipts verified against the frozen authorized head, never against their own."""
+
+    return C.verify_receipt_chain(list(receipts), authorized_head_sha256=CHAIN_AUTHORIZED_HEAD_SHA256, epoch_id=L.GENESIS_EPOCH,
                                   capture_plan_sha256=plan[DIGEST_FIELD], genesis_cutoff=CHAIN_GENESIS)
 
 
+# ---------------------------------------------------------------------------
+# Tier 1's persisted history (Q65): the captured records, in a lossless persisted form
+# ---------------------------------------------------------------------------
+
+HISTORY_VERSION = "PROSPECTIVE_R1_PERSISTED_HISTORY_V1"
+CAPTURED_FIELDS = ("attempts", "authorized_head_sha256", "native_records", "plan", "receipts")
+_NATIVE_JSON_TYPES = {"str": str, "bool": bool, "int": int}
+
+
 @D.pinned
-def chain_source() -> X.ChainInputSource:
-    """Tier 1's chain-bound source: the plan, the receipts, the fixed stores derived at their origins."""
+def persisted_native(record: Mapping[str, Any]) -> list[list[Any]]:
+    """A native record's lossless persisted form: each field in its record's own order, as
+    ``[name, type, canonical text]``. A string, Boolean or integer stands as itself; a Decimal, a UTC
+    timestamp and a date as their canonical text; ``None`` as null."""
+
+    fields: list[list[Any]] = []
+    for name, value in record.items():
+        kind = type(value)
+        if value is None:
+            fields.append([name, "null", None])
+        elif kind in (str, bool, int):
+            fields.append([name, kind.__name__, value])
+        elif kind is Decimal and value.is_finite():
+            fields.append([name, "decimal", str(value)])
+        elif kind is datetime:
+            try:
+                fields.append([name, "datetime", C._iso(value)])
+            except C.CaptureRefused as exc:
+                raise AcceptanceRefused(f"a native record's {name} is not a UTC timestamp") from exc
+        elif kind is date:
+            fields.append([name, "date", value.isoformat()])
+        else:
+            raise AcceptanceRefused(f"a native record's {name} has no persisted form: {kind.__name__}")
+    return fields
+
+
+@D.pinned
+def native_from_persisted(fields: Any) -> dict[str, Any]:
+    """The native record a persisted form gives. Each field's type and text must be its own canonical
+    form, so the record persists to exactly the form presented."""
+
+    if type(fields) is not list:
+        raise AcceptanceRefused("a persisted native record is a list of fields")
+    record: dict[str, Any] = {}
+    for item in fields:
+        if type(item) is not list or len(item) != 3 or type(item[0]) is not str or item[0] in record:
+            raise AcceptanceRefused("a persisted native field is one named [name, type, text] triple")
+        name, kind, text = item
+        try:
+            if kind == "null" and text is None:
+                value = None
+            elif kind in _NATIVE_JSON_TYPES and type(text) is _NATIVE_JSON_TYPES[kind]:
+                value = text
+            elif kind == "decimal" and type(text) is str:
+                value = Decimal(text)
+            elif kind == "datetime" and type(text) is str:
+                value = C._parse(text)
+            elif kind == "date" and type(text) is str:
+                value = date.fromisoformat(text)
+            else:
+                raise AcceptanceRefused(f"the persisted native field {name} has no type {kind!r} holding {type(text).__name__}")
+        except (ArithmeticError, ValueError) as exc:
+            if isinstance(exc, AcceptanceRefused):
+                raise
+            raise AcceptanceRefused(f"the persisted native field {name} is not a {kind}: {exc}") from exc
+        record[name] = value
+    if persisted_native(record) != fields:
+        raise AcceptanceRefused("a persisted native record is not in its own canonical form")
+    return record
+
+
+_SQL_NATIVE_FAMILIES = (C.FAMILY_BASIS, C.FAMILY_FUNDING, C.FAMILY_GENERIC, C.FAMILY_OPEN_INTEREST, C.FAMILY_PERP_VOLUME)
+
+
+def _owner_rebuild(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The native record its family's owner builds from the record's own row: the OHLCV hour from its
+    bar, an ETF flow from its row, a derivatives or generic-series row from its certified table row."""
+
+    schema = record.get("schema_version")
+    family = C.NATIVE_SCHEMA_FAMILIES.get(schema)
+    try:
+        if schema == C.OHLCV_HOUR_SCHEMA_VERSION:
+            return B.build_ohlcv_hour(B.ohlcv_bar_from_record(record))
+        if schema == C.ETF_FLOW_SCHEMA_VERSION:
+            return E.build_flow_record(EtfFlow(**{name: record[name] for name in EtfFlow.__dataclass_fields__}))
+        if family in _SQL_NATIVE_FAMILIES:
+            return S.build_row_record(family, S.row_from_record(family, record))
+    except (C.CaptureRefused, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise AcceptanceRefused(f"a persisted {schema} record is not its owner's own record: {type(exc).__name__}: {exc}") from exc
+    raise AcceptanceRefused(f"tier 1 captures no native records of the schema {schema!r}")
+
+
+def _captured(plan: Mapping[str, Any], receipts: Sequence[Mapping[str, Any]], attempts: Sequence[Mapping[str, Any]],
+              records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The captured history's canonical form: the receipts in their sequence, the attempts and the
+    native records each in digest order, so the form never depends on the order they were captured in."""
+
+    return json.loads(M.canonical_json({
+        "attempts": [dict(item) for item in sorted(attempts, key=lambda item: item[DIGEST_FIELD])],
+        "authorized_head_sha256": CHAIN_AUTHORIZED_HEAD_SHA256,
+        "native_records": [persisted_native(item) for item in sorted(records, key=lambda item: item["record_sha256"])],
+        "plan": dict(plan),
+        "receipts": [dict(item) for item in receipts],
+    }))
+
+
+@D.pinned
+def chain_captured() -> dict[str, Any]:
+    """Tier 1's captured history as the fixture captures it, in its canonical persisted form: the plan,
+    the hourly receipts, the attempts and the native records."""
 
     plan = _chain_plan()
     records, groups = _chain_captures(plan)
-    chain = _chain_receipts(plan, groups)
-    attempts = {a[DIGEST_FIELD]: a for group in groups.values() for a in group}
-    resolver = _source_integrity.PersistedEvidenceResolver(records=records)
-    kwargs = dict(plan=plan, chain=chain, attempts=attempts, resolver=resolver)
+    attempts = [attempt for group in groups.values() for attempt in group]
+    return _captured(plan, _chain_receipts(plan, groups), attempts, list(records.values()))
+
+
+def _chain_source(plan: Mapping[str, Any], chain: C.VerifiedReceiptChain, attempts: Mapping[str, Mapping[str, Any]],
+                  records: Mapping[str, Mapping[str, Any]]) -> X.ChainInputSource:
+    """Tier 1's chain-bound source over verified history: the fixed stores derived at their origins."""
+
+    resolver = _source_integrity.PersistedEvidenceResolver(records=dict(records))
+    kwargs = dict(plan=dict(plan), chain=chain, attempts=dict(attempts), resolver=resolver)
     starts = [CHAIN_DAY_START - _DAY + k * _DAY for k in range(3)]
     daily = [R.derive_reference_sessions(IDENTITIES, timeframe="1d", session_start=start, **kwargs) for start in starts]
     sessions = {tf: R.fix_reference_sessions(daily if tf == "1d" else [], IDENTITIES, timeframe=tf, **kwargs) for tf in B.SESSION_TIMEFRAMES}
@@ -635,6 +763,72 @@ def chain_source() -> X.ChainInputSource:
                                 roster=roster, calendar=calendar, **kwargs)
     return X.ChainInputSource(IDENTITIES, sessions=sessions, liquidation_days=liquidation, etf=E.etf_inputs(roster=roster, fixed=fixed),
                               calendar=calendar, **kwargs)
+
+
+def _chain_from_history(captured: Any) -> tuple[X.ChainInputSource, dict[str, Any]]:
+    """Tier 1's source built from a persisted history alone (Q65), and that history in its canonical
+    form, rebuilt from what was verified:
+    - the receipts verify against the frozen authorized head, binding the plan, every attempt and,
+      through the attempts, every native record (XR1-2);
+    - the attempts reproduce their digests and are exactly the ones the receipts admit;
+    - the native records are exactly the ones the attempts name, each reproducing its digest and each
+      exactly its family owner's own record, every field of its owner's type, since a digest alone
+      does not tell a Decimal from its text;
+    - the attempts and the native records are each listed once, in digest order."""
+
+    if type(captured) is not dict or sorted(captured) != sorted(CAPTURED_FIELDS):
+        raise AcceptanceRefused(f"a persisted chain history holds exactly {list(CAPTURED_FIELDS)}")
+    if captured["authorized_head_sha256"] != CHAIN_AUTHORIZED_HEAD_SHA256:
+        raise AcceptanceRefused("a persisted chain history names another authorized head")
+    if any(type(captured[name]) is not list for name in ("attempts", "native_records", "receipts")):
+        raise AcceptanceRefused("a persisted chain history's receipts, attempts and native records are lists")
+    try:
+        plan = C.validate_capture_plan(json.loads(json.dumps(captured["plan"])))
+        chain = _verified_chain(plan, captured["receipts"])
+        attempts: dict[str, dict[str, Any]] = {}
+        for item in captured["attempts"]:
+            attempt = C._check_sealed(item, C.ATTEMPT_VERSION, "a persisted attempt")
+            if attempts and attempt[DIGEST_FIELD] <= list(attempts)[-1]:
+                raise AcceptanceRefused("the persisted attempts are not listed once each, in digest order")
+            attempts[attempt[DIGEST_FIELD]] = attempt
+        if sorted(attempts) != sorted(chain.admitted_attempts(CHAIN_HEAD)):
+            raise AcceptanceRefused("the persisted attempts are not exactly the ones the receipts admit")
+    except C.CaptureRefused as exc:
+        raise AcceptanceRefused(f"the persisted chain history does not verify: {exc}") from exc
+    records: dict[str, dict[str, Any]] = {}
+    for fields in captured["native_records"]:
+        record = native_from_persisted(fields)
+        sha = record.get("record_sha256")
+        body = {key: value for key, value in record.items() if key != "record_sha256"}
+        if type(sha) is not str or _source_integrity.digest(body) != sha:
+            raise AcceptanceRefused("a persisted native record does not reproduce its digest")
+        rebuilt = _owner_rebuild(record)
+        if list(rebuilt) != list(record) or any(type(rebuilt[name]) is not type(value) or rebuilt[name] != value
+                                                for name, value in record.items()):
+            raise AcceptanceRefused(f"a persisted {record.get('schema_version')} record is not its owner's own record, "
+                                    "field for field and type for type")
+        if records and sha <= list(records)[-1]:
+            raise AcceptanceRefused("the persisted native records are not listed once each, in digest order")
+        records[sha] = record
+    named = {attempt["native_record_sha256"] for attempt in attempts.values() if attempt["native_record_sha256"] is not None}
+    if set(records) != named:
+        raise AcceptanceRefused("the persisted native records are not exactly the ones the attempts name")
+    canonical = _captured(plan, chain.receipts, list(attempts.values()), list(records.values()))
+    return _chain_source(plan, chain, attempts, records), canonical
+
+
+@D.pinned
+def chain_source_from_history(captured: Any) -> X.ChainInputSource:
+    """Tier 1's chain-bound source, built from a persisted history alone (Q65)."""
+
+    return _chain_from_history(captured)[0]
+
+
+@D.pinned
+def chain_source() -> X.ChainInputSource:
+    """Tier 1's chain-bound source, built from the fixture's history in its persisted form."""
+
+    return chain_source_from_history(chain_captured())
 
 
 # ---------------------------------------------------------------------------
@@ -690,12 +884,257 @@ def _graph(tiers: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
                      "tiers": {tier: dict(tiers[tier]) for tier in TIERS}})
 
 
-@D.pinned
-def build_acceptance_graph() -> dict[str, Any]:
-    """Both tiers, each with both tracks' chronologies and the metric evidence, and tier 1's
-    chain evidence."""
+# ---------------------------------------------------------------------------
+# The persisted records (Q65, Q66): children beside the graph, in its canonical compact form
+# ---------------------------------------------------------------------------
 
-    return _graph({tier: _tier_record(tier, *_run_tier(tier, _tier_source(tier))) for tier in TIERS})
+CHAIN_HISTORY = "acceptance_history_chain_path"
+EVALUABLE_HISTORIES = {CONTROL: "acceptance_history_evaluable_control", CANDIDATE: "acceptance_history_evaluable_candidate"}
+SIZING_INPUTS = "acceptance_history_evaluable_sizing_inputs"
+HISTORY_CHILDREN = tuple(sorted([CHAIN_HISTORY, SIZING_INPUTS, *EVALUABLE_HISTORIES.values()]))
+PERSISTED_CHAIN_SOURCE = "PERSISTED_CHAIN_HISTORY"
+CLOSED_FORM_SOURCE = "CLOSED_FORM_MARKET"
+
+
+def _persisted_chronology(chronology: X.TrackChronology) -> dict[str, Any]:
+    """One track's chronology whole: its record, every entry and each daily decision's pre-slot state."""
+
+    return {"chronology": chronology.as_record(), "entries": list(chronology.entries), "pre_slot_states": chronology.pre_slot_states}
+
+
+def _daily_decisions(chronology: X.TrackChronology) -> list[datetime]:
+    return [datetime.fromisoformat(entry["decision_time"]) for entry in chronology.entries if entry["daily"] is not None]
+
+
+def _served_inputs(source: Any, chronologies: Mapping[str, X.TrackChronology], decisions: Sequence[datetime]) -> dict[str, Any]:
+    """The input records the source served each track at each of these decisions it decided, and the
+    one shared record of each decision."""
+
+    track, shared = [], []
+    for decision in decisions:
+        records = {}
+        for role in (CONTROL, CANDIDATE):
+            entry = next(item for item in chronologies[role].entries if item["decision_time"] == decision.isoformat())
+            if entry["decision"] is None:
+                continue
+            inputs, common = source.daily_inputs(decision, role)
+            track.append({"decision_time": decision, "record": inputs.as_record(), "role": role})
+            records[role] = common.as_record()
+        if len({record[DIGEST_FIELD] for record in records.values()}) > 1:
+            raise AcceptanceRefused(f"the tracks were served different shared inputs at {decision.isoformat()}")
+        if records:
+            shared.append({"decision_time": decision, "record": next(iter(records.values()))})
+    return {"shared": shared, "track": track}
+
+
+def _chain_derived(source: X.ChainInputSource, chronologies: Mapping[str, X.TrackChronology]) -> dict[str, Any]:
+    """What tier 1's captured history gives at its daily decisions: every family's census, the ETF
+    decision records (each decision's own and the fixed ones), any ETF audit census, and the inputs."""
+
+    decisions = _daily_decisions(chronologies[CONTROL])
+    censuses = [{"census": _family_census(source, family, decision).as_record(), "decision_time": decision, "family": family}
+                for decision in decisions for family in C.FAMILIES]
+    etf: dict[str, dict[str, Any]] = {}
+    audits = []
+    for decision in decisions:
+        current = source._stage4_families(decision)["current_etf"]
+        if current is not None:
+            etf.setdefault(current[DIGEST_FIELD], dict(current))
+        if source._etf is None:
+            audits.append({"census": E.audit_etf(decision_time=decision, **source._evidence_kwargs()).as_record(),
+                           "decision_time": decision})
+    if source._etf is not None:
+        for record in source._etf.fixed.records:
+            etf.setdefault(record[DIGEST_FIELD], dict(record))
+    return {"censuses": censuses, "etf_audits": audits, "etf_decisions": [etf[key] for key in sorted(etf)],
+            "inputs": _served_inputs(source, chronologies, decisions)}
+
+
+def _sizing_inputs(source: Any, chronologies: Mapping[str, X.TrackChronology], evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Q66: the input records each paired sizing opportunity binds."""
+
+    decisions = [datetime.fromisoformat(slot["decision_time"]) for slot in evidence["daily_slots"]
+                 if slot["metrics"][_v1.RISK_SIZE_METRIC]["in_denominator"] is True]
+    served = _served_inputs(source, chronologies, decisions)
+    return [{"decision_time": decision,
+             "shared_inputs": next(item["record"] for item in served["shared"] if item["decision_time"] == decision),
+             "track_inputs": {item["role"]: item["record"] for item in served["track"] if item["decision_time"] == decision}}
+            for decision in decisions]
+
+
+def _histories(tier: str, source: Any, chronologies: Mapping[str, X.TrackChronology], evidence: Mapping[str, Any],
+               captured: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The tier's persisted records, each a sealed child in canonical JSON (Q65, Q66)."""
+
+    if tier == TIER_CHAIN:
+        records = {CHAIN_HISTORY: {
+            "captured": dict(captured or {}),
+            "chronologies": {role: _persisted_chronology(chronologies[role]) for role in (CONTROL, CANDIDATE)},
+            "derived": _chain_derived(source, chronologies),
+            "schema_version": HISTORY_VERSION,
+            "tier": tier,
+        }}
+    else:
+        records = {EVALUABLE_HISTORIES[role]: {**_persisted_chronology(chronologies[role]), "role": role, "schema_version": HISTORY_VERSION,
+                                               "tier": tier} for role in (CONTROL, CANDIDATE)}
+        records[SIZING_INPUTS] = {"opportunities": _sizing_inputs(source, chronologies, evidence), "schema_version": HISTORY_VERSION,
+                                  "tier": tier}
+    return {name: json.loads(M.canonical_json(M.sealed(record))) for name, record in records.items()}
+
+
+def _resolution_witness(tier: str, tier_record: Mapping[str, Any], histories: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Q65: every record the tier's graph and persisted entries name by digest resolves inside the
+    persisted children, except tier 2's inputs outside its sizing opportunities, which resolve only by
+    rerunning its closed-form market (Q66)."""
+
+    if tier == TIER_CHAIN:
+        history = histories[CHAIN_HISTORY]
+        chronologies = history["chronologies"]
+        derived = history["derived"]
+        inputs = {item["record"][DIGEST_FIELD] for item in derived["inputs"]["track"] + derived["inputs"]["shared"]}
+        sizing: set[str] = set()
+    else:
+        chronologies = {role: histories[EVALUABLE_HISTORIES[role]] for role in (CONTROL, CANDIDATE)}
+        opportunities = histories[SIZING_INPUTS]["opportunities"]
+        inputs = set()
+        sizing = {record[DIGEST_FIELD] for item in opportunities for record in (item["shared_inputs"], *item["track_inputs"].values())}
+    resolved, by_rerun = 0, 0
+
+    def resolve(digest: str | None, among: set[str], what: str) -> None:
+        nonlocal resolved
+        if digest not in among:
+            raise AcceptanceRefused(f"the {tier} {what} {digest} does not resolve inside the persisted records")
+        resolved += 1
+
+    entries, states = {}, {}
+    for role in (CONTROL, CANDIDATE):
+        held = chronologies[role]
+        digests = [entry[DIGEST_FIELD] for entry in held["entries"]]
+        entries[role] = set(digests)
+        states[role] = {entry["state"][DIGEST_FIELD] for entry in held["entries"]}
+        pre_slots = {record[DIGEST_FIELD] for record in held["pre_slot_states"].values()}
+        resolve(tier_record["chronologies"][role]["head_sha256"], {digests[-1]}, f"{role} chronology head")
+        if held["chronology"] != tier_record["chronologies"][role]:
+            raise AcceptanceRefused(f"the persisted {tier} {role} chronology is not the graph's")
+        for previous, entry in zip([None, *digests], held["entries"]):
+            resolve(entry["previous_entry_sha256"], {previous}, f"{role} entry's predecessor")
+            decision = entry["decision"]
+            if decision is None:
+                continue
+            resolve(decision["pre_slot_state_sha256"], pre_slots, f"{role} pre-slot state")
+            for field in ("track_inputs_sha256", "shared_inputs_sha256"):
+                if decision[field] in inputs or decision[field] in sizing:
+                    resolved += 1
+                elif tier == TIER_EVALUABLE:
+                    by_rerun += 1
+                else:
+                    resolve(decision[field], inputs, f"{role} decision's {field}")
+    evidence = tier_record["metric_evidence"]
+    for slot in evidence["daily_slots"]:
+        for role, key in ((CONTROL, "control_entry_sha256"), (CANDIDATE, "candidate_entry_sha256")):
+            resolve(slot[key], entries[role], f"{role} daily slot's entry")
+            reproduction = slot["trade_action_reproduction"][role]
+            if reproduction is None:
+                continue
+            for view in (reproduction["before"], reproduction["after"]):
+                if view is not None:
+                    resolve(view["state_sha256"], states[role], f"{role} reproduction state")
+            for intent in reproduction["intents"]:
+                if intent["entry_sha256"] is not None:
+                    resolve(intent["entry_sha256"], entries[role], f"{role} intent's resolving entry")
+        if slot["metrics"][_v1.RISK_SIZE_METRIC]["in_denominator"] is True and tier == TIER_EVALUABLE:
+            for role, key in ((CONTROL, "control_entry_sha256"), (CANDIDATE, "candidate_entry_sha256")):
+                decision = next(entry for entry in chronologies[role]["entries"] if entry[DIGEST_FIELD] == slot[key])["decision"]
+                for field in ("track_inputs_sha256", "shared_inputs_sha256"):
+                    resolve(decision[field], sizing, f"sizing opportunity's {role} {field}")
+    out: dict[str, Any] = {"digests_resolved": resolved,
+                           "entries": {role: len(chronologies[role]["entries"]) for role in (CONTROL, CANDIDATE)},
+                           "pre_slot_states": {role: len(chronologies[role]["pre_slot_states"]) for role in (CONTROL, CANDIDATE)}}
+    if tier == TIER_CHAIN:
+        captured = history["captured"]
+        named = {item["census"][DIGEST_FIELD] for item in derived["censuses"]}
+        etf = {record[DIGEST_FIELD] for record in derived["etf_decisions"]}
+        audits = {item["census"][DIGEST_FIELD] for item in derived["etf_audits"]}
+        natives = {dict((field[0], field[2]) for field in record)["record_sha256"] for record in captured["native_records"]}
+        for record in tier_record["chain_evidence"]["stage4_records"]:
+            for selection in record["selections"].values():
+                if selection["census_sha256"] is not None:
+                    resolve(selection["census_sha256"], named, "stage-4 selection's census")
+            if record["current_etf_sha256"] is not None:
+                resolve(record["current_etf_sha256"], etf, "stage-4 record's ETF decision")
+            for sha in record["fixed_etf_sha256s"]:
+                resolve(sha, etf, "stage-4 record's fixed ETF decision")
+            if record["etf_audit_census_sha256"] is not None:
+                resolve(record["etf_audit_census_sha256"], audits, "stage-4 record's ETF audit")
+        for item in derived["censuses"]:
+            for sha in item["census"]["selected_native_sha256s"]:
+                resolve(sha, natives, "census's selected native record")
+        out.update({"attempts": len(captured["attempts"]), "authorized_head_sha256": captured["authorized_head_sha256"],
+                    "censuses": len(derived["censuses"]), "digests_resolved": resolved, "etf_decisions": len(derived["etf_decisions"]),
+                    "native_records": len(captured["native_records"]), "receipts": len(captured["receipts"]),
+                    "shared_inputs": len(derived["inputs"]["shared"]), "source": PERSISTED_CHAIN_SOURCE,
+                    "track_inputs": len(derived["inputs"]["track"])})
+    else:
+        out.update({"digests_resolved": resolved, "input_digests_resolved_by_rerun": by_rerun,
+                    "sizing_opportunities": len(histories[SIZING_INPUTS]["opportunities"]), "source": CLOSED_FORM_SOURCE})
+    return out
+
+
+_BUILD_MINT = object()  # held by build_acceptance alone
+
+
+@dataclass(frozen=True)
+class AcceptanceBuild:
+    """The acceptance graph and its persisted records, each as its canonical JSON. Built only by
+    ``build_acceptance``."""
+
+    graph_json: str
+    histories_json: tuple[tuple[str, str], ...]
+    _mint: InitVar[object] = None
+
+    @D.pinned
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _BUILD_MINT:
+            raise AcceptanceRefused("an acceptance build comes only from build_acceptance")
+
+    @property
+    def graph(self) -> dict[str, Any]:
+        return json.loads(self.graph_json)
+
+    @property
+    def histories(self) -> dict[str, dict[str, Any]]:
+        return {name: json.loads(text) for name, text in self.histories_json}
+
+
+def _tier_run(tier: str, captured: Any) -> tuple[Any, dict[str, X.TrackChronology], dict[str, Any], dict[str, Any],
+                                                 dict[str, dict[str, Any]]]:
+    """One tier from its source: tier 1's built from a persisted history alone (Q65), tier 2's from its
+    closed-form market. Returns the source, both chronologies, the metric evidence, the graph's tier
+    record and the tier's persisted records."""
+
+    if tier == TIER_CHAIN:
+        source, canonical = _chain_from_history(captured)
+    elif tier == TIER_EVALUABLE:
+        source, canonical = EvaluableSource(EvaluableMarket()), None
+    else:
+        raise AcceptanceRefused(f"unknown tier {tier!r}")
+    chronologies, evidence, chain = _run_tier(tier, source)
+    record = _tier_record(tier, chronologies, evidence, chain)
+    return source, chronologies, evidence, record, _histories(tier, source, chronologies, evidence, canonical)
+
+
+@D.pinned
+def build_acceptance() -> AcceptanceBuild:
+    """Both tiers, each with both tracks' chronologies and the metric evidence, tier 1's chain
+    evidence, and the persisted records (Q65, Q66). Tier 1 runs on its history as persisted."""
+
+    tiers, histories = {}, {}
+    for tier in TIERS:
+        _, _, _, tiers[tier], persisted = _tier_run(tier, chain_captured() if tier == TIER_CHAIN else None)
+        histories.update(persisted)
+    return AcceptanceBuild(graph_json=M.canonical_json(_graph(tiers)),
+                           histories_json=tuple((name, M.canonical_json(histories[name])) for name in HISTORY_CHILDREN),
+                           _mint=_BUILD_MINT)
 
 
 # ---------------------------------------------------------------------------
@@ -1384,11 +1823,13 @@ _REPLAY_MINT = object()  # held by replay_acceptance_graph alone
 
 @dataclass(frozen=True)
 class AcceptanceReplay:
-    """A graph whose replay ran and agreed in every field, with the replay's record. Built only by
-    ``replay_acceptance_graph``, so the closure matrix reads verified facts alone (S5A-1)."""
+    """A graph and its persisted records whose replay ran and agreed in every field, with the replay's
+    record. Built only by ``replay_acceptance_graph``, so the closure matrix reads verified facts alone
+    (S5A-1)."""
 
     graph_json: str
     record_json: str
+    histories_json: tuple[tuple[str, str], ...]
     _mint: InitVar[object] = None
 
     @D.pinned
@@ -1404,13 +1845,42 @@ class AcceptanceReplay:
     def record(self) -> dict[str, Any]:
         return json.loads(self.record_json)
 
+    @property
+    def histories(self) -> dict[str, dict[str, Any]]:
+        return {name: json.loads(text) for name, text in self.histories_json}
+
+
+def _offered_histories(presented: Any) -> dict[str, dict[str, Any]]:
+    """The persisted records as presented: exactly the children, each a sealed canonical JSON record."""
+
+    if not isinstance(presented, Mapping) or sorted(presented) != list(HISTORY_CHILDREN):
+        raise AcceptanceRefused(f"the persisted records are exactly the children {list(HISTORY_CHILDREN)}")
+    offered = {}
+    for name in HISTORY_CHILDREN:
+        try:
+            record = X.strict_json(presented[name], name)
+        except X.ChronologyRefused as exc:
+            raise AcceptanceRefused(f"the persisted {name} is not a canonical JSON record: {exc}") from exc
+        if type(record) is not dict or record.get(DIGEST_FIELD) != M.digest({k: v for k, v in record.items() if k != DIGEST_FIELD}):
+            raise AcceptanceRefused(f"the persisted {name} does not reproduce its digest")
+        if record.get("schema_version") != HISTORY_VERSION:
+            raise AcceptanceRefused(f"the persisted {name} is not a {HISTORY_VERSION} record")
+        offered[name] = record
+    captured = offered[CHAIN_HISTORY].get("captured")
+    if not isinstance(captured, dict):
+        raise AcceptanceRefused("the persisted chain history holds its captured records")
+    return offered
+
 
 @D.pinned
-def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
-    """Rebuild each tier's source from its frozen definition, recompute both tracks, the metric
-    evidence and the chain evidence, rebuild the whole graph and compare it with the presented
-    one as presented, every field and JSON type included (S5A-2, S5A-3, S5A-R1-1). Each tier's
-    obligation witnesses are checked on the recomputed tracks and sources and recorded (Q62)."""
+def replay_acceptance_graph(presented: Mapping[str, Any], histories: Mapping[str, Any]) -> AcceptanceReplay:
+    """Rebuild each tier's source, recompute both tracks, the metric evidence and the chain evidence,
+    rebuild the whole graph and every persisted record, and compare each with the one presented, every
+    field and JSON type included (S5A-2, S5A-3, S5A-R1-1). Tier 1's source is built from the presented
+    persisted history alone, its receipts verified against the frozen authorized head (Q65, XR1-2);
+    tier 2's from its closed-form market. Each tier's obligation witnesses are checked on the recomputed
+    tracks and sources and recorded (Q62), with every digest the tier names resolved inside the
+    persisted records (Q65, Q66)."""
 
     try:
         offered = X.strict_json(presented, "acceptance graph")
@@ -1427,16 +1897,23 @@ def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
         raise AcceptanceRefused("the presented acceptance graph holds exactly its contract, schema, tiers and digest")
     if not isinstance(offered.get("tiers"), dict) or sorted(offered["tiers"]) != sorted(TIERS):
         raise AcceptanceRefused(f"the acceptance graph holds exactly the tiers {list(TIERS)}")
-    tiers, replayed = {}, {}
+    persisted = _offered_histories(histories)
+    tiers, replayed, rebuilt = {}, {}, {}
     for tier in TIERS:  # tier 1 first: it is the cheaper to recompute
-        source = _tier_source(tier)
-        chronologies, evidence, chain = _run_tier(tier, source)
-        tiers[tier] = _tier_record(tier, chronologies, evidence, chain)
+        captured = persisted[CHAIN_HISTORY]["captured"] if tier == TIER_CHAIN else None
+        source, chronologies, _, tiers[tier], expected = _tier_run(tier, captured)
         found = X.first_difference(tiers[tier], offered["tiers"][tier])
         if found is not None:
             raise AcceptanceRefused(f"the {tier} record differs from the recomputation at {found}")
+        for name, record in sorted(expected.items()):
+            found = X.first_difference(record, persisted[name])
+            if found is not None:
+                raise AcceptanceRefused(f"the persisted {name} differs from the recomputation at {found}")
+        rebuilt.update(expected)
         replayed[tier] = {"chronology_heads": {role: chronologies[role].head_sha256 for role in (CONTROL, CANDIDATE)},
-                          "metric_evidence_sha256": evidence[DIGEST_FIELD], "replayed_and_agreed": True,
+                          "metric_evidence_sha256": tiers[tier]["metric_evidence"][DIGEST_FIELD], "replayed_and_agreed": True,
+                          # Q65, Q66: what the tier persists, every digest it names resolved inside it
+                          "persisted_history": _resolution_witness(tier, tiers[tier], expected),
                           # Q62: each obligation's relationship, checked on the recomputed tracks and sources
                           "obligation_witnesses": _witnesses(tier, source, chronologies, tiers[tier])}
     expected = _graph(tiers)
@@ -1444,7 +1921,8 @@ def replay_acceptance_graph(presented: Mapping[str, Any]) -> AcceptanceReplay:
     if found is not None:
         raise AcceptanceRefused(f"the presented acceptance graph differs from the recomputation at {found}")
     record = M.sealed({"graph_sha256": expected[DIGEST_FIELD], "schema_version": ACCEPTANCE_VERSION + "_REPLAY", "tiers": replayed})
-    return AcceptanceReplay(graph_json=M.canonical_json(expected), record_json=M.canonical_json(record), _mint=_REPLAY_MINT)
+    return AcceptanceReplay(graph_json=M.canonical_json(expected), record_json=M.canonical_json(record),
+                            histories_json=tuple((name, M.canonical_json(rebuilt[name])) for name in HISTORY_CHILDREN), _mint=_REPLAY_MINT)
 
 
 # Q57: tier 1 shows the chain path's real exclusions; tier 2 each metric's real inclusions and exclusions
@@ -1525,10 +2003,24 @@ def acceptance_contract() -> dict[str, Any]:
             "under an authorized production head",
             "identities": [identity.as_record() for identity in IDENTITIES],
             "metric_layer_contract_sha256": T.metric_layer_contract()[DIGEST_FIELD],
+            "history_schema_version": HISTORY_VERSION,
+            "persisted_children": {
+                CHAIN_HISTORY: "tier 1: the captured history (the plan, the receipts, the attempts and the native records in "
+                "their lossless persisted form, under the frozen authorized head), what it gives at each daily decision (every "
+                "family's census, the ETF decision records, any ETF audit, the inputs served), and both chronologies whole",
+                EVALUABLE_HISTORIES[CONTROL]: "tier 2: the control chronology whole, its entries and pre-slot states",
+                EVALUABLE_HISTORIES[CANDIDATE]: "tier 2: the candidate chronology whole, its entries and pre-slot states",
+                SIZING_INPUTS: "tier 2: the input records each paired sizing opportunity binds",
+            },
             "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily "
             "decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the "
             "chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own "
-            "receipt and plan, as its persisted stage-4 record names them",
+            "receipt and plan, as its persisted stage-4 record names them. That history is persisted in the namespace "
+            "(Q65): the replay builds tier 1's source from the persisted captured records alone, their receipts verified "
+            "against the frozen authorized head, and every record it recomputes must equal its persisted one; tier 2's "
+            "replay must reproduce its persisted chronologies; every digest a tier names resolves inside its persisted "
+            "records, except tier 2's inputs outside its paired sizing opportunities, which resolve by rerunning its "
+            "closed-form market (Q66)",
             "planted_hours": [
                 {"hour": C._iso(hour), "prices": planted if planted == _LATE else list(planted), "provider": provider}
                 for (provider, hour), planted in sorted(PLANTED_HOURS.items(), key=lambda item: (item[0][1], item[0][0]))
