@@ -2326,8 +2326,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     files, 36.3 MB, corpus hash `6ca0c63c...be249fc`; a fresh process
     elsewhere restores it. Full suite 31 at `d82126b`: 10,530 passed, 3
     skipped, 1 xfailed, 0 failed (suite 30 plus the new stage-5a test).
-    **Next:** re-review 2 in the same Codex session. Collection remains
-    NOT AUTHORIZED.
+    Re-review 2 (2027-01-01, `3084a3a`) reproduced the hash and
+    **PASSED WITH NON-BLOCKING FINDINGS**: XR1-R1-1..3 are fixed;
+    XR1-R2-1 (P3, the reference census skips digest-shaped mapping
+    keys; at this hash all 1,728 are scope-key identifiers). The
+    acceptance module is bound by hash, so a fix needs a refreeze and
+    its own exact-hash review. **Next:** the owner's call on XR1-R2-1.
+    Collection remains NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
