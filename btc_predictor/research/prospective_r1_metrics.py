@@ -427,24 +427,27 @@ def _state_view(state: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _resolution(kind: str, source_id: str, decided_at: str, entry: Mapping[str, Any]) -> str | None:
-    """How one later entry of the chronology ends an intent the decision issued, or ``None``: its
-    hand-off recorded stale or expired, an execution expiry, a dropped ADD's follow-up, or the
-    engine's own event ending it, each as the entry records it."""
+def _resolution(kind: str, source_id: str, decided_at: str, entry: Mapping[str, Any]) -> tuple[str, str] | None:
+    """How one later entry of the chronology ends an intent the decision issued, and when, or
+    ``None``: its hand-off recorded stale or expired, an execution expiry, a dropped ADD's follow-up,
+    or the engine's own event ending it, each as the entry records it. The time is the one its owner
+    records, on Q42's clock (XR1-R1-2): the engine's event at its own ``occurred_at``, a bar's close;
+    a follow-up at its own ``resolved_at``; a hand-off or an execution expiry at the slot instant
+    recording it, the slot's decision time."""
 
     handoff = entry["handoff"]
     if handoff is not None and handoff["intent"]["source_id"] == source_id and handoff["outcome"] in RESOLVING_HANDOFFS:
-        return f"HANDOFF_{handoff['outcome']}"
+        return f"HANDOFF_{handoff['outcome']}", entry["decision_time"]
     expiry = entry["execution_expiry"]
     if expiry is not None and expiry["intent"]["source_id"] == source_id:
-        return f"HANDOFF_{expiry['outcome']}"
+        return f"HANDOFF_{expiry['outcome']}", entry["decision_time"]
     followup = entry["followup"]
     if kind == "pending_add" and followup is not None and followup["decision_time"] == decided_at \
             and followup["outcome"] == M.FOLLOWUP_ADD_DROPPED:
-        return M.FOLLOWUP_ADD_DROPPED
+        return M.FOLLOWUP_ADD_DROPPED, followup["resolved_at"]
     for event in entry["events"]:
         if event["source_id"] == source_id and event["status"] in RESOLVING_EVENT_STATUSES:
-            return event["status"]
+            return event["status"], event["occurred_at"]
     return None
 
 
@@ -468,15 +471,15 @@ def _reproduction(entries: Sequence[Mapping[str, Any]], index: int) -> dict[str,
         for kind, source_id in issued:
             found = None
             for later in entries[index + 1:]:
-                outcome = _resolution(kind, source_id, entry["decision_time"], later)
-                if outcome is not None:
-                    found = (outcome, later)
+                ended = _resolution(kind, source_id, entry["decision_time"], later)
+                if ended is not None:
+                    found = (*ended, later)
                     break
-            intents.append({"entry_sha256": None if found is None else found[1][DIGEST_FIELD], "kind": kind,
+            intents.append({"entry_sha256": None if found is None else found[2][DIGEST_FIELD], "kind": kind,
                             "outcome": None if found is None else found[0],
-                            "resolved_at": None if found is None else found[1]["observation_time"], "source_id": source_id})
-            if found is not None and (latest is None or found[1]["observation_time"] > latest["observation_time"]):
-                latest = found[1]
+                            "resolved_at": None if found is None else found[1], "source_id": source_id})
+            if found is not None and (latest is None or found[2]["observation_time"] > latest["observation_time"]):
+                latest = found[2]
         if all(item["outcome"] is not None for item in intents):
             after = _state_view(latest["state"])
     return {
@@ -950,7 +953,9 @@ def metric_layer_contract() -> dict[str, Any]:
                 "executes after its decision, so the state after is the chronology's state once every intent the decision "
                 "issued has ended: its hand-off stale or expired, an execution expiry, a dropped ADD's follow-up, or the "
                 "engine's event filling, applying, refusing, missing, staling or expiring it, matched by the intent's source "
-                "id; a decision issuing none leaves its own state in force, and one not ended by the chronology's end is "
+                "id. Each intent's end is at the time its owner records: the engine's event at its occurred_at, a bar's "
+                "close; a follow-up at its resolved_at; a hand-off or an execution expiry at the slot's decision time. A "
+                "decision issuing none leaves its own state in force, and one not ended by the chronology's end is "
                 "UNRESOLVED_AT_CHRONOLOGY_END",
             },
             "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",

@@ -556,7 +556,7 @@ def test_the_trade_action_evidence_holds_v1s_reproduction_evidence(tier2) -> Non
     entries = {role: list(chronologies[role].entries) for role in (CONTROL, CANDIDATE)}
     by_digest = {role: {entry[M.DIGEST_FIELD]: entry for entry in entries[role]} for role in (CONTROL, CANDIDATE)}
     keys = {CONTROL: "control_entry_sha256", CANDIDATE: "candidate_entry_sha256"}
-    seen = set()
+    seen, resolved = set(), set()
     for slot in evidence["daily_slots"]:
         assert slot["metrics"][v1.TRADE_ACTION_METRIC]["evidence"] is not None
         for role in (CONTROL, CANDIDATE):
@@ -571,7 +571,15 @@ def test_the_trade_action_evidence_holds_v1s_reproduction_evidence(tier2) -> Non
             seen.add(record["resolution"])
             if record["resolution"] == T.REPRODUCTION_NO_INTENT:
                 assert record["after"] == record["before"] and record["intents"] == []
-    assert seen == {T.REPRODUCTION_NO_INTENT, T.REPRODUCTION_RESOLVED}
+            # XR1-R1-2: an intent the engine ends resolves at its event's own time, the bar's close (Q42)
+            for intent in record["intents"]:
+                if intent["outcome"] in T.RESOLVING_EVENT_STATUSES:
+                    ending = by_digest[role][intent["entry_sha256"]]
+                    (event,) = [item for item in ending["events"] if item["source_id"] == intent["source_id"]
+                                and item["status"] == intent["outcome"]]
+                    assert intent["resolved_at"] == event["occurred_at"] == _iso(datetime.fromisoformat(ending["observation_time"]) + HOUR)
+                    resolved.add((role, intent["source_id"]))
+    assert seen == {T.REPRODUCTION_NO_INTENT, T.REPRODUCTION_RESOLVED} and resolved
     # the entry: decided in WATCH, filled at the first full bar after its hand-off, OPEN_INITIAL after
     slot = next(item for item in evidence["daily_slots"] if item["decision_time"] == _iso(ENTRY_DAY))
     record = slot["trade_action_reproduction"][CONTROL]
@@ -579,8 +587,10 @@ def test_the_trade_action_evidence_holds_v1s_reproduction_evidence(tier2) -> Non
     assert (record["lifecycle_state_before"], record["lifecycle_state_after"]) == ("WATCH", "OPEN_INITIAL")
     (intent,) = record["intents"]
     assert (intent["kind"], intent["outcome"]) == ("intent", "EXECUTED")
-    assert intent["resolved_at"] == _iso(ENTRY_DAY - v1.DECISION_DELAY + HOUR)
     filled = by_digest[CONTROL][intent["entry_sha256"]]
+    # handed over at the next slot, filled on the first full bar after it, at that bar's close (Q42)
+    assert filled["observation_time"] == _iso(ENTRY_DAY - v1.DECISION_DELAY + HOUR)
+    assert intent["resolved_at"] == _iso(ENTRY_DAY - v1.DECISION_DELAY + 2 * HOUR)
     assert record["after"]["state_sha256"] == filled["state"][M.DIGEST_FIELD] and record["after"]["tranches"]
     assert record["after"]["nav"] == filled["state"]["nav"] and record["after"]["active_stop"] == filled["state"]["stop_price"]
     index = next(i for i, entry in enumerate(entries[CONTROL]) if entry["decision_time"] == _iso(ENTRY_DAY))
@@ -590,6 +600,7 @@ def test_the_trade_action_evidence_holds_v1s_reproduction_evidence(tier2) -> Non
     stale[index + 1]["handoff"]["outcome"] = X.HANDOFF_STALE
     ended = T._reproduction(stale, index)
     assert ended["intents"][0]["outcome"] == "HANDOFF_STALE" and ended["after"]["state_sha256"] == stale[index + 1]["state"][M.DIGEST_FIELD]
+    assert ended["intents"][0]["resolved_at"] == stale[index + 1]["decision_time"]  # the slot recording the hand-off
     # an intent the chronology never ends is unresolved, with no state after
     cut = T._reproduction(entries[CONTROL][: entries[CONTROL].index(filled)], index)
     assert cut["resolution"] == T.REPRODUCTION_UNRESOLVED and cut["after"] is None and cut["lifecycle_state_after"] is None
@@ -597,9 +608,11 @@ def test_the_trade_action_evidence_holds_v1s_reproduction_evidence(tier2) -> Non
     pending = copy.deepcopy(entries[CONTROL])
     pending[index]["decision"]["intent"] = None
     pending[index]["decision"]["pending_add"] = {"source_id": "pending-add"}
-    pending[index + 2]["followup"] = {"decision_time": pending[index]["decision_time"], "outcome": M.FOLLOWUP_ADD_DROPPED}
+    pending[index + 2]["followup"] = {"decision_time": pending[index]["decision_time"], "outcome": M.FOLLOWUP_ADD_DROPPED,
+                                      "resolved_at": pending[index + 2]["decision_time"]}
     dropped = T._reproduction(pending, index)
-    assert [(item["kind"], item["outcome"]) for item in dropped["intents"]] == [("pending_add", M.FOLLOWUP_ADD_DROPPED)]
+    assert [(item["kind"], item["outcome"], item["resolved_at"]) for item in dropped["intents"]] == [
+        ("pending_add", M.FOLLOWUP_ADD_DROPPED, pending[index + 2]["decision_time"])]
     assert v1.TRADE_ACTION_METRIC in T.metric_layer_contract()["evidence_beside"]
 
 
