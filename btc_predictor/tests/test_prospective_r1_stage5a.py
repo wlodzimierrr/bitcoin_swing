@@ -13,6 +13,7 @@ import pytest
 from btc_predictor.research import prospective_integration_corpus as v1
 from btc_predictor.research import prospective_r1_acceptance as A
 from btc_predictor.research import prospective_r1_bars as B
+from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_metrics as T
@@ -123,6 +124,23 @@ def test_tier_one_runs_every_family_through_the_receipts(tier1) -> None:
     assert chronologies[CONTROL].entries[-1]["decision"]["shared_inputs_sha256"] == shared.sha256
     late = next(e for e in chronologies[CONTROL].entries if e["observation_time"] == _iso(A.CHAIN_LATE_HOUR))
     assert late["bar"] == X.SLOT_BAR_ABSENT  # the late hour is absent at its own origin
+
+
+def test_the_chain_is_admitted_against_the_frozen_authorized_head() -> None:
+    """R3-1 (XR1-2): tier 1's receipts verify against the frozen head the acceptance contract binds,
+    never against their own computed head, so a consistently rehashed substitute prefix refuses."""
+
+    plan = A._chain_plan()
+    _, groups = A._chain_captures(plan)
+    chain = A._chain_receipts(plan, groups)
+    assert chain.head_sha256 == A.CHAIN_AUTHORIZED_HEAD_SHA256
+    assert A.acceptance_contract()["tiers"][A.TIER_CHAIN]["authorized_head_sha256"] == A.CHAIN_AUTHORIZED_HEAD_SHA256
+    # the substitute: one committed attempt dropped, every receipt from its cutoff on rebuilt consistently
+    first = min(cutoff for cutoff, group in groups.items() if group)
+    substitute = {cutoff: list(group) for cutoff, group in groups.items()}
+    substitute[first] = substitute[first][1:]
+    with pytest.raises(C.CaptureRefused, match="does not end at the authorized head"):
+        A._chain_receipts(plan, substitute)
 
 
 def test_tier_two_shows_each_stop_class_at_its_planted_hour(tier2) -> None:

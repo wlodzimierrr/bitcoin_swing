@@ -476,6 +476,11 @@ _PUBLICATION = {"kind": C.SCHEDULE_PUBLICATION_DAY}
 _CITATION = {"document_title": "Synthetic prospectus", "publisher": "Synthetic issuer", "retrieved_at": "2026-12-30T00:00:00Z",
              "retrieved_sha256": "0" * 64, "url": "https://example.invalid/synthetic"}
 CHAIN_FUNDS = (("AAA", "2024-01-11", None), ("BBB", "2024-01-11", "2026-03-20"), ("CCC", "2026-03-25", None))
+# R3-1 (XR1-2): the acceptance fixture's authorized receipt-chain head, a frozen constant supplied out of
+# band, as a production head comes from POSTP1-004's attested store. The chain the fixture builds is
+# verified against it, never against its own computed head, so a consistently rehashed substitute
+# prefix refuses
+CHAIN_AUTHORIZED_HEAD_SHA256 = "1cf3aba711b2048f1f39f9e5d7be6f60fcea95022b44cec36c39d44528c3bdd5"
 
 
 def _chain_plan() -> dict[str, Any]:
@@ -603,7 +608,7 @@ def _chain_receipts(plan: Mapping[str, Any], groups: Mapping[datetime, Sequence[
         cutoff += _HOUR
     if not set(groups) <= {CHAIN_GENESIS + k * _HOUR for k in range(len(receipts))}:
         raise AcceptanceRefused("an attempt group falls outside the tier-1 chain")
-    return C.verify_receipt_chain(receipts, authorized_head_sha256=previous, epoch_id=L.GENESIS_EPOCH,
+    return C.verify_receipt_chain(receipts, authorized_head_sha256=CHAIN_AUTHORIZED_HEAD_SHA256, epoch_id=L.GENESIS_EPOCH,
                                   capture_plan_sha256=plan[DIGEST_FIELD], genesis_cutoff=CHAIN_GENESIS)
 
 
@@ -1542,7 +1547,8 @@ def acceptance_contract() -> dict[str, Any]:
                                                 for name, members, explanation in OWNER_GROUPS}},
             "witness_schema_version": WITNESS_VERSION,
             "tiers": {
-                TIER_CHAIN: {"genesis_cutoff": C._iso(CHAIN_GENESIS), "last_decision": C._iso(CHAIN_HEAD),
+                TIER_CHAIN: {"authorized_head_sha256": CHAIN_AUTHORIZED_HEAD_SHA256,
+                             "genesis_cutoff": C._iso(CHAIN_GENESIS), "last_decision": C._iso(CHAIN_HEAD),
                              "late_hour": C._iso(CHAIN_LATE_HOUR), "plan_sha256": _chain_plan()[DIGEST_FIELD],
                              "source": "prospective_r1_chronology.ChainInputSource"},
                 TIER_EVALUABLE: {"genesis_cutoff": C._iso(EVALUABLE_GENESIS), "history_start": C._iso(EVALUABLE_HISTORY_START),
