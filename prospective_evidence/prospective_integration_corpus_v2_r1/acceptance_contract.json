@@ -55,14 +55,14 @@
       }
     }
   ],
-  "metric_layer_contract_sha256": "6167ac489b4c9098bbf476df27f2a3e97e312ae38ea1ea264ca99714801cebbc",
+  "metric_layer_contract_sha256": "624fa8d44c8d5e756eb425610eb66633aa5eb445195b42bbeb89b8deb44874e3",
   "persisted_children": {
-    "acceptance_history_chain_path": "tier 1: the captured history (the plan, the receipts, the attempts and the native records in their lossless persisted form, under the frozen authorized head), what it gives at each daily decision (every family's census, the ETF decision records, any ETF audit, the inputs served), and both chronologies whole",
-    "acceptance_history_evaluable_candidate": "tier 2: the candidate chronology whole, its entries and pre-slot states",
-    "acceptance_history_evaluable_control": "tier 2: the control chronology whole, its entries and pre-slot states",
+    "acceptance_history_chain_path": "tier 1: the captured history (the plan, the receipts, the attempts and the native records in their lossless persisted form, under the frozen authorized head, and the synthetic ETF roster, its owner's own record), what it gives at each daily decision (every family's census, the ETF decision records, any ETF audit, the fixed liquidation days, the inputs served), and both chronologies whole, with the frozen flat state before their genesis",
+    "acceptance_history_evaluable_candidate": "tier 2: the candidate chronology whole, its entries, its pre-slot states and the frozen flat state before its genesis",
+    "acceptance_history_evaluable_control": "tier 2: the control chronology whole, its entries, its pre-slot states and the frozen flat state before its genesis",
     "acceptance_history_evaluable_sizing_inputs": "tier 2: the input records each paired sizing opportunity binds"
   },
-  "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own receipt and plan, as its persisted stage-4 record names them. That history is persisted in the namespace (Q65): the replay builds tier 1's source from the persisted captured records alone, their receipts verified against the frozen authorized head, and every record it recomputes must equal its persisted one; tier 2's replay must reproduce its persisted chronologies; every digest a tier names resolves inside its persisted records, except tier 2's inputs outside its paired sizing opportunities, which resolve by rerunning its closed-form market (Q66)",
+  "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own receipt and plan, as its persisted stage-4 record names them. That history is persisted in the namespace (Q65): the replay builds tier 1's source from the persisted captured records alone, their receipts verified against the frozen authorized head and its ETF roster read from them, and every record it recomputes must equal its persisted one; tier 2's replay must reproduce its persisted chronologies; every digest a tier names resolves inside its persisted records: each field holding a digest is classified, a record held inside them, a bound child or owner value its owner's, an identifier naming no record, and an unclassified field refuses; except tier 2's inputs outside its paired sizing opportunities, which resolve by rerunning its closed-form market (Q66)",
   "planted_hours": [
     {
       "hour": "2025-05-07T15:00:00Z",
@@ -125,7 +125,7 @@
       "provider": "coinbase"
     }
   ],
-  "record_sha256": "3cbe1751774a7cfa2df5e426b832082aabc881dffe70afd95c1284bfb52565cf",
+  "record_sha256": "0d3e0165d06b5ad6b26572f6e61517a717b3a3b7f40bbf38b1d2ccaf2ce4186f",
   "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_GRAPH_V1",
   "tiers": {
     "TIER_1_CHAIN_PATH": {

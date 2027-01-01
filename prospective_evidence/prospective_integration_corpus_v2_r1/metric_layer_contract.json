@@ -34,7 +34,7 @@
   },
   "evidence_beside": {
     "regime_classification_disagreement_rate": "each track's raw and smoothed regime scores, beside the compared categorical label and never compared (V1's regime contract)",
-    "trade_action_disagreement_rate": "V1's reproduction evidence, per track at each daily decision, beside the compared envelope and never compared: the lifecycle state before (the decision's own state), the envelope's lifecycle events, the lifecycle state after, and each state's tranches, active stop and NAV. Under Q42 a decided intent executes after its decision, so the state after is the chronology's state once every intent the decision issued has ended: its hand-off stale or expired, an execution expiry, a dropped ADD's follow-up, or the engine's event filling, applying, refusing, missing, staling or expiring it, matched by the intent's source id; a decision issuing none leaves its own state in force, and one not ended by the chronology's end is UNRESOLVED_AT_CHRONOLOGY_END"
+    "trade_action_disagreement_rate": "V1's reproduction evidence, per track at each daily decision, beside the compared envelope and never compared: the lifecycle state before (the decision's own state), the envelope's lifecycle events, the lifecycle state after, and each state's tranches, active stop and NAV. Under Q42 a decided intent executes after its decision, so the state after is the chronology's state once every intent the decision issued has ended: its hand-off stale or expired, an execution expiry, a dropped ADD's follow-up, or the engine's event filling, applying, refusing, missing, staling or expiring it, matched by the intent's source id. Each intent's end is at the time its owner records: the engine's event at its occurred_at, a bar's close; a follow-up at its resolved_at; a hand-off or an execution expiry at the slot's decision time. A decision issuing none leaves its own state in force, and one not ended by the chronology's end is UNRESOLVED_AT_CHRONOLOGY_END"
   },
   "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
   "reason_states": {
@@ -78,7 +78,7 @@
     "state": "exactly one of V1's observation states; EVALUATED exactly when no reason applies",
     "universe_path": "V1's universe chain from ALL_SCHEDULED_DECISION_TIMES, to the metric's universe or the first universe whose predicate the slot fails"
   },
-  "record_sha256": "6167ac489b4c9098bbf476df27f2a3e97e312ae38ea1ea264ca99714801cebbc",
+  "record_sha256": "624fa8d44c8d5e756eb425610eb66633aa5eb445195b42bbeb89b8deb44874e3",
   "replay": "recompute from the recomputed chronologies and the stop source, then compare the presented record as presented, JSON values of their exact types only",
   "schema_version": "PROSPECTIVE_METRIC_LAYER_V1",
   "setup_order": [

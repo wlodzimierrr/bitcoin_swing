@@ -71,12 +71,21 @@
             "CONTROL_REFERENCE": 49
           },
           "etf_decisions": 3,
+          "liquidation_days": 3,
           "native_records": 219,
           "pre_slot_states": {
             "CANDIDATE_REFERENCE": 3,
             "CONTROL_REFERENCE": 3
           },
           "receipts": 49,
+          "references": {
+            "bound": 74,
+            "child": 1,
+            "identifier": 1098,
+            "record": 1974,
+            "rerun": 0
+          },
+          "roster_sha256": "2f5701af014cb3222074b9507770a57f87f70f6ccad0c4c96d633a5d162275ae",
           "shared_inputs": 3,
           "source": "PERSISTED_CHAIN_HISTORY",
           "track_inputs": 6
@@ -239,6 +248,13 @@
             "pre_slot_states": {
               "CANDIDATE_REFERENCE": 3,
               "CONTROL_REFERENCE": 3
+            },
+            "references": {
+              "bound": 74,
+              "child": 1,
+              "identifier": 1098,
+              "record": 1974,
+              "rerun": 0
             }
           },
           "TIER_2_EVALUABLE_RUN": {
@@ -250,6 +266,13 @@
             "pre_slot_states": {
               "CANDIDATE_REFERENCE": 61,
               "CONTROL_REFERENCE": 62
+            },
+            "references": {
+              "bound": 531,
+              "child": 1,
+              "identifier": 5787,
+              "record": 8160,
+              "rerun": 242
             }
           }
         }
@@ -319,7 +342,7 @@
     },
     {
       "fact": {
-        "replay_sha256": "3b367ae8026fc3a01bc6bb558d0d7b9f0086a64174d2a81e96343f14c9fc3fbd",
+        "replay_sha256": "8aa9754df51b9d86b8eed2ed927935ec22bfd428380099baec6941e83ac6fa7c",
         "replayable_ratio": "8/8"
       },
       "obligation": "V2_5",
@@ -500,7 +523,7 @@
     },
     {
       "fact": {
-        "graph_sha256": "5a9b49120d49520525afe194274b848e10023be1361736ae5c6e906c83ac85cb",
+        "graph_sha256": "3e076ff1cc503b698450fe9a575eafda4b5835db33c58acf134178bf3f345bde",
         "replayable_count": 8
       },
       "obligation": "F4a",
@@ -594,7 +617,7 @@
       "statement": "drift is measured on the owners themselves"
     }
   ],
-  "record_sha256": "998b2f2499969bd1643aa216718923b3e67b5fd4c2e5358172760c2d034c10fc",
+  "record_sha256": "51600a9ea25eac45989a6322a662a1c113075beeca39effe9f3dcd55e160bfe1",
   "rule": "each obligation's facts are the witnesses the replay checked on the recomputed tracks and sources (Q62), and its check ties them to what the persisted graph itself shows; the build refuses when any obligation is not shown",
   "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_OBLIGATIONS_V1"
 }

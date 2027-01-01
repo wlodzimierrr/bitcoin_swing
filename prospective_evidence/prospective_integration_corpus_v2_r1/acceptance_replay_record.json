@@ -1,6 +1,6 @@
 {
-  "graph_sha256": "5a9b49120d49520525afe194274b848e10023be1361736ae5c6e906c83ac85cb",
-  "record_sha256": "3b367ae8026fc3a01bc6bb558d0d7b9f0086a64174d2a81e96343f14c9fc3fbd",
+  "graph_sha256": "3e076ff1cc503b698450fe9a575eafda4b5835db33c58acf134178bf3f345bde",
+  "record_sha256": "8aa9754df51b9d86b8eed2ed927935ec22bfd428380099baec6941e83ac6fa7c",
   "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_GRAPH_V1_REPLAY",
   "tiers": {
     "TIER_1_CHAIN_PATH": {
@@ -8,7 +8,7 @@
         "CANDIDATE_REFERENCE": "a828a7158460c913df85b19ef7f09b943fd149a04da57f80721fa193392fd7e5",
         "CONTROL_REFERENCE": "1bb3ee64aa9cba7fff3985146e845e08682040f5d2d1c810b5c9cfc8abbfe92a"
       },
-      "metric_evidence_sha256": "394d881579c5a1739f8712656f215a7ce2a0d2e20ff0588a5ea97750a8994839",
+      "metric_evidence_sha256": "8a58a4b0dfa79233d6de0e72eca6146466bc81503987cfb70fdd1f65bb1e8c62",
       "obligation_witnesses": {
         "census": {
           "accounted_attempts": 493,
@@ -254,12 +254,21 @@
           "CONTROL_REFERENCE": 49
         },
         "etf_decisions": 3,
+        "liquidation_days": 3,
         "native_records": 219,
         "pre_slot_states": {
           "CANDIDATE_REFERENCE": 3,
           "CONTROL_REFERENCE": 3
         },
         "receipts": 49,
+        "references": {
+          "bound": 74,
+          "child": 1,
+          "identifier": 1098,
+          "record": 1974,
+          "rerun": 0
+        },
+        "roster_sha256": "2f5701af014cb3222074b9507770a57f87f70f6ccad0c4c96d633a5d162275ae",
         "shared_inputs": 3,
         "source": "PERSISTED_CHAIN_HISTORY",
         "track_inputs": 6
@@ -271,7 +280,7 @@
         "CANDIDATE_REFERENCE": "139300de8bf4d07b33af358f3b443dc53747d9e6f0df08e4b359de1c5b94760c",
         "CONTROL_REFERENCE": "f6f58f906105a6e4066676440fe1b692b02abe17cb9a0c2c0882a21e3ec30ce9"
       },
-      "metric_evidence_sha256": "1540efb8a357ba951babf388e94549a1e6d969b13103ad347a27d8003d718509",
+      "metric_evidence_sha256": "f34e6c3aa01e85d7aceb22ac5e1148169005435ce256975a7108704e9e0ba145",
       "obligation_witnesses": {
         "chains": {
           "CANDIDATE_REFERENCE": {
@@ -369,6 +378,13 @@
         "pre_slot_states": {
           "CANDIDATE_REFERENCE": 61,
           "CONTROL_REFERENCE": 62
+        },
+        "references": {
+          "bound": 531,
+          "child": 1,
+          "identifier": 5787,
+          "record": 8160,
+          "rerun": 242
         },
         "sizing_opportunities": 1,
         "source": "CLOSED_FORM_MARKET"
