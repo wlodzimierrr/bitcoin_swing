@@ -32,6 +32,7 @@
   },
   "closure_rule": "the matrix reads only a graph whose replay ran and agreed in every field; a metric is replayable only when tier 1 shows at least one excluded slot and tier 2 at least one included and one excluded slot; it refuses below 8/8",
   "evidence_class": "SYNTHETIC_ACCEPTANCE_ONLY: closed-form records under synthetic identities, never admitted under an authorized production head",
+  "history_schema_version": "PROSPECTIVE_R1_PERSISTED_HISTORY_V1",
   "identities": [
     {
       "builder": "SYNTHETIC_SINGLE_PROVIDER_PASS_THROUGH_V1",
@@ -54,8 +55,14 @@
       }
     }
   ],
-  "metric_layer_contract_sha256": "24f48ca8889f57f8d4a69f8e65437a5aa641d781d4ce1485e89bd5500ecfc104",
-  "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own receipt and plan, as its persisted stage-4 record names them",
+  "metric_layer_contract_sha256": "6167ac489b4c9098bbf476df27f2a3e97e312ae38ea1ea264ca99714801cebbc",
+  "persisted_children": {
+    "acceptance_history_chain_path": "tier 1: the captured history (the plan, the receipts, the attempts and the native records in their lossless persisted form, under the frozen authorized head), what it gives at each daily decision (every family's census, the ETF decision records, any ETF audit, the inputs served), and both chronologies whole",
+    "acceptance_history_evaluable_candidate": "tier 2: the candidate chronology whole, its entries and pre-slot states",
+    "acceptance_history_evaluable_control": "tier 2: the control chronology whole, its entries and pre-slot states",
+    "acceptance_history_evaluable_sizing_inputs": "tier 2: the input records each paired sizing opportunity binds"
+  },
+  "persisted_history_rule": "tier 1's chain-served records are the exact persisted history (Q63): at each daily decision each track's owner results are typed results, never Booleans, computed on exactly the inputs the chain source serves, whose shared rows are the stage-4 selections and whose censuses bind the decision's own receipt and plan, as its persisted stage-4 record names them. That history is persisted in the namespace (Q65): the replay builds tier 1's source from the persisted captured records alone, their receipts verified against the frozen authorized head, and every record it recomputes must equal its persisted one; tier 2's replay must reproduce its persisted chronologies; every digest a tier names resolves inside its persisted records, except tier 2's inputs outside its paired sizing opportunities, which resolve by rerunning its closed-form market (Q66)",
   "planted_hours": [
     {
       "hour": "2025-05-07T15:00:00Z",
@@ -118,10 +125,11 @@
       "provider": "coinbase"
     }
   ],
-  "record_sha256": "b79fa83b916d4c0ed9881da80d9ce919412346a4bd949403da55390b10494cda",
+  "record_sha256": "3cbe1751774a7cfa2df5e426b832082aabc881dffe70afd95c1284bfb52565cf",
   "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_GRAPH_V1",
   "tiers": {
     "TIER_1_CHAIN_PATH": {
+      "authorized_head_sha256": "1cf3aba711b2048f1f39f9e5d7be6f60fcea95022b44cec36c39d44528c3bdd5",
       "genesis_cutoff": "2026-04-07T00:05:00Z",
       "last_decision": "2026-04-09T00:05:00Z",
       "late_hour": "2026-04-08T06:00:00Z",

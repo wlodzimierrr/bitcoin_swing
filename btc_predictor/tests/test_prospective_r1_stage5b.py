@@ -929,8 +929,8 @@ def test_the_etf_lookback_moved_refuses_the_launched_build(tmp_path: Path) -> No
     assert code == 2 and out["refused"] == D.UNLISTED_DIFFERENCE and "btc_predictor/features/flow.py" in out["detail"]
 
 
-# the corpus hash the launched freeze recorded at 6fb4ba5, on 2026-12-31
-FROZEN_CORPUS_SHA256 = "2b2d0a222f67977057f5eb5c94ceebb77e11730c87297bc37ef1d1110650c7b9"
+# the corpus hash the launched freeze recorded at 493accf, on 2027-01-01
+FROZEN_CORPUS_SHA256 = "1d96c72b075e3dd2d5a202a4c4c10cf42131c73c10043cab00e9971a915ecc19"
 
 
 def test_the_persisted_namespace_restores_to_the_frozen_corpus(built, tmp_path: Path) -> None:

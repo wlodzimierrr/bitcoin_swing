@@ -121,23 +121,23 @@
   },
   "drift_table_sha256": "48c413e85da83e2a1a5845f4d77b0f75c88e527a842e4e374fd4b19e91cc4090",
   "r1_files": {
-    "btc_predictor/research/prospective_integration_corpus_v2_r1.py": "5acfbe61bcb1d768ceca27f550ddf2e181382fbc284da23061882d00d667978e",
-    "btc_predictor/research/prospective_r1_acceptance.py": "2a9d60adf7a1b2c1337a55b2ad402b44f8a6a7370b2832739a6f39bbbf770382",
+    "btc_predictor/research/prospective_integration_corpus_v2_r1.py": "806ef2dde32139289d50ebec22d3249b55356aea12b0af856a4473f16e7d5424",
+    "btc_predictor/research/prospective_r1_acceptance.py": "1356c119a5b593e05aa3b1884992d2cf1da098785f644a71de9dcb3d31a4217e",
     "btc_predictor/research/prospective_r1_bars.py": "8ba9c9311f3142e78c9feca1fb411ac2f2b3a560e8c40fb61dbbe53988723113",
     "btc_predictor/research/prospective_r1_calendar.py": "93b5c0827430bfd7b2f090d21a817fdc18ddcffc2c757df2f489f8c5a3b86390",
     "btc_predictor/research/prospective_r1_capture.py": "6d8c5df05d96f268eabbcd24669eaddbbfd08f67293658fdae63dea00ad857f9",
     "btc_predictor/research/prospective_r1_chronology.py": "67dfedd9af76a407415bd7101bea3e2a7517f102ecc0ea80b4e5fc8421bfdbad",
     "btc_predictor/research/prospective_r1_composition.py": "eb8a34a073476f6f8e6aad91d14f4eb6f34693d716b61d2c703ecb2b922b85ec",
-    "btc_predictor/research/prospective_r1_drift.py": "6eadd241e3d1f695e9ed0b2f43ac631eafbbae7c0190036c864b3fe97d8e5449",
+    "btc_predictor/research/prospective_r1_drift.py": "4510cd85bca1e7109808b319becb463e1fcaf1a5d5455d6fff8d0ab46583ca8e",
     "btc_predictor/research/prospective_r1_etf.py": "7c4b7be00d1d2263dea4015bd5c761fc99adea9a75bdc91e278f599ba72d2de8",
     "btc_predictor/research/prospective_r1_launch.py": "1684f74bdd4c3aba118b2f7e7c87b41988b4640511c041cdda1a89faa666dd57",
     "btc_predictor/research/prospective_r1_ledger.py": "2bb16281e3c7797fcf2da9b2244ff402e310c60a7d926042905ce227e1e62688",
     "btc_predictor/research/prospective_r1_liquidation.py": "01f7dfb624c2fc4b77c517befe62e63cf71332b3ae3246c42d5cf97e2bc4b45f",
-    "btc_predictor/research/prospective_r1_metrics.py": "78d2b193885a80a03437406dbc5f9f72a730f6fa0f062cb21dd90935115e6c07",
+    "btc_predictor/research/prospective_r1_metrics.py": "ae2526fbeb3b95eb85eed50d5e3f248b8754e406932f9bbe46fa7f1c53657f70",
     "btc_predictor/research/prospective_r1_reference.py": "54a48f21e2f9052f9b639fb4f89158a968f5a65bf9a55285249267c8c579e18e",
     "btc_predictor/research/prospective_r1_sql.py": "e65fc5500def169f0568d85f40efce45b087964ffc6543c7827a6f638eacee58"
   },
-  "record_sha256": "97cb79cd50dfb3d4fef05ee74f52436825d357200851da3c535c455128150408",
+  "record_sha256": "c3f81962de4a0b94a76bd414e714396d7dcacc47cf7c73cfd9cf47455fc5d489",
   "runtime": {
     "decimal": {
       "implementation": "C",

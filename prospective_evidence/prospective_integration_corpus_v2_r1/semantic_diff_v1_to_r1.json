@@ -98,7 +98,7 @@
       "statement": "the witnesses' depth is bounded: exact identity with re-read sources and owner reruns, never a re-implementation of an owner's internals or of R1's reviewed census and selection code"
     }
   ],
-  "record_sha256": "ea109206af55aafd8889d37269cba72a49e0bc332bbca09db16c633149bdaaef",
+  "record_sha256": "5815a5e6c9e118bf254a15817487b98accbd5f5f5461c4e61eede33f7f335d08",
   "rule": "V1's gates are compared with the frozen commitment, never with a second reading of V1; every bound file is its baseline or a reviewed drift entry; every ruling names the bound places carrying it, every place citing it among them, and every ruling a bound child cites, in a key or a value, is accounted for. Only the scoped changes, each with its ruling, V1's own rule and the comparisons it reaches, change V1's semantics; any other change refuses",
   "rulings": [
     {
@@ -790,6 +790,11 @@
           "child",
           "composition_contract",
           "producers"
+        ],
+        [
+          "child",
+          "metric_layer_contract",
+          "evidence_beside"
         ]
       ],
       "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
@@ -1010,6 +1015,45 @@
       "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
       "ruling": "Q63",
       "statement": "tier 1's chain-served records are V2_1's exact persisted history, tied per decision and owner"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "acceptance_contract",
+          "persisted_history_rule"
+        ],
+        [
+          "child",
+          "acceptance_contract",
+          "persisted_children"
+        ],
+        [
+          "child",
+          "acceptance_contract",
+          "history_schema_version"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q65",
+      "statement": "both tiers' records are persisted in the namespace, and tier 1 replays from its persisted history"
+    },
+    {
+      "carried_by": [
+        [
+          "child",
+          "acceptance_contract",
+          "persisted_history_rule"
+        ],
+        [
+          "child",
+          "acceptance_contract",
+          "persisted_children"
+        ]
+      ],
+      "kind": "COMPLETES_A_CONTRACT_V1_LEAVES_OPEN",
+      "ruling": "Q66",
+      "statement": "tier 2 persists the input records its paired sizing opportunities bind, not all its inputs"
     }
   ],
   "rulings_by_kind": {
@@ -1059,7 +1103,9 @@
       "Q53",
       "Q59",
       "Q62",
-      "Q63"
+      "Q63",
+      "Q65",
+      "Q66"
     ],
     "RESTATES_V1": [
       "Q11",

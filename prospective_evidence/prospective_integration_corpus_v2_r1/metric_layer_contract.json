@@ -32,6 +32,10 @@
     "reference": "a track whose decision bar was absent at the decision is REFERENCE_UNAVAILABLE for every decision metric, with its side named, outside DATA_VALID_DECISION_TIMES",
     "shared_inputs": "a slot whose two decision records bind different shared-input digests or strategy configurations is NOT_COMPARABLE with EXOGENOUS_INPUT_DIVERGED, outside DATA_VALID_DECISION_TIMES (V1's SHARED_EXOGENOUS_INPUT_RULE); the hourly slot decided at that same instant, and every hourly slot of two tracks under different configurations, likewise, each placed by the control track's own stop in force; a missing decision bar records a known configuration divergence beside it"
   },
+  "evidence_beside": {
+    "regime_classification_disagreement_rate": "each track's raw and smoothed regime scores, beside the compared categorical label and never compared (V1's regime contract)",
+    "trade_action_disagreement_rate": "V1's reproduction evidence, per track at each daily decision, beside the compared envelope and never compared: the lifecycle state before (the decision's own state), the envelope's lifecycle events, the lifecycle state after, and each state's tranches, active stop and NAV. Under Q42 a decided intent executes after its decision, so the state after is the chronology's state once every intent the decision issued has ended: its hand-off stale or expired, an execution expiry, a dropped ADD's follow-up, or the engine's event filling, applying, refusing, missing, staling or expiring it, matched by the intent's source id; a decision issuing none leaves its own state in force, and one not ended by the chronology's end is UNRESOLVED_AT_CHRONOLOGY_END"
+  },
   "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
   "reason_states": {
     "CANDIDATE_REFERENCE_UNAVAILABLE": "REFERENCE_UNAVAILABLE",
@@ -74,7 +78,7 @@
     "state": "exactly one of V1's observation states; EVALUATED exactly when no reason applies",
     "universe_path": "V1's universe chain from ALL_SCHEDULED_DECISION_TIMES, to the metric's universe or the first universe whose predicate the slot fails"
   },
-  "record_sha256": "24f48ca8889f57f8d4a69f8e65437a5aa641d781d4ce1485e89bd5500ecfc104",
+  "record_sha256": "6167ac489b4c9098bbf476df27f2a3e97e312ae38ea1ea264ca99714801cebbc",
   "replay": "recompute from the recomputed chronologies and the stop source, then compare the presented record as presented, JSON values of their exact types only",
   "schema_version": "PROSPECTIVE_METRIC_LAYER_V1",
   "setup_order": [

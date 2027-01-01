@@ -61,6 +61,26 @@
           "owner_results_typed": 288,
           "shared_ties": 42
         },
+        "persisted_records": {
+          "attempts": 318,
+          "authorized_head_sha256": "1cf3aba711b2048f1f39f9e5d7be6f60fcea95022b44cec36c39d44528c3bdd5",
+          "censuses": 30,
+          "digests_resolved": 493,
+          "entries": {
+            "CANDIDATE_REFERENCE": 49,
+            "CONTROL_REFERENCE": 49
+          },
+          "etf_decisions": 3,
+          "native_records": 219,
+          "pre_slot_states": {
+            "CANDIDATE_REFERENCE": 3,
+            "CONTROL_REFERENCE": 3
+          },
+          "receipts": 49,
+          "shared_inputs": 3,
+          "source": "PERSISTED_CHAIN_HISTORY",
+          "track_inputs": 6
+        },
         "tier_1_daily_decisions": 3,
         "tier_1_daily_slots_excluded": {
           "regime_classification_disagreement_rate": 3,
@@ -75,6 +95,7 @@
       "shown_by": [
         "acceptance_replay_record",
         "acceptance_graph",
+        "acceptance_history_chain_path",
         "acceptance_contract",
         "metric_replay_closure_matrix"
       ],
@@ -105,11 +126,18 @@
           "raw_provider_ohlcv",
           "spot_perp_cvd",
           "spot_perp_volume_participation"
-        ]
+        ],
+        "persisted": {
+          "attempts": 318,
+          "censuses": 30,
+          "native_records": 219,
+          "receipts": 49
+        }
       },
       "obligation": "V2_2",
       "shown_by": [
         "acceptance_replay_record",
+        "acceptance_history_chain_path",
         "capture_contract",
         "acceptance_contract"
       ],
@@ -200,12 +228,39 @@
             "CANDIDATE_REFERENCE": "139300de8bf4d07b33af358f3b443dc53747d9e6f0df08e4b359de1c5b94760c",
             "CONTROL_REFERENCE": "f6f58f906105a6e4066676440fe1b692b02abe17cb9a0c2c0882a21e3ec30ce9"
           }
+        },
+        "persisted": {
+          "TIER_1_CHAIN_PATH": {
+            "digests_resolved": 493,
+            "entries": {
+              "CANDIDATE_REFERENCE": 49,
+              "CONTROL_REFERENCE": 49
+            },
+            "pre_slot_states": {
+              "CANDIDATE_REFERENCE": 3,
+              "CONTROL_REFERENCE": 3
+            }
+          },
+          "TIER_2_EVALUABLE_RUN": {
+            "digests_resolved": 3443,
+            "entries": {
+              "CANDIDATE_REFERENCE": 1465,
+              "CONTROL_REFERENCE": 1465
+            },
+            "pre_slot_states": {
+              "CANDIDATE_REFERENCE": 61,
+              "CONTROL_REFERENCE": 62
+            }
+          }
         }
       },
       "obligation": "V2_3",
       "shown_by": [
         "acceptance_replay_record",
         "acceptance_graph",
+        "acceptance_history_chain_path",
+        "acceptance_history_evaluable_control",
+        "acceptance_history_evaluable_candidate",
         "chronology_contract"
       ],
       "statement": "every resulting portfolio state proves its exact predecessor record and the transition that produced it"
@@ -264,7 +319,7 @@
     },
     {
       "fact": {
-        "replay_sha256": "8b3de38050006730e9b4e6f998d7e20ce498460fb69e7f369171a0d7bd6cb27c",
+        "replay_sha256": "3b367ae8026fc3a01bc6bb558d0d7b9f0086a64174d2a81e96343f14c9fc3fbd",
         "replayable_ratio": "8/8"
       },
       "obligation": "V2_5",
@@ -445,7 +500,7 @@
     },
     {
       "fact": {
-        "graph_sha256": "64ff83d36314bf6dedde56eea009fb46bdb9dbec7f0232bbdd1730db13231ca2",
+        "graph_sha256": "5a9b49120d49520525afe194274b848e10023be1361736ae5c6e906c83ac85cb",
         "replayable_count": 8
       },
       "obligation": "F4a",
@@ -509,15 +564,18 @@
           "one configuration",
           "both notionals"
         ],
+        "input_digests_resolved_by_rerun": 242,
         "opportunities_bound": {
           "TIER_1_CHAIN_PATH": 0,
           "TIER_2_EVALUABLE_RUN": 1
-        }
+        },
+        "persisted_sizing_inputs": 1
       },
       "obligation": "F4d",
       "shown_by": [
         "acceptance_replay_record",
         "acceptance_graph",
+        "acceptance_history_evaluable_sizing_inputs",
         "metric_layer_contract"
       ],
       "statement": "a paired sizing opportunity binds both references, both states and every scientific input"
@@ -536,7 +594,7 @@
       "statement": "drift is measured on the owners themselves"
     }
   ],
-  "record_sha256": "f4f67916e612e5b535812723fec6b0112af532caced36622630d04735a322466",
+  "record_sha256": "998b2f2499969bd1643aa216718923b3e67b5fd4c2e5358172760c2d034c10fc",
   "rule": "each obligation's facts are the witnesses the replay checked on the recomputed tracks and sources (Q62), and its check ties them to what the persisted graph itself shows; the build refuses when any obligation is not shown",
   "schema_version": "PROSPECTIVE_R1_ACCEPTANCE_OBLIGATIONS_V1"
 }

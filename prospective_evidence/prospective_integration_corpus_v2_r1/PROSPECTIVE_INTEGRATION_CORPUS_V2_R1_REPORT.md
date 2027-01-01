@@ -1,6 +1,6 @@
 # PROSPECTIVE_INTEGRATION_CORPUS_V2_R1
 
-- Corpus hash: `2b2d0a222f67977057f5eb5c94ceebb77e11730c87297bc37ef1d1110650c7b9`
+- Corpus hash: `1d96c72b075e3dd2d5a202a4c4c10cf42131c73c10043cab00e9971a915ecc19`
 - Status: `FROZEN_PRE_DATA_CORRECTED_PARENT_V2_R1_AWAITING_EXACT_HASH_XHIGH_REVIEW`
 - Certification: `NOT_CERTIFIED_PENDING_INDEPENDENT_EXACT_HASH_XHIGH_REVIEW`
 - Collection authorized: no
@@ -16,24 +16,28 @@
 
 | Child | SHA-256 |
 | --- | --- |
-| `acceptance_contract` | `9cdb771bf8c2789077b0c5520ea429e84c6439e924b7279b5693265c679989d5` |
-| `acceptance_graph` | `8066219d8b498be0be7bf43a3e5f073d705f4822d5f5ee1b5bbfeb74736f6f8d` |
-| `acceptance_obligations` | `5a875257f4eed6c4782918b27796ac1d8502e054d09d8c1418a7a6e20afed2bd` |
-| `acceptance_replay_record` | `64856d99024c0271841fbfaf71f601b19b4d314c65a7e1c938ac0707ab5952a3` |
+| `acceptance_contract` | `eeda4e565cf0ae9886cb1970b842c2cd39c42e44d12c7c8a028c88241de725ca` |
+| `acceptance_graph` | `4df3b394869fda3f7c5f9e1d25d3bd56377358d25e121657ec5831d7d7dc4a9a` |
+| `acceptance_history_chain_path` | `a0a162b9078cd8370c784bfbd018b022163fd7213c993a71c3c40a54ec9fec33` |
+| `acceptance_history_evaluable_candidate` | `e71d86a5c34ca8d76edde72d7932f0f95501db7cae8a2e77aa2dfd705deb8885` |
+| `acceptance_history_evaluable_control` | `6777a17b8f76c366846f23cd9110e83b9c84023ef866447a4e87e97cce65e784` |
+| `acceptance_history_evaluable_sizing_inputs` | `23124f50c24ba9ee69e8793955f5395d646d7816a7f72b02adc6a54a04158219` |
+| `acceptance_obligations` | `edf605a6f2c272d91d1b58f08e3058ff2526294fc285f8620727c3b90dc29bb1` |
+| `acceptance_replay_record` | `b8b3d079e66b180b8672b22ead1585d87f08206dd020f3b5fab27884cc9138f9` |
 | `bars_contract` | `9063b615916a714881ef75bb9aeafccd6e7a96c0ad399acaa08580e74e221066` |
 | `calendar_contract` | `3e34a3531fdbd7fd8a2382b94f33aa9faa26db12fbbb24b44a1771aa84309369` |
 | `capture_contract` | `721e9388e47e91a52e12dfc4ec37326718318341553c40afbbe5c8b1fae586c5` |
 | `chronology_contract` | `f8c45b1d220c7f665e24f57bc0dd84d6e6e6afcdf43cb16fccece3e4580cdf55` |
 | `composition_contract` | `eb93abc5f13301fac23272a983ef2d24ff63c23c3db7c115d5a7522d10e87c63` |
-| `drift_contract` | `728f4f2bd3c5816bb657c634414900174727e048f33cd079e7e85af3b823de7b` |
+| `drift_contract` | `08429b034752592a4ee409bf94e31fdb6878a62496ad0b8534291529cb8114f6` |
 | `etf_contract` | `9b929d7f3db70ab20d4b427776ce8f3e53982f94387d4c8e929a18715dc7b49d` |
 | `ledger_contract` | `a04fa0177c68c01a97b194a0b5e2300c855210124b037c5b584ec86acae5bb8e` |
 | `liquidation_contract` | `f13fc69a412f5184e51a2ac4f88a7fe96774264a5261f9bbf583406218c1481c` |
-| `metric_layer_contract` | `1d2c29c454ce646d21c272a5b50dbeed0b57479fa57fcfd0fcaf9e5672849897` |
-| `metric_replay_closure_matrix` | `8482e099b5e1d8e3bffc6533ae3f2dbc7ff9e4101d08dd4aea516a5b66ca7e89` |
+| `metric_layer_contract` | `a7d47a542340f06a87d6b2c27d001371cc4a1fdc4448649cb67aef6e9e86cd1e` |
+| `metric_replay_closure_matrix` | `842ecd8d10e7c6a40ea4be24682aa7f7e62fb18284816e43b6dd4430be8d1596` |
 | `reference_contract` | `d13baf9046d18166b6391463bf8104a6d724f6a8eaf98a50f9e97192ad89089c` |
-| `scientific_closure_binding` | `5b6a3cbae21b26a3e1312996fa9c84d27dceba991bca0d615bf4141b6dc832a1` |
-| `semantic_diff_v1_to_r1` | `54292d33546a53d17541ec6281103e6142ed323086e4f602e86e9b6191715132` |
+| `scientific_closure_binding` | `3ef480fefbb13db06a41574a18170d7326b4e858043b8f73e976f4655201c969` |
+| `semantic_diff_v1_to_r1` | `a0f7443a50d376811b0538e72a6949253e96c94ad33fe8222d8c25b284b593ed` |
 | `sql_projection_contract` | `93b7e800cd8d4c2c1e1f3c51ef0dab171a6c2a4a86b23f722eaf854bb7f6ded1` |
 
 ## Semantic diff from V1
