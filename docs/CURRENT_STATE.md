@@ -1864,8 +1864,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** EPIC X **POSTP1-001V2R1**, which the owner
-  chose on 2026-12-17 after EPIC Y V2's planned tickets, RBT-101-RBT-106,
+- **Current IN_PROGRESS ticket:** none. EPIC X's next step is the owner's
+  call on reissuing the sufficiency governance (POSTP1-003R3) against the
+  certified R1 corpus `6ca0c63c...be249fc`.
+- **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
+  2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
+  PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
+  it on 2026-12-17 after EPIC Y V2's planned tickets, RBT-101-RBT-106,
   completed. It corrects the failed V2 corpus's review findings, with the
   frozen closure table as the `market_holidays` owner, and freezes a new
   corpus hash. Its design brief, in the EPIC X track, was proposed on
@@ -2320,7 +2325,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     XR1-R1-2 `a7eb2b9` (each intent resolves at the time its owner
     records, under Q42) and XR1-R1-1 `a610256` (the five records
     persisted, and a closed reference census: every digest a tier
-    names is a persisted record, a bound child or owner's value, an
+    holds as a value is a persisted record, a bound child or owner's value, an
     identifier or one of Q66's rerun inputs). Tests: stage 5a 43, 4b
     181, regression 506, 5b 25. **Refrozen 2** (2027-01-01, `31b2956`): 25
     files, 36.3 MB, corpus hash `6ca0c63c...be249fc`; a fresh process
@@ -2331,8 +2336,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     XR1-R2-1 (P3, the reference census skips digest-shaped mapping
     keys; at this hash all 1,728 are scope-key identifiers). The
     acceptance module is bound by hash, so a fix needs a refreeze and
-    its own exact-hash review. **Next:** the owner's call on XR1-R2-1.
-    Collection remains NOT AUTHORIZED.
+    its own exact-hash review. The owner accepted XR1-R2-1 at this hash
+    as a named residual (2027-01-01): the census classifies digests held
+    as values, and the first later change to R1's code fixes it first.
+    POSTP1-002V2R1 is **COMPLETE / PASS** and POSTP1-001V2R1 **DONE**
+    (2027-01-01). POSTP1-004 and collection remain NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
@@ -3242,7 +3250,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   RBT-001A closed DONE on 2026-11-04, RBT-005 on
   2026-11-01 and RBT-004 on 2026-10-31. EPIC X's separate next action remains
   POSTP1-001V2R1; T1 remains COMPLETE / PASS.
-- **Most recent completed review:** EPIC Y V2 RBT-106's focused check of
+- **Most recent completed review:** EPIC X POSTP1-002V2R1, the exact-hash
+  xHigh review of the R1 corpus: re-review 2 PASS WITH NON-BLOCKING
+  FINDINGS, 2027-01-01 (Codex, report-only, at `3084a3a`), at
+  `6ca0c63c...be249fc`; its one P3, XR1-R2-1, accepted by the owner at
+  this hash.
+- **Preceding completed review (EPIC Y V2):** RBT-106's focused check of
   the guard's re-shut, 2026-12-17, PASS with no finding (Codex, report-only,
   at `7b0b3db`). Before it, the same day, RBT-106's run check passed with
   non-blocking findings (R1 P3, fixed).
@@ -3767,20 +3780,19 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   proof-artifact change, production change or candidate-authority change was
   made
 - **Current BLOCKED tickets:** POSTP1-003R3 and POSTP1-004 are
-  **BLOCKED** behind V2R1 and its review. POSTP1-001V2A-I2 is **SUPERSEDED —
+  **BLOCKED**. Their certified-corpus dependency is met: the R1 corpus
+  `6ca0c63c...be249fc` passed its exact-hash review on 2027-01-01.
+  Reissuing POSTP1-003R3 against it is the owner's call, and POSTP1-004
+  waits for that reissued sufficiency governance and its review. POSTP1-001V2A-I2 is **SUPERSEDED —
   NOT REQUIRED**. Collection is **NOT AUTHORIZED** and observations remain
   **0**. No real Stage-B evaluation ran
-- **Next dependency-satisfied EPIC X ticket:** the implementation of
-  **`POSTP1-001V2R1`** (design final 2026-12-18; `POSTP1-002V2A-T2` PASSED
-  2026-12-19), bounded
-  correction of the seven V2 findings and freeze of the new corpus hash.
-  Under owner ruling Q15, its `market_holidays` owner is the closure table
-  V2 (`POSTP1-001V2A-T2`), which it binds as the genesis of its release
-  ledger. The T1 **PASS** at `2292388e...1d1710` satisfies the design
-  dependency, and the `POSTP1-002V2A-T2` **PASS** (2026-12-19, definition
-  `070ad1d8...48b5e5a`) satisfies the freeze dependency. V1
-  stays EPIC Y's table. No successor corpus or collector is certified, and no
-  PAD5-R1 or PAD6 is authorized
+- **Next dependency-satisfied EPIC X ticket:** none without an owner
+  decision. POSTP1-001V2R1 is DONE (2027-01-01) and its R1 corpus is
+  certified at `6ca0c63c...be249fc`; the next step is the owner's call on
+  reissuing the sufficiency governance (POSTP1-003R3) against it.
+  POSTP1-004 and collection stay blocked behind that. V1 stays EPIC Y's
+  closure table. No collector is certified, and no PAD5-R1 or PAD6 is
+  authorized
 - **Next EPIC Y action:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, IN_PROGRESS: the owner's rulings
   on the collection, the public word and missing hours are recorded
@@ -4028,7 +4040,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     composer follows 20); Setup B/C detection is shown with named input
     interventions because the synthetic market does not reach those states
     (the reclaim freshness rule itself is tested on a natural reclaim).
-- **Other ready tickets:** In EPIC X, none besides `POSTP1-001V2R1`.
+- **Other ready tickets:** In EPIC X, none: `POSTP1-001V2R1` is DONE
+  (2027-01-01).
   POSTP1-003R3, POSTP1-004 and collection remain blocked; BTC-019
   remains terminal and untouched with its sealed sample unopened, and Epic T
   is unchanged. EPIC Y's RBT-006 table prerequisite is now satisfied; RBT-006
