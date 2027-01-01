@@ -2301,8 +2301,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
     (2027-01-01): both tiers' records are persisted in the namespace, and
     tier 1's restore replays from its persisted history; tier 2 persists
     its entries, pre-slot states and its sizing opportunity's inputs.
-    **Next:** the fixes, a refreeze and the re-review. Collection remains
-    NOT AUTHORIZED.
+    Fixed, each in its own commit: XR1-2 `b4fad54` (a frozen authorized
+    head), XR1-3 `75a5255`, XR1-4 `610c1d3`/`643b90a` and XR1-1 `493accf`
+    (four persisted-record children, 23 in all; a native record persists
+    with its value types and must be its owner's own). Tests: stage 5a 42,
+    4b 181, regression 506, 5b 25. **Refrozen** (2027-01-01, `c930cfb`):
+    25 files, 36.3 MB, corpus hash `1d96c72b...915ecc19`; a fresh process
+    elsewhere restores it. **Next:** full suite 30, then re-review 1 in the
+    same Codex session. Collection remains NOT AUTHORIZED.
 - **Last completed EPIC Y V2 ticket:** **RBT-106**
   `EVALUATE_TREND_CORE_HOLDOUT_ONCE_V1`, closed **DONE** on 2026-12-17.
   - The holdout was collected and run once at `968d653`, classified
