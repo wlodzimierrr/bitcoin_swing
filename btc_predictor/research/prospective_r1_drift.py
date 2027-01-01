@@ -3322,7 +3322,8 @@ BOUND_FILES: tuple[str, ...] = (
 REFERENCE_INVENTORY: dict[str, tuple[str, ...]] = {
     'btc_predictor.backtest.engine': (
         'ADD_ACTION', 'APPLIED', 'ARM_ENTRY_ACTION', 'BacktestContext', 'BacktestIntent', 'EXECUTED',
-        'EXIT_ACTION', 'QUEUED', 'RESTING', 'TRAIL_ACTION', 'TRIM_ACTION', 'UNEXECUTED', 'run_backtest',
+        'EXIT_ACTION', 'EXPIRED', 'MISSED', 'QUEUED', 'REFUSED', 'RESTING', 'STALE', 'TRAIL_ACTION',
+        'TRIM_ACTION', 'UNEXECUTED', 'run_backtest',
     ),
     'btc_predictor.config': (
         'load_strategy_config',

@@ -47,6 +47,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Protocol, Sequence
 
+from btc_predictor.backtest.engine import APPLIED, EXECUTED, EXPIRED, MISSED, REFUSED, STALE
 from btc_predictor.portfolio.state_machine import POSITION_STATES, WATCH, restore_position_lifecycle, start_position_lifecycle
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_chronology as X
@@ -400,6 +401,97 @@ def _daily_slot(
 
 
 # ---------------------------------------------------------------------------
+# V1's trade-action reproduction evidence (XR1-4): beside the compared envelope, never compared
+# ---------------------------------------------------------------------------
+
+# an engine event that ends an intent's life: filled, applied, refused, missed, stale or expired
+RESOLVING_EVENT_STATUSES = frozenset({APPLIED, EXECUTED, EXPIRED, MISSED, REFUSED, STALE})
+RESOLVING_HANDOFFS = frozenset({X.HANDOFF_EXPIRED, X.HANDOFF_STALE})
+REPRODUCTION_NO_INTENT = "NO_INTENT_ISSUED"
+REPRODUCTION_RESOLVED = "EVERY_INTENT_RESOLVED"
+REPRODUCTION_UNRESOLVED = "UNRESOLVED_AT_CHRONOLOGY_END"
+
+
+def _state_view(state: Mapping[str, Any]) -> dict[str, Any]:
+    """V1's portfolio-state evidence of one sealed track state: its lifecycle state, tranches, active
+    stop and NAV, with the state's digest. A state without a lifecycle is the frozen flat genesis, in
+    the lifecycle owner's starting state."""
+
+    lifecycle = state["lifecycle"]
+    return {
+        "active_stop": state["stop_price"],
+        "lifecycle_state": WATCH if lifecycle is None else lifecycle["state"],
+        "nav": state["nav"],
+        "state_sha256": state[DIGEST_FIELD],
+        "tranches": [] if lifecycle is None else lifecycle["tranches"],
+    }
+
+
+def _resolution(kind: str, source_id: str, decided_at: str, entry: Mapping[str, Any]) -> str | None:
+    """How one later entry of the chronology ends an intent the decision issued, or ``None``: its
+    hand-off recorded stale or expired, an execution expiry, a dropped ADD's follow-up, or the
+    engine's own event ending it, each as the entry records it."""
+
+    handoff = entry["handoff"]
+    if handoff is not None and handoff["intent"]["source_id"] == source_id and handoff["outcome"] in RESOLVING_HANDOFFS:
+        return f"HANDOFF_{handoff['outcome']}"
+    expiry = entry["execution_expiry"]
+    if expiry is not None and expiry["intent"]["source_id"] == source_id:
+        return f"HANDOFF_{expiry['outcome']}"
+    followup = entry["followup"]
+    if kind == "pending_add" and followup is not None and followup["decision_time"] == decided_at \
+            and followup["outcome"] == M.FOLLOWUP_ADD_DROPPED:
+        return M.FOLLOWUP_ADD_DROPPED
+    for event in entry["events"]:
+        if event["source_id"] == source_id and event["status"] in RESOLVING_EVENT_STATUSES:
+            return event["status"]
+    return None
+
+
+def _reproduction(entries: Sequence[Mapping[str, Any]], index: int) -> dict[str, Any] | None:
+    """V1's reproduction evidence for one track's action at one daily decision: the lifecycle state
+    before, the envelope's lifecycle events, the lifecycle state after, and each state's tranches,
+    active stop and NAV. Under Q42 a decided intent executes after its decision, so the state after is
+    the chronology's state once every intent the decision issued has ended, at the later entry that
+    records it; a decision issuing none leaves its own state in force. ``None`` when the track had no
+    decision there (its decision bar absent)."""
+
+    entry = entries[index]
+    decision = entry["decision"]
+    if decision is None:
+        return None
+    before = _state_view(entry["state"])
+    issued = [(kind, decision[kind]["source_id"]) for kind in ("intent", "pending_add") if decision[kind] is not None]
+    intents, after = [], before if not issued else None
+    if issued:
+        latest = None
+        for kind, source_id in issued:
+            found = None
+            for later in entries[index + 1:]:
+                outcome = _resolution(kind, source_id, entry["decision_time"], later)
+                if outcome is not None:
+                    found = (outcome, later)
+                    break
+            intents.append({"entry_sha256": None if found is None else found[1][DIGEST_FIELD], "kind": kind,
+                            "outcome": None if found is None else found[0],
+                            "resolved_at": None if found is None else found[1]["observation_time"], "source_id": source_id})
+            if found is not None and (latest is None or found[1]["observation_time"] > latest["observation_time"]):
+                latest = found[1]
+        if all(item["outcome"] is not None for item in intents):
+            after = _state_view(latest["state"])
+    return {
+        "after": after,
+        "before": before,
+        "intents": intents,
+        "lifecycle_event": [element["lifecycle_event"] for element in decision["envelope"]["elements"]],
+        "lifecycle_state_after": None if after is None else after["lifecycle_state"],
+        "lifecycle_state_before": before["lifecycle_state"],
+        "pre_slot_state_sha256": decision["pre_slot_state_sha256"],
+        "resolution": REPRODUCTION_NO_INTENT if not issued else REPRODUCTION_RESOLVED if after is not None else REPRODUCTION_UNRESOLVED,
+    }
+
+
+# ---------------------------------------------------------------------------
 # The three stop metrics, per hourly slot (DR3, RR5, V1's stop-event taxonomy)
 # ---------------------------------------------------------------------------
 
@@ -689,7 +781,7 @@ def build_metric_evidence(
         raise MetricRefused("the two tracks share one slot census")
     configurations = {CONTROL: control.strategy_config_sha256, CANDIDATE: candidate.strategy_config_sha256}
     daily_slots = []
-    for control_entry, candidate_entry in zip(control_entries, candidate_entries, strict=True):
+    for index, (control_entry, candidate_entry) in enumerate(zip(control_entries, candidate_entries, strict=True)):
         if (control_entry["daily"] is None) != (candidate_entry["daily"] is None):
             raise MetricRefused("the two tracks share one daily decision schedule")
         if control_entry["daily"] is None:
@@ -701,6 +793,9 @@ def build_metric_evidence(
                 "daily_slot_id": control_entry["daily"]["daily_slot_id"],
                 "decision_time": control_entry["decision_time"],
                 "metrics": _daily_slot(control_entry, candidate_entry, configurations),
+                # V1's trade-action reproduction evidence, beside the comparison (XR1-4)
+                "trade_action_reproduction": {CONTROL: _reproduction(control_entries, index),
+                                              CANDIDATE: _reproduction(candidate_entries, index)},
             }
         )
     # the daily decision instants whose shared inputs diverged: the hourly slot decided at that
@@ -849,6 +944,14 @@ def metric_layer_contract() -> dict[str, Any]:
             "evidence_beside": {
                 _v1.REGIME_METRIC: "each track's raw and smoothed regime scores, beside the compared categorical label and "
                 "never compared (V1's regime contract)",
+                _v1.TRADE_ACTION_METRIC: "V1's reproduction evidence, per track at each daily decision, beside the compared "
+                "envelope and never compared: the lifecycle state before (the decision's own state), the envelope's lifecycle "
+                "events, the lifecycle state after, and each state's tranches, active stop and NAV. Under Q42 a decided intent "
+                "executes after its decision, so the state after is the chronology's state once every intent the decision "
+                "issued has ended: its hand-off stale or expired, an execution expiry, a dropped ADD's follow-up, or the "
+                "engine's event filling, applying, refusing, missing, staling or expiring it, matched by the intent's source "
+                "id; a decision issuing none leaves its own state in force, and one not ended by the chronology's end is "
+                "UNRESOLVED_AT_CHRONOLOGY_END",
             },
             "membership_rule": "each track's own evaluability only; the numerator compares the tracks only after membership",
             "reason_states": dict(sorted(_REASON_STATE.items())),
