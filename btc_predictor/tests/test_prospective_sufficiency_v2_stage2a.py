@@ -367,8 +367,22 @@ def test_a_projection_s_path_and_synthetic_standing_must_agree(tier2) -> None:
 def test_the_progress_is_derived_from_the_projection_alone(tier2) -> None:
     progress = G.projection_progress(tier2.projection)
     assert set(progress) == set(V.TARGET_METRICS)
-    assert progress[V.REGIME_METRIC]["raw_counted"] == progress[V.REGIME_METRIC]["distinct_units"] == 60
-    assert progress[V.SETUP_METRIC]["covered"] == 27 and progress[V.SETUP_METRIC]["scheduled"] == 62
+    # an independent count from R1's own records and the warmup standings: a decision metric counts
+    # where R1 puts it in its denominator, neither track's quality failed, and all 33 are met on both
+    entries = {entry["decision_time"]: (entry, other) for entry, other in zip(tier2.control.entries, tier2.candidate.entries)}
+    start = tier2.projection["evaluation_start"]
+    for metric in T.DAILY_METRICS:
+        expected = 0
+        for slot in tier2.records["daily_slots"]:
+            if slot["decision_time"] < start:
+                continue
+            pair = entries[slot["decision_time"]]
+            warm = all(v == G.WARMUP_MET for e in pair for v in G.warmup_standing(e["decision"]).values())
+            quality = not any(e["decision"] is not None and e["decision"]["data_quality"]["data_quality_fail"] for e in pair)
+            expected += int(slot["metrics"][metric]["in_denominator"] and warm and quality)
+        assert progress[metric]["raw_counted"] == expected, metric
+    assert progress[V.REGIME_METRIC]["distinct_units"] == progress[V.REGIME_METRIC]["raw_counted"] > 0
+    assert progress[V.SETUP_METRIC]["scheduled"] == 62
     assert not G.coverage_holds(progress[V.SETUP_METRIC]["covered"], progress[V.SETUP_METRIC]["scheduled"])
 
 
@@ -414,3 +428,26 @@ def test_the_sealed_replay_of_tier_2_gives_the_in_process_progress(tmp_path: Pat
     assert out["progress"] == G.projection_progress(tier2.projection)
     assert out["projection"]["epoch_id"] == f"SYNTHETIC_ACCEPTANCE_{A.TIER_EVALUABLE}" and out["projection"]["synthetic"] is True
     assert stderr == "" and list(tmp_path.iterdir()) == []
+
+
+def test_a_later_unmet_requirement_is_not_covered(tier2) -> None:
+    # S2A-2: on 2025-06-05 the candidate's STRUCTURE_SCORE is absent; no decision metric counts there
+    moment = "2025-06-05T00:05:00+00:00"
+    candidate = next(entry for entry in tier2.candidate.entries if entry["decision_time"] == moment and entry["daily"] is not None)
+    assert candidate["decision"]["features"]["STRUCTURE_SCORE"] is None
+    slot = next(s for s in tier2.projection["slots"] if s["cadence"] == G.CADENCE_DAILY and s["decision_time"] == moment)
+    assert slot["standing"] == G.STANDING_EVALUATION
+    assert {item["category"] for item in slot["metrics"].values()} == {G.PUBLIC_NOT_COVERED}
+    # R1's own performance record is untouched: its regime comparison there is still in R1's denominator
+    record = next(s for s in tier2.records["daily_slots"] if s["decision_time"] == moment)
+    assert record["metrics"][V.REGIME_METRIC]["in_denominator"] is True
+    # and the start stands: it is not moved by the later unmet requirement
+    assert tier2.projection["evaluation_start"] < moment
+
+
+def test_a_later_unmet_requirement_ranks_after_quality_before_reasons() -> None:
+    evaluated = _record("EVALUATED", in_denominator=True)
+    assert G._coverage_class(evaluated, hard_failure=False, warmup_incomplete=True) == G.V1_WARMUP_INCOMPLETE
+    assert G._coverage_class(evaluated, hard_failure=True, warmup_incomplete=True) == G.V1_DATA_QUALITY_FAIL
+    legitimate = _record("NOT_COMPARABLE", ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"])
+    assert G._coverage_class(legitimate, hard_failure=False, warmup_incomplete=True) == G.V1_WARMUP_INCOMPLETE

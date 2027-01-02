@@ -1161,7 +1161,8 @@ def coverage_mapping() -> dict[str, Any]:
             },
             "cadence_facts": {
                 CADENCE_DAILY: "R1's per-metric record (state, reasons, universe path, in_denominator), both tracks' "
-                "daily data_quality_fail, and the warmup standing from the evaluation start",
+                "daily data_quality_fail, and both tracks' standing of all 33 warmup requirements at that decision, within "
+                "the window the evaluation start opens",
                 CADENCE_HOURLY: "R1's per-metric stop record (its stop inputs and unclassifiable reasons among its "
                 "reasons), the hour's own receipt on the production path, and the warmup standing from the evaluation "
                 "start, whose instant also opens the hourly slots",
@@ -1169,6 +1170,9 @@ def coverage_mapping() -> dict[str, Any]:
             "carried_coverage_policy_sha256": policy[DEFINITION_FIELD],
             "precedence": [
                 "a daily slot where either track's decision has data_quality_fail is DATA_QUALITY_FAIL for every decision metric",
+                "else a daily slot after the evaluation start where any of the 33 warmup requirements is unmet on either track "
+                "is WARMUP_INCOMPLETE for every decision metric (V1: until WARMUP_HISTORY_COMPLETE a slot enters no evaluable "
+                "metric universe); the start and the coverage denominator stand (G6, S2A-2)",
                 "else any reason mapped to a coverage failure gives that failure (the first in the policy's order)",
                 "else a reason mapped to NOT_COMPARABLE gives NOT_COMPARABLE, a legitimate exclusion",
                 "else EVALUATED inside the metric's universe is EVALUATED, outside it NOT_IN_UNIVERSE",
@@ -1181,7 +1185,7 @@ def coverage_mapping() -> dict[str, Any]:
     )
 
 
-def _coverage_class(record: Mapping[str, Any], *, hard_failure: bool) -> str:
+def _coverage_class(record: Mapping[str, Any], *, hard_failure: bool, warmup_incomplete: bool = False) -> str:
     """One slot's one metric, to its V1 coverage category, by the frozen precedence."""
 
     reasons = record["reason_codes"]
@@ -1190,6 +1194,9 @@ def _coverage_class(record: Mapping[str, Any], *, hard_failure: bool) -> str:
         raise SufficiencyGovernanceV2Refused("a slot's reason is outside the coverage mapping")
     if hard_failure:
         return V1_DATA_QUALITY_FAIL
+    if warmup_incomplete:
+        # S2A-2: a requirement unmet at a later daily decision; the start and the denominator stand
+        return V1_WARMUP_INCOMPLETE
     classes = [REASON_COVERAGE[reason] for reason in reasons]
     for failure in V1_FAILURES:
         if failure in classes:
@@ -1417,9 +1424,14 @@ def project_slots(
         hard = any(entry["decision"] is not None and entry["decision"]["data_quality"]["data_quality_fail"] is True
                    for entry in (control_entry, candidate_entry))
         warm = standing(slot["decision_time"])
+        # S2A-2: every requirement judged again at each later decision, on both tracks
+        unwarmed = warm == STANDING_EVALUATION and any(
+            value == WARMUP_UNMET for entry in (control_entry, candidate_entry) for value in warmup_standing(entry["decision"]).values()
+        )
         metrics = {}
         for metric in T.DAILY_METRICS:
-            public = PUBLIC_WARMUP if warm == STANDING_WARMUP else _PUBLIC_OF[_coverage_class(slot["metrics"][metric], hard_failure=hard)]
+            public = PUBLIC_WARMUP if warm == STANDING_WARMUP else _PUBLIC_OF[
+                _coverage_class(slot["metrics"][metric], hard_failure=hard, warmup_incomplete=unwarmed)]
             unit = dependence_unit(metric, epoch_id=epoch_id, slot_id=slot["daily_slot_id"]) if public == PUBLIC_COUNTED else None
             metrics[metric] = {"category": public, "unit": unit}
         slots.append({"cadence": CADENCE_DAILY, "decision_time": slot["decision_time"],
