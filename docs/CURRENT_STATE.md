@@ -1908,8 +1908,12 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   event-dense market; stage 2 split into 2a and 2b. Stage 2a is implemented
   (`b67a83d`): the per-slot loop and witness, the warmup and coverage
   mappings, the evidence units, the closed projection and disclosure table,
-  and the sealed replay of R1's tiers; 34 tests. **Next:** stage 2a's focused
-  review.
+  and the sealed replay of R1's tiers; 34 tests. Stage 2a review 1 **FAILED**
+  (S2A-1..S2A-4 P1: the warmup rows' true predicates, later warmup failures
+  counting, the projection's closed schema, the sealed failure boundary;
+  S2A-5 P2, S2A-6 P3). Owner ruling G11 (2027-01-02): the compression
+  warmup predicate is the certified owner's RV7/RV60. **Next:** the fixes
+  and stage 2a re-review 1.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
