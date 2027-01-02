@@ -136,6 +136,7 @@ CHANGE_OWNER_DESCRIPTION = "OWNER_DESCRIPTION"
 CHANGE_UNIT_POLICY_COPY = "UNIT_POLICY_COPY"
 CHANGE_SCHEMA_VERSION = "SCHEMA_VERSION"
 CHANGE_RECOMPUTED_COMPARISON = "RECOMPUTED_COMPARISON"
+CHANGE_UNIT_IDENTITY = "UNIT_IDENTITY"
 CHANGE_KINDS = (
     CHANGE_CONSEQUENTIAL_DIGEST,
     CHANGE_OWNER_DESCRIPTION,
@@ -143,6 +144,7 @@ CHANGE_KINDS = (
     "POLICY_LINK",
     CHANGE_RECOMPUTED_COMPARISON,
     CHANGE_SCHEMA_VERSION,
+    CHANGE_UNIT_IDENTITY,
     CHANGE_UNIT_POLICY_COPY,
 )
 
@@ -541,28 +543,65 @@ def _leaf_differences(old: Any, new: Any, path: str = "") -> list[str]:
     return []
 
 
-def _change_kind(child: str, path: str) -> str:
-    """The closed rule that classifies each changed path of a re-derived child."""
+_STOP_IDENTITY_FIELDS = ("control_position_opening_slot_id", "control_position_root_opening_transition_sha256", "evaluation_epoch_id")
+_RISK_IDENTITY_FIELDS = ("evaluation_epoch_id", "slot_id")
+# the semantic diff's recomputed fields: added by the comparison, or (parity) superseded by it
+_SEMANTIC_ROW_FIELDS = (
+    "against_certified_v1_contract",
+    "against_gate_authority",
+    "against_v1_governance_rows",
+    "not_comparable_reasons",
+    "numerator",
+    "parity",
+    "universe_chain",
+    "universe_chain_matches",
+)
+_SEMANTIC_TOP_FIELDS = ("authorities", "whole_contracts_match")
+# the counts the recomputation adds; V1's four (threshold, direction, hard role, intent) must not change
+_SEMANTIC_NEW_COUNTS = (
+    "cadence", "decision_universe", "exclusion", "metric_evidence_contracts", "metric_layer_contract", "numerator",
+    "other_contract_field", "performance_denominator", "stage_b_evaluation_contract", "universe",
+)
 
-    leaf = path.rsplit("/", 1)[-1]
-    if path == "/certified_corpus_sha256":
-        return CHANGE_PARENT_BINDING
-    if path == "/schema_version":
-        return CHANGE_SCHEMA_VERSION
-    if child == "evidence_unit_policy.json" and (path.startswith("/carried_temporal_policy") or path == "/supersedes_policy_version"):
-        return CHANGE_POLICY_LINK
-    if child == "evidence_unit_policy.json" and leaf in ("dependence_unit_owner", "dependence_unit_derivation") or (
-        child == "evidence_unit_policy.json" and "/identity_fields" in path
-    ):
-        return CHANGE_OWNER_DESCRIPTION
-    if child == "metric_sufficiency_minima.json":
-        if path == "/evidence_unit_policy_sha256":
-            return CHANGE_CONSEQUENTIAL_DIGEST
-        if "/unit_policy/" in path:
-            return CHANGE_UNIT_POLICY_COPY
-    if child == "semantic_diff_from_stage_b_gates.json":
-        return CHANGE_RECOMPUTED_COMPARISON
-    raise SufficiencyGovernanceV2Refused(f"{child} changed at {path}, which no change kind covers")
+
+def _closed_paths(child: str) -> dict[str, str]:
+    """S1-6: every path a re-derived child may change, each with its one kind; nothing else may move."""
+
+    paths = {"/certified_corpus_sha256": CHANGE_PARENT_BINDING}
+    if child == "evidence_unit_policy.json":
+        paths.update({"/schema_version": CHANGE_SCHEMA_VERSION, "/carried_temporal_policy": CHANGE_POLICY_LINK,
+                      "/supersedes_policy_version": CHANGE_POLICY_LINK})
+        for metric in (*_v1.STOP_EVENT_METRICS, _v1.RISK_SIZE_METRIC):
+            fields = _STOP_IDENTITY_FIELDS if metric in _v1.STOP_EVENT_METRICS else _RISK_IDENTITY_FIELDS
+            paths[f"/metrics/{metric}/dependence_unit_owner"] = CHANGE_OWNER_DESCRIPTION
+            paths[f"/metrics/{metric}/dependence_unit_derivation"] = CHANGE_UNIT_IDENTITY
+            paths.update({f"/metrics/{metric}/identity_fields/{field}": CHANGE_UNIT_IDENTITY for field in fields})
+    elif child == "metric_sufficiency_minima.json":
+        paths["/evidence_unit_policy_sha256"] = CHANGE_CONSEQUENTIAL_DIGEST
+        # each embedded unit-policy path the unit policy itself changes, for the same metric
+        for path, kind in _closed_paths("evidence_unit_policy.json").items():
+            if path.startswith("/metrics/"):
+                _, _, metric, rest = path.split("/", 3)
+                paths[f"/metrics/{metric}/unit_policy/{rest}"] = CHANGE_UNIT_POLICY_COPY
+    elif child == "semantic_diff_from_stage_b_gates.json":
+        paths["/schema_version"] = CHANGE_SCHEMA_VERSION
+        paths.update({f"/{field}": CHANGE_RECOMPUTED_COMPARISON for field in _SEMANTIC_TOP_FIELDS})
+        paths.update({f"/{name}_change_count": CHANGE_RECOMPUTED_COMPARISON for name in _SEMANTIC_NEW_COUNTS})
+        for metric in _v1.TARGET_METRICS:
+            paths.update({f"/rows/{metric}/{field}": CHANGE_RECOMPUTED_COMPARISON for field in _SEMANTIC_ROW_FIELDS})
+    else:
+        raise SufficiencyGovernanceV2Refused(f"{child} is not a re-derived child")
+    return paths
+
+
+def _classified_changes(child: str, old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, str]:
+    allowed = _closed_paths(child)
+    changes = {}
+    for path in _leaf_differences(old, new):
+        if path not in allowed:
+            raise SufficiencyGovernanceV2Refused(f"{child} changed at {path}, which no change kind covers")
+        changes[path] = allowed[path]
+    return dict(sorted(changes.items()))
 
 
 def change_manifest(*, root: Path | None = None) -> dict[str, Any]:
@@ -575,6 +614,13 @@ def change_manifest(*, root: Path | None = None) -> dict[str, Any]:
         raise SufficiencyGovernanceV2Refused("each of the 18 V1 children has exactly one class")
     carried = carried_children(root=root)
     derived = rederived_children(root=root)
+    units, minima = derived["evidence_unit_policy.json"], derived["metric_sufficiency_minima.json"]
+    if minima["evidence_unit_policy_sha256"] != units[DEFINITION_FIELD]:
+        raise SufficiencyGovernanceV2Refused("the minima bind another evidence-unit policy than the re-derived one")
+    for metric in _v1.TARGET_METRICS:
+        # S1-6: each embedded copy is its policy row, exactly, never merely a classified change
+        if not _same_json(minima["metrics"][metric]["unit_policy"], units["metrics"][metric]):
+            raise SufficiencyGovernanceV2Refused(f"the minima's embedded unit policy for {metric} is not the policy's row")
     entries: dict[str, Any] = {}
     for name in sorted(V1_CHILD_FILE_SHA256):
         old = v1_child(name, root=root)
@@ -588,10 +634,10 @@ def change_manifest(*, root: Path | None = None) -> dict[str, Any]:
             entry.update({"class": CLASS_CARRIED, "v2_definition_sha256": old[DEFINITION_FIELD]})
         elif name in REDERIVED_CHILDREN:
             new = derived[name]
-            changes = {path: _change_kind(name, path) for path in _leaf_differences(old, new)}
+            changes = _classified_changes(name, old, new)
             entry.update(
                 {
-                    "changes": dict(sorted(changes.items())),
+                    "changes": changes,
                     "class": CLASS_REDERIVED,
                     "v2_definition_sha256": new[DEFINITION_FIELD],
                 }

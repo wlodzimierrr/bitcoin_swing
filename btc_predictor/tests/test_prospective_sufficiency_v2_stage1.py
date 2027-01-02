@@ -608,3 +608,75 @@ def test_the_guard_admits_only_the_governance_bound_first_party_set() -> None:
     with pytest.raises(D.DriftRefused):
         VF._admit(G.__name__, Spec(str(ROOT / "btc_predictor/research/prospective_r1_metrics.py")), root=ROOT, verified=frozenset())
     VF._admit(G.__name__, Spec(str(ROOT / "btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py")), root=ROOT, verified=frozenset())
+
+
+# ---------------------------------------------------------------------------
+# S1-6: the closed classification
+# ---------------------------------------------------------------------------
+
+
+def _resealed_child(payload: dict) -> dict:
+    body = {k: v for k, v in payload.items() if k != "definition_sha256"}
+    return G._with_definition_hash(body)
+
+
+@pytest.mark.parametrize("path", ["maximum_sufficiency_credit_per_unit", "dependence_unit_owner"])
+def test_an_embedded_unit_policy_other_than_its_row_refuses(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    real = G.metric_sufficiency_minima
+
+    def inconsistent(*, root: Path | None = None) -> dict:
+        minima = copy.deepcopy(real(root=root))
+        row = minima["metrics"][V.GAP_THROUGH_METRIC]["unit_policy"]
+        row[path] = 2 if path == "maximum_sufficiency_credit_per_unit" else "another owner"
+        return _resealed_child(minima)
+
+    monkeypatch.setattr(G, "metric_sufficiency_minima", inconsistent)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="embedded unit policy for gap_through"):
+        G.change_manifest()
+
+
+@pytest.mark.parametrize(
+    ("edit", "where"),
+    [
+        (lambda d: d["rows"][V.SETUP_METRIC].__setitem__("threshold", "0.5"), f"/rows/{V.SETUP_METRIC}/threshold"),
+        (lambda d: d.__setitem__("note", "unexpected"), "/note"),
+        (lambda d: d["rows"][V.SETUP_METRIC].__setitem__("extra_comparison", True), f"/rows/{V.SETUP_METRIC}/extra_comparison"),
+    ],
+)
+def test_an_unexpected_semantic_diff_field_refuses(monkeypatch: pytest.MonkeyPatch, edit, where: str) -> None:
+    real = G.semantic_diff_from_stage_b_gates
+
+    def widened(*, root: Path | None = None) -> dict:
+        diff = copy.deepcopy(real(root=root))
+        edit(diff)
+        return _resealed_child(diff)
+
+    monkeypatch.setattr(G, "semantic_diff_from_stage_b_gates", widened)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=f"changed at {where}, which no change kind covers"):
+        G.change_manifest()
+
+
+def test_a_daily_metric_unit_change_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = G.evidence_unit_policy
+
+    def moved(*, root: Path | None = None) -> dict:
+        policy = copy.deepcopy(real(root=root))
+        policy["metrics"][V.SETUP_METRIC]["dependence_unit_owner"] = "another owner"
+        return _resealed_child(policy)
+
+    monkeypatch.setattr(G, "evidence_unit_policy", moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=f"/metrics/{V.SETUP_METRIC}/dependence_unit_owner, which no change kind covers"):
+        G.change_manifest()
+
+
+def test_every_changed_path_is_in_its_child_s_closed_table() -> None:
+    manifest = G.change_manifest()
+    for name in G.REDERIVED_CHILDREN:
+        allowed = G._closed_paths(name)
+        for path, kind in manifest["children"][name]["changes"].items():
+            assert allowed[path] == kind
+    # the minima's embedded copies change exactly where the policy changes
+    units = manifest["children"]["evidence_unit_policy.json"]["changes"]
+    minima = manifest["children"]["metric_sufficiency_minima.json"]["changes"]
+    copies = {path.replace("/unit_policy/", "/", 1) for path, kind in minima.items() if kind == G.CHANGE_UNIT_POLICY_COPY}
+    assert copies == {path for path in units if path.startswith("/metrics/")}
