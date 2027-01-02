@@ -1420,7 +1420,8 @@ G6-G8 (each the recommended option); brief revision 1 written; design re-review 
 (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2; no owner questions); brief revision 2 written; design re-review 2
 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2; no owner questions); brief revision 3 written; design
 re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved in the design text):
-DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); its focused review next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2; no owner
+questions); fixes next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2115,6 +2116,30 @@ Implementation commit `6c2ace9`:
 - The repository-wide owner-input and reader scans pass.
 
 **Next:** stage 1's focused review, in the same Codex session. Collection remains NOT
+AUTHORIZED.
+
+### POSTP1-003R3 stage 1 review 1 (2027-01-02): FAIL
+
+The same Codex session (xHigh) reviewed stage 1 at `cbd4cd9` (implementation `6c2ace9`).
+- **The stage-1 module ran:** 31 passed and 2 deselected, because those two launch a subprocess
+  without `-S`. The launched `verify` and `parent` tests passed, and R1's corpus hash, its 23
+  children and its 132 bound files reproduce.
+- **Probes confirmed the findings.** The reviewer reproduced each defect with small in-memory
+  probes.
+- **Later stages:** the missing G6, G7 and G8 machinery belongs to them, consistent with the design.
+- **No owner questions.**
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S1-1 | P1 | **R1's executable digests are computed, not verified against the certified binding.** R1's `drift_manifest` checks the 117 owner files against reviewed digests but only computes the 15 R1 files' digests. The governance never compares them with R1's certified scientific-closure binding before importing R1's modules or running R1's launcher for the parent restore. The binding must be anchored through the certified parent hash and checked first. |
+| S1-2 | P1 | **The recheck verifies no material integrity.** `recheck_environment` recomputes the governance files' digests and discards them. The manifest omits the V1 child data stage 1 reads. The value, Decimal-context and pin checks cover R1's inventory only. The launch snapshot must be kept and compared, the V1 data included, and those checks extended to the governance's own modules. |
+| S1-3 | P1 | **The semantic diff does not establish full parity.** It compares only the last element of each universe chain, so an intermediate change passes. The numerator and exclusion counts come from one shared digest comparison (0 or 8). The inherited Stage-B evaluation contract is not compared. Complete chains, numerators and exclusions must be compared with their frozen certified contracts, and R1's metric layer contract with its certified child. |
+| S1-4 | P1 | **Identity canonicalization loses information.** `construction_identity` uses the composition serializer, which turns floats into text, so a numeric setting and its text form share one construction digest. A tuple in place of a JSON array is accepted, and `plan_sha256` is not the plan's own digest. Settings must keep their exact canonical types throughout, non-canonical values refuse, and the plan is bound by its own R1 digest. |
+| S1-5 | P2 | **The evidence-unit policy has two inconsistent bindings.** The risk unit keeps V1's slot-only identity fields, not the design's epoch and daily slot. The carried temporal policy names `..._EVIDENCE_UNIT_POLICY_V1`, while the re-derived policy is `..._V2`, with nothing linking them. |
+| S1-6 | P2 | **The change manifest does not enforce its classifications.** Every changed path of the semantic diff becomes `RECOMPUTED_COMPARISON`, and any change under a minima row's `unit_policy` becomes `UNIT_POLICY_COPY`. An embedded policy with a raised sufficiency credit was accepted. A closed field-path classification is needed, with each embedded policy checked against its row. |
+| S1-7 | P2 | **The parent-result check is weaker than its contract.** It reads the last non-blank line and checks only the command and the hash. It does not hold the single-record output or `manifest_sha256`, and the positive test supplies `"m"` as that digest. |
+
+**Next:** the fixes, each in its own commit, then stage 1 re-review 1. Collection remains NOT
 AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
@@ -15665,7 +15690,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); its focused review next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixes next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |

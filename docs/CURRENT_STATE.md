@@ -1891,8 +1891,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   implemented (`6c2ace9`): the carried children bound as data, the
   re-derived children and change manifest, the identity rules, and the
   governance's own verified launch, whose `parent` command has R1's
-  launcher reproduce `6ca0c63c...be249fc`; 33 tests pass. **Next:** stage
-  1's focused review.
+  launcher reproduce `6ca0c63c...be249fc`; 33 tests pass. Stage 1 review 1
+  **FAILED** (S1-1..S1-4 P1: R1's files unchecked against its certified
+  binding, the recheck's integrity, the semantic diff's parity, identity
+  canonicalization; S1-5..S1-7 P2; no owner questions). **Next:** the
+  fixes and stage 1 re-review 1.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
