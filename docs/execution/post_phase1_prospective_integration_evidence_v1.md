@@ -1418,7 +1418,8 @@ G1-G5 2027-01-02 (each the recommended option); design brief proposed 2027-01-02
 review 1 FAIL 2027-01-02 (GD-1..GD-7 P1, GD-8..GD-9 P2; three owner questions); owner rulings
 G6-G8 (each the recommended option); brief revision 1 written; design re-review 1 FAIL
 (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2; no owner questions); brief revision 2 written; design re-review 2
-next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2; no owner questions); brief revision 3 written; design
+re-review 3 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -1903,6 +1904,107 @@ This revision supersedes revision 1 and the brief where they differ. Each findin
   the cutoff and the start.
 
 **Next:** design re-review 2 in the same Codex session. Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 design re-review 2 (2027-01-02): FAIL
+
+The same Codex session (xHigh) reviewed revision 2 at `f06b230`, by static reading and digest
+checks. R1's corpus hash, its 23 children and its 132 bound files reproduce. GD-R1-5 to GD-R1-8
+are corrected, as are GD-3, GD-4, GD-6, GD-7 and GD-9. G6-G8 are implemented faithfully, and the
+accepted minima, coverage and the exact-1.0 gate are unchanged. No owner questions.
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| GD-R2-1 | P1 | **Calendar release authority is incomplete.** R1's calendar takes `authorized_review_sha256s`, which decides whether a release review is authorized, and a row lookup for successor closure tables. It trusts both as supplied, so checking entries against their review records cannot establish either. Release-review identities must be independently authorized and successor-table rows hash-verified. POSTP1-004 must supply and keep both, extensions during collection included, and the calendar and capture epochs are bound to the evaluation authorization. |
+| GD-R2-2 | P1 | **G6 permits an unauthorized warmup exemption.** V1 freezes exactly 33 feature warmup requirements; sizing is outside them. But `STRUCTURE_SCORE` is one of them, and R1 legitimately omits it when no complete stop geometry exists, so revision 2's generic not-applicable standing could pass it while V1's predicate is unmet. Conditional owners outside the inventory must be told apart from the required predicates. A requirement is not applicable only where its own contract says so, and the mapping covers all 33. |
+| GD-R2-3 | P2 | **The census conflates imports and bound files.** R1's 132 files are 113 owner modules, 4 configuration and data files and 15 R1 files, its standalone launcher among them, so no import closure can equal them. The module closure, the standalone entry points and the material files must be defined apart, the carried children bound as data beside the configuration and calendar files, and R1's split between launch-time value checks and post-replay checks kept. |
+| GD-R2-4 | P2 | **Coverage needs cadence-specific predicates.** Both tracks' `data_quality_fail` records come from daily decisions, and an hourly stop slot has none. Hourly coverage must derive from the stop owner's required inputs, its own receipt and the warmup state. The arithmetic: coverage eligibility = (`in_denominator` or a legitimate exclusion) and no hard failure; raw sufficiency eligibility = `in_denominator` and no hard failure. |
+| GD-R2-5 | P2 | **The semantic diff must recompute its comparisons.** Copying V1's parity results with new parent bindings leaves the comparison with R1 undone. The re-derived fields must be compared with R1's bound metric contracts and the inherited gate authority, and the change counts derived from that. The change-manifest check also verifies the new dependence-unit derivations and their copies in the minima child. |
+
+### POSTP1-003R3 brief revision 3 (2027-01-02, after design re-review 2)
+
+This revision supersedes the earlier text where they differ. Each finding's correction:
+
+**GD-R2-1 — the calendar's authorities are bound, not supplied.**
+- **The evaluation authorization binds the calendar's inputs:**
+  - the authorized release-review set that R1's calendar receives as `authorized_review_sha256s`;
+  - each successor closure table's definition digest and content digest;
+  - the calendar epoch and the capture epoch.
+- **Each review identity in the set is independently authorized.** It names an EPIC X review record
+  whose PASS is recorded by its own reviewed ticket. It is never inferred from the ledger it
+  admits.
+- **The row lookup for a successor table** returns only rows whose digest equals the bound content
+  digest, as T2's own loader verifies the genesis table. An altered row under an approved table
+  identity refuses.
+- **POSTP1-004's obligation:** keep the review set and the successor-table contents in its trusted
+  append-only persistence.
+  - A reviewed extension during collection enters only by a reviewed amendment record, with its
+    trusted admission time.
+  - A replay uses each authority as it stood at each decision, so an extension is never read
+    before its admission.
+- **Tests:**
+  - a self-consistent release review outside the set refuses;
+  - altered successor rows refuse;
+  - an extension without its amendment refuses, as does one read before its admission.
+
+**GD-R2-2 — the 33 warmup requirements, and conditional owners apart.**
+- **The mapping covers exactly V1's 33 feature warmup rows,** one per initial feature, each with its
+  owner, window, minimum observation count and upstream initialization.
+  - V1's composite-inheritance rule applies: a composite is complete only when every component is.
+  - Elapsed time is never the test (`WARMUP_EVALUABILITY_RULE`).
+- **Conditional owners outside that inventory** (sizing and the risk budget) are not warmup
+  requirements, and their absence never enters the warmup predicate.
+- **No generic not-applicable standing.** A requirement is not applicable only where its own V1
+  row expressly permits it. Stage 1 lists each such row with its text; none is expected.
+- **The joint start** is the first daily decision instant at which all 33 requirements are met on
+  both tracks. `STRUCTURE_SCORE`, for example, needs one complete current input vector with its
+  structural level and risk/reward owners complete, so an omitted structure leaves it unmet.
+- **After the start,** a requirement unmet at a later slot is a coverage matter for that slot,
+  never a restart of warmup (G6).
+- **Tests:** an absent structure cannot advance the start, and neither can incomplete trend
+  prerequisites.
+
+**GD-R2-3 — the census, in three parts.**
+- **The module closure:** the governance module's transitive first-party import closure,
+  enumerated mechanically at build time. Every module in it must be a bound material file. At run
+  time, the loaded first-party modules must equal it.
+- **The standalone entry points:** the governance launcher, in its own process, and R1's launcher,
+  run separately for the parent restore. Neither imports the other.
+- **The material files:**
+  - R1's 132: 113 owner modules, 4 configuration and calendar data files, and 15 R1 files;
+  - the governance module and its launcher;
+  - as data, the six carried V1 children and the three V1 children the re-derivation edits.
+- **The checks keep R1's split.** Values are verified at launch, before any owner runs. After the
+  replay, only the loaded-module, guard and runtime checks that R1 repeats are run again, since
+  owners legitimately change other runtime state.
+
+**GD-R2-4 — coverage per cadence.**
+- **A daily slot's facts:** both tracks' daily `data_quality_fail` and quality reasons, and warmup
+  from the joint start.
+- **An hourly stop slot's facts.** It has no daily quality record, so its coverage derives from:
+  - the stop owner's required inputs at the hour: R1's stop-classifier input record and its
+    unclassifiable reasons;
+  - the hour's own receipt, admitted at its decision;
+  - the warmup state from the joint start, whose instant also opens the hourly slots.
+- **The arithmetic:**
+  - coverage eligibility = (`in_denominator` or a legitimate exclusion) and no hard failure;
+  - raw sufficiency eligibility = `in_denominator` and no hard failure;
+  - R1's historical performance denominator is its own, untouched.
+- **Tests:** an ordinary hourly slot between daily decisions, with its stop evidence present, and
+  with it missing.
+
+**GD-R2-5 — the semantic diff is recomputed.**
+- **Compared, not copied.** Each re-derived policy field is compared with the authority it claims to
+  follow:
+  - R1's bound metric contracts: its metric layer contract, and V1's metric-evidence, universe and
+    Stage-B contracts where R1 delegates to them;
+  - the inherited gate authority, `reference_composite_v2.V2_APPROVAL_GATES`.
+- **The reported change counts derive from those comparisons:** the eight gates' thresholds,
+  directions, hard roles, intents, universes, numerators, denominators and exclusions. V1's
+  parity results are never copied.
+- **The change-manifest check** also verifies the new dependence-unit derivations and their
+  embedded copies in the minima child. No Wilson arithmetic is re-run.
+
+**Next:** design re-review 3 in the same Codex session. Collection remains NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15452,7 +15554,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
