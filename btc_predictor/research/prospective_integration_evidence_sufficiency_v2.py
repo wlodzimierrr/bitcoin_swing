@@ -1124,11 +1124,12 @@ def coverage_mapping() -> dict[str, Any]:
 def _coverage_class(record: Mapping[str, Any], *, hard_failure: bool) -> str:
     """One slot's one metric, to its V1 coverage category, by the frozen precedence."""
 
-    if hard_failure:
-        return V1_DATA_QUALITY_FAIL
     reasons = record["reason_codes"]
+    # S2A-5: the vocabulary is checked first, so no precedence can pass an unmapped reason
     if any(reason not in REASON_COVERAGE for reason in reasons):
         raise SufficiencyGovernanceV2Refused("a slot's reason is outside the coverage mapping")
+    if hard_failure:
+        return V1_DATA_QUALITY_FAIL
     classes = [REASON_COVERAGE[reason] for reason in reasons]
     for failure in V1_FAILURES:
         if failure in classes:

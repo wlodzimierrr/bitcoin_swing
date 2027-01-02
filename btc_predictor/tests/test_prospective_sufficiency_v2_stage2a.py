@@ -207,6 +207,9 @@ def test_a_state_without_its_reasons_or_an_unknown_reason_refuses() -> None:
         G._coverage_class(_record("NOT_COMPARABLE"), hard_failure=False)
     with pytest.raises(G.SufficiencyGovernanceV2Refused, match="outside the coverage mapping"):
         G._coverage_class(_record("NOT_COMPARABLE", ["A_NEW_REASON"]), hard_failure=False)
+    # S2A-5: with a hard failure too, the unmapped reason still refuses
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="outside the coverage mapping"):
+        G._coverage_class(_record("EVALUATED", ["A_NEW_REASON"], in_denominator=True), hard_failure=True)
 
 
 def test_a_daily_hard_quality_failure_is_not_covered(tier2, monkeypatch: pytest.MonkeyPatch) -> None:
