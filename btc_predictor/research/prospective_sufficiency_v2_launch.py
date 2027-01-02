@@ -1,7 +1,7 @@
 """POSTP1-003R3 stage 1b: the governance process's launch (GD-2).
 
 Run as ``python -I -S -B <root>/btc_predictor/research/prospective_sufficiency_v2_launch.py <command>``,
-the command one of ``verify`` or ``parent``. It follows R1's launcher step for step (RR9, Q55),
+the command one of ``verify``, ``parent`` or ``acceptance <tier>``. It follows R1's launcher step for step (RR9, Q55),
 under its own name, so that R1's launcher and verifier stay unchanged:
 
 1. The bytecode cache is disabled as the very first statement, and only the standard library is
@@ -33,10 +33,11 @@ from pathlib import Path  # noqa: E402
 PACKAGE = "btc_predictor"
 EXIT_REFUSED = 2
 PIN_TOO_LATE = "DECIMAL_PIN_AFTER_OWNER_IMPORT"
+SEALED_REPLAY_REFUSED = "SEALED_REPLAY_REFUSED"
 GOVERNANCE = "btc_predictor.research.prospective_integration_evidence_sufficiency_v2"
 # each command and its number of arguments: the verifier's LAUNCH_COMMANDS, restated because nothing
 # first-party may load before the pin; check_launch refuses unless the two are equal
-COMMANDS = {"parent": 0, "verify": 0}
+COMMANDS = {"acceptance": 1, "parent": 0, "verify": 0}
 # R1's FROZEN_DECIMAL_CONTEXT, restated for the same reason; check_launch refuses unless equal
 FROZEN_DECIMAL_CONTEXT = {
     "Emax": 999999,
@@ -134,6 +135,18 @@ def main(argv):
             print(json.dumps(manifest, sort_keys=True))
             return 0
         G = sys.modules[GOVERNANCE]  # verify_environment imported it through the guard, from its bound file
+        if command[0] == "acceptance":
+            # stage 2a: the sealed synthetic acceptance replay of one of R1's tiers; only the closed
+            # projection, the witness's standing and the progress leave the process (G3, G7), and a
+            # refusal carries a fixed code and the failing check's kind, never its message (GD-4)
+            try:
+                replay = G.sealed_acceptance_replay(command[1])
+            except (G.SufficiencyGovernanceV2Refused, ValueError, KeyError, TypeError) as refusal:
+                print(json.dumps({"detail": type(refusal).__name__, "refused": SEALED_REPLAY_REFUSED}, sort_keys=True))
+                return EXIT_REFUSED
+            V.recheck_environment()  # after the replay
+            print(json.dumps({"command": "acceptance", "manifest_sha256": manifest["manifest_sha256"], **replay}, sort_keys=True))
+            return 0
         parent = V.verify_parent(G.CERTIFIED_R1_CORPUS_SHA256, G.CERTIFIED_R1_NAMESPACE)
         V.recheck_environment()
     except (V.ParentRefused, V.MaterialRefused) as refusal:

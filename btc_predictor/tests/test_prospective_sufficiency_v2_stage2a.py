@@ -1,0 +1,366 @@
+"""POSTP1-003R3 stage 2a: the per-slot owner loop and its witness, the evidence units, the coverage and
+warmup mappings, the closed projection and its disclosure table, and the sealed replay of R1's tiers."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import subprocess
+import sys
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from btc_predictor.config import load_strategy_config
+from btc_predictor.research import prospective_integration_corpus as V
+from btc_predictor.research import prospective_integration_evidence_sufficiency_v2 as G
+from btc_predictor.research import prospective_r1_acceptance as A
+from btc_predictor.research import prospective_r1_chronology as X
+from btc_predictor.research import prospective_r1_metrics as T
+
+ROOT = Path(__file__).resolve().parents[2]
+LAUNCHER = ROOT / "btc_predictor" / "research" / "prospective_sufficiency_v2_launch.py"
+FORBIDDEN_KEYS = {
+    "numerator_hit", "numerator", "statistic", "aggregates", "evidence", "reason_codes", "state", "in_denominator",
+    "in_universe", "universe_path", "notional", "position_notional", "regime", "envelope", "permission", "anchor",
+    "inputs", "trade_action_reproduction", "candidate_entry_sha256", "control_entry_sha256",
+}
+
+
+def _tracks(tier: str, last=None):
+    source = A._tier_source(tier)
+    genesis, bound = A._TIER_BOUNDS[tier]
+    config = load_strategy_config()
+    tracks = {
+        role: X.run_track_chronology(role=role, genesis_cutoff=genesis, last_decision=last or bound, inputs=source, config=config)
+        for role in (T.CONTROL, T.CANDIDATE)
+    }
+    return SimpleNamespace(source=source, control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE])
+
+
+@pytest.fixture(scope="module")
+def tier1():
+    return _tracks(A.TIER_CHAIN)
+
+
+@pytest.fixture(scope="module")
+def tier2():
+    run = _tracks(A.TIER_EVALUABLE)
+    run.records = G.blind_slot_records(control=run.control, candidate=run.candidate, stop_source=run.source)
+    run.projection = G.project_slots(run.records, control=run.control, candidate=run.candidate, path=G.SYNTHETIC_ACCEPTANCE_REPLAY,
+                                     epoch_id="SYNTHETIC_TEST_EPOCH", source_sha256="a" * 64, synthetic=True)
+    return run
+
+
+def _keys(value, found=None):
+    found = set() if found is None else found
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found.add(key)
+            _keys(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _keys(item, found)
+    return found
+
+
+# ---------------------------------------------------------------------------
+# G5: the loop and its witness
+# ---------------------------------------------------------------------------
+
+
+def test_the_slot_loop_equals_r1_s_public_replay_on_both_tiers(tier1, tier2) -> None:
+    for run in (tier1, tier2):
+        witness = G.slot_loop_witness(control=run.control, candidate=run.candidate, stop_source=run.source)
+        assert witness["held"] is True
+        assert witness["stop_slots"] == len(run.control.entries)
+        assert witness["daily_slots"] == sum(1 for entry in run.control.entries if entry["daily"] is not None)
+        assert set(witness) == {"daily_slots", "held", "stop_slots"}  # no outcome-bearing digest
+
+
+def test_the_witness_holds_on_a_truncated_prefix() -> None:
+    # GD-9: matching chronology horizons, since the reproduction evidence reads later entries
+    genesis, _ = A._TIER_BOUNDS[A.TIER_EVALUABLE]
+    run = _tracks(A.TIER_EVALUABLE, last=genesis + timedelta(days=9))
+    witness = G.slot_loop_witness(control=run.control, candidate=run.candidate, stop_source=run.source)
+    assert witness["held"] is True and witness["daily_slots"] == 10
+
+
+def test_a_loop_other_than_r1_s_refuses_the_witness(tier1, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = G.blind_slot_records
+
+    def moved(**kwargs):
+        records = copy.deepcopy(real(**kwargs))
+        records["stop_slots"][0]["metrics"][V.GAP_THROUGH_METRIC]["universe_path"] = []
+        return records
+
+    monkeypatch.setattr(G, "blind_slot_records", moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="stop_slots differ from build_metric_evidence"):
+        G.slot_loop_witness(control=tier1.control, candidate=tier1.candidate, stop_source=tier1.source)
+
+
+def test_the_loop_runs_where_r1_s_public_replay_refuses_real_data(tier1) -> None:
+    # G5: R1's public replay refuses real data before sufficiency; the loop computes no aggregate
+    with pytest.raises(V.CollectionNotAuthorizedError):
+        T.build_metric_evidence(control=tier1.control, candidate=tier1.candidate, stop_source=tier1.source, synthetic=False)
+    records = G.blind_slot_records(control=tier1.control, candidate=tier1.candidate, stop_source=tier1.source)
+    assert set(records) == {"daily_slots", "stop_slots"}
+
+
+# ---------------------------------------------------------------------------
+# G6: the warmup mapping and the evaluation start
+# ---------------------------------------------------------------------------
+
+
+def test_the_warmup_mapping_covers_exactly_v1_s_33_requirements() -> None:
+    mapping = G.warmup_mapping()
+    rows = V.warmup_history_contract()["rows"]
+    assert set(mapping["requirements"]) == set(rows) and len(rows) == 33
+    assert set(mapping["requirements"]) == set(G.certified_r1_child("composition_contract")["feature_names"])
+    assert mapping["not_applicable_rows"] == []
+    assert mapping["v1_warmup_rule"] == V.WARMUP_EVALUABILITY_RULE
+    assert {name for name, row in mapping["requirements"].items() if row["owner_result"]} == set(G.FEATURE_OWNER_RESULT)
+
+
+def test_the_evaluation_start_is_the_first_jointly_warmed_decision(tier1, tier2) -> None:
+    assert G.evaluation_start(tier1.control, tier1.candidate) is None  # three days never warm
+    start = G.evaluation_start(tier2.control, tier2.candidate)
+    decided = [entry for entry in tier2.control.entries if entry["daily"] is not None]
+    assert start == decided[0]["decision_time"]
+    for entry in decided:
+        if entry["decision_time"] == start:
+            assert set(G.warmup_standing(entry["decision"]).values()) == {G.WARMUP_MET}
+
+
+def _chronology(entries):
+    return SimpleNamespace(entries=entries)
+
+
+def test_an_absent_structure_cannot_advance_the_start(tier2) -> None:
+    control = copy.deepcopy(list(tier2.control.entries))
+    candidate = copy.deepcopy(list(tier2.candidate.entries))
+    decided = [index for index, entry in enumerate(control) if entry["daily"] is not None]
+    first = decided[0]
+    control[first]["decision"]["features"]["STRUCTURE_SCORE"] = None  # no complete stop geometry
+    start = G.evaluation_start(_chronology(control), _chronology(candidate))
+    assert start is not None and start > control[first]["decision_time"]
+    # an incomplete trend prerequisite likewise
+    control = copy.deepcopy(list(tier2.control.entries))
+    control[first]["decision"]["features"]["MOMENTUM_12W"] = None
+    assert G.evaluation_start(_chronology(control), _chronology(candidate)) > control[first]["decision_time"]
+
+
+def test_a_decision_whose_value_and_owner_disagree_refuses(tier2) -> None:
+    decision = copy.deepcopy(next(entry["decision"] for entry in tier2.control.entries if entry["decision"]))
+    assert set(G.warmup_standing(decision).values()) == {G.WARMUP_MET}
+    decision["features"]["RV_20"] = None  # its owner says complete
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="RV_20's value and its owner result's completeness disagree"):
+        G.warmup_standing(decision)
+    decision = copy.deepcopy(next(entry["decision"] for entry in tier2.control.entries if entry["decision"]))
+    decision["owner_results"].pop("rv_20")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="has a value but its owner result rv_20 is absent"):
+        G.warmup_standing(decision)
+    assert set(G.warmup_standing(None).values()) == {G.WARMUP_UNMET}
+
+
+# ---------------------------------------------------------------------------
+# GD-5, GD-R1-4, GD-R2-4: coverage
+# ---------------------------------------------------------------------------
+
+
+def test_the_coverage_mapping_is_exhaustive_and_equivalent_to_the_carried_policy() -> None:
+    mapping = G.coverage_mapping()
+    assert set(mapping["reason_coverage"]) == set(T.REASON_VOCABULARY) and len(T.REASON_VOCABULARY) == 16
+    assert set(mapping["reason_coverage"].values()) <= set(G.V1_REPLAYED) | set(G.V1_FAILURES)
+    legitimate = {reason for reason, category in mapping["reason_coverage"].items() if category == G.V1_NOT_COMPARABLE}
+    assert legitimate == {"CONTROL_TRACK_HAS_NO_ACTIVE_STOP", "ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT",
+                          "ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE"}
+    assert mapping["carried_coverage_policy_sha256"] == G.v1_child("coverage_policy.json")["definition_sha256"]
+
+
+def _record(state, reasons=(), in_denominator=False):
+    return {"in_denominator": in_denominator, "reason_codes": list(reasons), "state": state}
+
+
+@pytest.mark.parametrize(
+    ("record", "hard", "expected"),
+    [
+        (_record("EVALUATED", in_denominator=True), False, G.V1_EVALUATED),
+        (_record("EVALUATED", in_denominator=True), True, G.V1_DATA_QUALITY_FAIL),  # a hard failure under EVALUATED
+        (_record("EVALUATED"), False, G.V1_NOT_IN_UNIVERSE),
+        (_record("NOT_COMPARABLE", ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"]), False, G.V1_NOT_COMPARABLE),
+        (_record("NOT_COMPARABLE", ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP", "EXOGENOUS_INPUT_DIVERGED"]), False, G.V1_SOURCE_UNAVAILABLE),
+        (_record("NOT_COMPARABLE", ["PROVIDER_QUORUM_ABSENT"]), False, G.V1_SOURCE_UNAVAILABLE),
+        (_record("REFERENCE_UNAVAILABLE", ["CONTROL_REFERENCE_UNAVAILABLE", "EXOGENOUS_INPUT_DIVERGED"]), False, G.V1_REFERENCE_UNAVAILABLE),
+        (_record("NOT_EVALUABLE", ["REQUIRED_INPUT_NOT_YET_AVAILABLE_AT_DECISION_TIME"]), False, G.V1_PIT_INVALID),
+    ],
+)
+def test_the_coverage_precedence(record, hard: bool, expected: str) -> None:
+    assert G._coverage_class(record, hard_failure=hard) == expected
+
+
+def test_a_state_without_its_reasons_or_an_unknown_reason_refuses() -> None:
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="state and reasons disagree"):
+        G._coverage_class(_record("NOT_COMPARABLE"), hard_failure=False)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="outside the coverage mapping"):
+        G._coverage_class(_record("NOT_COMPARABLE", ["A_NEW_REASON"]), hard_failure=False)
+
+
+def test_a_daily_hard_quality_failure_is_not_covered(tier2, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the openings come from the real recomputed chronology; only the decision records are changed
+    openings = G.control_openings(tier2.control)
+    monkeypatch.setattr(G, "control_openings", lambda control: openings)
+    control = copy.deepcopy(list(tier2.control.entries))
+    index = next(i for i, entry in enumerate(control) if entry["daily"] is not None and entry["decision_time"] > tier2.projection["evaluation_start"])
+    control[index]["decision"]["data_quality"]["data_quality_fail"] = True
+    moved = G.project_slots(tier2.records, control=_chronology(control), candidate=tier2.candidate, path=G.SYNTHETIC_ACCEPTANCE_REPLAY,
+                            epoch_id="SYNTHETIC_TEST_EPOCH", source_sha256="a" * 64, synthetic=True)
+    slot = next(s for s in moved["slots"] if s["cadence"] == G.CADENCE_DAILY and s["decision_time"] == control[index]["decision_time"])
+    assert {item["category"] for item in slot["metrics"].values()} == {G.PUBLIC_NOT_COVERED}
+
+
+def test_hourly_slots_between_decisions_take_their_own_stop_evidence(tier2) -> None:
+    hourly = [slot for slot in tier2.projection["slots"] if slot["cadence"] == G.CADENCE_HOURLY and slot["standing"] == G.STANDING_EVALUATION]
+    not_covered = [slot for slot in hourly if slot["metrics"][V.GAP_THROUGH_METRIC]["category"] == G.PUBLIC_NOT_COVERED]
+    assert not_covered and len(not_covered) < len(hourly)  # some hours lack their stop evidence, most do not
+    missing = {s["slot_id"] for s in not_covered}
+    for record in tier2.records["stop_slots"]:
+        if record["slot_id"] in missing:
+            assert any(G.REASON_COVERAGE[r] in G.V1_FAILURES for r in record["metrics"][V.GAP_THROUGH_METRIC]["reason_codes"])
+
+
+@pytest.mark.parametrize(("covered", "scheduled", "holds"), [(99, 100, True), (98, 100, False), (381, 7601, False), (0, 0, False), (100, 100, True)])
+def test_the_coverage_rule_is_exact_integer_arithmetic(covered: int, scheduled: int, holds: bool) -> None:
+    assert G.coverage_holds(covered, scheduled) is holds
+
+
+# ---------------------------------------------------------------------------
+# Units
+# ---------------------------------------------------------------------------
+
+
+def test_the_units_follow_the_re_derived_policy(tier2) -> None:
+    opening = {"event_time": "2025-05-04T02:00:00+00:00", "source_record_id": "r1:CONTROL_REFERENCE:entry:x"}
+    again = {"event_time": "2025-06-01T02:00:00+00:00", "source_record_id": "r1:CONTROL_REFERENCE:entry:y"}
+    stop = V.GAP_THROUGH_METRIC
+    assert G.dependence_unit(stop, epoch_id="E", opening=opening) == G.dependence_unit(stop, epoch_id="E", opening=dict(opening))
+    assert G.dependence_unit(stop, epoch_id="E", opening=opening) != G.dependence_unit(stop, epoch_id="E", opening=again)  # re-entry
+    assert G.dependence_unit(stop, epoch_id="E", opening=opening) != G.dependence_unit(stop, epoch_id="F", opening=opening)
+    assert G.dependence_unit(V.SETUP_METRIC, epoch_id="E", slot_id="s") == "s"
+    assert G.dependence_unit(V.RISK_SIZE_METRIC, epoch_id="E", slot_id="s") != G.dependence_unit(V.RISK_SIZE_METRIC, epoch_id="F", slot_id="s")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="no control position episode"):
+        G.dependence_unit(stop, epoch_id="E", opening=None)
+    # on tier 2, one control episode: every counted stop slot of a metric carries its one unit
+    for metric in T.STOP_METRICS:
+        units = {s["metrics"][metric]["unit"] for s in tier2.projection["slots"] if s["cadence"] == G.CADENCE_HOURLY
+                 and s["metrics"][metric]["category"] == G.PUBLIC_COUNTED}
+        assert len(units) == 1
+
+
+def test_the_control_openings_read_every_episode_s_opening(tier2) -> None:
+    openings = G.control_openings(tier2.control)
+    assert len(openings) == len(tier2.control.entries)
+    distinct = {(o["event_time"], o["source_record_id"]) for o in openings if o is not None}
+    assert len(distinct) == 1 and any(o is None for o in openings)
+
+
+# ---------------------------------------------------------------------------
+# G7: the closed projection and the seal
+# ---------------------------------------------------------------------------
+
+
+def test_the_projection_is_closed_at_every_depth(tier2) -> None:
+    projection = tier2.projection
+    G.check_projection(projection)
+    assert not (_keys(projection) & FORBIDDEN_KEYS)
+    assert projection["disclosure_table_sha256"] == G.disclosure_table()["definition_sha256"]
+    for edit, match in [
+        (lambda p: p["slots"][0].__setitem__("note", 1), "closed fields"),
+        (lambda p: next(item for slot in p["slots"] for item in slot["metrics"].values()
+                        if item["category"] != G.PUBLIC_COUNTED).__setitem__("unit", "x"), "exactly on a COUNTED"),
+        (lambda p: next(item for slot in p["slots"] for item in slot["metrics"].values()
+                        if item["category"] == G.PUBLIC_COUNTED).__setitem__("unit", None), "exactly on a COUNTED"),
+        (lambda p: p["slots"][-1]["metrics"][next(iter(p["slots"][-1]["metrics"]))].__setitem__("category", "EVALUATED"), "public category"),
+    ]:
+        moved = copy.deepcopy(projection)
+        edit(moved)
+        moved["record_sha256"] = G.C._digest({k: v for k, v in moved.items() if k != "record_sha256"})
+        with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+            G.check_projection(moved)
+
+
+def test_paired_hidden_outcomes_give_byte_identical_projections(tier2) -> None:
+    # the same permitted facts, every hidden outcome changed: the projection does not move
+    hidden = copy.deepcopy(tier2.records)
+    for slot in hidden["daily_slots"] + hidden["stop_slots"]:
+        for record in slot["metrics"].values():
+            if isinstance(record.get("numerator_hit"), bool):
+                record["numerator_hit"] = not record["numerator_hit"]
+            record["evidence"] = {"changed": True}
+            record["reason_codes"] = [{"ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT": "ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE"}.get(r, r)
+                                      for r in record["reason_codes"]]
+        slot.pop("trade_action_reproduction", None)
+    moved = G.project_slots(hidden, control=tier2.control, candidate=tier2.candidate, path=G.SYNTHETIC_ACCEPTANCE_REPLAY,
+                            epoch_id="SYNTHETIC_TEST_EPOCH", source_sha256="a" * 64, synthetic=True)
+    assert json.dumps(moved, sort_keys=True) == json.dumps(tier2.projection, sort_keys=True)
+
+
+def test_a_projection_s_path_and_synthetic_standing_must_agree(tier2) -> None:
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="path and its synthetic standing disagree"):
+        G.project_slots(tier2.records, control=tier2.control, candidate=tier2.candidate, path=G.SYNTHETIC_ACCEPTANCE_REPLAY,
+                        epoch_id="E", source_sha256="a" * 64, synthetic=False)
+
+
+def test_the_progress_is_derived_from_the_projection_alone(tier2) -> None:
+    progress = G.projection_progress(tier2.projection)
+    assert set(progress) == set(V.TARGET_METRICS)
+    assert progress[V.REGIME_METRIC]["raw_counted"] == progress[V.REGIME_METRIC]["distinct_units"] == 60
+    assert progress[V.SETUP_METRIC]["covered"] == 27 and progress[V.SETUP_METRIC]["scheduled"] == 62
+    assert not G.coverage_holds(progress[V.SETUP_METRIC]["covered"], progress[V.SETUP_METRIC]["scheduled"])
+
+
+# ---------------------------------------------------------------------------
+# The sealed process
+# ---------------------------------------------------------------------------
+
+
+def _launch(*arguments: str, cwd: Path) -> tuple[int, dict, str]:
+    environment = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", str(LAUNCHER), *arguments], cwd=cwd, env=environment,
+                            capture_output=True, text=True, timeout=3000)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert len(lines) == 1, result.stderr[-2000:]
+    return result.returncode, json.loads(lines[0]), result.stderr
+
+
+def test_the_sealed_acceptance_replay_returns_only_the_closed_projection(tmp_path: Path) -> None:
+    code, out, stderr = _launch("acceptance", A.TIER_CHAIN, cwd=tmp_path)
+    assert code == 0, out
+    assert set(out) == {"command", "manifest_sha256", "progress", "projection", "witness"}
+    G.check_projection(out["projection"])
+    assert not (_keys(out["projection"]) & FORBIDDEN_KEYS) and not (_keys(out["progress"]) & FORBIDDEN_KEYS)
+    assert out["witness"] == {"daily_slots": 3, "held": True, "stop_slots": 49}
+    assert stderr == "" and list(tmp_path.iterdir()) == []
+    # the launched process and an in-process replay give one projection
+    assert out["projection"] == G.sealed_acceptance_replay(A.TIER_CHAIN)["projection"]
+
+
+def test_a_sealed_refusal_carries_only_a_fixed_code(tmp_path: Path) -> None:
+    code, out, stderr = _launch("acceptance", "NO_SUCH_TIER", cwd=tmp_path)
+    assert code == 2 and out == {"detail": "SufficiencyGovernanceV2Refused", "refused": "SEALED_REPLAY_REFUSED"}
+    assert stderr == ""
+
+
+def test_the_sealed_replay_of_tier_2_gives_the_in_process_progress(tmp_path: Path, tier2) -> None:
+    code, out, stderr = _launch("acceptance", A.TIER_EVALUABLE, cwd=tmp_path)
+    assert code == 0, out
+    G.check_projection(out["projection"])
+    assert not (_keys(out["projection"]) & FORBIDDEN_KEYS)
+    assert out["witness"]["held"] is True and out["witness"]["stop_slots"] == 1465
+    # the counts depend on no epoch or source identity, so the in-process projection's progress is the same
+    assert out["progress"] == G.projection_progress(tier2.projection)
+    assert out["projection"]["epoch_id"] == f"SYNTHETIC_ACCEPTANCE_{A.TIER_EVALUABLE}" and out["projection"]["synthetic"] is True
+    assert stderr == "" and list(tmp_path.iterdir()) == []

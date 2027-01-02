@@ -35,6 +35,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -242,13 +243,14 @@ _STOP_UNIT_OWNER = (
     "episode of the recomputed hourly entries (GD-9)"
 )
 _STOP_UNIT_DERIVATION = (
-    "sha256(policy version, metric name, certified R1 corpus hash, evaluation epoch id, the slot id of the control "
-    "position's opening ENTER)"
+    "sha256(policy version, metric name, certified R1 corpus hash, evaluation epoch id, the control position's "
+    "opening ENTER: its event time and source record)"
 )
 _STOP_UNIT_FIELDS = {
-    "control_position_opening_slot_id": (
-        "the slot of the accepted ENTER that opened the control position's current episode, derived only from the "
-        "recomputed control chronology; control behaviour, never a comparison (GD-R1-5)"
+    "control_position_opening_enter": (
+        "the accepted ENTER that opened the control position's current episode, by its event time and source "
+        "record, read from the recomputed control chronology's lifecycle record by the rule R1's stop installer "
+        "uses; control behaviour, never a comparison (GD-R1-5)"
     ),
     "evaluation_epoch_id": "the authorized evaluation epoch the chronology belongs to",
 }
@@ -589,7 +591,7 @@ def _leaf_differences(old: Any, new: Any, path: str = "") -> list[str]:
     return []
 
 
-_STOP_IDENTITY_FIELDS = ("control_position_opening_slot_id", "control_position_root_opening_transition_sha256", "evaluation_epoch_id")
+_STOP_IDENTITY_FIELDS = ("control_position_opening_enter", "control_position_root_opening_transition_sha256", "evaluation_epoch_id")
 _RISK_IDENTITY_FIELDS = ("evaluation_epoch_id", "slot_id")
 # the semantic diff's recomputed fields: added by the comparison, or (parity) superseded by it
 _SEMANTIC_ROW_FIELDS = (
@@ -884,3 +886,585 @@ def _check_closed(names: Sequence[str]) -> None:
 
 
 _check_closed(tuple(CARRIED_CHILDREN) + tuple(REDERIVED_CHILDREN) + tuple(REPLACED_CHILDREN))
+
+
+# ===========================================================================
+# Stage 2a (G10): the sealed replay's derivations, over R1's certified owners
+# ===========================================================================
+#
+# Nothing below reads a numerator, an aggregate or an outcome into what it returns: the per-slot
+# records R1's owners compute (numerator hits among them) stay inside the sealed process, and only
+# the closed projection leaves it (G3, G7).
+
+from btc_predictor.config import load_strategy_config  # noqa: E402
+from btc_predictor.research import prospective_r1_acceptance as A  # noqa: E402
+
+SYNTHETIC_ACCEPTANCE_REPLAY = "SYNTHETIC_ACCEPTANCE_REPLAY"
+PRODUCTION_CAPTURE_REPLAY = "PRODUCTION_CAPTURE_REPLAY"  # stage 2b
+REPLAY_PATHS = (PRODUCTION_CAPTURE_REPLAY, SYNTHETIC_ACCEPTANCE_REPLAY)
+PROJECTION_VERSION = "PROSPECTIVE_SUFFICIENCY_V2_BLIND_PROJECTION_V1"
+COVERAGE_MAPPING_VERSION = "PROSPECTIVE_SUFFICIENCY_V2_COVERAGE_MAPPING_V1"
+WARMUP_MAPPING_VERSION = "PROSPECTIVE_SUFFICIENCY_V2_WARMUP_MAPPING_V1"
+DISCLOSURE_TABLE_VERSION = "PROSPECTIVE_SUFFICIENCY_V2_DISCLOSURE_TABLE_V1"
+CADENCE_DAILY = "DAILY_DECISION"
+CADENCE_HOURLY = "HOURLY_STOP_SLOT"
+STANDING_WARMUP = "WARMUP"
+STANDING_EVALUATION = "EVALUATION"
+
+# the public, coarse categories (GD-4, G7): the coverage arithmetic, and nothing of a comparison
+PUBLIC_COUNTED = "COUNTED"
+PUBLIC_COVERED = "COVERED_NOT_COUNTED"
+PUBLIC_NOT_COVERED = "NOT_COVERED"
+PUBLIC_WARMUP = "WARMUP"
+PUBLIC_CATEGORIES = (PUBLIC_COUNTED, PUBLIC_COVERED, PUBLIC_NOT_COVERED, PUBLIC_WARMUP)
+
+# the internal classes are the carried V1 coverage policy's own categories (GD-R1-4's equivalence)
+V1_EVALUATED = "EVALUATED"
+V1_NOT_IN_UNIVERSE = "NOT_IN_UNIVERSE"
+V1_NOT_COMPARABLE = "NOT_COMPARABLE"
+V1_DATA_QUALITY_FAIL = "DATA_QUALITY_FAIL"
+V1_PIT_INVALID = "PIT_INVALID"
+V1_REFERENCE_UNAVAILABLE = "REFERENCE_UNAVAILABLE"
+V1_SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
+V1_WARMUP_INCOMPLETE = "WARMUP_INCOMPLETE"
+V1_REPLAYED = (V1_EVALUATED, V1_NOT_COMPARABLE, V1_NOT_IN_UNIVERSE)
+V1_FAILURES = (V1_DATA_QUALITY_FAIL, V1_PIT_INVALID, V1_REFERENCE_UNAVAILABLE, V1_SOURCE_UNAVAILABLE, V1_WARMUP_INCOMPLETE)
+
+# GD-5, GD-R1-4: each of R1's sixteen reasons to exactly one V1 coverage category. A reason is a
+# legitimate exclusion only when it is a replayed fact about a track's state with no evidence missing
+# (no open control stop; one track in a position or without a positive size while the other permits).
+REASON_COVERAGE = {
+    "CANDIDATE_REFERENCE_UNAVAILABLE": V1_REFERENCE_UNAVAILABLE,
+    "CANDIDATE_TRACK_NOT_EVALUABLE": V1_SOURCE_UNAVAILABLE,
+    "CONTROL_REFERENCE_UNAVAILABLE": V1_REFERENCE_UNAVAILABLE,
+    "CONTROL_STOP_IDENTITY_UNAVAILABLE": V1_SOURCE_UNAVAILABLE,
+    "CONTROL_TRACK_HAS_NO_ACTIVE_STOP": V1_NOT_COMPARABLE,
+    "CONTROL_TRACK_NOT_EVALUABLE": V1_SOURCE_UNAVAILABLE,
+    "EXOGENOUS_INPUT_DIVERGED": V1_SOURCE_UNAVAILABLE,
+    "HARD_DATA_QUALITY_GATE_FAILED": V1_DATA_QUALITY_FAIL,
+    "NO_PRIOR_OBSERVABLE_REFERENCE_PRICE": V1_REFERENCE_UNAVAILABLE,
+    "ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT": V1_NOT_COMPARABLE,
+    "ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE": V1_NOT_COMPARABLE,
+    "PRIOR_REFERENCE_SESSION_MISSING": V1_REFERENCE_UNAVAILABLE,
+    "PROVIDER_QUORUM_ABSENT": V1_SOURCE_UNAVAILABLE,
+    "REQUIRED_INPUT_MISSING": V1_SOURCE_UNAVAILABLE,
+    "REQUIRED_INPUT_NOT_YET_AVAILABLE_AT_DECISION_TIME": V1_PIT_INVALID,
+    "WARMUP_HISTORY_INCOMPLETE": V1_WARMUP_INCOMPLETE,
+}
+_PUBLIC_OF = {
+    V1_EVALUATED: PUBLIC_COUNTED,
+    V1_NOT_IN_UNIVERSE: PUBLIC_COVERED,
+    V1_NOT_COMPARABLE: PUBLIC_COVERED,
+    **{failure: PUBLIC_NOT_COVERED for failure in V1_FAILURES},
+}
+
+# GD-R1-3, GD-R2-2: the one owner result that names a feature by its feature_id, where exactly one
+# does (read once from R1's certified tier-2 records and frozen here); the other features have no
+# single naming owner result, and their value alone is their owner's output
+FEATURE_OWNER_RESULT = {
+    "CVD_SPREAD": "cvd_spread",
+    "FLOW_ACCEL": "etf_flow_acceleration",
+    "FLOW_SCORE": "flow_score",
+    "FUTURES_BASIS_HEALTH": "futures_basis_health",
+    "FUNDING_HEALTH": "funding_health",
+    "OI_GROWTH_HEALTH": "open_interest_growth_health",
+    "OI_INTENSITY": "open_interest_intensity",
+    "ORDERLINESS_SCORE": "orderliness",
+    "POSITIONING_SCORE": "positioning_score",
+    "REGIME_SCORE": "regime_score",
+    "REGIME_SMOOTHED_SCORE": "regime_smoothing",
+    "RV_20": "rv_20",
+    "RV_60": "rv_60",
+    "RV_7": "rv_7",
+    "SPOT_DOMINANCE": "spot_perp_participation",
+    "TREND_SCORE": "trend_score",
+    "VOLATILITY_SCORE": "volatility_score",
+    "VOL_COMPRESSION_RATIO": "volatility_compression",
+    "VOL_PERCENTILE_2Y": "volatility_percentile",
+}
+WARMUP_MET = "MET"
+WARMUP_UNMET = "UNMET"
+_WARMUP_PREDICATE = (
+    "met at a daily decision when the decision record's value of the feature is present: R1's composition sets "
+    "each feature from its own owner's output, which is absent unless the owner's evaluability predicate holds "
+    "(enough qualifying observations in its trailing window and every upstream initialization met from PIT "
+    "inputs, V1's WARMUP_EVALUABILITY_RULE); where exactly one owner result names the feature, that result's "
+    "completeness must agree with the value's presence, and an absent result (the owner never ran) allows no "
+    "value, or the record refuses"
+)
+
+
+@D.pinned
+def warmup_mapping() -> dict[str, Any]:
+    """GD-R1-3, GD-R2-2: exactly V1's 33 feature warmup requirements, each to R1's owner-derived evidence.
+    No generic not-applicable standing: conditional owners outside the 33 (setups, sizing, buffers,
+    stops, structure per setup) never enter the predicate."""
+
+    contract = _v1.warmup_history_contract()
+    rows = contract["rows"]
+    composed = certified_r1_child("composition_contract")["feature_names"]
+    if set(rows) != set(composed) or len(rows) != 33 or len(composed) != 33:
+        raise SufficiencyGovernanceV2Refused("V1's 33 warmup rows are not exactly R1's 33 composed features")
+    if set(FEATURE_OWNER_RESULT) - set(rows):
+        raise SufficiencyGovernanceV2Refused("a mapped owner result names a feature outside the 33")
+    return _with_definition_hash(
+        {
+            "composite_inheritance_rule": contract["composite_inheritance_rule"],
+            "conditional_owners_outside_the_inventory": "setups, sizing, risk budget, buffers, invalidation, stops, "
+            "reward/risk and structure per setup, entry action and conviction, the flags: none is a warmup requirement",
+            "evaluation_start": "the first scheduled daily decision instant at which all 33 requirements are met on both "
+            "tracks; its hourly slots begin at the same instant; slots before it are accounted as warmup; after it a "
+            "requirement unmet at a later slot is a coverage matter for that slot, never a restart (G6)",
+            "not_applicable_rows": [],
+            "predicate": _WARMUP_PREDICATE,
+            "requirements": {
+                name: {
+                    "owner_result": FEATURE_OWNER_RESULT.get(name),
+                    "r1_field": f"decision.features.{name}",
+                    "v1_row_sha256": _digest(_json_form(rows[name])),
+                }
+                for name in sorted(rows)
+            },
+            "schema_version": WARMUP_MAPPING_VERSION,
+            "v1_warmup_history_sha256": contract["definition_sha256"],
+            "v1_warmup_rule": _v1.WARMUP_EVALUABILITY_RULE,
+        }
+    )
+
+
+@D.pinned
+def warmup_standing(decision: Mapping[str, Any] | None) -> dict[str, str]:
+    """Each of the 33 requirements MET or UNMET at one track's daily decision; no decision (its
+    decision bar absent) leaves every requirement unmet."""
+
+    names = sorted(_v1.warmup_history_contract()["rows"])
+    if decision is None:
+        return {name: WARMUP_UNMET for name in names}
+    features, results = decision["features"], decision["owner_results"]
+    if set(features) != set(names):
+        raise SufficiencyGovernanceV2Refused("a decision record's features are not the 33 requirements")
+    standing = {}
+    for name in names:
+        present = features[name] is not None
+        key = FEATURE_OWNER_RESULT.get(name)
+        if key is not None:
+            result = results.get(key)
+            if result is None:
+                # the owner did not run at this decision (its inputs never reached it): no value either
+                if present:
+                    raise SufficiencyGovernanceV2Refused(f"{name} has a value but its owner result {key} is absent")
+            elif not isinstance(result, Mapping) or result.get("feature_id") != name or type(result.get("complete")) is not bool:
+                raise SufficiencyGovernanceV2Refused(f"{name}'s owner result {key} is not the one naming it")
+            elif result["complete"] != present:
+                raise SufficiencyGovernanceV2Refused(f"{name}'s value and its owner result's completeness disagree")
+        standing[name] = WARMUP_MET if present else WARMUP_UNMET
+    return standing
+
+
+@D.pinned
+def evaluation_start(control: X.TrackChronology, candidate: X.TrackChronology) -> str | None:
+    """G6: the first daily decision instant at which all 33 requirements are met on both tracks."""
+
+    for control_entry, candidate_entry in zip(control.entries, candidate.entries, strict=True):
+        if control_entry["daily"] is None:
+            continue
+        if control_entry["decision_time"] != candidate_entry["decision_time"]:
+            raise SufficiencyGovernanceV2Refused("the two tracks share one daily decision schedule")
+        if all(
+            value == WARMUP_MET
+            for entry in (control_entry, candidate_entry)
+            for value in warmup_standing(entry["decision"]).values()
+        ):
+            return control_entry["decision_time"]
+    return None
+
+
+@D.pinned
+def coverage_mapping() -> dict[str, Any]:
+    """GD-5, GD-R1-4, GD-R2-4: every R1 result to one V1 coverage category, with the precedence, the
+    facts per cadence and the arithmetic, and the equivalence to the public coarse categories."""
+
+    if set(REASON_COVERAGE) != set(T.REASON_VOCABULARY):
+        raise SufficiencyGovernanceV2Refused("the coverage mapping does not cover exactly R1's reason vocabulary")
+    policy = v1_child("coverage_policy.json")
+    if tuple(sorted(policy["blind_categories_counting_as_authoritatively_replayed"])) != tuple(sorted(V1_REPLAYED)) or (
+        tuple(sorted(policy["blind_categories_counting_as_coverage_failure"])) != tuple(sorted(V1_FAILURES))
+    ):
+        raise SufficiencyGovernanceV2Refused("the carried coverage policy names other categories")
+    return _with_definition_hash(
+        {
+            "arithmetic": {
+                "coverage_eligibility": "(in_denominator or a legitimate exclusion) and no hard failure",
+                "coverage_rule": policy["comparison"],
+                "historical_performance_denominator": "R1's in_denominator, its own and untouched",
+                "raw_sufficiency_eligibility": "in_denominator and no hard failure",
+            },
+            "cadence_facts": {
+                CADENCE_DAILY: "R1's per-metric record (state, reasons, universe path, in_denominator), both tracks' "
+                "daily data_quality_fail, and the warmup standing from the evaluation start",
+                CADENCE_HOURLY: "R1's per-metric stop record (its stop inputs and unclassifiable reasons among its "
+                "reasons), the hour's own receipt on the production path, and the warmup standing from the evaluation "
+                "start, whose instant also opens the hourly slots",
+            },
+            "carried_coverage_policy_sha256": policy[DEFINITION_FIELD],
+            "precedence": [
+                "a daily slot where either track's decision has data_quality_fail is DATA_QUALITY_FAIL for every decision metric",
+                "else any reason mapped to a coverage failure gives that failure (the first in the policy's order)",
+                "else a reason mapped to NOT_COMPARABLE gives NOT_COMPARABLE, a legitimate exclusion",
+                "else EVALUATED inside the metric's universe is EVALUATED, outside it NOT_IN_UNIVERSE",
+            ],
+            "public_categories": {category: _PUBLIC_OF[category] for category in (*V1_REPLAYED, *V1_FAILURES)},
+            "public_warmup": "every slot before the evaluation start is WARMUP: accounted, outside the coverage denominator",
+            "reason_coverage": dict(sorted(REASON_COVERAGE.items())),
+            "schema_version": COVERAGE_MAPPING_VERSION,
+        }
+    )
+
+
+def _coverage_class(record: Mapping[str, Any], *, hard_failure: bool) -> str:
+    """One slot's one metric, to its V1 coverage category, by the frozen precedence."""
+
+    if hard_failure:
+        return V1_DATA_QUALITY_FAIL
+    reasons = record["reason_codes"]
+    if any(reason not in REASON_COVERAGE for reason in reasons):
+        raise SufficiencyGovernanceV2Refused("a slot's reason is outside the coverage mapping")
+    classes = [REASON_COVERAGE[reason] for reason in reasons]
+    for failure in V1_FAILURES:
+        if failure in classes:
+            return failure
+    if V1_NOT_COMPARABLE in classes:
+        return V1_NOT_COMPARABLE
+    if record["state"] != _v1.STATE_EVALUATED or reasons:
+        raise SufficiencyGovernanceV2Refused("a slot's state and reasons disagree")
+    return V1_EVALUATED if record["in_denominator"] else V1_NOT_IN_UNIVERSE
+
+
+@D.pinned
+def control_openings(control: X.TrackChronology) -> list[dict[str, str] | None]:
+    """GD-9: at each hourly slot's open, the accepted ENTER that opened the control position's current
+    episode (its event time and source record), or None while the control track is flat; read from the
+    lifecycle record by the rule R1's stop installer uses. Every episode, not only the first."""
+
+    out: list[dict[str, str] | None] = []
+    for _, state, _ in X.states_at_slot_opens(control):
+        lifecycle = state.get("lifecycle")
+        opening = None
+        if lifecycle is not None and Decimal(lifecycle["quantity"]) > 0:
+            for transition in lifecycle["transitions"]:
+                if transition["accepted"] is True and transition["event"] == X.ENTER:
+                    opening = {"event_time": transition["event_time"], "source_record_id": transition["source_record_id"]}
+            if opening is None:
+                raise SufficiencyGovernanceV2Refused("an open control position has no accepted opening ENTER")
+        out.append(opening)
+    return out
+
+
+@D.pinned
+def dependence_unit(metric: str, *, epoch_id: str, slot_id: str | None = None, opening: Mapping[str, str] | None = None) -> str:
+    """The unit a counted slot is credited to, by the re-derived evidence-unit policy."""
+
+    if metric in _v1.STOP_EVENT_METRICS:
+        if opening is None:
+            raise SufficiencyGovernanceV2Refused("a counted stop slot has no control position episode")
+        return _digest({
+            "certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256,
+            "control_position_opening_enter": {"event_time": opening["event_time"], "source_record_id": opening["source_record_id"]},
+            "evaluation_epoch_id": epoch_id,
+            "metric_name": metric,
+            "policy_version": EVIDENCE_UNIT_POLICY_VERSION,
+        })
+    if not isinstance(slot_id, str) or not slot_id:
+        raise SufficiencyGovernanceV2Refused("a counted daily slot has no canonical slot identity")
+    if metric == _v1.RISK_SIZE_METRIC:
+        return _digest({
+            "certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256,
+            "evaluation_epoch_id": epoch_id,
+            "metric_name": metric,
+            "policy_version": EVIDENCE_UNIT_POLICY_VERSION,
+            "slot_id": slot_id,
+        })
+    return slot_id
+
+
+@D.pinned
+def blind_slot_records(*, control: X.TrackChronology, candidate: X.TrackChronology, stop_source: Any) -> dict[str, Any]:
+    """G5: build_metric_evidence's per-slot records, by R1's own per-slot owners, with no aggregate,
+    so no real Stage-B aggregate is ever produced; its surrounding checks kept step for step (GD-9):
+    the pair, the shared slot census and daily schedule, the configuration binding, the same-instant
+    divergence into the hourly slots, the states at slot opens and the first divergences."""
+
+    T._check_pair(control, candidate)
+    control_entries, candidate_entries = control.entries, candidate.entries
+    if [e["slot_id"] for e in control_entries] != [e["slot_id"] for e in candidate_entries]:
+        raise SufficiencyGovernanceV2Refused("the two tracks share one slot census")
+    configurations = {T.CONTROL: control.strategy_config_sha256, T.CANDIDATE: candidate.strategy_config_sha256}
+    daily_slots = []
+    for index, (control_entry, candidate_entry) in enumerate(zip(control_entries, candidate_entries, strict=True)):
+        if (control_entry["daily"] is None) != (candidate_entry["daily"] is None):
+            raise SufficiencyGovernanceV2Refused("the two tracks share one daily decision schedule")
+        if control_entry["daily"] is None:
+            continue
+        daily_slots.append(
+            {
+                "candidate_entry_sha256": candidate_entry[M.DIGEST_FIELD],
+                "control_entry_sha256": control_entry[M.DIGEST_FIELD],
+                "daily_slot_id": control_entry["daily"]["daily_slot_id"],
+                "decision_time": control_entry["decision_time"],
+                "metrics": T._daily_slot(control_entry, candidate_entry, configurations),
+                "trade_action_reproduction": {T.CONTROL: T._reproduction(control_entries, index),
+                                              T.CANDIDATE: T._reproduction(candidate_entries, index)},
+            }
+        )
+    diverged = {
+        slot["decision_time"] for slot in daily_slots
+        if _v1.EXOGENOUS_DIVERGENCE_REASON in slot["metrics"][_v1.REGIME_METRIC]["reason_codes"]
+    }
+    for chronology, entries in ((control, control_entries), (candidate, candidate_entries)):
+        if any(entry["decision"] is not None and entry["decision"]["strategy_config_sha256"] != chronology.strategy_config_sha256
+               for entry in entries):
+            raise SufficiencyGovernanceV2Refused("a decision record binds its chronology's strategy configuration")
+    control_states = X.states_at_slot_opens(control)
+    candidate_states = X.states_at_slot_opens(candidate)
+    divergences = T._first_divergences(control_states, candidate_states)
+    stop_slots = []
+    for entry, (hour, control_state, control_stop), (_, candidate_state, _), divergence in zip(
+        control_entries, control_states, candidate_states, divergences, strict=True
+    ):
+        anchor, inputs, metrics = T._stop_slot(hour, control_state, control_stop, candidate_state, divergence, stop_source,
+                                               configurations, entry["decision_time"] in diverged)
+        stop_slots.append(
+            {
+                "anchor": anchor,
+                "decision_time": entry["decision_time"],
+                "inputs": inputs.as_record() if inputs is not None else None,
+                "metrics": metrics,
+                "observation_time": entry["observation_time"],
+                "slot_id": entry["slot_id"],
+            }
+        )
+    return {"daily_slots": daily_slots, "stop_slots": stop_slots}
+
+
+@D.pinned
+def slot_loop_witness(*, control: X.TrackChronology, candidate: X.TrackChronology, stop_source: Any) -> dict[str, Any]:
+    """G5's witness, on synthetic chronologies only: the loop's per-slot records equal, field for field
+    and type for type, the ones R1's public build_metric_evidence(synthetic=True) produces. It states
+    only that it held, and the counts: no outcome-bearing digest leaves it (GD-4)."""
+
+    loop = json.loads(M.canonical_json(blind_slot_records(control=control, candidate=candidate, stop_source=stop_source)))
+    full = T.build_metric_evidence(control=control, candidate=candidate, stop_source=stop_source, synthetic=True)
+    for key in ("daily_slots", "stop_slots"):
+        if X.first_difference(full[key], loop[key]) is not None or not _same_json(full[key], loop[key]):
+            raise SufficiencyGovernanceV2Refused(f"the slot loop's {key} differ from build_metric_evidence's")
+    return {"daily_slots": len(loop["daily_slots"]), "held": True, "stop_slots": len(loop["stop_slots"])}
+
+
+# the closed projection: a slot's and a metric's permitted fields, nothing else (GD-4, G7)
+PROJECTION_SLOT_FIELDS = ("cadence", "decision_time", "manifest_sha256", "metrics", "slot_id", "standing")
+PROJECTION_METRIC_FIELDS = ("category", "unit")
+PROJECTION_FIELDS = (
+    "certified_corpus_sha256", "coverage_mapping_sha256", "disclosure_table_sha256", "epoch_id",
+    "evaluation_start", "evidence_unit_policy_sha256", "path", "schema_version", "slots", "source_sha256",
+    "synthetic", "warmup_mapping_sha256", M.DIGEST_FIELD,
+)
+_EXCLUDED = [
+    "numerator hits, aggregates, statistics and results, and risk relative differences",
+    "either track's notionals, regime labels and scores, setup vectors, action envelopes and permission states",
+    "stop-reaching outcomes, the candidate track's position state, first divergences and reproduction evidence",
+    "R1's reason codes, the disagreement-revealing ones (ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT, "
+    "ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE) and the role-specific ones among them",
+    "the digest of any decision, chronology entry, state, sizing or metric record",
+]
+
+
+@D.pinned
+def disclosure_table() -> dict[str, Any]:
+    """G7: every field the projection may disclose, each with its necessity; all else is excluded."""
+
+    return _with_definition_hash(
+        {
+            "coarsening": "R1's per-metric result becomes one of four public categories: COUNTED (in the raw "
+            "sufficiency denominator, no hard failure), COVERED_NOT_COUNTED (replayed and legitimately outside it: "
+            "outside the universe or NOT_COMPARABLE for a legitimate reason, merged so that neither is told from the "
+            "other), NOT_COVERED (a coverage failure) and WARMUP (before the evaluation start)",
+            "excluded": list(_EXCLUDED),
+            "fields": {
+                "projection.certified_corpus_sha256": "the parent the replay ran under",
+                "projection.coverage_mapping_sha256": "the mapping the categories come from",
+                "projection.disclosure_table_sha256": "this table",
+                "projection.epoch_id": "the evaluation epoch the chronologies belong to",
+                "projection.evaluation_start": "G6's joint start: the coverage window opens there",
+                "projection.evidence_unit_policy_sha256": "the policy the units come from",
+                "projection.path": "which replay path derived it",
+                "projection.source_sha256": "the input-only identity of what was replayed",
+                "projection.synthetic": "a synthetic projection is never admitted as real",
+                "projection.warmup_mapping_sha256": "the mapping the start comes from",
+                "slot.cadence": "which minima and which coverage denominator the slot belongs to",
+                "slot.decision_time": "ordering, and the cutoff scan by whole timestamp groups",
+                "slot.manifest_sha256": "the slot's input-only evidence manifest, for the frozen prefix",
+                "slot.metrics.category": "the coverage arithmetic and the raw sufficiency count",
+                "slot.metrics.unit": "distinct-unit counting, on a COUNTED slot only: the canonical daily slot, or a "
+                "digest over the epoch and the daily slot (risk) or the control position's opening ENTER (stops), "
+                "control behaviour and never a comparison",
+                "slot.slot_id": "the scheduled slot's canonical identity, for complete accounting",
+                "slot.standing": "WARMUP or EVALUATION, against the start",
+            },
+            "refusals": "a refusal in the sealed process carries a fixed code and the failing check's kind, never a "
+            "value, a record or an outcome-bearing message",
+            "schema_version": DISCLOSURE_TABLE_VERSION,
+        }
+    )
+
+
+def _manifest(path: str, source_sha256: str, slot_id: str) -> str:
+    """A slot's input-only manifest. On the synthetic path the inputs are the certified source itself,
+    so the manifest binds the path, the source's identity and the slot; stage 2b's production manifest
+    binds the receipt-prefix head and the admitted capture records instead."""
+
+    return _digest({"path": path, "slot_id": slot_id, "source_sha256": source_sha256})
+
+
+@D.pinned
+def project_slots(
+    records: Mapping[str, Any],
+    *,
+    control: X.TrackChronology,
+    candidate: X.TrackChronology,
+    path: str,
+    epoch_id: str,
+    source_sha256: str,
+    synthetic: bool,
+) -> dict[str, Any]:
+    """The closed blind projection of one replay: per slot and metric, only the public category and,
+    on a COUNTED slot, its dependence unit. It reads no numerator, evidence or reason into its output."""
+
+    if path not in REPLAY_PATHS or type(synthetic) is not bool or synthetic != (path == SYNTHETIC_ACCEPTANCE_REPLAY):
+        raise SufficiencyGovernanceV2Refused("a projection's path and its synthetic standing disagree")
+    start = evaluation_start(control, candidate)
+    openings = control_openings(control)
+    decisions = {entry["decision_time"]: (entry, other) for entry, other in zip(control.entries, candidate.entries, strict=True)}
+    if len(openings) != len(records["stop_slots"]):
+        raise SufficiencyGovernanceV2Refused("the control openings do not cover every hourly slot")
+    slots = []
+
+    def standing(decision_time: str) -> str:
+        return STANDING_EVALUATION if start is not None and decision_time >= start else STANDING_WARMUP
+
+    for slot in records["daily_slots"]:
+        control_entry, candidate_entry = decisions[slot["decision_time"]]
+        hard = any(entry["decision"] is not None and entry["decision"]["data_quality"]["data_quality_fail"] is True
+                   for entry in (control_entry, candidate_entry))
+        warm = standing(slot["decision_time"])
+        metrics = {}
+        for metric in T.DAILY_METRICS:
+            public = PUBLIC_WARMUP if warm == STANDING_WARMUP else _PUBLIC_OF[_coverage_class(slot["metrics"][metric], hard_failure=hard)]
+            unit = dependence_unit(metric, epoch_id=epoch_id, slot_id=slot["daily_slot_id"]) if public == PUBLIC_COUNTED else None
+            metrics[metric] = {"category": public, "unit": unit}
+        slots.append({"cadence": CADENCE_DAILY, "decision_time": slot["decision_time"],
+                      "manifest_sha256": _manifest(path, source_sha256, slot["daily_slot_id"]), "metrics": metrics,
+                      "slot_id": slot["daily_slot_id"], "standing": warm})
+    for slot, opening in zip(records["stop_slots"], openings, strict=True):
+        warm = standing(slot["decision_time"])
+        metrics = {}
+        for metric in T.STOP_METRICS:
+            public = PUBLIC_WARMUP if warm == STANDING_WARMUP else _PUBLIC_OF[_coverage_class(slot["metrics"][metric], hard_failure=False)]
+            unit = dependence_unit(metric, epoch_id=epoch_id, opening=opening) if public == PUBLIC_COUNTED else None
+            metrics[metric] = {"category": public, "unit": unit}
+        slots.append({"cadence": CADENCE_HOURLY, "decision_time": slot["decision_time"],
+                      "manifest_sha256": _manifest(path, source_sha256, slot["slot_id"]), "metrics": metrics,
+                      "slot_id": slot["slot_id"], "standing": warm})
+    slots.sort(key=lambda item: (item["decision_time"], item["cadence"], item["slot_id"]))
+    projection = C._sealed(
+        {
+            "certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256,
+            "coverage_mapping_sha256": coverage_mapping()[DEFINITION_FIELD],
+            "disclosure_table_sha256": disclosure_table()[DEFINITION_FIELD],
+            "epoch_id": epoch_id,
+            "evaluation_start": start,
+            "evidence_unit_policy_sha256": evidence_unit_policy()[DEFINITION_FIELD],
+            "path": path,
+            "schema_version": PROJECTION_VERSION,
+            "slots": slots,
+            "source_sha256": source_sha256,
+            "synthetic": synthetic,
+            "warmup_mapping_sha256": warmup_mapping()[DEFINITION_FIELD],
+        }
+    )
+    check_projection(projection)
+    return projection
+
+
+@D.pinned
+def check_projection(projection: Any) -> dict[str, Any]:
+    """The projection's closed schema, at every depth: exactly its fields, public categories only, a
+    unit exactly on a COUNTED slot, and its own digest."""
+
+    if type(projection) is not dict or set(projection) != set(PROJECTION_FIELDS):
+        raise SufficiencyGovernanceV2Refused("a projection has exactly its closed fields")
+    if projection.get(C.DIGEST_FIELD) != C._digest({k: v for k, v in projection.items() if k != C.DIGEST_FIELD}):
+        raise SufficiencyGovernanceV2Refused("a projection does not carry its own digest")
+    for slot in projection["slots"]:
+        if type(slot) is not dict or set(slot) != set(PROJECTION_SLOT_FIELDS):
+            raise SufficiencyGovernanceV2Refused("a projected slot has exactly its closed fields")
+        expected = T.DAILY_METRICS if slot["cadence"] == CADENCE_DAILY else T.STOP_METRICS if slot["cadence"] == CADENCE_HOURLY else None
+        if expected is None or set(slot["metrics"]) != set(expected):
+            raise SufficiencyGovernanceV2Refused("a projected slot carries exactly its cadence's metrics")
+        for item in slot["metrics"].values():
+            if type(item) is not dict or set(item) != set(PROJECTION_METRIC_FIELDS) or item["category"] not in PUBLIC_CATEGORIES:
+                raise SufficiencyGovernanceV2Refused("a projected metric carries only a public category and a unit")
+            if (item["unit"] is not None) != (item["category"] == PUBLIC_COUNTED):
+                raise SufficiencyGovernanceV2Refused("a unit is disclosed exactly on a COUNTED slot")
+            if (item["category"] == PUBLIC_WARMUP) != (slot["standing"] == STANDING_WARMUP):
+                raise SufficiencyGovernanceV2Refused("a slot's standing and its categories disagree")
+    return projection
+
+
+@D.pinned
+def projection_progress(projection: Mapping[str, Any]) -> dict[str, Any]:
+    """What the monitor derives from the projection alone, per metric: the scheduled evaluation slots,
+    the covered ones, the raw count and the distinct units. No outcome enters it."""
+
+    check_projection(projection)
+    progress = {}
+    for metric in _v1.TARGET_METRICS:
+        items = [slot["metrics"][metric] for slot in projection["slots"] if metric in slot["metrics"] and slot["standing"] == STANDING_EVALUATION]
+        counted = [item for item in items if item["category"] == PUBLIC_COUNTED]
+        covered = [item for item in items if item["category"] in (PUBLIC_COUNTED, PUBLIC_COVERED)]
+        progress[metric] = {"covered": len(covered), "distinct_units": len({item["unit"] for item in counted}),
+                            "raw_counted": len(counted), "scheduled": len(items)}
+    return progress
+
+
+@D.pinned
+def sealed_acceptance_replay(tier: str) -> dict[str, Any]:
+    """The synthetic acceptance path (GD-1) over one of R1's own tiers: both tracks recomputed on the
+    tier's certified source, the slot-loop witness, and the closed projection. Inside the sealed
+    process only; what it returns is the projection, the witness's standing and the progress."""
+
+    if tier not in A.TIERS:
+        raise SufficiencyGovernanceV2Refused("the tier is one of R1's two acceptance tiers")
+    source = A._tier_source(tier)
+    genesis, last = A._TIER_BOUNDS[tier]
+    config = load_strategy_config()
+    tracks = {
+        role: X.run_track_chronology(role=role, genesis_cutoff=genesis, last_decision=last, inputs=source, config=config)
+        for role in (T.CONTROL, T.CANDIDATE)
+    }
+    witness = slot_loop_witness(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)
+    records = blind_slot_records(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)
+    source_sha256 = _digest({"certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256, "path": SYNTHETIC_ACCEPTANCE_REPLAY, "tier": tier})
+    projection = project_slots(records, control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], path=SYNTHETIC_ACCEPTANCE_REPLAY,
+                               epoch_id=f"SYNTHETIC_ACCEPTANCE_{tier}", source_sha256=source_sha256, synthetic=True)
+    return {"progress": projection_progress(projection), "projection": projection,
+            "witness": {"daily_slots": witness["daily_slots"], "held": witness["held"], "stop_slots": witness["stop_slots"]}}
+
+
+@D.pinned
+def coverage_holds(covered: int, scheduled: int) -> bool:
+    """The carried coverage rule, by exact integers: covered * 100 >= scheduled * 99, over a non-empty
+    window; an empty window never holds."""
+
+    if type(covered) is not int or type(scheduled) is not int or covered < 0 or scheduled < 0 or covered > scheduled:
+        raise SufficiencyGovernanceV2Refused("coverage counts are non-negative integers, the covered within the scheduled")
+    return scheduled > 0 and covered * 100 >= scheduled * 99

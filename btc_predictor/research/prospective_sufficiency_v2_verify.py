@@ -59,8 +59,10 @@ GOVERNANCE_FILES = (
 # the governance module's first-party imports, as its source states them (mechanically checked)
 GOVERNANCE_IMPORTS = (
     "btc_predictor",
+    "btc_predictor.config",
     "btc_predictor.research",
     "btc_predictor.research.prospective_integration_corpus",
+    "btc_predictor.research.prospective_r1_acceptance",
     "btc_predictor.research.prospective_r1_capture",
     "btc_predictor.research.prospective_r1_chronology",
     "btc_predictor.research.prospective_r1_composition",
@@ -68,7 +70,7 @@ GOVERNANCE_IMPORTS = (
     "btc_predictor.research.prospective_r1_metrics",
     "btc_predictor.research.prospective_r1_reference",
 )
-LAUNCH_COMMANDS = {"parent": 0, "verify": 0}
+LAUNCH_COMMANDS = {"acceptance": 1, "parent": 0, "verify": 0}
 NO_BYTECODE = "/dev/null/prospective-sufficiency-v2-no-bytecode"
 MANIFEST_VERSION = "PROSPECTIVE_SUFFICIENCY_V2_ENVIRONMENT_MANIFEST_V1"
 R1_LAUNCHER = "btc_predictor/research/prospective_r1_launch.py"

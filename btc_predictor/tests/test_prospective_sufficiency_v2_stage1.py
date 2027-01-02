@@ -124,7 +124,7 @@ def test_the_rederived_children_keep_every_accepted_rule() -> None:
         assert unit["maximum_sufficiency_credit_per_unit"] == 1 and unit["revisions_or_replays_create_new_unit"] is False
         if metric in V.STOP_EVENT_METRICS:
             assert unit["dependence_unit_kind"] == "CONTROL_POSITION_ROOT_LIFECYCLE_EPISODE"
-            assert set(unit["identity_fields"]) == {"control_position_opening_slot_id", "evaluation_epoch_id"}
+            assert set(unit["identity_fields"]) == {"control_position_opening_enter", "evaluation_epoch_id"}
         elif metric == V.RISK_SIZE_METRIC:
             # S1-5: the design's risk unit, the epoch and the daily slot
             assert unit["dependence_unit_kind"] == v1_units["metrics"][metric]["dependence_unit_kind"]
@@ -576,6 +576,10 @@ def _stub_tree(tmp_path: Path, extra_import: str | None = None, verifier_import:
     for name in VF.GOVERNANCE_IMPORTS:
         if name.count(".") == 2:
             (research / f"{name.rsplit('.', 1)[-1]}.py").write_text("")
+        elif name.count(".") == 1 and name != "btc_predictor.research":
+            package = tmp_path / "btc_predictor" / name.rsplit(".", 1)[-1]
+            package.mkdir(exist_ok=True)
+            (package / "__init__.py").write_text("")
     (research / "structural_threshold_calibration.py").write_text("")
     source = (ROOT / "btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py").read_text()
     if extra_import:
