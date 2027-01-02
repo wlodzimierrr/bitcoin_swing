@@ -1209,13 +1209,14 @@ def _coverage_class(record: Mapping[str, Any], *, hard_failure: bool, warmup_inc
 
 
 @D.pinned
-def control_openings(control: X.TrackChronology) -> list[dict[str, str] | None]:
-    """GD-9: at each hourly slot's open, the accepted ENTER that opened the control position's current
-    episode (its event time and source record), or None while the control track is flat; read from the
-    lifecycle record by the rule R1's stop installer uses. Every episode, not only the first."""
+def openings_from_states(states: Sequence[Mapping[str, Any]]) -> list[dict[str, str] | None]:
+    """For each state record in order, the accepted ENTER that opened the position's current episode (its
+    event time and source record), or None while flat, by the rule R1's stop installer uses: while a
+    position is open, the episode begins at its latest accepted ENTER; an ADD, a TRIM or a STOP_MOVE keeps
+    it; an EXIT closes it, and a later accepted ENTER opens a new one (S2A-6)."""
 
     out: list[dict[str, str] | None] = []
-    for _, state, _ in X.states_at_slot_opens(control):
+    for state in states:
         lifecycle = state.get("lifecycle")
         opening = None
         if lifecycle is not None and Decimal(lifecycle["quantity"]) > 0:
@@ -1226,6 +1227,14 @@ def control_openings(control: X.TrackChronology) -> list[dict[str, str] | None]:
                 raise SufficiencyGovernanceV2Refused("an open control position has no accepted opening ENTER")
         out.append(opening)
     return out
+
+
+@D.pinned
+def control_openings(control: X.TrackChronology) -> list[dict[str, str] | None]:
+    """GD-9: at each hourly slot's open, the opening ENTER of the control position's current episode, read
+    from the recomputed chronology's state at the slot's open, for every episode, not only the first."""
+
+    return openings_from_states([state for _, state, _ in X.states_at_slot_opens(control)])
 
 
 @D.pinned

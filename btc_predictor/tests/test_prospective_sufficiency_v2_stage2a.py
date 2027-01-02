@@ -451,3 +451,66 @@ def test_a_later_unmet_requirement_ranks_after_quality_before_reasons() -> None:
     assert G._coverage_class(evaluated, hard_failure=True, warmup_incomplete=True) == G.V1_DATA_QUALITY_FAIL
     legitimate = _record("NOT_COMPARABLE", ["CONTROL_TRACK_HAS_NO_ACTIVE_STOP"])
     assert G._coverage_class(legitimate, hard_failure=False, warmup_incomplete=True) == G.V1_WARMUP_INCOMPLETE
+
+
+def _lifecycle_state(base: dict, transitions: list, quantity: str) -> dict:
+    state = copy.deepcopy(base)
+    state["lifecycle"]["transitions"] = transitions
+    state["lifecycle"]["quantity"] = quantity
+    return state
+
+
+def test_the_traversal_reads_every_episode_through_adds_moves_exits_and_re_entries(tier2) -> None:
+    # S2A-6: R1's real lifecycle records, their transitions extended through a second episode
+    _, base, _ = next(item for item in X.states_at_slot_opens(tier2.control)
+                      if item[1].get("lifecycle") and item[1]["lifecycle"]["transitions"])
+    enter = base["lifecycle"]["transitions"][0]
+    assert enter["event"] == X.ENTER and enter["accepted"] is True
+
+    def step(event: str, time: str, source: str, accepted: bool = True) -> dict:
+        return {**copy.deepcopy(enter), "accepted": accepted, "event": event, "event_time": time, "source_record_id": source}
+
+    add = step("ADD", "2025-05-06T02:00:00+00:00", "add-1")
+    move = step("STOP_MOVE", "2025-05-07T02:00:00+00:00", "move-1")
+    exit_ = step("EXIT", "2025-05-09T02:00:00+00:00", "exit-1")
+    refused = step(X.ENTER, "2025-05-10T02:00:00+00:00", "refused-entry", accepted=False)
+    second = step(X.ENTER, "2025-05-12T02:00:00+00:00", "entry-2")
+    flat = {**copy.deepcopy(base), "lifecycle": None}
+    sequence = [
+        flat,                                                             # before any position (a warmup slot)
+        _lifecycle_state(base, [enter], "1"),                             # the first episode opens
+        _lifecycle_state(base, [enter, add], "2"),                        # an ADD keeps it
+        _lifecycle_state(base, [enter, add, move], "2"),                  # a STOP_MOVE keeps it
+        _lifecycle_state(base, [enter, add, move, exit_], "0"),           # the EXIT closes it
+        _lifecycle_state(base, [enter, add, move, exit_, refused], "0"),  # a refused ENTER opens nothing
+        _lifecycle_state(base, [enter, add, move, exit_, refused, second], "1"),  # the re-entry opens a new one
+    ]
+    openings = G.openings_from_states(sequence)
+    first = {"event_time": enter["event_time"], "source_record_id": enter["source_record_id"]}
+    assert openings == [None, first, first, first, None, None, {"event_time": second["event_time"], "source_record_id": "entry-2"}]
+    units = [G.dependence_unit(V.GAP_THROUGH_METRIC, epoch_id="E", opening=o) for o in openings if o is not None]
+    assert len(set(units)) == 2  # one unit per episode: moves and adds never make another
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="no accepted opening ENTER"):
+        G.openings_from_states([_lifecycle_state(base, [move], "1")])
+
+
+def test_an_episode_opened_during_warmup_keeps_its_opening_after_the_start(tier2, monkeypatch: pytest.MonkeyPatch) -> None:
+    # tier 2's control position opens on 2025-05-04; with the start moved past it, that episode opened
+    # during warmup, and its stop slots counted after the start still carry the episode's one unit
+    opening = next(o for o in G.control_openings(tier2.control) if o is not None)
+    assert opening["event_time"].startswith("2025-05-04")
+    counted_times = sorted(slot["decision_time"] for slot in tier2.projection["slots"] if slot["cadence"] == G.CADENCE_HOURLY
+                           and slot["metrics"][V.GAP_THROUGH_METRIC]["category"] == G.PUBLIC_COUNTED)
+    daily_times = [slot["decision_time"] for slot in tier2.projection["slots"] if slot["cadence"] == G.CADENCE_DAILY]
+    # the start: the last daily decision after the opening and no later than the first counted stop slot
+    late = max(time for time in daily_times if opening["event_time"] < time <= counted_times[0])
+    monkeypatch.setattr(G, "evaluation_start", lambda control, candidate: late)
+    moved = G.project_slots(tier2.records, control=tier2.control, candidate=tier2.candidate, path=G.SYNTHETIC_ACCEPTANCE_REPLAY,
+                            epoch_id="SYNTHETIC_TEST_EPOCH", source_sha256="a" * 64, synthetic=True)
+    assert moved["evaluation_start"] == late
+    expected = G.dependence_unit(V.GAP_THROUGH_METRIC, epoch_id="SYNTHETIC_TEST_EPOCH", opening=opening)
+    counted = [slot for slot in moved["slots"] if slot["cadence"] == G.CADENCE_HOURLY
+               and slot["metrics"][V.GAP_THROUGH_METRIC]["category"] == G.PUBLIC_COUNTED]
+    assert counted and all(slot["decision_time"] >= late for slot in counted)
+    assert {slot["metrics"][V.GAP_THROUGH_METRIC]["unit"] for slot in counted} == {expected}
+    assert all(slot["standing"] == G.STANDING_WARMUP for slot in moved["slots"] if slot["decision_time"] < late)
