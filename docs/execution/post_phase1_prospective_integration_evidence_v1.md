@@ -1423,7 +1423,8 @@ re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved in th
 DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2; no owner
 questions); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1,
 S1-R1-3 P3; no owner questions); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1,
-S1-R2-3 P3; no owner questions); fixed (a201d14); stage 1 re-review 3 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+S1-R2-3 P3; no owner questions); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING
+FINDINGS (S1-R3-1 P3, fixed in tests 30cb28d): STAGE 1 CLOSED 2027-01-02; stage 2 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2291,6 +2292,38 @@ The same Codex session (xHigh) reviewed the fix at `bc02c8a`:
 - repeated members in the certified V1, R1 and V1-governance readers.
 
 **Next:** stage 1 re-review 3. Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 stage 1 re-review 3 (2027-01-02): PASS WITH NON-BLOCKING FINDINGS — STAGE 1 CLOSED
+
+The same Codex session (xHigh) reviewed the fix at `13eab4a`.
+- **Every earlier stage-1 finding is corrected:** S1-1 to S1-7, S1-R1-1 to S1-R1-3 and S1-R2-1 to
+  S1-R2-3, with the reviewer's own probes refusing.
+- **The stage-1 module:** 74 passed and 1 deselected, the deliberate non-`-S` launch. The launched
+  `verify` and `parent` passed.
+- **R1 reproduced:** its corpus hash, its 23 children and its 132 bound files.
+- **The accepted rules hold:** all 14 semantic change counts are 0, and the minima
+  381/381/73/189/93/381/381/381, coverage 0.99 and the exact-1.0 gate are kept.
+- **No owner questions.** The reviewer found stage 1 ready for closure.
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S1-R3-1 | P3 | **Two regressions did not isolate their checks.** The copied-builtins case also changed the globals, and the V1-governance repeated-member case stopped at the file digest before the decoder. The reviewer confirmed that both checks refuse when isolated. |
+
+**Fixed in tests (`30cb28d`):**
+- The builtins case keeps R1's very globals and differs only in the builtins.
+- The repeated-member case satisfies the file digest first.
+- With each check undone in place, its test fails. Restored, 75 passed (219 s).
+
+**STAGE 1 CLOSED (2027-01-02):**
+- **The files:** the governance module, its verifier and launcher, and 75 stage-1 tests.
+- **The commits:** implementation `6c2ace9`, then fixes `2ed53c5`..`98b6de0`, `4350bf1`, `a201d14` and
+  `30cb28d`.
+- **The full suite** runs before the freeze. Stage 1 adds new files only, and the repository-wide
+  scans pass.
+
+**Next:** stage 2, the sealed replay on both paths, the projection and its disclosure table, the
+coverage mapping and warmup, the evidence units, the witness and the demonstration fixture.
+Collection remains NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15840,7 +15873,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; stage 2 next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
