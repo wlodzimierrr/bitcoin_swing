@@ -1873,7 +1873,13 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   isolated replay process; a design brief, then three stages; the sealed
   process drives R1's certified per-slot owners, since R1's public metric
   replay refuses real data before sufficiency. The design brief is
-  proposed. **Next:** its Codex xHigh design review.
+  proposed; design review 1 (2027-01-02) **FAILED**: GD-1..GD-7 (P1:
+  production replay from the whole capture, a governance-specific
+  verified launch, role-independent identity, the projection's
+  disclosure, coverage categories and warmup, epoch and cutoff authority,
+  the terminal result's evaluator) and GD-8..GD-9 (P2), with three owner
+  questions. **Next:** the owner's answers, a revised brief and design
+  re-review 1.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose

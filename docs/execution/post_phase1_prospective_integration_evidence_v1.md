@@ -1415,7 +1415,7 @@ POSTP1-004 and collection remain unauthorized.
 **Status:** `IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus
 6ca0c63c...be249fc (POSTP1-001V2R1 DONE, POSTP1-002V2R1 PASS 2027-01-01); owner rulings
 G1-G5 2027-01-02 (each the recommended option); design brief proposed 2027-01-02; design
-review next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+review 1 FAIL 2027-01-02 (GD-1..GD-7 P1, GD-8..GD-9 P2; three owner questions). The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -1538,6 +1538,40 @@ candidate/control identity, with the accepted 381 / 93 / 0.99 rules unchanged.
 - No observation is collected, and POSTP1-004 and collection stay NOT AUTHORIZED.
 - No real Stage-B numerator is inspected.
 - BTC-019 stays terminal with its sealed sample unopened, and Epic T is unchanged.
+
+### POSTP1-003R3 design review 1 (2027-01-02): FAIL
+
+A fresh Codex session (xHigh) reviewed the brief at `59411c9`, by reading the code and checking
+digests. It ran no Python: the review worktree has no interpreter of its own. The review
+reproduced R1's corpus hash, its 23 child digests and all 132 bound executable files (117 owner
+files and 15 R1 files), and confirmed the brief keeps the accepted rules: the minima
+381/381/73/189/93/381/381/381, coverage 99/100 and the exact-1.0 gate. R1's certification stays
+valid, and the review found no reason to reopen XR1-R2-1. The corrections fall inside the
+reissued governance and POSTP1-004's contracts.
+
+**The findings:**
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| GD-1 | P1 | **Production replay needs the whole captured evidence.** Tier-2-shaped records hold chronologies, states and the sizing opportunity's inputs; their other inputs come from rerunning the synthetic market (Q66). They cannot establish production warmup, complete qualifying and adverse history, PIT availability or each owner's result. Two named replay paths are needed: synthetic acceptance may regenerate R1's market, but production rebuilds R1's chain input source from the whole persisted capture (the externally authorized receipt head, the plan, attempts, native records, reference registry, fixed sessions, roster and calendar ledger), recomputes both tracks from genesis, and refuses a self-consistent substitute chain against the authorized head. |
+| GD-2 | P1 | **R1's verifier admits only R1's own launch.** It requires its launcher, its four commands and its closed first-party module inventory, so a governance launcher and module fail it. The reused V1 governance module imports `structural_threshold_calibration`, whose Wilson owner is outside R1's bound files. A governance-specific verified launch is needed: it anchors the certified R1 hash independently, keeps R1's Decimal, runtime, source-loading, import and value checks, extends the inventory to every governance dependency (the Wilson owner and any authorized reference builders), checks before execution and rechecks after the replay. R1's launcher and verifier are not changed. |
+| GD-3 | P1 | **Canonical identity is under-specified.** `ReferenceIdentity` includes its role in its digest, so identical constructions in opposite roles differ by digest. Distinctness must compare the role-independent construction; each identity must be reconstructed exactly, in its role, through the authorized registry, with settings checked against the authorized plan. The evaluation authorization binds both identities, the builder registry, the executable implementations, the strategy configuration and the capture plan, and the source of both recomputed tracks must match them. |
+| GD-4 | P1 | **The projection can disclose outcomes through fields other than `numerator_hit`.** For example, the sizing reasons `ONE_TRACK_POSITION_ACTIVE_ONE_TRACK_FLAT` and `ONE_TRACK_PRODUCED_NO_POSITIVE_RISK_SIZE` reveal an eligibility disagreement. The projection must be closed and minimal: scheduling identities, authorized evidence references, denominator eligibility, the permitted coverage category and the dependence unit. It excludes the numerators, aggregates and results, both tracks' notionals, regimes, setups, envelopes and permissions, stop-reaching outcomes, positions and first divergences, reproduction evidence, disagreement-revealing and role-specific reasons, and digests of outcome-bearing records. The whole boundary is tested (responses, refusals, stdout, stderr, persistence) with paired cases that share their blind facts and differ in hidden outcomes. |
+| GD-5 | P1 | **Coverage could repeat the low-coverage failure.** R1's state alone cannot tell a legitimate exclusion from unavailable science: an incomplete owner, a missing provider quorum and a legitimately flat control track are all `NOT_COMPARABLE`. An exhaustive mapping from R1's owner results, capture dispositions and reasons to coverage categories is needed, with the historical performance denominator kept separate. The warmup boundary must come from owner-derived PIT evidence, with every scheduled slot accounted for, and later missing evidence must not restart warmup or reset the denominator. Tests: the historical 5% coverage case, the exact 99/100 boundary, legitimate flat positions. |
+| GD-6 | P1 | **The epoch and cutoff need stronger authority and timing.** R2 keys the unique initial epoch by the contract's digest, so recreating the contract with a new creation time changes the key, and its authorization time can default from the epoch's start. The initial epoch must be unique across contract regeneration and retry; authorization must be trusted and precede capture genesis, warmup and evaluation; the observation start, R1's first hourly receipt and the first daily slot must be reconciled; the cutoff binds the whole authorized receipt prefix, the replay inputs and every scheduled slot; the earliest qualifying instant is found by scanning whole timestamp groups from the start, since coverage can fall below its floor after qualifying; and POSTP1-004 must persist authorization, progress, the first cutoff and the terminal state transactionally. |
+| GD-7 | P1 | **The terminal result is still caller-supplied.** R2's terminal API accepts PASS or FAIL after validating the cutoff. The terminal result's schema and admission preconditions are frozen now; real admission requires the authorized evaluator's recomputable result over the frozen prefix, after a separately reviewed lifecycle transition. Terminal enforcement is demonstrated with explicitly synthetic evaluation evidence. Changing V1's lifecycle constant would break R1's binding. |
+| GD-8 | P2 | **The carried-over classification needs a field-level change manifest.** The six byte-identical and three re-derived children are correctly chosen, but the differences go beyond the parent hash: the minima bind the evidence-unit policy's digest, owner descriptions name V1-era records, and the other eight children bind V1-era replay schemas. A mechanically checked manifest covers the parent bindings, consequential hashes, owner descriptions and replacement schemas, keeps V1's metric, universe and Stage-B contract digests where R1 delegates to them, and reports zero changes to the eight gates' semantics. |
+| GD-9 | P2 | **G5's witness needs a broader scope.** G5 is sound: `_daily_slot` and `_stop_slot` have no real-data guard. The loop must keep all of `build_metric_evidence`'s surrounding behaviour: the pair, cadence, configuration and chronology checks, the same-instant divergence into hourly metrics, states at slot opens and earlier divergence, the pinned Decimal context and the whole slot census. R1's acceptance witness finds the first opening only, so every root episode needs its own traversal. The witness covers both tiers, missing inputs, divergence, repeated stop changes, exit and re-entry, and prefix truncation at matching chronology horizons, since `_reproduction` reads later entries. A real owner-derived synthetic cutoff demonstration at all the minima is required, on a new deterministic fixture. |
+
+**The evidence unit:** derivable in principle. The recomputed hourly entries bind their predecessors
+and sealed states, and `stop_installer_of` gives active-stop membership. So each episode's opening
+`ENTER` identifies a stable root; adds, trims and stop moves keep it, and an exit and re-entry make
+a new one. It holds only for GD-1's authoritative recomputation.
+
+**Owner questions:** three, put to the owner: the warmup-to-coverage boundary (GD-5), the scope of
+G3's blindness (GD-4) and how a later lifecycle advance keeps R1 certified (GD-7). The
+demonstration's scale needs no ruling yet. **Next:** the owner's answers, then a revised brief and
+design re-review 1 before stage 1. Collection remains NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15087,7 +15121,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2; three owner questions) |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
