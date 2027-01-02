@@ -1881,8 +1881,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   questions. Owner rulings G6-G8 (2027-01-02, each the recommended
   option): one joint owner-derived evaluation start; operational
   blindness with a frozen disclosure list; a separately reviewed
-  evaluator later, R1 and V1 unchanged. Brief revision 1 is written.
-  **Next:** design re-review 1.
+  evaluator later, R1 and V1 unchanged. Brief revision 1 is written;
+  design re-review 1 **FAILED** (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2; no owner
+  questions); brief revision 2 is written. **Next:** design re-review 2.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
