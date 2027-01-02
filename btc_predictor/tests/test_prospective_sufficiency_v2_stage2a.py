@@ -146,7 +146,39 @@ def test_a_partial_positioning_result_is_a_standing_not_a_refusal(tier2) -> None
     decision["owner_results"]["open_interest_intensity"]["complete"] = False
     standing = G.warmup_standing(decision)
     assert standing["OI_INTENSITY"] == G.WARMUP_MET and standing["OI_INTENSITY_PERCENTILE_180D"] == G.WARMUP_UNMET
-    assert standing["POSITIONING_SCORE"] == G.WARMUP_MET  # the percentile is not one of its components
+    # S2A-R1-1: R1's leverage-health input comes from the percentile, so positioning follows it
+    assert standing["POSITIONING_SCORE"] == standing["REGIME_SCORE"] == G.WARMUP_UNMET
+
+
+def test_a_guarded_health_is_unmet_not_a_refusal(tier2) -> None:
+    # S2A-R1-1: the owner reports complete, R1's zero-variance guard withholds the z-score and the health
+    decision = _decision(tier2, FUTURES_BASIS_ZSCORE_180D=None, FUTURES_BASIS_HEALTH=None)
+    assert decision["owner_results"]["futures_basis_health"]["complete"] is True
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="no value and no recorded guard"):
+        G.warmup_standing(decision)
+    decision["guard_refusals"] = [{"guard_id": "FUTURES_BASIS_ZERO_VARIANCE_GUARD_V1", "history_observation_count": 30,
+                                   "observation_time": "2025-04-18T00:00:00+00:00", "owner": "futures_basis_health",
+                                   "reason_code": "FUTURES_BASIS_ZERO_VARIANCE"}]
+    standing = G.warmup_standing(decision)
+    assert standing["FUTURES_BASIS_HEALTH"] == standing["FUTURES_BASIS_ZSCORE_180D"] == G.WARMUP_UNMET
+    assert standing["POSITIONING_SCORE"] == G.WARMUP_UNMET and standing["FUTURES_BASIS_AVG"] == G.WARMUP_MET
+
+
+def test_a_value_from_an_incomplete_owner_refuses(tier2) -> None:
+    decision = _decision(tier2)
+    decision["owner_results"]["rv_20"]["complete"] = False
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="RV_20 has a value but its owner result is incomplete"):
+        G.warmup_standing(decision)
+
+
+def test_g11_s_non_zero_rv60_is_in_the_predicate(tier2) -> None:
+    decision = _decision(tier2, RV_60="0")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="has a value over a zero RV_60"):
+        G.warmup_standing(decision)
+    decision = _decision(tier2, RV_60="0", VOL_COMPRESSION_RATIO=None)
+    decision["owner_results"]["volatility_compression"]["complete"] = False
+    standing = G.warmup_standing(decision)
+    assert standing["VOL_COMPRESSION_RATIO"] == standing["VOLATILITY_SCORE"] == G.WARMUP_UNMET
 
 
 def test_a_composite_follows_its_components(tier2) -> None:
@@ -204,7 +236,7 @@ def test_a_decision_whose_value_and_owner_disagree_refuses(tier2) -> None:
     decision = copy.deepcopy(next(entry["decision"] for entry in tier2.control.entries if entry["decision"]))
     assert set(G.warmup_standing(decision).values()) == {G.WARMUP_MET}
     decision["features"]["RV_20"] = None  # its owner says complete
-    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="RV_20's value and its owner result's completeness disagree"):
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="RV_20's complete owner result has no value and no recorded guard"):
         G.warmup_standing(decision)
     decision = copy.deepcopy(next(entry["decision"] for entry in tier2.control.entries if entry["decision"]))
     decision["owner_results"].pop("rv_20")

@@ -973,7 +973,8 @@ WARMUP_COMPONENTS = {
     "OI_GROWTH_HEALTH": ("OI_GROWTH_ZSCORE_180D",),
     "OI_INTENSITY_PERCENTILE_180D": ("OI_INTENSITY",),
     "ORDERLINESS_SCORE": ("VOL_PERCENTILE_2Y",),
-    "POSITIONING_SCORE": ("FUNDING_HEALTH", "FUTURES_BASIS_HEALTH", "OI_GROWTH_HEALTH"),
+    # S2A-R1-1: R1's leverage-health input is the intensity owner's health, derived from its percentile
+    "POSITIONING_SCORE": ("FUNDING_HEALTH", "FUTURES_BASIS_HEALTH", "OI_GROWTH_HEALTH", "OI_INTENSITY_PERCENTILE_180D"),
     "REGIME_SCORE": ("FLOW_SCORE", "POSITIONING_SCORE", "TREND_SCORE", "VOLATILITY_SCORE"),
     "REGIME_SMOOTHED_SCORE": ("REGIME_SCORE",),
     "TREND_SCORE": ("HIGH_DISTANCE_52W", "MA_DISTANCE_20W", "MOMENTUM_12W", "MOMENTUM_4W"),
@@ -983,11 +984,19 @@ WARMUP_COMPONENTS = {
     "VOLATILITY_SCORE": ("ORDERLINESS_SCORE", "VOL_COMPRESSION_RATIO", "VOL_PERCENTILE_2Y"),
 }
 G11_COMPRESSION_CORRECTION = {
-    "bound_predicate": "RV_7 and RV_60 are both complete and RV_60 is non-zero (the owner's value is absent otherwise)",
+    "bound_predicate": "RV_7 and RV_60 are both complete and RV_60 is non-zero; a record with a zero RV_60 and a "
+    "compression value refuses, since the owner withholds its value then",
     "owner": "btc_predictor.features.volatility.volatility_compression_ratio: RV7 / RV60, as R1's composition and "
     "Rulebook v1.2 compute it",
     "ruling": "G11 (2027-01-02)",
     "v1_row_text": "RV_7 and RV_20 are both complete and RV_20 is non-zero",
+}
+# S2A-R1-1: R1's composition guards that withhold a complete owner's output (the zero-variance guards),
+# by the owner each names in the decision's guard_refusals; a withheld requirement is unmet, not a refusal
+GUARDED_OWNERS = {
+    "FUNDING_HEALTH": "funding_health",
+    "FUTURES_BASIS_HEALTH": "futures_basis_health",
+    "OI_GROWTH_HEALTH": "open_interest_growth_health",
 }
 # S2A-1: the owner result whose completeness is exactly one requirement's, by its owner key and the
 # feature id it carries. For a multi-output owner, its completeness is its last output's: the positioning
@@ -1104,6 +1113,7 @@ def warmup_standing(decision: Mapping[str, Any] | None) -> dict[str, str]:
     features, results = decision["features"], decision["owner_results"]
     if set(features) != set(names):
         raise SufficiencyGovernanceV2Refused("a decision record's features are not the 33 requirements")
+    guarded = {refusal.get("owner") for refusal in decision.get("guard_refusals") or () if isinstance(refusal, Mapping)}
     for name, (key, feature_id) in OWNER_CROSS_CHECK.items():
         present = features[name] is not None
         result = results.get(key)
@@ -1113,11 +1123,20 @@ def warmup_standing(decision: Mapping[str, Any] | None) -> dict[str, str]:
                 raise SufficiencyGovernanceV2Refused(f"{name} has a value but its owner result {key} is absent")
         elif not isinstance(result, Mapping) or result.get("feature_id") != feature_id or type(result.get("complete")) is not bool:
             raise SufficiencyGovernanceV2Refused(f"{name}'s owner result {key} is not the one it is bound to")
-        elif result["complete"] != present:
-            raise SufficiencyGovernanceV2Refused(f"{name}'s value and its owner result's completeness disagree")
+        elif present and not result["complete"]:
+            raise SufficiencyGovernanceV2Refused(f"{name} has a value but its owner result is incomplete")
+        elif result["complete"] and not present and GUARDED_OWNERS.get(name) not in guarded:
+            # a complete owner's value is withheld only by a recorded composition guard (S2A-R1-1)
+            raise SufficiencyGovernanceV2Refused(f"{name}'s complete owner result has no value and no recorded guard")
+    rv60 = features["RV_60"]
+    if rv60 is not None and Decimal(str(rv60)) == 0 and features["VOL_COMPRESSION_RATIO"] is not None:
+        # G11: the certified owner withholds compression over a zero RV_60
+        raise SufficiencyGovernanceV2Refused("VOL_COMPRESSION_RATIO has a value over a zero RV_60")
     standing: dict[str, str] = {}
     for name in _warmup_order():
         met = features[name] is not None and all(standing[component] == WARMUP_MET for component in WARMUP_COMPONENTS.get(name, ()))
+        if name == "VOL_COMPRESSION_RATIO" and met:
+            met = Decimal(str(features["RV_60"])) != 0  # G11's non-zero RV_60, in the predicate itself
         standing[name] = WARMUP_MET if met else WARMUP_UNMET
     return dict(sorted(standing.items()))
 
