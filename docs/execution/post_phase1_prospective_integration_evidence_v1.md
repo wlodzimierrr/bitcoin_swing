@@ -1420,7 +1420,7 @@ G6-G8 (each the recommended option); brief revision 1 written; design re-review 
 (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2; no owner questions); brief revision 2 written; design re-review 2
 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2; no owner questions); brief revision 3 written; design
 re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved in the design text):
-DESIGN FINAL 2027-01-02; stage 1 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); its focused review next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2046,6 +2046,76 @@ checks. R1's corpus hash, its 23 children and its 132 bound files reproduce.
 resolutions. **Next:** stage 1, the carried and re-derived children, the change manifest, the
 launch contract and census, and the identity rules, then its focused review. Collection remains
 NOT AUTHORIZED.
+
+### POSTP1-003R3 stage 1 (2027-01-02): implemented
+
+Implementation commit `6c2ace9`:
+- `btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py`, the governance
+  module;
+- `btc_predictor/research/prospective_sufficiency_v2_verify.py` and
+  `prospective_sufficiency_v2_launch.py`, its verified launch;
+- `btc_predictor/tests/test_prospective_sufficiency_v2_stage1.py`, 33 tests.
+
+**The children:**
+- **The six carried children are bound data.** Each is read from the V1 folder and must match its
+  frozen file digest and its own definition digest. The launched process loads no V1 governance,
+  Wilson or BTC-019 module, and a test rebuilds all six with the V1 builders and checks them equal.
+- **The evidence-unit policy and the minima are re-derived by field edits.**
+  - The evidence-unit policy takes R1's parent binding, the stop unit (the epoch and the control
+    position's opening `ENTER` slot), R1's owner descriptions and a new schema version.
+  - The minima take the parent binding, the new policy's digest and the policy's embedded rows.
+    Every minimum, floor and gate is checked against the accepted values, and no Wilson
+    arithmetic runs.
+- **The semantic diff is recomputed.** R1's bound metric contracts are compared with the inherited
+  gate authority and with the V1 governance's frozen rows. All nine change counts are 0:
+  threshold, direction, hard role, intent, universe, performance denominator, cadence, numerator
+  and exclusion.
+- **The change manifest covers all 18 V1 children:** 6 carried, 3 re-derived, 9 replaced.
+  - Each changed path of a re-derived child has a kind, from a closed rule: 18 paths for the
+    evidence-unit policy, 18 for the minima and 57 for the semantic diff.
+  - A presented manifest must equal its derivation, and a change no kind covers refuses.
+- **The identity rules:**
+  - each reference identity is rebuilt exactly from its canonical record, in its role;
+  - it is resolved through the builder registry against the plan's providers, by R1's own
+    identity check;
+  - candidate and control must differ in their role-independent construction.
+
+**The verified launch** (GD-2, GD-R1-1, GD-R2-3, GD-R3-2):
+- `python -I -S -B prospective_sufficiency_v2_launch.py verify | parent`. It follows R1's launcher
+  step for step: no bytecode, the Decimal pin before any first-party import, then R1's verifier
+  and the governance verifier loaded by their own files, and the governance import guard first.
+- R1's launcher and verifier are unchanged.
+- The governance module's first-party imports are enumerated by R1's own scanner and must equal the
+  frozen list. The verifier imports nothing first-party.
+
+| Check | At launch | After replay | Implementation |
+| --- | :-: | :-: | --- |
+| the launch: command, flags, pin, no bytecode, startup-hook variables | yes | yes | the governance's, under R1's contract, for its own launcher and commands |
+| the import guard, first on the meta path | yes | yes | the governance's, under R1's contract, over the extended first-party set |
+| R1's 117 bound files and 15 R1 files, with the drift table | yes | yes | R1's `drift_manifest` |
+| the governance's three files | yes | yes | the governance's |
+| the governance module's imports, scanned | yes | yes | the governance's, by R1's scanner |
+| the closure's values (Q54) | yes | no, as in R1 | R1's `check_values` |
+| the Decimal default and owner contexts | yes | yes | R1's `check_decimal`, `check_module_contexts` |
+| the pins | yes | yes | R1's `check_pins` |
+| the runtime | yes | yes | R1's runtime state and check |
+| the loaded tree | yes | yes | R1's `check_loaded_tree`, and the governance modules' own origins |
+| every loaded module's file | yes | yes | the governance's census, with R1's location rules |
+
+- **The parent command** has R1's own launcher restore the committed R1 namespace in its own
+  isolated process, from an empty working directory. It refuses unless the restore exits 0 with
+  the governance's anchored hash.
+
+**Results:**
+- The stage-1 module: 33 passed (216 s).
+- A launched `verify`: exit 0 in 6 s.
+- A launched `parent`: exit 0 in 208 s, reproducing `6ca0c63c...be249fc` with R1's manifest
+  `ece98391...8452e85f`.
+- Both working directories stayed empty.
+- The repository-wide owner-input and reader scans pass.
+
+**Next:** stage 1's focused review, in the same Codex session. Collection remains NOT
+AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15595,7 +15665,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); its focused review next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
