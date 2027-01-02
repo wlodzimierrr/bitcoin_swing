@@ -1419,7 +1419,8 @@ review 1 FAIL 2027-01-02 (GD-1..GD-7 P1, GD-8..GD-9 P2; three owner questions); 
 G6-G8 (each the recommended option); brief revision 1 written; design re-review 1 FAIL
 (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2; no owner questions); brief revision 2 written; design re-review 2
 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2; no owner questions); brief revision 3 written; design
-re-review 3 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved in the design text):
+DESIGN FINAL 2027-01-02; stage 1 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2005,6 +2006,46 @@ This revision supersedes the earlier text where they differ. Each finding's corr
   embedded copies in the minima child. No Wilson arithmetic is re-run.
 
 **Next:** design re-review 3 in the same Codex session. Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 design re-review 3 (2027-01-02): PASS WITH NON-BLOCKING FINDINGS — DESIGN FINAL
+
+The same Codex session (xHigh) reviewed revision 3 at `9d17783`, by static reading and digest
+checks. R1's corpus hash, its 23 children and its 132 bound files reproduce.
+- **GD-R2-1 to GD-R2-5 are corrected.** So are GD-1 to GD-9 and GD-R1-1 to GD-R1-8, each in
+  substance.
+- **G6, G7 and G8 are implemented faithfully.** The accepted minima
+  381/381/73/189/93/381/381/381, coverage 99/100 and the exact-1.0 gate are unchanged.
+- **No owner questions.** The design is ready for stage 1.
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| GD-R3-1 | P2 | **The successor calendar's admission and lookup need two details.** Verify the whole reviewed table definition and its content binding before returning any date-range subset. Tell a reviewed amendment to the evaluation authorization apart from R1's calendar `AMENDMENT` release kind: a calendar `EXTENSION` keeps its epoch, while a calendar `AMENDMENT` opens a new one (Q26). |
+| GD-R3-2 | P2 | **Enumerate the post-replay checks.** Stage 1 lists every check R1 repeats after its replay: the bound-file digests, the Decimal contexts, the pins, the loaded modules, the runtime and the import guard. The authorized builders' closures take part in each that applies. |
+
+**Both are resolved in the design text:**
+- **GD-R3-1.** A successor table's lookup verifies the whole reviewed table against its bound
+  definition and content digests once, before it returns any date range.
+  - The authorization's own reviewed amendment can admit only a calendar `EXTENSION`, which keeps
+    the bound calendar epoch.
+  - A calendar `AMENDMENT` opens a new calendar epoch (Q26), which the authorization does not
+    bind. It therefore cannot enter the current evaluation, and it needs successor governance, as
+    a candidate reselection does.
+- **GD-R3-2.** After the replay, the governance process repeats each of these checks over its whole
+  closure, the authorized builders' closures included:
+  - every bound material file's digest;
+  - the Decimal default and the owner-local contexts;
+  - the pins;
+  - the loaded first-party modules against the module closure;
+  - the runtime;
+  - the import guard's integrity.
+
+  Values are verified once, at launch, as R1 does. Stage 1 maps each check to R1's own function,
+  or to the governance's re-implementation under the same contract.
+
+**DESIGN FINAL (2027-01-02):** the brief, revisions 1 to 3, the rulings G1-G8 and these two
+resolutions. **Next:** stage 1, the carried and re-derived children, the change manifest, the
+launch contract and census, and the identity rules, then its focused review. Collection remains
+NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15554,7 +15595,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
