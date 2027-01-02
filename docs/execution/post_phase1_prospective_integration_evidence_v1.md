@@ -1414,7 +1414,7 @@ POSTP1-004 and collection remain unauthorized.
 
 **Status:** `IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus
 6ca0c63c...be249fc (POSTP1-001V2R1 DONE, POSTP1-002V2R1 PASS 2027-01-01); owner rulings
-G1-G5 2027-01-02 (each the recommended option); design brief proposed 2027-01-02; design
+G1-G5 2027-01-02 (each the recommended option; later G6-G10 likewise); design brief proposed 2027-01-02; design
 review 1 FAIL 2027-01-02 (GD-1..GD-7 P1, GD-8..GD-9 P2; three owner questions); owner rulings
 G6-G8 (each the recommended option); brief revision 1 written; design re-review 1 FAIL
 (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2; no owner questions); brief revision 2 written; design re-review 2
@@ -1424,7 +1424,8 @@ DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S
 questions); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1,
 S1-R1-3 P3; no owner questions); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1,
 S1-R2-3 P3; no owner questions); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING
-FINDINGS (S1-R3-1 P3, fixed in tests 30cb28d): STAGE 1 CLOSED 2027-01-02; stage 2 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+FINDINGS (S1-R3-1 P3, fixed in tests 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10 (two
+demonstrations, the long one regenerated; stage 2 split into 2a and 2b); stage 2a next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2324,6 +2325,26 @@ The same Codex session (xHigh) reviewed the fix at `13eab4a`.
 **Next:** stage 2, the sealed replay on both paths, the projection and its disclosure table, the
 coverage mapping and warmup, the evidence units, the witness and the demonstration fixture.
 Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 owner rulings G9-G10 (2027-01-02)
+
+**The cost measured for G9,** on R1's own builds:
+- **The closed-form market (tier 2):** recomputing both tracks costs about 2.1 s per synthetic day,
+  and the metric layer about 0.1 s per day.
+- **Its counts in 61 days:** regime 60 evaluable slots; setup, action and eligibility 27 each; sizing
+  1; each stop metric 1 episode.
+- **The capture-chain path (tier 1):** a similar per-day cost, and about 0.55 MB of persisted capture
+  per day.
+- **What a cutoff at every minimum needs:** roughly 1,200 to 2,500 event-dense days. That is about 45
+  to 90 minutes per full replay, and on the capture path about 1.4 GB of capture, which cannot be
+  committed.
+
+| Ruling | Question | Decision |
+| --- | --- | --- |
+| G9 | the demonstration's scale (GD-9, GD-R1-7) | Two demonstrations. (a) The production capture path, the authorized-head check and the sealed projection, on a short persisted synthetic capture chain of a few days. (b) A cutoff at every accepted minimum, on a long, event-dense, closed-form synthetic market through the same sealed replay. It is regenerated from frozen parameters, not persisted whole, and only its projection stream and cutoff record are kept, by digest. It runs at the freeze and in the review, in about 1 to 2 hours; ordinary tests use short prefixes. |
+| G10 | staging stage 2 (G4) | Stage 2 splits into 2a and 2b, each with a focused review. **2a:** R1's per-slot owner loop and its witness, the evidence units, the coverage and warmup mappings, the projection and its disclosure table, and the sealed replay of R1's own two tiers. **2b:** the production capture reconstruction against an external authorized head on the short capture chain, the event-dense market, and the full-minimum cutoff run. Stage 3 stays as planned. |
+
+Both are the recommended options. **Next:** stage 2a. Collection remains NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15873,7 +15894,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; stage 2 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10; stage 2a next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
