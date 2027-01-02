@@ -175,9 +175,19 @@ def test_the_semantic_diff_is_recomputed_and_shows_no_change() -> None:
         assert row["universe_chain"][-1] == row["universe"] and len(row["universe_chain"]) >= 2
 
 
+def _v1_resealed(contract: dict) -> dict:
+    """A live V1 contract resealed by V1's own canonical digest, so the live digest check passes and the
+    comparison itself must find the change (a stale digest refuses earlier: S1-R2-1's tests)."""
+
+    contract = copy.deepcopy(contract)
+    contract["definition_sha256"] = G._digest({k: v for k, v in contract.items() if k != "definition_sha256"})
+    return contract
+
+
 def _moved_contracts(monkeypatch: pytest.MonkeyPatch, metric: str, field: str, value) -> None:
-    contracts = copy.deepcopy(V.metric_evidence_contracts())  # its definition digest kept, as a stale copy would
+    contracts = copy.deepcopy(V.metric_evidence_contracts())
     contracts["contracts"][metric][field] = value
+    contracts = _v1_resealed(contracts)
     monkeypatch.setattr(G._v1, "metric_evidence_contracts", lambda: contracts)
 
 
@@ -195,6 +205,7 @@ def test_an_intermediate_universe_change_refuses(monkeypatch: pytest.MonkeyPatch
     chain = layer["universe_chains"][V.SETUP_METRIC]
     assert len(chain) >= 3
     layer["universe_chains"][V.SETUP_METRIC] = [chain[0], "SOME_OTHER_UNIVERSE", *chain[2:]]
+    layer = G.M.sealed({k: v for k, v in layer.items() if k != "record_sha256"})  # resealed, as R1 seals
     monkeypatch.setattr(G.T, "metric_layer_contract", lambda: layer)
     with pytest.raises(G.SufficiencyGovernanceV2Refused) as caught:
         G.semantic_diff_from_stage_b_gates()
@@ -227,6 +238,7 @@ def test_an_exclusion_change_alone_is_counted_as_one(monkeypatch: pytest.MonkeyP
 def test_a_stage_b_contract_change_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     contract = copy.deepcopy(V.stage_b_evaluation_contract())
     contract["warmup_entry_requirement"] = "elapsed time suffices"
+    contract = _v1_resealed(contract)
     monkeypatch.setattr(G._v1, "stage_b_evaluation_contract", lambda: contract)
     with pytest.raises(G.SufficiencyGovernanceV2Refused) as caught:
         G.semantic_diff_from_stage_b_gates()
@@ -881,3 +893,92 @@ def test_repeated_json_members_refuse() -> None:
         "0" * 64, anchor, "e" * 64)
     with pytest.raises(VF.ParentRefused, match="repeats a member name"):
         VF.parent_result(0, doubled, anchor)
+
+
+# ---------------------------------------------------------------------------
+# S1-R2-1..S1-R2-3: live records as they are, the pin's namespace, no repeated members
+# ---------------------------------------------------------------------------
+
+
+def _number_for_text(contract: dict, *path: str) -> dict:
+    moved = copy.deepcopy(contract)
+    target = moved
+    for key in path[:-1]:
+        target = target[key]
+    assert type(target[path[-1]]) is str
+    target[path[-1]] = float(target[path[-1]])
+    return moved
+
+
+@pytest.mark.parametrize("resealed", [False, True])
+@pytest.mark.parametrize(
+    ("attribute", "path"),
+    [
+        ("stage_b_evaluation_contract", ("metrics", V.CROSS_MARKET_METRIC, "threshold")),
+        ("metric_evidence_contracts", ("contracts", V.CROSS_MARKET_METRIC, "threshold")),
+    ],
+)
+def test_a_live_number_for_text_refuses_the_semantic_diff(monkeypatch: pytest.MonkeyPatch, attribute: str, path: tuple, resealed: bool) -> None:
+    moved = _number_for_text(getattr(V, attribute)(), *path)
+    if resealed:  # its digest recomputed by V1's own canonical rule: the type-exact comparison still finds it
+        moved["definition_sha256"] = G._digest({k: v for k, v in moved.items() if k != "definition_sha256"})
+    monkeypatch.setattr(G._v1, attribute, lambda: moved)
+    match = "moved" if resealed else "does not carry its own definition digest"
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.semantic_diff_from_stage_b_gates()
+
+
+def test_a_float_in_the_live_r1_layer_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    layer = copy.deepcopy(G.T.metric_layer_contract())
+    layer["census"] = 1.0
+    monkeypatch.setattr(G.T, "metric_layer_contract", lambda: layer)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not a canonical R1 record"):
+        G.semantic_diff_from_stage_b_gates()
+
+
+@pytest.mark.parametrize("namespace", ["globals", "builtins"])
+def test_a_pin_running_in_another_namespace_refuses(monkeypatch: pytest.MonkeyPatch, namespace: str) -> None:
+    import builtins
+    import types
+
+    pin = G.v1_child
+    copied = dict(vars(D)) if namespace == "globals" else pin.__globals__
+    forged = types.FunctionType(pin.__code__, copied, pin.__name__, None, pin.__closure__)
+    if namespace == "builtins":
+        # a function takes its builtins from its globals' __builtins__: a copied globals with copied builtins
+        forged = types.FunctionType(pin.__code__, {**vars(D), "__builtins__": dict(vars(builtins))}, pin.__name__, None, pin.__closure__)
+    forged.__wrapped__ = pin.__wrapped__
+    forged.__r1_decimal_pinned__ = True
+    assert forged.__code__ is pin.__code__ and forged.__closure__ == pin.__closure__
+    monkeypatch.setattr(G, "v1_child", forged)
+    with pytest.raises(VF.MaterialRefused, match="is not R1's pin of its own function"):
+        VF.governance_values()
+    with pytest.raises(VF.MaterialRefused, match="is not R1's pin of its own function"):
+        VF.check_governance_pins_and_contexts(ROOT)
+
+
+def _doubled(path: Path, member: str) -> None:
+    text = path.read_text()
+    record = json.loads(text)
+    first = json.dumps({member: record[member]})[1:-1]
+    # the same member written twice, the later one the real value, so a collapsing decoder sees no change
+    path.write_text("{" + first.replace(json.dumps(record[member]), json.dumps("decoy")) + ", " + text.strip()[1:])
+
+
+def test_repeated_members_refuse_the_certified_readers(tmp_path: Path) -> None:
+    root = _certified_tree(tmp_path)
+    contracts = root / G.V1_CORPUS_NAMESPACE / "metric_evidence_contracts.json"
+    _doubled(contracts, "schema_version")
+    assert json.loads(contracts.read_text())["schema_version"] != "decoy"  # a collapsing decoder keeps the real one
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="repeats a member name"):
+        G.certified_v1_child("metric_evidence_contracts", root=root)
+    with pytest.raises(VF.MaterialRefused, match="certified binding does not hold"):
+        VF.certified_data(G, root)
+    root = _certified_tree(tmp_path / "r1")
+    _doubled(root / G.CERTIFIED_R1_NAMESPACE / "metric_layer_contract.json", "schema_version")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="repeats a member name"):
+        G.certified_r1_child("metric_layer_contract", root=root)
+    root = _certified_tree(tmp_path / "v1gov")
+    _doubled(root / G.V1_GOVERNANCE_NAMESPACE / "stopping_rule.json", "schema_version")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused):
+        G.v1_child("stopping_rule.json", root=root)  # the file digest already differs; the decoder refuses too

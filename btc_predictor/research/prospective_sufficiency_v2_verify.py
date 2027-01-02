@@ -485,6 +485,39 @@ def _pin_code() -> types.CodeType:
     return found[0]
 
 
+def genuine_pin(value: Any, module_name: str) -> Any:
+    """The function a genuine R1 pin wraps, or None when ``value`` runs no pin code at all; anything
+    running the pin's code that is not exactly R1's pin of this module's own function refuses.
+
+    A genuine pin (S1-R1-2, S1-R2-2) runs R1's wrapper code, with R1's verifier as its globals and the
+    interpreter's builtins, so its scope and context checks resolve to R1's own; it has no defaults;
+    it closes over exactly the function it names as wrapped; that function is a function of this
+    module, with this module's own namespace as its globals; and it carries R1's pin marker."""
+
+    if not isinstance(value, types.FunctionType) or value.__code__ is not _pin_code():
+        return None
+    drift = _drift()
+    original = getattr(value, "__wrapped__", None)
+    cells = [cell.cell_contents for cell in value.__closure__ or ()]
+    home = sys.modules.get(module_name)
+    if (
+        value.__globals__ is not vars(drift)
+        or value.__builtins__ is not vars(sys.modules["builtins"])
+        or value.__defaults__ is not None
+        or value.__kwdefaults__ is not None
+        or value.__code__.co_freevars != ("fn",)
+        or not isinstance(original, types.FunctionType)
+        or cells != [original]
+        or cells[0] is not original
+        or original.__module__ != module_name
+        or home is None
+        or original.__globals__ is not vars(home)
+        or getattr(value, "__r1_decimal_pinned__", False) is not True
+    ):
+        raise MaterialRefused(MATERIAL_REFUSED, f"{module_name}.{getattr(value, '__name__', '?')} is not R1's pin of its own function")
+    return original
+
+
 def _values_namespace(module: types.ModuleType) -> tuple[types.ModuleType, list[str]]:
     """S1-R1-2: the module as R1's values form reads it, each genuine pin by the very function it pins.
 
@@ -493,22 +526,12 @@ def _values_namespace(module: types.ModuleType) -> tuple[types.ModuleType, list[
     this module, is read as that function; the names so pinned are bound beside the values. Anything
     else is read as it stands. The verifier's own process state is left out by name."""
 
-    code = _pin_code()
     namespace, pinned = {}, []
     for key, value in vars(module).items():
         if module.__name__ == VERIFIER_MODULE and key in _PROCESS_STATE:
             continue
-        if isinstance(value, types.FunctionType) and value.__code__ is code:
-            original = getattr(value, "__wrapped__", None)
-            cells = [cell.cell_contents for cell in value.__closure__ or ()]
-            if (
-                not isinstance(original, types.FunctionType)
-                or code.co_freevars != ("fn",)
-                or cells != [original]
-                or original.__module__ != module.__name__
-                or getattr(value, "__r1_decimal_pinned__", False) is not True
-            ):
-                raise MaterialRefused(MATERIAL_REFUSED, f"{module.__name__}.{key} is not R1's pin of its own function")
+        original = genuine_pin(value, module.__name__)
+        if original is not None:
             namespace[key] = original
             pinned.append(key)
         else:
@@ -556,7 +579,8 @@ def check_governance_pins_and_contexts(root: Path | None = None) -> None:
         elif isinstance(node, ast.AsyncFunctionDef):
             raise _refused(drift.DECIMAL_UNPINNED, f"{GOVERNANCE_MODULE}.{node.name} is a coroutine, which no scope can pin")
         for name, target in targets:
-            if getattr(target, "__r1_decimal_pinned__", False) is not True:
+            # S1-R2-2: a genuine pin of the module's own function, not merely a marked callable
+            if getattr(target, "__r1_decimal_pinned__", False) is not True or genuine_pin(target, GOVERNANCE_MODULE) is None:
                 raise _refused(drift.DECIMAL_UNPINNED, f"{GOVERNANCE_MODULE}.{name} does not run inside the frozen Decimal context")
     for name in GOVERNANCE_MODULES:
         held = [key for key, value in vars(sys.modules[name]).items() if isinstance(value, decimal.Context)]

@@ -219,9 +219,9 @@ def v1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
     if hashlib.sha256(raw).hexdigest() != V1_CHILD_FILE_SHA256[name]:
         raise SufficiencyGovernanceV2Refused(f"the V1 child {name} is not the frozen file")
     try:
-        payload = json.loads(raw)
+        payload = json.loads(raw, object_pairs_hook=_unique_members)
     except ValueError as exc:
-        raise SufficiencyGovernanceV2Refused(f"the V1 child {name} is not JSON") from exc
+        raise SufficiencyGovernanceV2Refused(f"the V1 child {name} is not JSON: {exc}") from exc
     return _verified_definition(payload, f"the V1 child {name}")
 
 
@@ -344,11 +344,20 @@ def metric_sufficiency_minima(*, root: Path | None = None) -> dict[str, Any]:
 V1_CORPUS_NAMESPACE = "prospective_evidence/prospective_integration_corpus_v1"
 
 
+def _unique_members(pairs: list) -> dict:
+    """A JSON object with each member name once; a repeated name refuses rather than collapsing (S1-R2-3)."""
+
+    names = [name for name, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a JSON object repeats a member name: {sorted({n for n in names if names.count(n) > 1})}")
+    return dict(pairs)
+
+
 def _read_json(path: Path, what: str) -> Any:
     try:
-        return json.loads(path.read_bytes())
+        return json.loads(path.read_bytes(), object_pairs_hook=_unique_members)
     except (OSError, ValueError) as exc:
-        raise SufficiencyGovernanceV2Refused(f"{what} cannot be read as JSON: {type(exc).__name__}") from exc
+        raise SufficiencyGovernanceV2Refused(f"{what} cannot be read as JSON: {type(exc).__name__}: {exc}") from exc
 
 
 def _verified_record(payload: Any, name: str) -> dict[str, Any]:
@@ -395,7 +404,22 @@ def certified_r1_child(name: str, *, root: Path | None = None) -> dict[str, Any]
 
 
 def _json_form(value: Any) -> Any:
+    """An authority's Python value (a gate's) in its JSON form; never applied to a live record."""
+
     return json.loads(M.canonical_json(value))
+
+
+def _live_v1(contract: Any, name: str) -> dict[str, Any]:
+    """A live V1 contract as it is (S1-R2-1): exact JSON types, its own V1 definition digest verified,
+    so a number standing for its text, or a stale digest, is never normalized away."""
+
+    return _verified_definition(copy.deepcopy(contract), f"the live V1 {name}")
+
+
+def _live_r1(record: Any, name: str) -> dict[str, Any]:
+    """A live R1 record as it is (S1-R2-1): R1's strict canonical form, its own record digest verified."""
+
+    return _verified_record(copy.deepcopy(record), f"the live R1 {name}")
 
 
 def _chain_from(universes: Mapping[str, Any], universe: str) -> list[str]:
@@ -445,10 +469,10 @@ def semantic_diff_from_stage_b_gates(*, root: Path | None = None) -> dict[str, A
     frozen_universe = certified_v1_child("decision_universe", root=root)
     frozen_stage_b = certified_v1_child("stage_b_evaluation_contract", root=root)
     certified_layer = certified_r1_child("metric_layer_contract", root=root)
-    live_contracts = _json_form(_v1.metric_evidence_contracts())
-    live_universe = _json_form(_v1.decision_universe_contract())
-    live_stage_b = _json_form(_v1.stage_b_evaluation_contract())
-    live_layer = _json_form(T.metric_layer_contract())
+    live_contracts = _live_v1(_v1.metric_evidence_contracts(), "metric evidence contracts")
+    live_universe = _live_v1(_v1.decision_universe_contract(), "decision universe")
+    live_stage_b = _live_v1(_v1.stage_b_evaluation_contract(), "Stage-B evaluation contract")
+    live_layer = _live_r1(T.metric_layer_contract(), "metric layer contract")
     metrics = list(_v1.TARGET_METRICS)
     if set(gates) != set(metrics) or set(v1_rows["rows"]) != set(metrics) or set(frozen_contracts["contracts"]) != set(metrics):
         raise SufficiencyGovernanceV2Refused("each authority covers exactly the eight metrics")
@@ -458,9 +482,10 @@ def semantic_diff_from_stage_b_gates(*, root: Path | None = None) -> dict[str, A
         live, frozen = live_contracts["contracts"][metric], frozen_contracts["contracts"][metric]
         gate, old = gates[metric], v1_rows["rows"][metric]
         against_contract = {field: _same_json(live.get(field), frozen.get(field)) for field in sorted(set(live) | set(frozen))}
-        against_gates = {name: _same_json(_json_form(live.get(_CONTRACT_CATEGORIES[name][0])), _json_form(gate[field]))
+        # the live value as it is, against the gate's Python value in its JSON form (S1-R2-1)
+        against_gates = {name: _same_json(live.get(_CONTRACT_CATEGORIES[name][0]), _json_form(gate[field]))
                          for name, field in _GATE_CATEGORIES.items()}
-        against_v1_rows = {name: _same_json(_json_form(live.get(_CONTRACT_CATEGORIES[name][0])), old.get(field))
+        against_v1_rows = {name: _same_json(live.get(_CONTRACT_CATEGORIES[name][0]), old.get(field))
                            for name, field in _V1_ROW_CATEGORIES.items()}
         v1_chain = _chain_from(frozen_universe["universes"], frozen["universe"])
         chains = {
