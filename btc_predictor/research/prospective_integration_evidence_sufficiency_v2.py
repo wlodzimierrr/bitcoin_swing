@@ -1406,8 +1406,9 @@ def disclosure_table() -> dict[str, Any]:
                 "control behaviour and never a comparison",
                 "slot.slot_id": "the scheduled slot's canonical identity, for complete accounting",
                 "slot.standing": "WARMUP or EVALUATION, against the start",
-                "response.command": "which sealed command ran",
-                "response.manifest_sha256": "the verified launch's environment manifest",
+                "response.command": "which sealed command ran; an acceptance response is bound to its requested tier, "
+                "whose synthetic path, epoch and source its projection must carry",
+                "response.manifest_sha256": "the verified launch's environment manifest, equal to the launch's own",
                 "response.progress.<metric>.covered": "the coverage numerator, from the projection alone",
                 "response.progress.<metric>.distinct_units": "the distinct units counted, from the projection alone",
                 "response.progress.<metric>.raw_counted": "the raw sufficiency count, from the projection alone",
@@ -1522,6 +1523,22 @@ def _is_utc_instant(value: Any) -> bool:
     return parsed.utcoffset() == timedelta(0) and parsed.isoformat() == value
 
 
+def _canonical_slot(cadence: str, decision_time: str) -> str:
+    """S2A-R1-2: a slot's canonical identity, rebuilt from V1's own scheduling owner from its cadence and
+    decision instant; an instant that is not that cadence's scheduled decision refuses."""
+
+    decided = datetime.fromisoformat(decision_time)
+    if cadence == CADENCE_HOURLY:
+        observation = decided - _v1.DECISION_DELAY - timedelta(hours=1)
+        slots = _v1.scheduled_decision_slots(observation, observation, cadence=_v1.STOP_HOURLY_CADENCE)
+    else:
+        observation = decided - _v1.DECISION_DELAY - timedelta(days=1)
+        slots = _v1.scheduled_decision_slots(observation, observation, cadence=_v1.STRATEGY_DAILY_CADENCE)
+    if len(slots) != 1 or slots[0]["decision_time"] != decision_time:
+        raise SufficiencyGovernanceV2Refused("a projected slot's instant is not its cadence's scheduled decision")
+    return slots[0]["slot_id"]
+
+
 @D.pinned
 def check_projection(projection: Any) -> dict[str, Any]:
     """S2A-3: the projection's closed schema at every depth: exact JSON types, exactly its fields, the
@@ -1569,6 +1586,12 @@ def check_projection(projection: Any) -> dict[str, Any]:
             raise SufficiencyGovernanceV2Refused("a projected slot carries exactly its cadence's metrics")
         if not _is_utc_instant(slot["decision_time"]) or not _is_hex64(slot["slot_id"]) or not _is_hex64(slot["manifest_sha256"]):
             raise SufficiencyGovernanceV2Refused("a projected slot's instant and identities are canonical")
+        if slot["slot_id"] != _canonical_slot(slot["cadence"], slot["decision_time"]):
+            raise SufficiencyGovernanceV2Refused("a projected slot's identity is not V1's canonical slot for its instant")
+        if projection["path"] == SYNTHETIC_ACCEPTANCE_REPLAY and slot["manifest_sha256"] != _manifest(
+            projection["path"], projection["source_sha256"], slot["slot_id"]
+        ):
+            raise SufficiencyGovernanceV2Refused("a synthetic slot's manifest is not its derivation")
         warm = STANDING_EVALUATION if start is not None and slot["decision_time"] >= start else STANDING_WARMUP
         if slot["standing"] != warm:
             raise SufficiencyGovernanceV2Refused("a projected slot's standing disagrees with the evaluation start")
@@ -1579,6 +1602,10 @@ def check_projection(projection: Any) -> dict[str, Any]:
                 raise SufficiencyGovernanceV2Refused("a unit is disclosed exactly on a COUNTED slot")
             if (item["category"] == PUBLIC_WARMUP) != (slot["standing"] == STANDING_WARMUP):
                 raise SufficiencyGovernanceV2Refused("a slot's standing and its categories disagree")
+            if item["unit"] is not None and metric == _v1.RISK_SIZE_METRIC and item["unit"] != dependence_unit(
+                metric, epoch_id=projection["epoch_id"], slot_id=slot["slot_id"]
+            ):
+                raise SufficiencyGovernanceV2Refused("a risk unit is not its derivation")
             if item["unit"] is not None:
                 daily_unit = slot["cadence"] == CADENCE_DAILY and metric != _v1.RISK_SIZE_METRIC
                 if not _is_hex64(item["unit"]) or (daily_unit and item["unit"] != slot["slot_id"]) or (
@@ -1586,8 +1613,21 @@ def check_projection(projection: Any) -> dict[str, Any]:
                 ):
                     raise SufficiencyGovernanceV2Refused("a unit is not of its metric's form")
         keys.append((slot["decision_time"], slot["cadence"], slot["slot_id"]))
-    if keys != sorted(keys) or len({(cadence, slot_id) for _, cadence, slot_id in keys}) != len(keys):
+    if keys != sorted(keys) or len({(cadence, slot_id) for _, cadence, slot_id in keys}) != len(keys) or (
+        len({(time, cadence) for time, cadence, _ in keys}) != len(keys)
+    ):
         raise SufficiencyGovernanceV2Refused("a projection's slots are unique and in canonical order")
+    # S2A-R1-2: complete accounting: every scheduled hourly slot between the first and the last, and
+    # exactly the daily decisions among them, each once
+    hourly = [datetime.fromisoformat(time) for time, cadence, _ in keys if cadence == CADENCE_HOURLY]
+    daily = [time for time, cadence, _ in keys if cadence == CADENCE_DAILY]
+    if any(later - earlier != timedelta(hours=1) for earlier, later in zip(hourly, hourly[1:])):
+        raise SufficiencyGovernanceV2Refused("a projection's hourly slots are not the complete scheduled census")
+    # a daily decision instant is the one whose observation close, the decision delay before it, is 00:00 UTC
+    expected_daily = [time.isoformat() for time in hourly
+                      if (time - _v1.DECISION_DELAY).time() == datetime.min.time()]
+    if daily != expected_daily:
+        raise SufficiencyGovernanceV2Refused("a projection's daily slots are not exactly the daily decisions of its census")
     if start is not None and start not in {time for time, cadence, _ in keys if cadence == CADENCE_DAILY}:
         raise SufficiencyGovernanceV2Refused("a projection's evaluation start is one of its daily decisions")
     return projection
@@ -1615,16 +1655,39 @@ PROGRESS_FIELDS = ("covered", "distinct_units", "raw_counted", "scheduled")
 
 
 @D.pinned
-def check_sealed_response(response: Any) -> dict[str, Any]:
-    """S2A-3: the whole response a sealed replay prints: its closed fields, the closed projection, the
-    witness's standing against the projection's slot counts, and the progress derived from the
-    projection alone."""
+def acceptance_epoch(tier: str) -> str:
+    return f"SYNTHETIC_ACCEPTANCE_{tier}"
+
+
+@D.pinned
+def acceptance_source_sha256(tier: str) -> str:
+    """The input-only identity of one of R1's certified tiers on the synthetic acceptance path."""
+
+    return _digest({"certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256, "path": SYNTHETIC_ACCEPTANCE_REPLAY, "tier": tier})
+
+
+@D.pinned
+def check_sealed_response(response: Any, *, tier: str, manifest_sha256: str) -> dict[str, Any]:
+    """S2A-3, S2A-R1-3: the whole response a sealed replay prints: exact JSON types at every depth, its
+    closed fields, its binding to the requested tier (the synthetic path, that tier's epoch and source)
+    and to the verified launch's manifest, the closed projection, the witness's standing against the
+    projection's slot counts, and the progress derived from the projection alone, type for type."""
 
     if type(response) is not dict or set(response) != set(SEALED_RESPONSE_FIELDS):
         raise SufficiencyGovernanceV2Refused("a sealed response has exactly its closed fields")
-    if response["command"] != "acceptance" or not _is_hex64(response["manifest_sha256"]):
-        raise SufficiencyGovernanceV2Refused("a sealed response names its command and its environment manifest")
+    try:
+        X.strict_json(response, "sealed response")
+    except X.ChronologyRefused as exc:
+        raise SufficiencyGovernanceV2Refused(f"a sealed response holds a value no canonical record holds: {exc}") from exc
+    if response["command"] != "acceptance" or not _is_hex64(response["manifest_sha256"]) or response["manifest_sha256"] != manifest_sha256:
+        raise SufficiencyGovernanceV2Refused("a sealed response names its command and its verified environment manifest")
+    if tier not in A.TIERS:
+        raise SufficiencyGovernanceV2Refused("the tier is one of R1's two acceptance tiers")
     projection = check_projection(response["projection"])
+    if (projection["path"], projection["synthetic"], projection["epoch_id"], projection["source_sha256"]) != (
+        SYNTHETIC_ACCEPTANCE_REPLAY, True, acceptance_epoch(tier), acceptance_source_sha256(tier)
+    ):
+        raise SufficiencyGovernanceV2Refused("a sealed response's projection is not the requested tier's synthetic replay")
     witness = response["witness"]
     daily = sum(1 for slot in projection["slots"] if slot["cadence"] == CADENCE_DAILY)
     hourly = sum(1 for slot in projection["slots"] if slot["cadence"] == CADENCE_HOURLY)
@@ -1633,7 +1696,7 @@ def check_sealed_response(response: Any) -> dict[str, Any]:
         or (witness["daily_slots"], witness["stop_slots"]) != (daily, hourly)
     ):
         raise SufficiencyGovernanceV2Refused("a sealed response's witness is its held standing and the projection's counts")
-    if response["progress"] != projection_progress(projection):
+    if not _same_json(response["progress"], projection_progress(projection)):
         raise SufficiencyGovernanceV2Refused("a sealed response's progress is not the projection's own")
     return response
 
@@ -1655,9 +1718,8 @@ def sealed_acceptance_replay(tier: str) -> dict[str, Any]:
     }
     witness = slot_loop_witness(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)
     records = blind_slot_records(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)
-    source_sha256 = _digest({"certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256, "path": SYNTHETIC_ACCEPTANCE_REPLAY, "tier": tier})
     projection = project_slots(records, control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], path=SYNTHETIC_ACCEPTANCE_REPLAY,
-                               epoch_id=f"SYNTHETIC_ACCEPTANCE_{tier}", source_sha256=source_sha256, synthetic=True)
+                               epoch_id=acceptance_epoch(tier), source_sha256=acceptance_source_sha256(tier), synthetic=True)
     return {"progress": projection_progress(projection), "projection": projection,
             "witness": {"daily_slots": witness["daily_slots"], "held": witness["held"], "stop_slots": witness["stop_slots"]}}
 

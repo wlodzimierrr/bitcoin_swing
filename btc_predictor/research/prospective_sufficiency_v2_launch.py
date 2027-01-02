@@ -130,7 +130,8 @@ def _sealed_acceptance(G, V, D, tier, manifest):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 replay = G.sealed_acceptance_replay(tier)
                 V.recheck_environment()  # after the replay
-                response = G.check_sealed_response({"command": "acceptance", "manifest_sha256": manifest["manifest_sha256"], **replay})
+                response = G.check_sealed_response({"command": "acceptance", "manifest_sha256": manifest["manifest_sha256"], **replay},
+                                               tier=tier, manifest_sha256=manifest["manifest_sha256"])
                 text = json.dumps(response, sort_keys=True)
         except BaseException as failure:  # noqa: BLE001 - the seal covers every failure, by design
             fixed = isinstance(failure, (D.DriftRefused, V.MaterialRefused, V.ParentRefused)) and isinstance(getattr(failure, "reason", None), str)

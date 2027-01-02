@@ -436,7 +436,7 @@ def test_the_sealed_acceptance_replay_returns_only_the_closed_projection(tmp_pat
     code, out, stderr = _launch("acceptance", A.TIER_CHAIN, cwd=tmp_path)
     assert code == 0, out
     assert set(out) == {"command", "manifest_sha256", "progress", "projection", "witness"}
-    G.check_sealed_response(out)  # S2A-3: the whole response, not only the projection
+    G.check_sealed_response(out, tier=A.TIER_CHAIN, manifest_sha256=out["manifest_sha256"])  # S2A-3, S2A-R1-3
     assert not (_keys(out["projection"]) & FORBIDDEN_KEYS) and not (_keys(out["progress"]) & FORBIDDEN_KEYS)
     assert out["witness"] == {"daily_slots": 3, "held": True, "stop_slots": 49}
     assert stderr == "" and list(tmp_path.iterdir()) == []
@@ -590,10 +590,13 @@ def test_the_projection_check_is_closed_at_every_depth(tier2, edit, match: str) 
 
 
 def _response(run) -> dict:
-    return {"command": "acceptance", "manifest_sha256": "e" * 64, "progress": G.projection_progress(run.projection),
-            "projection": run.projection,
-            "witness": {"daily_slots": sum(1 for s in run.projection["slots"] if s["cadence"] == G.CADENCE_DAILY), "held": True,
-                        "stop_slots": sum(1 for s in run.projection["slots"] if s["cadence"] == G.CADENCE_HOURLY)}}
+    projection = G.project_slots(run.records, control=run.control, candidate=run.candidate, path=G.SYNTHETIC_ACCEPTANCE_REPLAY,
+                                 epoch_id=G.acceptance_epoch(A.TIER_EVALUABLE), source_sha256=G.acceptance_source_sha256(A.TIER_EVALUABLE),
+                                 synthetic=True)
+    return {"command": "acceptance", "manifest_sha256": "e" * 64, "progress": G.projection_progress(projection),
+            "projection": projection,
+            "witness": {"daily_slots": sum(1 for s in projection["slots"] if s["cadence"] == G.CADENCE_DAILY), "held": True,
+                        "stop_slots": sum(1 for s in projection["slots"] if s["cadence"] == G.CADENCE_HOURLY)}}
 
 
 @pytest.mark.parametrize(
@@ -604,15 +607,62 @@ def _response(run) -> dict:
         (lambda r: r["witness"].__setitem__("held", 1), "witness is its held standing"),
         (lambda r: r["progress"][V.REGIME_METRIC].__setitem__("raw_counted", 1000), "progress is not the projection's own"),
         (lambda r: r.__setitem__("manifest_sha256", "m"), "environment manifest"),
+        (lambda r: r.__setitem__("manifest_sha256", "d" * 64), "verified environment manifest"),  # not the launch's
+        # S2A-R1-3: a float standing for an equal integer count
+        (lambda r: r["progress"][V.REGIME_METRIC].__setitem__("scheduled", float(r["progress"][V.REGIME_METRIC]["scheduled"])),
+         "no canonical record holds"),
     ],
 )
 def test_the_whole_sealed_response_is_checked(tier2, edit, match: str) -> None:
     response = _response(tier2)
-    G.check_sealed_response(response)
+    G.check_sealed_response(response, tier=A.TIER_EVALUABLE, manifest_sha256="e" * 64)
     moved = copy.deepcopy(response)
     edit(moved)
     with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
-        G.check_sealed_response(moved)
+        G.check_sealed_response(moved, tier=A.TIER_EVALUABLE, manifest_sha256="e" * 64)
+
+
+def test_a_response_is_bound_to_its_requested_tier(tier2) -> None:
+    response = _response(tier2)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not the requested tier's synthetic replay"):
+        G.check_sealed_response(response, tier=A.TIER_CHAIN, manifest_sha256="e" * 64)
+    # a projection marked production, resealed: a production projection is never an acceptance response
+    moved = copy.deepcopy(response)
+    moved["projection"]["path"], moved["projection"]["synthetic"] = G.PRODUCTION_CAPTURE_REPLAY, False
+    _resealed(moved["projection"])
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not the requested tier's synthetic replay"):
+        G.check_sealed_response(moved, tier=A.TIER_EVALUABLE, manifest_sha256="e" * 64)
+
+
+def _moved_slot(projection: dict, cadence: str, index: int = 1) -> dict:
+    return [slot for slot in projection["slots"] if slot["cadence"] == cadence][index]
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        # S2A-R1-2: a second identity at an already-accounted daily instant
+        (lambda p: _moved_slot(p, G.CADENCE_DAILY).__setitem__("slot_id", "c" * 64), "not V1's canonical slot"),
+        (lambda p: p["slots"].remove(_moved_slot(p, G.CADENCE_HOURLY, 5)), "not the complete scheduled census"),
+        (lambda p: p["slots"].remove(_moved_slot(p, G.CADENCE_DAILY, 5)), "not exactly the daily decisions"),
+        (lambda p: _moved_slot(p, G.CADENCE_HOURLY).__setitem__("manifest_sha256", "b" * 64), "manifest is not its derivation"),
+    ],
+)
+def test_the_projection_s_accounting_is_canonical_and_complete(tier2, edit, match: str) -> None:
+    moved = copy.deepcopy(tier2.projection)
+    edit(moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.check_projection(_resealed(moved))
+
+
+def test_a_risk_unit_is_its_derivation(tier2) -> None:
+    moved = copy.deepcopy(tier2.projection)
+    items = [slot["metrics"][V.RISK_SIZE_METRIC] for slot in moved["slots"] if slot["cadence"] == G.CADENCE_DAILY
+             and slot["metrics"][V.RISK_SIZE_METRIC]["category"] == G.PUBLIC_COUNTED]
+    assert items
+    items[0]["unit"] = "a" * 64
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="risk unit is not its derivation"):
+        G.check_projection(_resealed(moved))
 
 
 # ---------------------------------------------------------------------------
@@ -701,7 +751,8 @@ def test_the_sealed_process_prints_nothing_of_the_replay_itself(tree: Path, tmp_
         (tree / GOVERNANCE_FILE).write_text(original)
     assert SECRET not in stdout + stderr and stderr == "" and stdout.count("\n") == 1, (code, stdout[:300])
     assert code == 0, stdout[:300]
-    G.check_sealed_response(json.loads(stdout))
+    out = json.loads(stdout)
+    G.check_sealed_response(out, tier=A.TIER_CHAIN, manifest_sha256=out["manifest_sha256"])
 
 
 def test_paired_hidden_outcomes_give_one_launched_projection(tree: Path, tmp_path: Path) -> None:
