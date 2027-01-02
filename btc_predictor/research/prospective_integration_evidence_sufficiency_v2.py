@@ -958,39 +958,71 @@ _PUBLIC_OF = {
     **{failure: PUBLIC_NOT_COVERED for failure in V1_FAILURES},
 }
 
-# GD-R1-3, GD-R2-2: the one owner result that names a feature by its feature_id, where exactly one
-# does (read once from R1's certified tier-2 records and frozen here); the other features have no
-# single naming owner result, and their value alone is their owner's output
-FEATURE_OWNER_RESULT = {
-    "CVD_SPREAD": "cvd_spread",
-    "FLOW_ACCEL": "etf_flow_acceleration",
-    "FLOW_SCORE": "flow_score",
-    "FUTURES_BASIS_HEALTH": "futures_basis_health",
-    "FUNDING_HEALTH": "funding_health",
-    "OI_GROWTH_HEALTH": "open_interest_growth_health",
-    "OI_INTENSITY": "open_interest_intensity",
-    "ORDERLINESS_SCORE": "orderliness",
-    "POSITIONING_SCORE": "positioning_score",
-    "REGIME_SCORE": "regime_score",
-    "REGIME_SMOOTHED_SCORE": "regime_smoothing",
-    "RV_20": "rv_20",
-    "RV_60": "rv_60",
-    "RV_7": "rv_7",
-    "SPOT_DOMINANCE": "spot_perp_participation",
-    "TREND_SCORE": "trend_score",
-    "VOLATILITY_SCORE": "volatility_score",
-    "VOL_COMPRESSION_RATIO": "volatility_compression",
-    "VOL_PERCENTILE_2Y": "volatility_percentile",
+# S2A-1: each requirement's own components, V1's row predicate resolved to R1's features. A row is met
+# when its own value is present and every component's row is met (V1's composite-inheritance rule);
+# a row without components is a leaf, met when its value is present. The selected components are the
+# ones R1's certified composition passes its owner: the core regime model's four scores, the trend
+# score's two momenta and two weekly distances, the volatility score's three inputs.
+WARMUP_COMPONENTS = {
+    "FLOW_ACCEL": ("ETF_NORM_20D", "ETF_NORM_5D"),
+    # V1's full-flow row names CVD and spot dominance beside R1's core ETF model's inputs
+    "FLOW_SCORE": ("CVD_SPREAD", "ETF_NORM_20D", "ETF_NORM_5D", "FLOW_ACCEL", "SPOT_DOMINANCE"),
+    "FUNDING_HEALTH": ("FUNDING_ZSCORE_180D",),
+    "FUTURES_BASIS_HEALTH": ("FUTURES_BASIS_ZSCORE_180D",),
+    "OI_GROWTH_HEALTH": ("OI_GROWTH_ZSCORE_180D",),
+    "OI_INTENSITY_PERCENTILE_180D": ("OI_INTENSITY",),
+    "ORDERLINESS_SCORE": ("VOL_PERCENTILE_2Y",),
+    "POSITIONING_SCORE": ("FUNDING_HEALTH", "FUTURES_BASIS_HEALTH", "OI_GROWTH_HEALTH"),
+    "REGIME_SCORE": ("FLOW_SCORE", "POSITIONING_SCORE", "TREND_SCORE", "VOLATILITY_SCORE"),
+    "REGIME_SMOOTHED_SCORE": ("REGIME_SCORE",),
+    "TREND_SCORE": ("HIGH_DISTANCE_52W", "MA_DISTANCE_20W", "MOMENTUM_12W", "MOMENTUM_4W"),
+    # G11: the certified owner's RV7 / RV60, not V1's row text (RV_7 and RV_20); RV_20 keeps its own row
+    "VOL_COMPRESSION_RATIO": ("RV_60", "RV_7"),
+    "VOL_PERCENTILE_2Y": ("RV_20",),
+    "VOLATILITY_SCORE": ("ORDERLINESS_SCORE", "VOL_COMPRESSION_RATIO", "VOL_PERCENTILE_2Y"),
+}
+G11_COMPRESSION_CORRECTION = {
+    "bound_predicate": "RV_7 and RV_60 are both complete and RV_60 is non-zero (the owner's value is absent otherwise)",
+    "owner": "btc_predictor.features.volatility.volatility_compression_ratio: RV7 / RV60, as R1's composition and "
+    "Rulebook v1.2 compute it",
+    "ruling": "G11 (2027-01-02)",
+    "v1_row_text": "RV_7 and RV_20 are both complete and RV_20 is non-zero",
+}
+# S2A-1: the owner result whose completeness is exactly one requirement's, by its owner key and the
+# feature id it carries. For a multi-output owner, its completeness is its last output's: the positioning
+# intensity owner is complete exactly when the percentile is (its current intensity can come earlier),
+# the three health owners exactly when the health is.
+OWNER_CROSS_CHECK = {
+    "CVD_SPREAD": ("cvd_spread", "CVD_SPREAD"),
+    "FLOW_ACCEL": ("etf_flow_acceleration", "FLOW_ACCEL"),
+    "FLOW_SCORE": ("flow_score", "FLOW_SCORE"),
+    "FUNDING_HEALTH": ("funding_health", "FUNDING_HEALTH"),
+    "FUTURES_BASIS_HEALTH": ("futures_basis_health", "FUTURES_BASIS_HEALTH"),
+    "OI_GROWTH_HEALTH": ("open_interest_growth_health", "OI_GROWTH_HEALTH"),
+    "OI_INTENSITY_PERCENTILE_180D": ("open_interest_intensity", "OI_INTENSITY"),
+    "ORDERLINESS_SCORE": ("orderliness", "ORDERLINESS_SCORE"),
+    "POSITIONING_SCORE": ("positioning_score", "POSITIONING_SCORE"),
+    "REGIME_SCORE": ("regime_score", "REGIME_SCORE"),
+    "REGIME_SMOOTHED_SCORE": ("regime_smoothing", "REGIME_SMOOTHED_SCORE"),
+    "RV_20": ("rv_20", "RV_20"),
+    "RV_60": ("rv_60", "RV_60"),
+    "RV_7": ("rv_7", "RV_7"),
+    "SPOT_DOMINANCE": ("spot_perp_participation", "SPOT_DOMINANCE"),
+    "TREND_SCORE": ("trend_score", "TREND_SCORE"),
+    "VOL_COMPRESSION_RATIO": ("volatility_compression", "VOL_COMPRESSION_RATIO"),
+    "VOL_PERCENTILE_2Y": ("volatility_percentile", "VOL_PERCENTILE_2Y"),
+    "VOLATILITY_SCORE": ("volatility_score", "VOLATILITY_SCORE"),
 }
 WARMUP_MET = "MET"
 WARMUP_UNMET = "UNMET"
 _WARMUP_PREDICATE = (
-    "met at a daily decision when the decision record's value of the feature is present: R1's composition sets "
-    "each feature from its own owner's output, which is absent unless the owner's evaluability predicate holds "
-    "(enough qualifying observations in its trailing window and every upstream initialization met from PIT "
-    "inputs, V1's WARMUP_EVALUABILITY_RULE); where exactly one owner result names the feature, that result's "
-    "completeness must agree with the value's presence, and an absent result (the owner never ran) allows no "
-    "value, or the record refuses"
+    "a requirement is met at a daily decision when the decision record's value of its feature is present and "
+    "every one of its components is met: R1's composition sets each feature from its own owner's output, absent "
+    "unless the owner's evaluability predicate holds (enough qualifying observations in its trailing window and "
+    "every upstream initialization met from PIT inputs, V1's WARMUP_EVALUABILITY_RULE), and a composite is met "
+    "only when every component is (V1's composite-inheritance rule). Where an owner result's completeness is "
+    "exactly a requirement's, it must agree with the value's presence, and an absent result (the owner never ran) "
+    "allows no value, or the record refuses"
 )
 
 
@@ -1005,8 +1037,10 @@ def warmup_mapping() -> dict[str, Any]:
     composed = certified_r1_child("composition_contract")["feature_names"]
     if set(rows) != set(composed) or len(rows) != 33 or len(composed) != 33:
         raise SufficiencyGovernanceV2Refused("V1's 33 warmup rows are not exactly R1's 33 composed features")
-    if set(FEATURE_OWNER_RESULT) - set(rows):
-        raise SufficiencyGovernanceV2Refused("a mapped owner result names a feature outside the 33")
+    named = set(WARMUP_COMPONENTS) | {c for cs in WARMUP_COMPONENTS.values() for c in cs} | set(OWNER_CROSS_CHECK)
+    if named - set(rows):
+        raise SufficiencyGovernanceV2Refused("the warmup mapping names a feature outside the 33")
+    _warmup_order()  # the components form no cycle
     return _with_definition_hash(
         {
             "composite_inheritance_rule": contract["composite_inheritance_rule"],
@@ -1017,10 +1051,13 @@ def warmup_mapping() -> dict[str, Any]:
             "requirement unmet at a later slot is a coverage matter for that slot, never a restart (G6)",
             "not_applicable_rows": [],
             "predicate": _WARMUP_PREDICATE,
+            "compression_correction": dict(G11_COMPRESSION_CORRECTION),
             "requirements": {
                 name: {
-                    "owner_result": FEATURE_OWNER_RESULT.get(name),
+                    "components": list(WARMUP_COMPONENTS.get(name, ())),
+                    "owner_completeness": list(OWNER_CROSS_CHECK[name]) if name in OWNER_CROSS_CHECK else None,
                     "r1_field": f"decision.features.{name}",
+                    "v1_predicate": rows[name]["evaluability_predicate"],
                     "v1_row_sha256": _digest(_json_form(rows[name])),
                 }
                 for name in sorted(rows)
@@ -1032,10 +1069,33 @@ def warmup_mapping() -> dict[str, Any]:
     )
 
 
+def _warmup_order() -> tuple[str, ...]:
+    """The 33 requirements, each after all of its components; a cycle refuses."""
+
+    names = sorted(_v1.warmup_history_contract()["rows"])
+    order: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in order:
+            return
+        if name in visiting:
+            raise SufficiencyGovernanceV2Refused(f"the warmup components cycle through {name}")
+        visiting.add(name)
+        for component in WARMUP_COMPONENTS.get(name, ()):
+            visit(component)
+        visiting.discard(name)
+        order.append(name)
+
+    for name in names:
+        visit(name)
+    return tuple(order)
+
+
 @D.pinned
 def warmup_standing(decision: Mapping[str, Any] | None) -> dict[str, str]:
-    """Each of the 33 requirements MET or UNMET at one track's daily decision; no decision (its
-    decision bar absent) leaves every requirement unmet."""
+    """Each of the 33 requirements MET or UNMET at one track's daily decision, by its own owner-derived
+    predicate (S2A-1); no decision (its decision bar absent) leaves every requirement unmet."""
 
     names = sorted(_v1.warmup_history_contract()["rows"])
     if decision is None:
@@ -1043,22 +1103,22 @@ def warmup_standing(decision: Mapping[str, Any] | None) -> dict[str, str]:
     features, results = decision["features"], decision["owner_results"]
     if set(features) != set(names):
         raise SufficiencyGovernanceV2Refused("a decision record's features are not the 33 requirements")
-    standing = {}
-    for name in names:
+    for name, (key, feature_id) in OWNER_CROSS_CHECK.items():
         present = features[name] is not None
-        key = FEATURE_OWNER_RESULT.get(name)
-        if key is not None:
-            result = results.get(key)
-            if result is None:
-                # the owner did not run at this decision (its inputs never reached it): no value either
-                if present:
-                    raise SufficiencyGovernanceV2Refused(f"{name} has a value but its owner result {key} is absent")
-            elif not isinstance(result, Mapping) or result.get("feature_id") != name or type(result.get("complete")) is not bool:
-                raise SufficiencyGovernanceV2Refused(f"{name}'s owner result {key} is not the one naming it")
-            elif result["complete"] != present:
-                raise SufficiencyGovernanceV2Refused(f"{name}'s value and its owner result's completeness disagree")
-        standing[name] = WARMUP_MET if present else WARMUP_UNMET
-    return standing
+        result = results.get(key)
+        if result is None:
+            # the owner did not run at this decision (its inputs never reached it): no value either
+            if present:
+                raise SufficiencyGovernanceV2Refused(f"{name} has a value but its owner result {key} is absent")
+        elif not isinstance(result, Mapping) or result.get("feature_id") != feature_id or type(result.get("complete")) is not bool:
+            raise SufficiencyGovernanceV2Refused(f"{name}'s owner result {key} is not the one it is bound to")
+        elif result["complete"] != present:
+            raise SufficiencyGovernanceV2Refused(f"{name}'s value and its owner result's completeness disagree")
+    standing: dict[str, str] = {}
+    for name in _warmup_order():
+        met = features[name] is not None and all(standing[component] == WARMUP_MET for component in WARMUP_COMPONENTS.get(name, ()))
+        standing[name] = WARMUP_MET if met else WARMUP_UNMET
+    return dict(sorted(standing.items()))
 
 
 @D.pinned

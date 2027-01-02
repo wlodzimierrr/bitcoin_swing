@@ -122,7 +122,54 @@ def test_the_warmup_mapping_covers_exactly_v1_s_33_requirements() -> None:
     assert set(mapping["requirements"]) == set(G.certified_r1_child("composition_contract")["feature_names"])
     assert mapping["not_applicable_rows"] == []
     assert mapping["v1_warmup_rule"] == V.WARMUP_EVALUABILITY_RULE
-    assert {name for name, row in mapping["requirements"].items() if row["owner_result"]} == set(G.FEATURE_OWNER_RESULT)
+    assert {name for name, row in mapping["requirements"].items() if row["owner_completeness"]} == set(G.OWNER_CROSS_CHECK)
+    # S2A-1: each row carries its own components and V1's predicate text; G11's correction is recorded
+    assert mapping["requirements"]["REGIME_SCORE"]["components"] == ["FLOW_SCORE", "POSITIONING_SCORE", "TREND_SCORE", "VOLATILITY_SCORE"]
+    assert mapping["requirements"]["VOL_COMPRESSION_RATIO"]["components"] == ["RV_60", "RV_7"]
+    assert "RV_20" in mapping["requirements"]["VOL_COMPRESSION_RATIO"]["v1_predicate"]
+    assert mapping["compression_correction"]["ruling"].startswith("G11")
+    assert mapping["requirements"]["OI_INTENSITY_PERCENTILE_180D"]["owner_completeness"] == ["open_interest_intensity", "OI_INTENSITY"]
+    assert mapping["requirements"]["OI_INTENSITY"]["owner_completeness"] is None
+
+
+def _decision(tier2, **features):
+    decision = copy.deepcopy(next(entry["decision"] for entry in tier2.control.entries if entry["decision"]))
+    assert set(G.warmup_standing(decision).values()) == {G.WARMUP_MET}
+    for name, value in features.items():
+        decision["features"][name] = value
+    return decision
+
+
+def test_a_partial_positioning_result_is_a_standing_not_a_refusal(tier2) -> None:
+    # S2A-1: the current intensity present before its percentile is evaluable; the owner result incomplete
+    decision = _decision(tier2, OI_INTENSITY_PERCENTILE_180D=None)
+    decision["owner_results"]["open_interest_intensity"]["complete"] = False
+    standing = G.warmup_standing(decision)
+    assert standing["OI_INTENSITY"] == G.WARMUP_MET and standing["OI_INTENSITY_PERCENTILE_180D"] == G.WARMUP_UNMET
+    assert standing["POSITIONING_SCORE"] == G.WARMUP_MET  # the percentile is not one of its components
+
+
+def test_a_composite_follows_its_components(tier2) -> None:
+    # the core ETF flow score present, V1's full-flow component CVD absent: the flow row, and regime, are unmet
+    decision = _decision(tier2, CVD_SPREAD=None)
+    decision["owner_results"]["cvd_spread"]["complete"] = False
+    standing = G.warmup_standing(decision)
+    assert decision["features"]["FLOW_SCORE"] is not None
+    assert standing["FLOW_SCORE"] == standing["REGIME_SCORE"] == standing["REGIME_SMOOTHED_SCORE"] == G.WARMUP_UNMET
+    assert standing["TREND_SCORE"] == G.WARMUP_MET
+
+
+def test_compression_follows_the_certified_owner_s_inputs(tier2) -> None:
+    # G11: RV_7 and RV_60; RV_20 is required through its own row, and the percentile's
+    decision = _decision(tier2, RV_60=None)
+    decision["owner_results"]["rv_60"]["complete"] = False
+    standing = G.warmup_standing(decision)
+    assert standing["VOL_COMPRESSION_RATIO"] == standing["VOLATILITY_SCORE"] == G.WARMUP_UNMET
+    decision = _decision(tier2, RV_20=None)
+    decision["owner_results"]["rv_20"]["complete"] = False
+    standing = G.warmup_standing(decision)
+    assert standing["VOL_COMPRESSION_RATIO"] == G.WARMUP_MET
+    assert standing["RV_20"] == standing["VOL_PERCENTILE_2Y"] == G.WARMUP_UNMET
 
 
 def test_the_evaluation_start_is_the_first_jointly_warmed_decision(tier1, tier2) -> None:
