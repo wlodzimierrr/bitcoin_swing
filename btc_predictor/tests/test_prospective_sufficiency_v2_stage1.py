@@ -749,15 +749,44 @@ def test_the_governance_data_are_held_to_their_frozen_digests(tmp_path: Path, mo
         VF.data_files(ROOT, moved)
 
 
-def test_the_governance_values_cover_constants_and_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("attribute", "moved"),
+    [
+        ("ACCEPTED_MINIMA", lambda value: {**value, V.REGIME_METRIC: 190}),  # a value
+        ("CARRIED_CHILDREN", list),  # S1-R1-2: the same items, another container type
+        ("_IDENTITY_FIELDS", set),  # a frozenset become a set
+        ("M", lambda value: G.T),  # an imported owner rebound
+        ("v1_child", lambda value: value.__wrapped__),  # a pin removed
+    ],
+)
+def test_the_governance_values_are_typed_and_bind_owners(monkeypatch: pytest.MonkeyPatch, attribute: str, moved) -> None:
     before = VF.governance_values()
     assert set(before) == set(VF.GOVERNANCE_MODULES)
-    monkeypatch.setitem(G.ACCEPTED_MINIMA, V.REGIME_METRIC, 190)
+    monkeypatch.setattr(G, attribute, moved(getattr(G, attribute)))
     assert VF.governance_values()[G.__name__] != before[G.__name__]
-    monkeypatch.setitem(G.ACCEPTED_MINIMA, V.REGIME_METRIC, 189)
+    monkeypatch.undo()
     assert VF.governance_values() == before
-    with pytest.raises(VF.MaterialRefused, match="has no canonical form"):
-        VF._value_form(object())
+
+
+def test_a_changed_default_moves_the_governance_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = VF.governance_values()[G.__name__]
+    original = G.v1_child.__wrapped__
+    monkeypatch.setattr(original, "__kwdefaults__", {"root": ROOT})
+    assert VF.governance_values()[G.__name__] != before
+
+
+def test_a_wrapper_that_is_not_r1_s_pin_of_its_own_function_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    # a function running the pin's code, closed over another module's function
+    pin = G.v1_child
+    forged = types.FunctionType(pin.__code__, pin.__globals__, pin.__name__, pin.__defaults__,
+                                (types.CellType(D.drift_manifest),))
+    forged.__wrapped__ = D.drift_manifest
+    forged.__r1_decimal_pinned__ = True
+    monkeypatch.setattr(G, "v1_child", forged)
+    with pytest.raises(VF.MaterialRefused, match="is not R1's pin of its own function"):
+        VF.governance_values()
 
 
 def test_the_governance_s_callables_are_pinned_and_hold_no_context(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -797,3 +826,58 @@ def test_the_parent_restore_runs_only_the_certified_launcher(monkeypatch: pytest
 
 def test_the_governance_and_its_verifier_anchor_the_same_parent() -> None:
     assert (G.CERTIFIED_R1_CORPUS_SHA256, G.CERTIFIED_R1_NAMESPACE) == (VF.CERTIFIED_R1_CORPUS_SHA256, VF.CERTIFIED_R1_NAMESPACE)
+
+
+# ---------------------------------------------------------------------------
+# S1-R1-1 and S1-R1-3: exact types in certified records, no repeated members
+# ---------------------------------------------------------------------------
+
+
+def _certified_tree(tmp_path: Path) -> Path:
+    for folder, names in (
+        (G.V1_GOVERNANCE_NAMESPACE, tuple(G.V1_CHILD_FILE_SHA256)),
+        (G.V1_CORPUS_NAMESPACE, VF.V1_CORPUS_FILES),
+        (G.CERTIFIED_R1_NAMESPACE, VF.R1_NAMESPACE_FILES),
+    ):
+        (tmp_path / folder).mkdir(parents=True)
+        for name in names:
+            shutil.copy(ROOT / folder / name, tmp_path / folder / name)
+    return tmp_path
+
+
+def test_a_number_for_text_with_the_digest_kept_refuses(tmp_path: Path) -> None:
+    root = _certified_tree(tmp_path)
+    assert VF.certified_data(G, root) == VF.data_files(ROOT, dict(G.V1_CHILD_FILE_SHA256))
+    path = root / G.V1_CORPUS_NAMESPACE / "metric_evidence_contracts.json"
+    contracts = json.loads(path.read_text())
+    threshold = contracts["contracts"][V.CROSS_MARKET_METRIC]["threshold"]
+    assert type(threshold) is str  # the certified text
+    contracts["contracts"][V.CROSS_MARKET_METRIC]["threshold"] = float(threshold)  # its number, the digest kept
+    assert G.M.digest({k: v for k, v in contracts.items() if k != "definition_sha256"}) == contracts["definition_sha256"]
+    path.write_text(json.dumps(contracts))
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="does not carry its own definition digest"):
+        G.certified_v1_child("metric_evidence_contracts", root=root)
+    with pytest.raises(VF.MaterialRefused, match="certified binding does not hold"):
+        VF.certified_data(G, root)
+
+
+def test_a_float_in_a_certified_r1_record_refuses(tmp_path: Path) -> None:
+    root = _certified_tree(tmp_path)
+    for name, reader in (("metric_layer_contract.json", lambda: G.certified_r1_child("metric_layer_contract", root=root)),
+                         ("scientific_closure_binding.json", lambda: VF.certified_binding(root))):
+        path = root / G.CERTIFIED_R1_NAMESPACE / name
+        original = path.read_text()
+        record = json.loads(original)
+        record["float_field"] = 1.0
+        path.write_text(json.dumps(record))
+        with pytest.raises((G.SufficiencyGovernanceV2Refused, VF.MaterialRefused), match="float"):
+            reader()
+        path.write_text(original)
+
+
+def test_repeated_json_members_refuse() -> None:
+    anchor = G.CERTIFIED_R1_CORPUS_SHA256
+    doubled = '{"command": "restore", "corpus_sha256": "%s", "corpus_sha256": "%s", "manifest_sha256": "%s"}' % (
+        "0" * 64, anchor, "e" * 64)
+    with pytest.raises(VF.ParentRefused, match="repeats a member name"):
+        VF.parent_result(0, doubled, anchor)

@@ -62,6 +62,7 @@ GOVERNANCE_IMPORTS = (
     "btc_predictor.research",
     "btc_predictor.research.prospective_integration_corpus",
     "btc_predictor.research.prospective_r1_capture",
+    "btc_predictor.research.prospective_r1_chronology",
     "btc_predictor.research.prospective_r1_composition",
     "btc_predictor.research.prospective_r1_drift",
     "btc_predictor.research.prospective_r1_metrics",
@@ -351,11 +352,40 @@ def _sha256(value: Any) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
+def _strict(value: Any, what: str, depth: int = 0) -> None:
+    """S1-R1-1: an R1 record as R1's strict canonical form holds it: objects with text keys, arrays, text,
+    integers, booleans and null; a float or any other value refuses before anything is hashed."""
+
+    kind = type(value)
+    if depth > 256:
+        raise MaterialRefused(BINDING_REFUSED, f"{what} nests too deeply")
+    if kind is dict:
+        if any(type(key) is not str for key in value):
+            raise MaterialRefused(BINDING_REFUSED, f"{what} holds a key that is not text")
+        for item in value.values():
+            _strict(item, what, depth + 1)
+    elif kind is list:
+        for item in value:
+            _strict(item, what, depth + 1)
+    elif not (value is None or kind is str or kind is int or kind is bool):
+        raise MaterialRefused(BINDING_REFUSED, f"{what} holds a {kind.__name__}, which no canonical R1 record holds")
+
+
+def _unique_members(pairs: list) -> dict:
+    """A JSON object with each member name once; a repeated name refuses rather than collapsing (S1-R1-3)."""
+
+    names = [name for name, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a JSON object repeats a member name: {sorted({n for n in names if names.count(n) > 1})}")
+    return dict(pairs)
+
+
 def _read_record(path: Path, what: str) -> dict:
     try:
-        record = json.loads(path.read_bytes())
+        record = json.loads(path.read_bytes(), object_pairs_hook=_unique_members)
     except (OSError, ValueError) as exc:
-        raise MaterialRefused(BINDING_REFUSED, f"{what} cannot be read: {type(exc).__name__}") from exc
+        raise MaterialRefused(BINDING_REFUSED, f"{what} cannot be read: {type(exc).__name__}: {exc}") from exc
+    _strict(record, what)
     if type(record) is not dict or record.get("record_sha256") != _sha256({k: v for k, v in record.items() if k != "record_sha256"}):
         raise MaterialRefused(BINDING_REFUSED, f"{what} does not carry its own record digest")
     return record
@@ -420,55 +450,90 @@ def data_files(root: Path | None = None, v1_children: dict | None = None) -> dic
     return files
 
 
-# the process's own state, set by the launch itself, and so no value of the module's source
+def certified_data(governance: Any, root: Path | None = None) -> dict[str, str]:
+    """S1-R1-1: each data file's certified binding established before its digest is recorded: the V1
+    governance's 18 children by their frozen file and definition digests, the certified V1 and R1
+    children through their protocols to the certified hashes, by the governance's own readers."""
+
+    root = root or package_root()
+    try:
+        for name in governance.V1_CHILD_FILE_SHA256:
+            governance.v1_child(name, root=root)
+        for name in V1_CORPUS_FILES:
+            if name != "protocol_definition.json":
+                governance.certified_v1_child(name.removesuffix(".json"), root=root)
+        for name in R1_NAMESPACE_FILES:
+            if name not in ("protocol_definition.json", f"{BINDING_CHILD}.json"):
+                governance.certified_r1_child(name.removesuffix(".json"), root=root)
+    except governance.SufficiencyGovernanceV2Refused as exc:
+        raise MaterialRefused(MATERIAL_REFUSED, f"a data file's certified binding does not hold: {exc}") from exc
+    certified_binding(root)  # R1's protocol and binding, by this verifier's own strict reader
+    return data_files(root, dict(governance.V1_CHILD_FILE_SHA256))
+
+
+# the process's own state, set by the launch itself, and so no value of the verifier's source
 _PROCESS_STATE = frozenset({"_GUARD", "_VERIFIED"})
 
 
-def _value_form(value: Any, depth: int = 0) -> Any:
-    """A constant's canonical form: JSON scalars, sequences, text-keyed mappings and sets; anything
-    else has none and refuses, so no value escapes the comparison by being unrepresentable."""
+def _pin_code() -> types.CodeType:
+    """The code of R1's pin wrapper: every callable ``pinned`` returns runs exactly this code."""
 
-    if depth > 32:
-        raise MaterialRefused(MATERIAL_REFUSED, "a governance value nests too deeply")
-    kind = type(value)
-    if value is None or kind in (str, int, bool, float):
-        return value
-    if kind in (tuple, list):
-        return [_value_form(item, depth + 1) for item in value]
-    if kind is dict:
-        if any(type(key) is not str for key in value):
-            raise MaterialRefused(MATERIAL_REFUSED, "a governance mapping has a key that is not text")
-        return {key: _value_form(item, depth + 1) for key, item in value.items()}
-    if kind in (frozenset, set):
-        return {"set": sorted(_canonical(_value_form(item, depth + 1)).decode() for item in value)}
-    raise MaterialRefused(MATERIAL_REFUSED, f"a governance value of type {kind.__name__} has no canonical form")
+    drift = _drift()
+    found = [const for const in drift.pinned.__code__.co_consts if isinstance(const, types.CodeType) and const.co_name == "wrapper"]
+    if len(found) != 1:
+        raise MaterialRefused(MATERIAL_REFUSED, "R1's pin wrapper cannot be identified")
+    return found[0]
+
+
+def _values_namespace(module: types.ModuleType) -> tuple[types.ModuleType, list[str]]:
+    """S1-R1-2: the module as R1's values form reads it, each genuine pin by the very function it pins.
+
+    R1's form cannot read a pin wrapper itself (its code reads R1's own scope state), so each wrapper
+    whose code is R1's pin wrapper, closing over exactly the function it names as wrapped, a function of
+    this module, is read as that function; the names so pinned are bound beside the values. Anything
+    else is read as it stands. The verifier's own process state is left out by name."""
+
+    code = _pin_code()
+    namespace, pinned = {}, []
+    for key, value in vars(module).items():
+        if module.__name__ == VERIFIER_MODULE and key in _PROCESS_STATE:
+            continue
+        if isinstance(value, types.FunctionType) and value.__code__ is code:
+            original = getattr(value, "__wrapped__", None)
+            cells = [cell.cell_contents for cell in value.__closure__ or ()]
+            if (
+                not isinstance(original, types.FunctionType)
+                or code.co_freevars != ("fn",)
+                or cells != [original]
+                or original.__module__ != module.__name__
+                or getattr(value, "__r1_decimal_pinned__", False) is not True
+            ):
+                raise MaterialRefused(MATERIAL_REFUSED, f"{module.__name__}.{key} is not R1's pin of its own function")
+            namespace[key] = original
+            pinned.append(key)
+        else:
+            namespace[key] = value
+    proxy = types.ModuleType(module.__name__)
+    proxy.__dict__.clear()
+    proxy.__dict__.update(namespace)
+    return proxy, sorted(pinned)
 
 
 def governance_values(root: Path | None = None) -> dict[str, str]:
-    """Q54 extended to the governance's modules (S1-2): every module-level constant, and every function's
-    defaults, by value. Code is bound by the files' digests; imported modules, classes and callables
-    are their own modules' values; the process's own state is excluded by name."""
+    """Q54 extended to the governance's modules (S1-2, S1-R1-2), by R1's own typed values form: every
+    constant with its exact type, every function's code, defaults and closure, every class in full,
+    every imported module, class and function by its identity, and the names R1's pin wraps."""
 
+    drift = _drift()
+    root = root or package_root()
     values = {}
     for name in GOVERNANCE_MODULES:
         module = sys.modules.get(name)
         if module is None:
             raise MaterialRefused(MATERIAL_REFUSED, f"{name} is not loaded")
-        form = {}
-        for key, value in sorted(vars(module).items()):
-            if key.startswith("__") or key in _PROCESS_STATE or type(value).__module__ == "__future__":
-                continue
-            if isinstance(value, (types.ModuleType, type)):
-                continue
-            if callable(value):
-                target = getattr(value, "__wrapped__", value)
-                if getattr(target, "__module__", None) != name:
-                    continue
-                form[key] = {"defaults": _value_form(list(getattr(target, "__defaults__", None) or ())),
-                             "kwdefaults": _value_form(dict(getattr(target, "__kwdefaults__", None) or {}))}
-                continue
-            form[key] = _value_form(value)
-        values[name] = hashlib.sha256(_canonical(form)).hexdigest()
+        proxy, pinned = _values_namespace(module)
+        form = [["pinned", pinned], ["values", drift.module_values(proxy, root)]]
+        values[name] = hashlib.sha256(drift._canonical_text(form).encode()).hexdigest()
     return values
 
 
@@ -528,7 +593,7 @@ def verify_environment() -> dict[str, Any]:
     governance = importlib.import_module(GOVERNANCE_MODULE)
     if (governance.CERTIFIED_R1_CORPUS_SHA256, governance.CERTIFIED_R1_NAMESPACE) != (CERTIFIED_R1_CORPUS_SHA256, CERTIFIED_R1_NAMESPACE):
         raise MaterialRefused(BINDING_REFUSED, "the governance module anchors another parent than its verifier")
-    data = data_files(root, dict(governance.V1_CHILD_FILE_SHA256))
+    data = certified_data(governance, root)
     drift.check_decimal()
     drift.check_module_contexts()
     drift.check_pins(root)
@@ -584,7 +649,7 @@ def recheck_environment() -> None:
     _same_as_launch("governance_files", governance_files(root))
     _same_as_launch("governance_imports", list(check_governance_imports(root)))
     governance = sys.modules[GOVERNANCE_MODULE]
-    _same_as_launch("data_files", data_files(root, dict(governance.V1_CHILD_FILE_SHA256)))
+    _same_as_launch("data_files", certified_data(governance, root))
     _same_as_launch("governance_values", governance_values(root))
     drift.check_decimal()
     drift.check_module_contexts()
@@ -621,9 +686,9 @@ def parent_result(returncode: int, stdout: str, anchor: str) -> dict[str, Any]:
     if len(lines) != 1 or not lines[0].strip():
         raise ParentRefused(f"R1's restore did not print exactly one record ({len(lines)} lines)")
     try:
-        result = json.loads(lines[0])
-    except ValueError:
-        raise ParentRefused(f"R1's restore printed no JSON record: {lines[0][:300]}") from None
+        result = json.loads(lines[0], object_pairs_hook=_unique_members)  # S1-R1-3: no member twice
+    except ValueError as exc:
+        raise ParentRefused(f"R1's restore printed no JSON record ({exc}): {lines[0][:300]}") from None
     if type(result) is not dict or set(result) != PARENT_RESULT_FIELDS or result["command"] != "restore":
         raise ParentRefused(f"R1's restore printed another record than its restore result: {lines[0][:300]}")
     if not _is_digest(result["corpus_sha256"]) or not _is_digest(result["manifest_sha256"]):

@@ -40,6 +40,7 @@ from typing import Any
 
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_capture as C
+from btc_predictor.research import prospective_r1_chronology as X
 from btc_predictor.research import prospective_r1_composition as M
 from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_metrics as T
@@ -173,8 +174,12 @@ def repository_root() -> Path:
 
 
 def _digest(payload: Any) -> str:
-    # V1's canonical form is R1's for plain JSON: sorted keys, compact, ASCII, no NaN
-    return M.digest(payload)
+    """V1's canonical digest (S1-R1-1): the JSON as it is, sorted, compact, ASCII, no NaN. Unlike R1's
+    composition serializer it never turns a number into text, so a number and its text differ."""
+
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+    ).hexdigest()
 
 
 def _with_definition_hash(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -185,8 +190,9 @@ def _with_definition_hash(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _verified_definition(payload: Any, name: str) -> dict[str, Any]:
-    if not isinstance(payload, Mapping):
+    if type(payload) is not dict:
         raise SufficiencyGovernanceV2Refused(f"{name} is not a JSON object")
+    _exact_json(payload, name)  # S1-R1-1: exact JSON types, hashed as they are
     body = dict(payload)
     declared = body.pop(DEFINITION_FIELD, None)
     if not isinstance(declared, str) or _digest(body) != declared:
@@ -348,6 +354,11 @@ def _read_json(path: Path, what: str) -> Any:
 def _verified_record(payload: Any, name: str) -> dict[str, Any]:
     if type(payload) is not dict:
         raise SufficiencyGovernanceV2Refused(f"{name} is not a JSON object")
+    try:
+        # S1-R1-1: R1's strict canonical record, before hashing: no float, no other stand-in type
+        X.strict_json(payload, name)
+    except X.ChronologyRefused as exc:
+        raise SufficiencyGovernanceV2Refused(f"{name} is not a canonical R1 record: {exc}") from exc
     body = {key: value for key, value in payload.items() if key != M.DIGEST_FIELD}
     if payload.get(M.DIGEST_FIELD) != M.digest(body):
         raise SufficiencyGovernanceV2Refused(f"{name} does not carry its own record digest")
