@@ -35,6 +35,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -1386,6 +1387,15 @@ def disclosure_table() -> dict[str, Any]:
                 "control behaviour and never a comparison",
                 "slot.slot_id": "the scheduled slot's canonical identity, for complete accounting",
                 "slot.standing": "WARMUP or EVALUATION, against the start",
+                "response.command": "which sealed command ran",
+                "response.manifest_sha256": "the verified launch's environment manifest",
+                "response.progress.<metric>.covered": "the coverage numerator, from the projection alone",
+                "response.progress.<metric>.distinct_units": "the distinct units counted, from the projection alone",
+                "response.progress.<metric>.raw_counted": "the raw sufficiency count, from the projection alone",
+                "response.progress.<metric>.scheduled": "the coverage denominator, from the projection alone",
+                "response.witness.daily_slots": "the daily slots the loop's witness compared, equal to the projection's",
+                "response.witness.held": "that the loop's witness held; never a digest of what it compared",
+                "response.witness.stop_slots": "the hourly slots the loop's witness compared, equal to the projection's",
             },
             "refusals": "a refusal in the sealed process carries a fixed code and the failing check's kind, never a "
             "value, a record or an outcome-bearing message",
@@ -1477,28 +1487,90 @@ def project_slots(
     return projection
 
 
+def _is_hex64(value: Any) -> bool:
+    return type(value) is str and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def _is_utc_instant(value: Any) -> bool:
+    """An instant as R1 writes one: ISO-8601, UTC, and its own canonical text."""
+
+    if type(value) is not str:
+        return False
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed.utcoffset() == timedelta(0) and parsed.isoformat() == value
+
+
 @D.pinned
 def check_projection(projection: Any) -> dict[str, Any]:
-    """The projection's closed schema, at every depth: exactly its fields, public categories only, a
-    unit exactly on a COUNTED slot, and its own digest."""
+    """S2A-3: the projection's closed schema at every depth: exact JSON types, exactly its fields, the
+    policy bindings of the children it names, canonical identifiers and instants, one slot per
+    cadence and identity in canonical order, standings consistent with the start, a unit exactly on
+    a COUNTED slot and of its metric's form, and its own digest."""
 
     if type(projection) is not dict or set(projection) != set(PROJECTION_FIELDS):
         raise SufficiencyGovernanceV2Refused("a projection has exactly its closed fields")
+    try:
+        X.strict_json(projection, "projection")  # no float, tuple or other stand-in at any depth
+    except X.ChronologyRefused as exc:
+        raise SufficiencyGovernanceV2Refused(f"a projection holds a value no canonical record holds: {exc}") from exc
     if projection.get(C.DIGEST_FIELD) != C._digest({k: v for k, v in projection.items() if k != C.DIGEST_FIELD}):
         raise SufficiencyGovernanceV2Refused("a projection does not carry its own digest")
-    for slot in projection["slots"]:
+    bound = {
+        "certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256,
+        "coverage_mapping_sha256": coverage_mapping()[DEFINITION_FIELD],
+        "disclosure_table_sha256": disclosure_table()[DEFINITION_FIELD],
+        "evidence_unit_policy_sha256": evidence_unit_policy()[DEFINITION_FIELD],
+        "schema_version": PROJECTION_VERSION,
+        "warmup_mapping_sha256": warmup_mapping()[DEFINITION_FIELD],
+    }
+    for field, value in bound.items():
+        if projection[field] != value:
+            raise SufficiencyGovernanceV2Refused(f"a projection's {field} is not the governance's")
+    if projection["path"] not in REPLAY_PATHS or type(projection["synthetic"]) is not bool or (
+        projection["synthetic"] != (projection["path"] == SYNTHETIC_ACCEPTANCE_REPLAY)
+    ):
+        raise SufficiencyGovernanceV2Refused("a projection's path and its synthetic standing disagree")
+    if type(projection["epoch_id"]) is not str or not projection["epoch_id"].strip() or not _is_hex64(projection["source_sha256"]):
+        raise SufficiencyGovernanceV2Refused("a projection names its epoch and its source's digest")
+    start = projection["evaluation_start"]
+    if start is not None and not _is_utc_instant(start):
+        raise SufficiencyGovernanceV2Refused("a projection's evaluation start is an instant or none")
+    slots = projection["slots"]
+    if type(slots) is not list:
+        raise SufficiencyGovernanceV2Refused("a projection's slots are a list")
+    keys = []
+    for slot in slots:
         if type(slot) is not dict or set(slot) != set(PROJECTION_SLOT_FIELDS):
             raise SufficiencyGovernanceV2Refused("a projected slot has exactly its closed fields")
         expected = T.DAILY_METRICS if slot["cadence"] == CADENCE_DAILY else T.STOP_METRICS if slot["cadence"] == CADENCE_HOURLY else None
-        if expected is None or set(slot["metrics"]) != set(expected):
+        if expected is None or type(slot["metrics"]) is not dict or set(slot["metrics"]) != set(expected):
             raise SufficiencyGovernanceV2Refused("a projected slot carries exactly its cadence's metrics")
-        for item in slot["metrics"].values():
+        if not _is_utc_instant(slot["decision_time"]) or not _is_hex64(slot["slot_id"]) or not _is_hex64(slot["manifest_sha256"]):
+            raise SufficiencyGovernanceV2Refused("a projected slot's instant and identities are canonical")
+        warm = STANDING_EVALUATION if start is not None and slot["decision_time"] >= start else STANDING_WARMUP
+        if slot["standing"] != warm:
+            raise SufficiencyGovernanceV2Refused("a projected slot's standing disagrees with the evaluation start")
+        for metric, item in slot["metrics"].items():
             if type(item) is not dict or set(item) != set(PROJECTION_METRIC_FIELDS) or item["category"] not in PUBLIC_CATEGORIES:
                 raise SufficiencyGovernanceV2Refused("a projected metric carries only a public category and a unit")
             if (item["unit"] is not None) != (item["category"] == PUBLIC_COUNTED):
                 raise SufficiencyGovernanceV2Refused("a unit is disclosed exactly on a COUNTED slot")
             if (item["category"] == PUBLIC_WARMUP) != (slot["standing"] == STANDING_WARMUP):
                 raise SufficiencyGovernanceV2Refused("a slot's standing and its categories disagree")
+            if item["unit"] is not None:
+                daily_unit = slot["cadence"] == CADENCE_DAILY and metric != _v1.RISK_SIZE_METRIC
+                if not _is_hex64(item["unit"]) or (daily_unit and item["unit"] != slot["slot_id"]) or (
+                    not daily_unit and item["unit"] == slot["slot_id"]
+                ):
+                    raise SufficiencyGovernanceV2Refused("a unit is not of its metric's form")
+        keys.append((slot["decision_time"], slot["cadence"], slot["slot_id"]))
+    if keys != sorted(keys) or len({(cadence, slot_id) for _, cadence, slot_id in keys}) != len(keys):
+        raise SufficiencyGovernanceV2Refused("a projection's slots are unique and in canonical order")
+    if start is not None and start not in {time for time, cadence, _ in keys if cadence == CADENCE_DAILY}:
+        raise SufficiencyGovernanceV2Refused("a projection's evaluation start is one of its daily decisions")
     return projection
 
 
@@ -1516,6 +1588,35 @@ def projection_progress(projection: Mapping[str, Any]) -> dict[str, Any]:
         progress[metric] = {"covered": len(covered), "distinct_units": len({item["unit"] for item in counted}),
                             "raw_counted": len(counted), "scheduled": len(items)}
     return progress
+
+
+SEALED_RESPONSE_FIELDS = ("command", "manifest_sha256", "progress", "projection", "witness")
+WITNESS_FIELDS = ("daily_slots", "held", "stop_slots")
+PROGRESS_FIELDS = ("covered", "distinct_units", "raw_counted", "scheduled")
+
+
+@D.pinned
+def check_sealed_response(response: Any) -> dict[str, Any]:
+    """S2A-3: the whole response a sealed replay prints: its closed fields, the closed projection, the
+    witness's standing against the projection's slot counts, and the progress derived from the
+    projection alone."""
+
+    if type(response) is not dict or set(response) != set(SEALED_RESPONSE_FIELDS):
+        raise SufficiencyGovernanceV2Refused("a sealed response has exactly its closed fields")
+    if response["command"] != "acceptance" or not _is_hex64(response["manifest_sha256"]):
+        raise SufficiencyGovernanceV2Refused("a sealed response names its command and its environment manifest")
+    projection = check_projection(response["projection"])
+    witness = response["witness"]
+    daily = sum(1 for slot in projection["slots"] if slot["cadence"] == CADENCE_DAILY)
+    hourly = sum(1 for slot in projection["slots"] if slot["cadence"] == CADENCE_HOURLY)
+    if type(witness) is not dict or set(witness) != set(WITNESS_FIELDS) or witness["held"] is not True or (
+        type(witness["daily_slots"]) is not int or type(witness["stop_slots"]) is not int
+        or (witness["daily_slots"], witness["stop_slots"]) != (daily, hourly)
+    ):
+        raise SufficiencyGovernanceV2Refused("a sealed response's witness is its held standing and the projection's counts")
+    if response["progress"] != projection_progress(projection):
+        raise SufficiencyGovernanceV2Refused("a sealed response's progress is not the projection's own")
+    return response
 
 
 @D.pinned

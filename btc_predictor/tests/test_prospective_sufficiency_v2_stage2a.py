@@ -404,7 +404,7 @@ def test_the_sealed_acceptance_replay_returns_only_the_closed_projection(tmp_pat
     code, out, stderr = _launch("acceptance", A.TIER_CHAIN, cwd=tmp_path)
     assert code == 0, out
     assert set(out) == {"command", "manifest_sha256", "progress", "projection", "witness"}
-    G.check_projection(out["projection"])
+    G.check_sealed_response(out)  # S2A-3: the whole response, not only the projection
     assert not (_keys(out["projection"]) & FORBIDDEN_KEYS) and not (_keys(out["progress"]) & FORBIDDEN_KEYS)
     assert out["witness"] == {"daily_slots": 3, "held": True, "stop_slots": 49}
     assert stderr == "" and list(tmp_path.iterdir()) == []
@@ -514,3 +514,70 @@ def test_an_episode_opened_during_warmup_keeps_its_opening_after_the_start(tier2
     assert counted and all(slot["decision_time"] >= late for slot in counted)
     assert {slot["metrics"][V.GAP_THROUGH_METRIC]["unit"] for slot in counted} == {expected}
     assert all(slot["standing"] == G.STANDING_WARMUP for slot in moved["slots"] if slot["decision_time"] < late)
+
+
+# ---------------------------------------------------------------------------
+# S2A-3: the closed schema at every depth, and the whole response
+# ---------------------------------------------------------------------------
+
+
+def _resealed(projection: dict) -> dict:
+    projection["record_sha256"] = G.C._digest({k: v for k, v in projection.items() if k != "record_sha256"})
+    return projection
+
+
+def _first(projection: dict, cadence: str, category: str | None = None) -> tuple[dict, dict]:
+    for slot in projection["slots"]:
+        if slot["cadence"] != cadence:
+            continue
+        for item in slot["metrics"].values():
+            if category is None or item["category"] == category:
+                return slot, item
+    raise AssertionError("no such slot")
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda p: p["slots"][0].__setitem__("manifest_sha256", {"nested": "object"}), "identities are canonical"),
+        (lambda p: p["slots"].append(copy.deepcopy(p["slots"][-1])), "unique and in canonical order"),
+        (lambda p: p["slots"].reverse(), "unique and in canonical order"),
+        (lambda p: p.__setitem__("evaluation_start", p["slots"][3]["decision_time"]), "standing disagrees|one of its daily decisions"),
+        (lambda p: p.__setitem__("synthetic", False), "path and its synthetic standing disagree"),
+        (lambda p: p.__setitem__("coverage_mapping_sha256", "0" * 64), "coverage_mapping_sha256 is not the governance's"),
+        (lambda p: p.__setitem__("epoch_id", ""), "names its epoch"),
+        (lambda p: _first(p, G.CADENCE_DAILY, G.PUBLIC_COUNTED)[1].__setitem__("unit", "f" * 64), "not of its metric's form"),
+        (lambda p: p["slots"][0].__setitem__("decision_time", "2025-04-19 00:05:00"), "instant and identities are canonical"),
+    ],
+)
+def test_the_projection_check_is_closed_at_every_depth(tier2, edit, match: str) -> None:
+    moved = copy.deepcopy(tier2.projection)
+    edit(moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.check_projection(_resealed(moved))
+
+
+def _response(run) -> dict:
+    return {"command": "acceptance", "manifest_sha256": "e" * 64, "progress": G.projection_progress(run.projection),
+            "projection": run.projection,
+            "witness": {"daily_slots": sum(1 for s in run.projection["slots"] if s["cadence"] == G.CADENCE_DAILY), "held": True,
+                        "stop_slots": sum(1 for s in run.projection["slots"] if s["cadence"] == G.CADENCE_HOURLY)}}
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda r: r.__setitem__("note", 1), "exactly its closed fields"),
+        (lambda r: r["witness"].__setitem__("stop_slots", 1), "witness is its held standing"),
+        (lambda r: r["witness"].__setitem__("held", 1), "witness is its held standing"),
+        (lambda r: r["progress"][V.REGIME_METRIC].__setitem__("raw_counted", 1000), "progress is not the projection's own"),
+        (lambda r: r.__setitem__("manifest_sha256", "m"), "environment manifest"),
+    ],
+)
+def test_the_whole_sealed_response_is_checked(tier2, edit, match: str) -> None:
+    response = _response(tier2)
+    G.check_sealed_response(response)
+    moved = copy.deepcopy(response)
+    edit(moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.check_sealed_response(moved)
