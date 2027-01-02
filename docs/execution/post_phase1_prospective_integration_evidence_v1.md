@@ -1425,7 +1425,8 @@ questions); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2
 S1-R1-3 P3; no owner questions); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1,
 S1-R2-3 P3; no owner questions); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING
 FINDINGS (S1-R3-1 P3, fixed in tests 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10 (two
-demonstrations, the long one regenerated; stage 2 split into 2a and 2b); stage 2a next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+demonstrations, the long one regenerated; stage 2 split into 2a and 2b); stage 2a implemented
+(b67a83d); its focused review next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2345,6 +2346,95 @@ Collection remains NOT AUTHORIZED.
 | G10 | staging stage 2 (G4) | Stage 2 splits into 2a and 2b, each with a focused review. **2a:** R1's per-slot owner loop and its witness, the evidence units, the coverage and warmup mappings, the projection and its disclosure table, and the sealed replay of R1's own two tiers. **2b:** the production capture reconstruction against an external authorized head on the short capture chain, the event-dense market, and the full-minimum cutoff run. Stage 3 stays as planned. |
 
 Both are the recommended options. **Next:** stage 2a. Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 stage 2a (2027-01-02): implemented
+
+Implementation commit `b67a83d`. It extends the governance module, its verifier and its launcher, and
+adds `btc_predictor/tests/test_prospective_sufficiency_v2_stage2a.py`.
+
+**The per-slot loop (G5)** computes `build_metric_evidence`'s per-slot records with R1's own per-slot
+owners, and no aggregate. It keeps every surrounding check:
+- the pair, the shared slot census and the daily schedule;
+- the configuration binding;
+- the same-instant divergence into the hourly slots;
+- the states at slot opens and the first divergences.
+
+R1's public replay refuses real data before sufficiency, and a test shows the loop running where it
+refuses.
+
+**Its witness** checks that the loop's records equal `build_metric_evidence(synthetic=True)`'s, field
+for field and type for type, on both tiers and on a truncated prefix. It states only that it held,
+and the counts.
+
+**The warmup mapping (G6, GD-R1-3, GD-R2-2)** covers exactly V1's 33 requirements, the same 33 features
+R1 composes.
+- A requirement is met when the feature's value is present, since R1 sets each feature from its own
+  owner's output, which is absent unless that owner's evaluability predicate holds.
+- For the 19 features that one owner result names, that result's completeness must agree with the
+  value. An absent result (the owner never ran) allows no value.
+- No requirement has a not-applicable standing. Conditional owners outside the 33 never enter the
+  predicate.
+- The evaluation start is the first daily decision instant at which all 33 are met on both tracks.
+  Tier 1 never warms in its three days; tier 2 warms at its first decision.
+
+**The coverage mapping (GD-5, GD-R1-4, GD-R2-4)** takes each of R1's 16 reasons to one of the carried
+coverage policy's own categories:
+
+| V1 category | R1's reasons |
+| --- | --- |
+| `NOT_COMPARABLE`, a legitimate exclusion | no active control stop; one track in a position while the other is flat; one track with no positive risk size |
+| `SOURCE_UNAVAILABLE` | either track not evaluable; the control stop's identity unavailable; exogenous input divergence; provider quorum absent; a required input missing |
+| `REFERENCE_UNAVAILABLE` | either reference unavailable; no prior observable reference price; a prior reference session missing |
+| `PIT_INVALID` | a required input not yet available at the decision |
+| `DATA_QUALITY_FAIL` | the hard data-quality gate |
+| `WARMUP_INCOMPLETE` | warmup history incomplete |
+
+- **Precedence:** either track's daily `data_quality_fail` makes the slot a data-quality failure for
+  every decision metric. Otherwise any coverage failure wins, then a legitimate exclusion, then
+  `EVALUATED` inside the universe, or `NOT_IN_UNIVERSE` outside it.
+- **Hourly slots** take their own stop record's facts. The exact 99/100 rule is integer arithmetic.
+- **Tier 2's coverage:** its stop metrics reach 1,462-1,463 of 1,465 slots, and its regime 60 of 62.
+  Setup, action and eligibility reach only 27 of 62, since R1 reports the other 35 not evaluable, so
+  they fall below 99/100, as the design intends for such a market.
+
+**The evidence units** follow the re-derived policy:
+- a daily metric counts its canonical daily slot;
+- the risk metric counts a digest of the epoch and the daily slot;
+- a stop metric counts a digest of the epoch and the control position's opening `ENTER`.
+
+The opening `ENTER` is read from every episode's lifecycle record by the rule R1's stop installer
+uses. *Refinement, made in 2a:* the stop unit's identity is that `ENTER`'s event time and source
+record, both certified lifecycle fields, not a slot id. The policy's text and its closed change table
+now say so.
+
+**The closed projection (G7, GD-4, GD-R1-5):**
+- **What each slot carries:** its cadence, decision time, slot id and standing; an input-only manifest
+  digest; and, per metric, one public category with, on a `COUNTED` slot only, its unit. The public
+  categories are `COUNTED`, `COVERED_NOT_COUNTED`, `NOT_COVERED` and `WARMUP`.
+- **The disclosure table** child gives each field's necessity and lists what is excluded.
+- **`check_projection`** holds the schema at every depth.
+- **Paired hidden outcomes:** with every numerator flipped, evidence replaced and the legitimate
+  reasons swapped, the projection is byte-identical.
+- **The progress** (scheduled, covered, raw and distinct counts per metric) derives from the projection
+  alone.
+
+**The sealed replay:**
+- The launcher's `acceptance <tier>` command replays one of R1's tiers on the synthetic acceptance path
+  inside the verified process: both tracks, the witness, then the projection.
+- It prints only the projection, the witness's standing and the progress. A refusal prints a fixed code
+  and the failing check's kind, and stderr stays empty.
+- The environment is checked again after the replay.
+- The verifier's import census and commands grew to match.
+
+**Results:**
+- The stage-2a module: 34 passed (372 s), including launched tier-1 and tier-2 replays. The launched
+  tier-2 progress equals the in-process derivation.
+- The stage-1 module: 75 passed (219 s).
+- The repository-wide scans pass.
+
+**Next:** stage 2a's focused review, in the same Codex session. Stage 2b then adds the production
+capture path, the event-dense market and the full-minimum run (G9). Collection remains NOT
+AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15894,7 +15984,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10; stage 2a next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10; stage 2a implemented (b67a83d); its focused review next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |

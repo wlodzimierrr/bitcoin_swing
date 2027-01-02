@@ -1905,9 +1905,11 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   tests `30cb28d`): **STAGE 1 CLOSED** 2027-01-02. Owner rulings G9-G10
   (2027-01-02): two demonstrations, the production path on a short persisted
   capture chain and a cutoff at every minimum on a long, regenerated,
-  event-dense market; stage 2 split into 2a and 2b. **Next:** stage 2a, the
-  per-slot loop and witness, evidence units, coverage and warmup mappings,
-  projection and disclosure table, and the sealed replay of R1's tiers.
+  event-dense market; stage 2 split into 2a and 2b. Stage 2a is implemented
+  (`b67a83d`): the per-slot loop and witness, the warmup and coverage
+  mappings, the evidence units, the closed projection and disclosure table,
+  and the sealed replay of R1's tiers; 34 tests. **Next:** stage 2a's focused
+  review.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
