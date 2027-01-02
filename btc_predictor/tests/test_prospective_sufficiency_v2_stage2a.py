@@ -581,3 +581,112 @@ def test_the_whole_sealed_response_is_checked(tier2, edit, match: str) -> None:
     edit(moved)
     with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
         G.check_sealed_response(moved)
+
+
+# ---------------------------------------------------------------------------
+# S2A-4: the sealed boundary, through the launched process, in a copied tree
+# ---------------------------------------------------------------------------
+
+import shutil  # noqa: E402
+
+GOVERNANCE_FILE = Path("btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py")
+VERIFIER_FILE = Path("btc_predictor/research/prospective_sufficiency_v2_verify.py")
+SECRET = "OUTCOME_BEARING_TEXT"
+
+
+@pytest.fixture(scope="module")
+def tree(tmp_path_factory):
+    """A copy of the package and of the certified data the governance reads; its governance files are
+    patched per case (stage 2a binds them to no frozen inventory yet; the freeze will)."""
+
+    root = tmp_path_factory.mktemp("sealed_tree")
+    shutil.copytree(ROOT / "btc_predictor", root / "btc_predictor", ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
+    for folder in (G.V1_CORPUS_NAMESPACE, G.V1_GOVERNANCE_NAMESPACE, "prospective_evidence/us_equity_market_closure_table_v2"):
+        shutil.copytree(ROOT / folder, root / folder)
+    (root / G.CERTIFIED_R1_NAMESPACE).mkdir(parents=True)
+    for name in ("protocol_definition.json", "scientific_closure_binding.json", "metric_layer_contract.json", "composition_contract.json"):
+        shutil.copy(ROOT / G.CERTIFIED_R1_NAMESPACE / name, root / G.CERTIFIED_R1_NAMESPACE / name)
+    return root
+
+
+def _launch_in(root: Path, cwd: Path, *arguments: str) -> tuple[int, str, str]:
+    environment = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", str(root / "btc_predictor/research/prospective_sufficiency_v2_launch.py"),
+                             *arguments], cwd=cwd, env=environment, capture_output=True, text=True, timeout=3000)
+    return result.returncode, result.stdout, result.stderr
+
+
+def _patched(root: Path, path: Path, old: str, new: str):
+    original = (root / path).read_text()
+    assert original.count(old) == 1
+    (root / path).write_text(original.replace(old, new))
+    return original
+
+
+_AFTER_PROJECTION = '''    return {"progress": projection_progress(projection), "projection": projection,'''
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new", "detail"),
+    [
+        (GOVERNANCE_FILE, _AFTER_PROJECTION,
+         f"    raise ValueError('{SECRET} ' + json.dumps(records['stop_slots'][0]['metrics']))\n" + _AFTER_PROJECTION, "ValueError"),
+        (GOVERNANCE_FILE, _AFTER_PROJECTION,
+         f"    raise D.DriftRefused(D.VALUES_CHANGED, '{SECRET}')\n" + _AFTER_PROJECTION, "DRIFT_VALUES_CHANGED"),
+        (GOVERNANCE_FILE, _AFTER_PROJECTION,
+         f"    1 / 0  # {SECRET}\n" + _AFTER_PROJECTION, "ZeroDivisionError"),
+        (VERIFIER_FILE, '''    drift = _drift()
+    root = package_root()
+    check_launch(root)
+    check_guard()
+    _snapshot()''', f'''    raise MaterialRefused(MATERIAL_REFUSED, "{SECRET}")'''.replace("\n", "") + "\n" + '''    drift = _drift()
+    root = package_root()
+    check_launch(root)
+    check_guard()
+    _snapshot()''', "GOVERNANCE_MATERIAL_CHANGED"),
+    ],
+)
+def test_a_failure_during_or_after_the_replay_discloses_nothing(tree: Path, tmp_path: Path, path: Path, old: str, new: str, detail: str) -> None:
+    original = _patched(tree, path, old, new)
+    try:
+        code, stdout, stderr = _launch_in(tree, tmp_path, "acceptance", A.TIER_CHAIN)
+    finally:
+        (tree / path).write_text(original)
+    assert code == 2 and json.loads(stdout) == {"detail": detail, "refused": "SEALED_REPLAY_REFUSED"}
+    assert stdout.count("\n") == 1 and stderr == "" and SECRET not in stdout + stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_sealed_process_prints_nothing_of_the_replay_itself(tree: Path, tmp_path: Path) -> None:
+    # a print to Python's stdout, and a write straight to the process's stderr below Python's streams
+    leak = (f"    print('{SECRET}', json.dumps(records['stop_slots'][0]['metrics']))\n"
+            f"    with open('/dev/stderr', 'w') as _err: _err.write('{SECRET}')\n"
+            f"    with open('/dev/stdout', 'w') as _out: _out.write('{SECRET}')\n")
+    original = _patched(tree, GOVERNANCE_FILE, _AFTER_PROJECTION, leak + _AFTER_PROJECTION)
+    try:
+        code, stdout, stderr = _launch_in(tree, tmp_path, "acceptance", A.TIER_CHAIN)
+    finally:
+        (tree / GOVERNANCE_FILE).write_text(original)
+    assert SECRET not in stdout + stderr and stderr == "" and stdout.count("\n") == 1, (code, stdout[:300])
+    assert code == 0, stdout[:300]
+    G.check_sealed_response(json.loads(stdout))
+
+
+def test_paired_hidden_outcomes_give_one_launched_projection(tree: Path, tmp_path: Path) -> None:
+    # the launched process itself, its replay's hidden outcomes all flipped before the projection
+    code, baseline, _ = _launch_in(tree, tmp_path, "acceptance", A.TIER_CHAIN)
+    assert code == 0
+    flip = ('''    records = blind_slot_records(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)\n''',
+            '''    records = blind_slot_records(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)\n'''
+            '''    for _slot in records["daily_slots"] + records["stop_slots"]:\n'''
+            '''        for _record in _slot["metrics"].values():\n'''
+            '''            if isinstance(_record.get("numerator_hit"), bool):\n'''
+            '''                _record["numerator_hit"] = not _record["numerator_hit"]\n'''
+            '''            _record["evidence"] = {"changed": True}\n''')
+    original = _patched(tree, GOVERNANCE_FILE, *flip)
+    try:
+        code, flipped, stderr = _launch_in(tree, tmp_path, "acceptance", A.TIER_CHAIN)
+    finally:
+        (tree / GOVERNANCE_FILE).write_text(original)
+    assert code == 0 and stderr == ""
+    assert json.loads(flipped)["projection"] == json.loads(baseline)["projection"]

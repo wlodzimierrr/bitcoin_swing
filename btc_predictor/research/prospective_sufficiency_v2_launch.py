@@ -25,9 +25,12 @@ NO_BYTECODE = "/dev/null/prospective-sufficiency-v2-no-bytecode"  # a directory 
 if __name__ == "__main__":
     sys.pycache_prefix = NO_BYTECODE
 
-import decimal  # noqa: E402 - after the bytecode setting, deliberately
+import contextlib  # noqa: E402 - after the bytecode setting, deliberately
+import decimal  # noqa: E402
+import io  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 PACKAGE = "btc_predictor"
@@ -105,6 +108,47 @@ def _load_by_file(name, path):
     return module
 
 
+def _sealed_acceptance(G, V, D, tier, manifest):
+    """Stage 2a (S2A-4): the sealed synthetic acceptance replay of one of R1's tiers. Everything from the
+    replay on, the post-replay checks and the response's own check and serialization included, runs
+    inside one boundary: stdout and stderr are taken into sinks that are never printed, and any failure
+    whatever, R1's BaseException refusals included, prints only a fixed code with its fixed reason or
+    the failure's kind, never a message, a value or a traceback (G3, G7, GD-4). Only the checked
+    closed response leaves the process."""
+
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # the process's own descriptors 1 and 2 go to the null device for the whole boundary, so even a
+    # write below Python's streams reaches neither; they are restored before anything is printed
+    held = (os.dup(1), os.dup(2))
+    null = os.open(os.devnull, os.O_WRONLY)
+    text = failure_kind = None
+    try:
+        os.dup2(null, 1)
+        os.dup2(null, 2)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                replay = G.sealed_acceptance_replay(tier)
+                V.recheck_environment()  # after the replay
+                response = G.check_sealed_response({"command": "acceptance", "manifest_sha256": manifest["manifest_sha256"], **replay})
+                text = json.dumps(response, sort_keys=True)
+        except BaseException as failure:  # noqa: BLE001 - the seal covers every failure, by design
+            fixed = isinstance(failure, (D.DriftRefused, V.MaterialRefused, V.ParentRefused)) and isinstance(getattr(failure, "reason", None), str)
+            failure_kind = failure.reason if fixed else type(failure).__name__
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(held[0], 1)
+        os.dup2(held[1], 2)
+        for descriptor in (*held, null):
+            os.close(descriptor)
+    if failure_kind is not None or text is None:
+        print(json.dumps({"detail": failure_kind or "NO_RESPONSE", "refused": SEALED_REPLAY_REFUSED}, sort_keys=True))
+        return EXIT_REFUSED
+    print(text)
+    return 0
+
+
 def main(argv):
     try:
         pin()
@@ -136,17 +180,7 @@ def main(argv):
             return 0
         G = sys.modules[GOVERNANCE]  # verify_environment imported it through the guard, from its bound file
         if command[0] == "acceptance":
-            # stage 2a: the sealed synthetic acceptance replay of one of R1's tiers; only the closed
-            # projection, the witness's standing and the progress leave the process (G3, G7), and a
-            # refusal carries a fixed code and the failing check's kind, never its message (GD-4)
-            try:
-                replay = G.sealed_acceptance_replay(command[1])
-            except (G.SufficiencyGovernanceV2Refused, ValueError, KeyError, TypeError) as refusal:
-                print(json.dumps({"detail": type(refusal).__name__, "refused": SEALED_REPLAY_REFUSED}, sort_keys=True))
-                return EXIT_REFUSED
-            V.recheck_environment()  # after the replay
-            print(json.dumps({"command": "acceptance", "manifest_sha256": manifest["manifest_sha256"], **replay}, sort_keys=True))
-            return 0
+            return _sealed_acceptance(G, V, D, command[1], manifest)
         parent = V.verify_parent(G.CERTIFIED_R1_CORPUS_SHA256, G.CERTIFIED_R1_NAMESPACE)
         V.recheck_environment()
     except (V.ParentRefused, V.MaterialRefused) as refusal:
