@@ -49,8 +49,11 @@ def test_the_six_carried_children_are_what_the_v1_builders_build() -> None:
 
 
 def test_the_governance_module_loads_no_v1_governance_statistical_or_btc019_module() -> None:
+    # run as the launch runs (-I -S -B), the venv's site-packages added as the launcher adds it
     probe = (
-        "import sys; sys.path.insert(0, sys.argv[1]);"
+        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
+        "v = sys.implementation.cache_tag.removeprefix('cpython-');"
+        "sys.path.append(str(Path(sys.executable).parent.parent / 'lib' / f'python{v[0]}.{v[1:]}' / 'site-packages'));"
         "from btc_predictor.research import prospective_integration_evidence_sufficiency_v2 as G;"
         "assert G.__file__.startswith(sys.argv[1]), G.__file__;"
         "G.stage1_definition();"
@@ -59,7 +62,7 @@ def test_the_governance_module_loads_no_v1_governance_statistical_or_btc019_modu
         " or 'structural_gate_denominator' in m);"
         "print(bad)"
     )
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", probe, str(ROOT)], capture_output=True, text=True, timeout=600)
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", probe, str(ROOT)], capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip() == "[]"
 
@@ -496,6 +499,10 @@ def test_the_governance_launch_verifies_its_whole_environment(tmp_path: Path) ->
     assert manifest["governance_files"] == {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in VF.GOVERNANCE_FILES}
     assert len(manifest["drift"]["bound_files"]) == 117 and len(manifest["drift"]["r1_files"]) == 15
     assert manifest["values"] == D.VALUES_SHA256
+    # S1-1, S1-2: the certified binding, the data and the governance's own values are in the manifest
+    assert manifest["certified_binding_sha256"] == VF._sha256(VF.certified_binding(ROOT))
+    assert manifest["data_files"] == VF.data_files(ROOT, dict(G.V1_CHILD_FILE_SHA256))
+    assert set(manifest["governance_values"]) == set(VF.GOVERNANCE_MODULES)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -680,3 +687,113 @@ def test_every_changed_path_is_in_its_child_s_closed_table() -> None:
     minima = manifest["children"]["metric_sufficiency_minima.json"]["changes"]
     copies = {path.replace("/unit_policy/", "/", 1) for path, kind in minima.items() if kind == G.CHANGE_UNIT_POLICY_COPY}
     assert copies == {path for path in units if path.startswith("/metrics/")}
+
+
+# ---------------------------------------------------------------------------
+# S1-1 and S1-2: the certified binding, the data, the values, pins and the launch snapshot
+# ---------------------------------------------------------------------------
+
+
+def _r1_namespace_copy(tmp_path: Path) -> Path:
+    target = tmp_path / G.CERTIFIED_R1_NAMESPACE
+    target.mkdir(parents=True)
+    for name in ("protocol_definition.json", "scientific_closure_binding.json"):
+        shutil.copy(ROOT / G.CERTIFIED_R1_NAMESPACE / name, target / name)
+    return tmp_path
+
+
+def test_r1_s_files_are_checked_against_its_certified_binding(tmp_path: Path) -> None:
+    binding = VF.certified_binding(ROOT)
+    drift = D.drift_manifest(ROOT)
+    VF.check_r1_binding(drift, binding)
+    assert len(binding["r1_files"]) == 15 and len(binding["bound_files"]) == 117
+    # one R1 file's digest moved: refused, though R1's own drift check computes it without comparing
+    moved = copy.deepcopy(drift)
+    path = sorted(moved["r1_files"])[0]
+    moved["r1_files"][path] = "0" * 64
+    with pytest.raises(VF.MaterialRefused, match="r1_files differs from its certified binding"):
+        VF.check_r1_binding(moved, binding)
+    # a binding the certified protocol does not bind refuses, resealed or not
+    root = _r1_namespace_copy(tmp_path)
+    path = root / G.CERTIFIED_R1_NAMESPACE / "scientific_closure_binding.json"
+    changed = json.loads(path.read_text())
+    changed["r1_files"][sorted(changed["r1_files"])[0]] = "0" * 64
+    body = {k: v for k, v in changed.items() if k != "record_sha256"}
+    changed["record_sha256"] = VF._sha256(body)
+    path.write_text(json.dumps(changed))
+    with pytest.raises(VF.MaterialRefused, match="not the child the certified protocol binds"):
+        VF.certified_binding(root)
+    protocol = root / G.CERTIFIED_R1_NAMESPACE / "protocol_definition.json"
+    record = json.loads(protocol.read_text())
+    record["status"] = "changed"
+    record["record_sha256"] = VF._sha256({k: v for k, v in record.items() if k != "record_sha256"})
+    protocol.write_text(json.dumps(record))
+    with pytest.raises(VF.MaterialRefused, match="not the anchored corpus"):
+        VF.certified_binding(root)
+
+
+def test_the_runtime_is_held_to_r1_s_certified_runtime() -> None:
+    binding = VF.certified_binding(ROOT)
+    runtime = {**binding["runtime"], "interpreter_path": "/any/where"}
+    VF.check_runtime_binding(runtime, binding)  # the location alone may differ
+    with pytest.raises(VF.MaterialRefused, match="python_version"):
+        VF.check_runtime_binding({**runtime, "python_version": "3.12.0"}, binding)
+
+
+def test_the_governance_data_are_held_to_their_frozen_digests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = VF.data_files(ROOT, dict(G.V1_CHILD_FILE_SHA256))
+    assert len(files) == 18 + len(VF.V1_CORPUS_FILES) + len(VF.R1_NAMESPACE_FILES)
+    moved = dict(G.V1_CHILD_FILE_SHA256)
+    moved["stopping_rule.json"] = "0" * 64
+    with pytest.raises(VF.MaterialRefused, match="stopping_rule.json is not the frozen file"):
+        VF.data_files(ROOT, moved)
+
+
+def test_the_governance_values_cover_constants_and_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = VF.governance_values()
+    assert set(before) == set(VF.GOVERNANCE_MODULES)
+    monkeypatch.setitem(G.ACCEPTED_MINIMA, V.REGIME_METRIC, 190)
+    assert VF.governance_values()[G.__name__] != before[G.__name__]
+    monkeypatch.setitem(G.ACCEPTED_MINIMA, V.REGIME_METRIC, 189)
+    assert VF.governance_values() == before
+    with pytest.raises(VF.MaterialRefused, match="has no canonical form"):
+        VF._value_form(object())
+
+
+def test_the_governance_s_callables_are_pinned_and_hold_no_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    import decimal
+
+    VF.check_governance_pins_and_contexts(ROOT)
+    monkeypatch.setattr(G, "change_manifest", G.change_manifest.__wrapped__)
+    with pytest.raises(D.DriftRefused) as caught:
+        VF.check_governance_pins_and_contexts(ROOT)
+    assert caught.value.reason == D.DECIMAL_UNPINNED and "change_manifest" in caught.value.detail
+    monkeypatch.undo()
+    monkeypatch.setattr(G, "LOCAL_CONTEXT", decimal.Context(prec=5), raising=False)
+    with pytest.raises(D.DriftRefused, match="holds a Decimal context of its own"):
+        VF.check_governance_pins_and_contexts(ROOT)
+
+
+def test_a_recheck_compares_with_the_launch_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(VF, "_VERIFIED", {"governance_files": VF.governance_files(ROOT)})
+    VF._same_as_launch("governance_files", VF.governance_files(ROOT))
+    moved = {**VF.governance_files(ROOT), VF.GOVERNANCE_FILES[0]: "0" * 64}
+    with pytest.raises(VF.MaterialRefused, match="governance_files differ from what the launch verified"):
+        VF._same_as_launch("governance_files", moved)
+    monkeypatch.setattr(VF, "_VERIFIED", None)
+    with pytest.raises(D.DriftRefused, match="not verified in this process"):
+        VF._same_as_launch("governance_files", moved)
+
+
+def test_the_parent_restore_runs_only_the_certified_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(VF.ParentRefused, match="not the verifier's anchored one"):
+        VF.verify_parent("0" * 64, G.CERTIFIED_R1_NAMESPACE, ROOT)
+    binding = copy.deepcopy(VF.certified_binding(ROOT))
+    binding["r1_files"][VF.R1_LAUNCHER] = "0" * 64
+    monkeypatch.setattr(VF, "certified_binding", lambda root=None: binding)
+    with pytest.raises(VF.ParentRefused, match="R1's launcher is not the file"):
+        VF.verify_parent(G.CERTIFIED_R1_CORPUS_SHA256, G.CERTIFIED_R1_NAMESPACE, ROOT)
+
+
+def test_the_governance_and_its_verifier_anchor_the_same_parent() -> None:
+    assert (G.CERTIFIED_R1_CORPUS_SHA256, G.CERTIFIED_R1_NAMESPACE) == (VF.CERTIFIED_R1_CORPUS_SHA256, VF.CERTIFIED_R1_NAMESPACE)

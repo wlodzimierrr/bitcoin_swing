@@ -136,7 +136,7 @@ def main(argv):
         G = sys.modules[GOVERNANCE]  # verify_environment imported it through the guard, from its bound file
         parent = V.verify_parent(G.CERTIFIED_R1_CORPUS_SHA256, G.CERTIFIED_R1_NAMESPACE)
         V.recheck_environment()
-    except V.ParentRefused as refusal:
+    except (V.ParentRefused, V.MaterialRefused) as refusal:
         print(json.dumps({"detail": refusal.detail, "refused": refusal.reason}, sort_keys=True))
         return EXIT_REFUSED
     except D.DriftRefused as refusal:

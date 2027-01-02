@@ -41,6 +41,7 @@ from typing import Any
 from btc_predictor.research import prospective_integration_corpus as _v1
 from btc_predictor.research import prospective_r1_capture as C
 from btc_predictor.research import prospective_r1_composition as M
+from btc_predictor.research import prospective_r1_drift as D
 from btc_predictor.research import prospective_r1_metrics as T
 from btc_predictor.research import prospective_r1_reference as R
 
@@ -166,6 +167,7 @@ class SufficiencyGovernanceV2Refused(ValueError):
     """The V2 governance refused its inputs or one of its own records."""
 
 
+@D.pinned
 def repository_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
@@ -197,6 +199,7 @@ def _verified_definition(payload: Any, name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def v1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
     """A V1 governance child, read from the immutable folder and checked by both its digests."""
 
@@ -216,6 +219,7 @@ def v1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
     return _verified_definition(payload, f"the V1 child {name}")
 
 
+@D.pinned
 def carried_children(*, root: Path | None = None) -> dict[str, dict[str, Any]]:
     """The six carried children, exactly as frozen (revision 2, GD-R1-1)."""
 
@@ -264,6 +268,7 @@ _RISK_UNIT_OWNER = (
 )
 
 
+@D.pinned
 def evidence_unit_policy(*, root: Path | None = None) -> dict[str, Any]:
     """V1's evidence-unit policy against R1: the parent binding and the owners are R1's; the units
     themselves are unchanged (R2's root episode, the canonical daily slot)."""
@@ -304,6 +309,7 @@ def evidence_unit_policy(*, root: Path | None = None) -> dict[str, Any]:
     return _with_definition_hash(payload)
 
 
+@D.pinned
 def metric_sufficiency_minima(*, root: Path | None = None) -> dict[str, Any]:
     """V1's minima against R1: the parent binding, the unit policy's digest and its embedded rows
     change; every minimum, floor and gate stays, and no Wilson arithmetic is re-run."""
@@ -348,6 +354,7 @@ def _verified_record(payload: Any, name: str) -> dict[str, Any]:
     return payload
 
 
+@D.pinned
 def certified_v1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
     """A child of the certified V1 corpus, bound through V1's protocol to its certified hash (S1-3)."""
 
@@ -361,6 +368,7 @@ def certified_v1_child(name: str, *, root: Path | None = None) -> dict[str, Any]
     return child
 
 
+@D.pinned
 def certified_r1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
     """A child of the certified R1 corpus, bound through R1's protocol to the anchored hash (S1-3)."""
 
@@ -411,6 +419,7 @@ _V1_ROW_CATEGORIES = {
 }
 
 
+@D.pinned
 def semantic_diff_from_stage_b_gates(*, root: Path | None = None) -> dict[str, Any]:
     """GD-R2-5, S1-3: recomputed, never copied. What R1 runs (V1's live metric contracts, decision
     universe and Stage-B contract, and R1's metric layer) is compared field by field with the frozen
@@ -505,6 +514,7 @@ def semantic_diff_from_stage_b_gates(*, root: Path | None = None) -> dict[str, A
     return _with_definition_hash(payload)
 
 
+@D.pinned
 def rederived_children(*, root: Path | None = None) -> dict[str, dict[str, Any]]:
     return {
         "evidence_unit_policy.json": evidence_unit_policy(root=root),
@@ -604,6 +614,7 @@ def _classified_changes(child: str, old: Mapping[str, Any], new: Mapping[str, An
     return dict(sorted(changes.items()))
 
 
+@D.pinned
 def change_manifest(*, root: Path | None = None) -> dict[str, Any]:
     """Each of the 18 V1 children's class, and every changed path of each re-derived child with its
     kind, derived from the children themselves."""
@@ -662,6 +673,7 @@ def change_manifest(*, root: Path | None = None) -> dict[str, Any]:
     )
 
 
+@D.pinned
 def verify_change_manifest(manifest: Mapping[str, Any], *, root: Path | None = None) -> dict[str, Any]:
     """The mechanical check: a presented manifest must equal the one derived from the children."""
 
@@ -715,6 +727,7 @@ def _same_json(a: Any, b: Any) -> bool:
     return a == b
 
 
+@D.pinned
 def reconstruct_identity(record: Any, *, role: str) -> R.ReferenceIdentity:
     """A reference identity rebuilt exactly from its canonical record, in the role it must hold."""
 
@@ -736,6 +749,7 @@ def reconstruct_identity(record: Any, *, role: str) -> R.ReferenceIdentity:
     return identity
 
 
+@D.pinned
 def construction_identity(identity: R.ReferenceIdentity) -> dict[str, Any]:
     """A reference's construction, without its role: builder, contract digest and settings, sealed by
     the identity's own serializer, so each setting keeps its exact type (S1-4)."""
@@ -751,6 +765,7 @@ def construction_identity(identity: R.ReferenceIdentity) -> dict[str, Any]:
     )
 
 
+@D.pinned
 def check_candidate_control(
     control_record: Any,
     candidate_record: Any,
@@ -790,12 +805,14 @@ def check_candidate_control(
 # ---------------------------------------------------------------------------
 
 
+@D.pinned
 def stage1_children(*, root: Path | None = None) -> dict[str, dict[str, Any]]:
     children = {**carried_children(root=root), **rederived_children(root=root)}
     children["change_manifest.json"] = change_manifest(root=root)
     return dict(sorted(children.items()))
 
 
+@D.pinned
 def stage1_definition(*, root: Path | None = None) -> dict[str, Any]:
     """The definition as it stands after stage 1: not frozen, binding the children built so far."""
 
