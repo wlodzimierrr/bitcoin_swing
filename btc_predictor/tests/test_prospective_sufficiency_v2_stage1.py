@@ -942,11 +942,19 @@ def test_a_pin_running_in_another_namespace_refuses(monkeypatch: pytest.MonkeyPa
     import types
 
     pin = G.v1_child
-    copied = dict(vars(D)) if namespace == "globals" else pin.__globals__
-    forged = types.FunctionType(pin.__code__, copied, pin.__name__, None, pin.__closure__)
-    if namespace == "builtins":
-        # a function takes its builtins from its globals' __builtins__: a copied globals with copied builtins
-        forged = types.FunctionType(pin.__code__, {**vars(D), "__builtins__": dict(vars(builtins))}, pin.__name__, None, pin.__closure__)
+    if namespace == "globals":
+        forged = types.FunctionType(pin.__code__, dict(vars(D)), pin.__name__, None, pin.__closure__)
+        assert forged.__globals__ is not vars(D) and forged.__builtins__ is vars(builtins)
+    else:
+        # S1-R3-1: R1's very globals, only the builtins another dict. A function takes its builtins from
+        # its globals' __builtins__ when it is made, so it is made under a swapped entry, then restored.
+        held = vars(D)["__builtins__"]
+        vars(D)["__builtins__"] = dict(vars(builtins))
+        try:
+            forged = types.FunctionType(pin.__code__, vars(D), pin.__name__, None, pin.__closure__)
+        finally:
+            vars(D)["__builtins__"] = held
+        assert forged.__globals__ is vars(D) and forged.__builtins__ is not vars(builtins)
     forged.__wrapped__ = pin.__wrapped__
     forged.__r1_decimal_pinned__ = True
     assert forged.__code__ is pin.__code__ and forged.__closure__ == pin.__closure__
@@ -965,7 +973,7 @@ def _doubled(path: Path, member: str) -> None:
     path.write_text("{" + first.replace(json.dumps(record[member]), json.dumps("decoy")) + ", " + text.strip()[1:])
 
 
-def test_repeated_members_refuse_the_certified_readers(tmp_path: Path) -> None:
+def test_repeated_members_refuse_the_certified_readers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _certified_tree(tmp_path)
     contracts = root / G.V1_CORPUS_NAMESPACE / "metric_evidence_contracts.json"
     _doubled(contracts, "schema_version")
@@ -979,6 +987,11 @@ def test_repeated_members_refuse_the_certified_readers(tmp_path: Path) -> None:
     with pytest.raises(G.SufficiencyGovernanceV2Refused, match="repeats a member name"):
         G.certified_r1_child("metric_layer_contract", root=root)
     root = _certified_tree(tmp_path / "v1gov")
-    _doubled(root / G.V1_GOVERNANCE_NAMESPACE / "stopping_rule.json", "schema_version")
-    with pytest.raises(G.SufficiencyGovernanceV2Refused):
-        G.v1_child("stopping_rule.json", root=root)  # the file digest already differs; the decoder refuses too
+    path = root / G.V1_GOVERNANCE_NAMESPACE / "stopping_rule.json"
+    _doubled(path, "schema_version")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="is not the frozen file"):
+        G.v1_child("stopping_rule.json", root=root)
+    # S1-R3-1: the file digest satisfied, the decoder itself refuses the repeated member
+    monkeypatch.setitem(G.V1_CHILD_FILE_SHA256, "stopping_rule.json", hashlib.sha256(path.read_bytes()).hexdigest())
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="repeats a member name"):
+        G.v1_child("stopping_rule.json", root=root)
