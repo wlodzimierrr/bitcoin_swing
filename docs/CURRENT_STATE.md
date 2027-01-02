@@ -1916,7 +1916,8 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   commit (`0c7f952`..`3782f55`); stage 2a 61 tests, stage 1 75. Stage 2a
   re-review 1 **FAILED** (S2A-R1-1..3 P1: R1's owner guards in the warmup
   predicates, canonical slot accounting, the whole-response contract;
-  S2A-R1-4..5 P2; no owner questions). **Next:** the fixes and re-review 2.
+  S2A-R1-4..5 P2; no owner questions). Fixed (`72a92df`..`b4acab9`); stage 2a
+  76 tests, stage 1 75. **Next:** stage 2a re-review 2.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
