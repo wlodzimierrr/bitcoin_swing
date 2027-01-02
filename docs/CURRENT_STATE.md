@@ -1894,8 +1894,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   launcher reproduce `6ca0c63c...be249fc`; 33 tests pass. Stage 1 review 1
   **FAILED** (S1-1..S1-4 P1: R1's files unchecked against its certified
   binding, the recheck's integrity, the semantic diff's parity, identity
-  canonicalization; S1-5..S1-7 P2; no owner questions). **Next:** the
-  fixes and stage 1 re-review 1.
+  canonicalization; S1-5..S1-7 P2; no owner questions). Fixed, each in its
+  own commit (`2ed53c5`..`98b6de0`); the stage-1 module passes, 58 tests.
+  **Next:** stage 1 re-review 1.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
