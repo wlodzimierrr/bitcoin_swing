@@ -327,120 +327,178 @@ def metric_sufficiency_minima(*, root: Path | None = None) -> dict[str, Any]:
     return _with_definition_hash(payload)
 
 
-_PARITY_FIELDS = ("threshold", "direction", "hard", "metric_intent")
-_DELEGATED_FIELDS = ("universe", "performance_denominator", "cadence")
+V1_CORPUS_NAMESPACE = "prospective_evidence/prospective_integration_corpus_v1"
 
 
-def _r1_metric_rows() -> dict[str, dict[str, Any]]:
-    """Each metric as R1 binds it: V1's metric contract, which R1's layer delegates to, with R1's own
-    universe chain and predicates."""
+def _read_json(path: Path, what: str) -> Any:
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise SufficiencyGovernanceV2Refused(f"{what} cannot be read as JSON: {type(exc).__name__}") from exc
 
-    layer = T.metric_layer_contract()
-    contracts = _v1.metric_evidence_contracts()
-    if layer["v1_metric_contracts_sha256"] != contracts["definition_sha256"]:
-        raise SufficiencyGovernanceV2Refused("R1's metric layer binds other V1 metric contracts")
-    if layer["v1_decision_universe_sha256"] != _v1.decision_universe_contract()["definition_sha256"]:
-        raise SufficiencyGovernanceV2Refused("R1's metric layer binds another V1 decision universe")
-    rows = {}
-    for metric in _v1.TARGET_METRICS:
-        contract = contracts["contracts"][metric]
-        rows[metric] = {
-            "cadence": contract["cadence"],
-            "direction": contract["direction"],
-            "hard": contract["hard"],
-            "metric_intent": contract["historical_definition"],
-            "not_comparable_reasons": sorted(contract["not_comparable_reasons"]),
-            "numerator": contract["numerator"],
-            "performance_denominator": contract["denominator"],
-            "r1_universe_chain": list(layer["universe_chains"][metric]),
-            "threshold": contract["threshold"],
-            "universe": contract["universe"],
-        }
-    return rows
+
+def _verified_record(payload: Any, name: str) -> dict[str, Any]:
+    if type(payload) is not dict:
+        raise SufficiencyGovernanceV2Refused(f"{name} is not a JSON object")
+    body = {key: value for key, value in payload.items() if key != M.DIGEST_FIELD}
+    if payload.get(M.DIGEST_FIELD) != M.digest(body):
+        raise SufficiencyGovernanceV2Refused(f"{name} does not carry its own record digest")
+    return payload
+
+
+def certified_v1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
+    """A child of the certified V1 corpus, bound through V1's protocol to its certified hash (S1-3)."""
+
+    base = (root or repository_root()) / V1_CORPUS_NAMESPACE
+    protocol = _verified_definition(_read_json(base / "protocol_definition.json", "the V1 protocol"), "the V1 protocol")
+    if protocol[DEFINITION_FIELD] != V1_CERTIFIED_CORPUS_SHA256:
+        raise SufficiencyGovernanceV2Refused("the V1 protocol is not the certified V1 corpus")
+    child = _verified_definition(_read_json(base / f"{name}.json", f"the V1 child {name}"), f"the V1 child {name}")
+    if child[DEFINITION_FIELD] != protocol["child_definition_sha256"].get(name):
+        raise SufficiencyGovernanceV2Refused(f"the V1 child {name} is not the one the certified protocol binds")
+    return child
+
+
+def certified_r1_child(name: str, *, root: Path | None = None) -> dict[str, Any]:
+    """A child of the certified R1 corpus, bound through R1's protocol to the anchored hash (S1-3)."""
+
+    base = (root or repository_root()) / CERTIFIED_R1_NAMESPACE
+    protocol = _verified_record(_read_json(base / "protocol_definition.json", "the R1 protocol"), "the R1 protocol")
+    if protocol[M.DIGEST_FIELD] != CERTIFIED_R1_CORPUS_SHA256:
+        raise SufficiencyGovernanceV2Refused("the R1 protocol is not the certified R1 corpus")
+    child = _verified_record(_read_json(base / f"{name}.json", f"the R1 child {name}"), f"the R1 child {name}")
+    # R1's protocol binds each child by the digest of the whole record, its own digest included
+    if M.digest(child) != protocol["child_sha256"].get(name):
+        raise SufficiencyGovernanceV2Refused(f"the R1 child {name} is not the one the certified protocol binds")
+    return child
+
+
+def _json_form(value: Any) -> Any:
+    return json.loads(M.canonical_json(value))
+
+
+def _chain_from(universes: Mapping[str, Any], universe: str) -> list[str]:
+    """A metric's universe chain, read from a decision-universe contract's parent links."""
+
+    chain, seen = [universe], {universe}
+    while universes[chain[-1]]["parent_universe"] is not None:
+        parent = universes[chain[-1]]["parent_universe"]
+        if parent in seen:
+            raise SufficiencyGovernanceV2Refused("a decision-universe contract's parent links cycle")
+        chain.append(parent)
+        seen.add(parent)
+    return list(reversed(chain))
+
+
+# each counted category and the fields of V1's metric contract it covers (S1-3)
+_CONTRACT_CATEGORIES = {
+    "threshold": ("threshold",),
+    "direction": ("direction",),
+    "hard_role": ("hard",),
+    "metric_intent": ("historical_definition",),
+    "universe": ("universe",),
+    "performance_denominator": ("denominator",),
+    "cadence": ("cadence",),
+    "numerator": ("numerator",),
+    "exclusion": ("insufficient_rule", "not_comparable_reasons", "reason_vocabulary", "zero_denominator"),
+}
+_GATE_CATEGORIES = {"threshold": "threshold", "direction": "direction", "hard_role": "hard", "metric_intent": "definition"}
+_V1_ROW_CATEGORIES = {
+    "threshold": "threshold", "direction": "direction", "hard_role": "hard", "metric_intent": "metric_intent",
+    "universe": "universe", "performance_denominator": "performance_denominator", "cadence": "cadence",
+}
 
 
 def semantic_diff_from_stage_b_gates(*, root: Path | None = None) -> dict[str, Any]:
-    """GD-R2-5: recomputed, never copied. R1's bound metric contracts against the inherited gate
-    authority, and against the V1 governance's frozen rows; every count derives from a comparison."""
+    """GD-R2-5, S1-3: recomputed, never copied. What R1 runs (V1's live metric contracts, decision
+    universe and Stage-B contract, and R1's metric layer) is compared field by field with the frozen
+    certified contracts, the inherited gate authority and the V1 governance's frozen rows; each
+    reported count is the number of metrics a real comparison in its category finds changed."""
 
     gates = _v1.historical_gate_authority()
-    frozen = v1_child("semantic_diff_from_stage_b_gates.json", root=root)
-    if frozen["certified_corpus_sha256"] != V1_CERTIFIED_CORPUS_SHA256:
+    v1_rows = v1_child("semantic_diff_from_stage_b_gates.json", root=root)
+    if v1_rows["certified_corpus_sha256"] != V1_CERTIFIED_CORPUS_SHA256:
         raise SufficiencyGovernanceV2Refused("the V1 semantic diff does not bind the certified V1 corpus")
-    r1_rows = _r1_metric_rows()
-    if set(gates) != set(_v1.TARGET_METRICS) or set(frozen["rows"]) != set(_v1.TARGET_METRICS):
-        raise SufficiencyGovernanceV2Refused("the gate authority and the V1 rows cover exactly the eight metrics")
-    rows = {}
-    for metric in _v1.TARGET_METRICS:
-        gate, r1, old = gates[metric], r1_rows[metric], frozen["rows"][metric]
-        against_gates = {
-            "threshold": r1["threshold"] == gate["threshold"],
-            "direction": r1["direction"] == gate["direction"],
-            "hard": r1["hard"] == gate["hard"],
-            "metric_intent": r1["metric_intent"] == gate["definition"],
+    frozen_contracts = certified_v1_child("metric_evidence_contracts", root=root)
+    frozen_universe = certified_v1_child("decision_universe", root=root)
+    frozen_stage_b = certified_v1_child("stage_b_evaluation_contract", root=root)
+    certified_layer = certified_r1_child("metric_layer_contract", root=root)
+    live_contracts = _json_form(_v1.metric_evidence_contracts())
+    live_universe = _json_form(_v1.decision_universe_contract())
+    live_stage_b = _json_form(_v1.stage_b_evaluation_contract())
+    live_layer = _json_form(T.metric_layer_contract())
+    metrics = list(_v1.TARGET_METRICS)
+    if set(gates) != set(metrics) or set(v1_rows["rows"]) != set(metrics) or set(frozen_contracts["contracts"]) != set(metrics):
+        raise SufficiencyGovernanceV2Refused("each authority covers exactly the eight metrics")
+    rows: dict[str, Any] = {}
+    changed: dict[str, list[str]] = {name: [] for name in [*_CONTRACT_CATEGORIES, "other_contract_field"]}
+    for metric in metrics:
+        live, frozen = live_contracts["contracts"][metric], frozen_contracts["contracts"][metric]
+        gate, old = gates[metric], v1_rows["rows"][metric]
+        against_contract = {field: _same_json(live.get(field), frozen.get(field)) for field in sorted(set(live) | set(frozen))}
+        against_gates = {name: _same_json(_json_form(live.get(_CONTRACT_CATEGORIES[name][0])), _json_form(gate[field]))
+                         for name, field in _GATE_CATEGORIES.items()}
+        against_v1_rows = {name: _same_json(_json_form(live.get(_CONTRACT_CATEGORIES[name][0])), old.get(field))
+                           for name, field in _V1_ROW_CATEGORIES.items()}
+        v1_chain = _chain_from(frozen_universe["universes"], frozen["universe"])
+        chains = {
+            "certified_r1_layer": _same_json(live_layer["universe_chains"][metric], certified_layer["universe_chains"][metric]),
+            "certified_v1_decision_universe": _same_json(live_layer["universe_chains"][metric], v1_chain),
+            "live_v1_decision_universe": _same_json(_chain_from(live_universe["universes"], live["universe"]), v1_chain),
         }
-        against_v1 = {
-            "threshold": str(r1["threshold"]) == str(old["threshold"]),
-            "direction": r1["direction"] == old["direction"],
-            "hard": r1["hard"] == old["hard"],
-            "metric_intent": r1["metric_intent"] == old["metric_intent"],
-            "universe": r1["universe"] == old["universe"] and r1["r1_universe_chain"][-1] == old["universe"],
-            "performance_denominator": r1["performance_denominator"] == old["performance_denominator"],
-            "cadence": r1["cadence"] == old["cadence"],
-        }
+        covered = {field for fields in _CONTRACT_CATEGORIES.values() for field in fields}
+        for name, fields in _CONTRACT_CATEGORIES.items():
+            moved = not all(against_contract.get(field, False) for field in fields)
+            moved = moved or (name in against_gates and not against_gates[name]) or (name in against_v1_rows and not against_v1_rows[name])
+            moved = moved or (name == "universe" and not all(chains.values()))
+            if moved:
+                changed[name].append(metric)
+        if not all(value for field, value in against_contract.items() if field not in covered):
+            changed["other_contract_field"].append(metric)
         rows[metric] = {
+            "against_certified_v1_contract": against_contract,
             "against_gate_authority": against_gates,
-            "against_v1_governance_rows": against_v1,
-            "cadence": r1["cadence"],
+            "against_v1_governance_rows": against_v1_rows,
+            "cadence": live["cadence"],
             "direction": gate["direction"],
             "hard": gate["hard"],
             "metric": metric,
             "metric_intent": gate["definition"],
             "metric_intent_source": gate["source_of_rationale"],
-            "not_comparable_reasons": r1["not_comparable_reasons"],
-            "numerator": r1["numerator"],
-            "performance_denominator": r1["performance_denominator"],
-            "r1_universe_chain": r1["r1_universe_chain"],
+            "not_comparable_reasons": live["not_comparable_reasons"],
+            "numerator": live["numerator"],
+            "performance_denominator": live["denominator"],
             "source_authority": gate["source_authority"],
             "threshold": gate["threshold"],
-            "universe": r1["universe"],
+            "universe": live["universe"],
+            "universe_chain": live_layer["universe_chains"][metric],
+            "universe_chain_matches": chains,
         }
-
-    def changed(field: str, side: str) -> int:
-        return sum(not row[side][field] for row in rows.values())
-
-    # the contract-bound semantics (numerator, exclusions) move only if R1 binds other V1 contracts,
-    # which _r1_metric_rows refuses; their counts derive from the contract digests compared
-    contract_digest_unchanged = (
-        T.metric_layer_contract()["v1_metric_contracts_sha256"]
-        == v1_child("evidence_unit_policy.json", root=root)["metric_evidence_contract_sha256"]
-    )
+    whole = {
+        "decision_universe": _same_json(live_universe, frozen_universe),
+        "metric_evidence_contracts": _same_json(live_contracts, frozen_contracts),
+        "metric_layer_contract": _same_json(live_layer, certified_layer),
+        "stage_b_evaluation_contract": _same_json(live_stage_b, frozen_stage_b),
+    }
     payload = {
-        "certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256,
-        "comparisons": {
-            "against_gate_authority": "R1's bound metric contracts against reference_composite_v2.V2_APPROVAL_GATES "
-            "through prospective_integration_corpus.historical_gate_authority",
-            "against_v1_governance_rows": "R1's bound metric contracts and universe chains against the V1 governance's "
-            "frozen semantic-diff rows",
+        "authorities": {
+            "certified_r1_metric_layer_contract_sha256": certified_layer[M.DIGEST_FIELD],
+            "certified_v1_decision_universe_sha256": frozen_universe[DEFINITION_FIELD],
+            "certified_v1_metric_evidence_contracts_sha256": frozen_contracts[DEFINITION_FIELD],
+            "certified_v1_stage_b_evaluation_contract_sha256": frozen_stage_b[DEFINITION_FIELD],
+            "gate_authority": "reference_composite_v2.V2_APPROVAL_GATES through prospective_integration_corpus.historical_gate_authority",
+            "v1_governance_semantic_diff_sha256": v1_rows[DEFINITION_FIELD],
         },
-        "cadence_change_count": changed("cadence", "against_v1_governance_rows"),
-        "direction_change_count": changed("direction", "against_gate_authority") + changed("direction", "against_v1_governance_rows"),
-        "exclusion_change_count": 0 if contract_digest_unchanged else len(rows),
-        "hard_role_change_count": changed("hard", "against_gate_authority") + changed("hard", "against_v1_governance_rows"),
+        "certified_corpus_sha256": CERTIFIED_R1_CORPUS_SHA256,
         "metric_count": len(rows),
-        "metric_intent_change_count": changed("metric_intent", "against_gate_authority")
-        + changed("metric_intent", "against_v1_governance_rows"),
-        "numerator_change_count": 0 if contract_digest_unchanged else len(rows),
-        "performance_denominator_change_count": changed("performance_denominator", "against_v1_governance_rows"),
         "rows": rows,
         "schema_version": SEMANTIC_DIFF_VERSION,
-        "threshold_change_count": changed("threshold", "against_gate_authority") + changed("threshold", "against_v1_governance_rows"),
-        "universe_change_count": changed("universe", "against_v1_governance_rows"),
-        "v1_metric_contracts_sha256": T.metric_layer_contract()["v1_metric_contracts_sha256"],
+        "whole_contracts_match": whole,
+        **{f"{name}_change_count": len(found) for name, found in changed.items()},
+        **{f"{name}_change_count": 0 if same else 1 for name, same in whole.items()},
     }
-    counts = [key for key in payload if key.endswith("_change_count")]
-    if any(payload[key] != 0 for key in counts):
-        moved = sorted(key for key in counts if payload[key])
+    moved = sorted(key for key, value in payload.items() if key.endswith("_change_count") and value)
+    if moved:
         raise SufficiencyGovernanceV2Refused(f"the inherited Stage-B semantics moved: {moved}")
     return _with_definition_hash(payload)
 

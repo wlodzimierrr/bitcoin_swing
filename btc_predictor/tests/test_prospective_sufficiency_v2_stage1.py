@@ -154,15 +154,105 @@ def test_the_semantic_diff_is_recomputed_and_shows_no_change() -> None:
     diff = G.semantic_diff_from_stage_b_gates()
     counts = {key: value for key, value in diff.items() if key.endswith("_change_count")}
     assert set(counts) == {
-        "cadence_change_count", "direction_change_count", "exclusion_change_count", "hard_role_change_count",
-        "metric_intent_change_count", "numerator_change_count", "performance_denominator_change_count",
-        "threshold_change_count", "universe_change_count",
+        "cadence_change_count", "decision_universe_change_count", "direction_change_count", "exclusion_change_count",
+        "hard_role_change_count", "metric_evidence_contracts_change_count", "metric_intent_change_count",
+        "metric_layer_contract_change_count", "numerator_change_count", "other_contract_field_change_count",
+        "performance_denominator_change_count", "stage_b_evaluation_contract_change_count", "threshold_change_count",
+        "universe_change_count",
     }
     assert all(value == 0 for value in counts.values())
     assert diff["certified_corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256 and diff["metric_count"] == 8
+    assert all(diff["whole_contracts_match"].values())
+    frozen = G.certified_v1_child("metric_evidence_contracts")
     for metric, row in diff["rows"].items():
         assert all(row["against_gate_authority"].values()) and all(row["against_v1_governance_rows"].values())
-        assert row["r1_universe_chain"][-1] == row["universe"]
+        # every field of the certified contract is compared, not the universe's last element only
+        assert set(row["against_certified_v1_contract"]) == set(frozen["contracts"][metric])
+        assert all(row["against_certified_v1_contract"].values()) and all(row["universe_chain_matches"].values())
+        assert row["universe_chain"][-1] == row["universe"] and len(row["universe_chain"]) >= 2
+
+
+def _moved_contracts(monkeypatch: pytest.MonkeyPatch, metric: str, field: str, value) -> None:
+    contracts = copy.deepcopy(V.metric_evidence_contracts())  # its definition digest kept, as a stale copy would
+    contracts["contracts"][metric][field] = value
+    monkeypatch.setattr(G._v1, "metric_evidence_contracts", lambda: contracts)
+
+
+def _moved(caught: pytest.ExceptionInfo) -> set[str]:
+    text = str(caught.value)
+    return {name for name in ("numerator_change_count", "exclusion_change_count", "universe_change_count",
+                              "threshold_change_count", "metric_evidence_contracts_change_count",
+                              "metric_layer_contract_change_count", "stage_b_evaluation_contract_change_count")
+            if name in text}
+
+
+def test_an_intermediate_universe_change_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    # S1-3: the chain's last element unchanged, a middle one moved
+    layer = copy.deepcopy(G.T.metric_layer_contract())
+    chain = layer["universe_chains"][V.SETUP_METRIC]
+    assert len(chain) >= 3
+    layer["universe_chains"][V.SETUP_METRIC] = [chain[0], "SOME_OTHER_UNIVERSE", *chain[2:]]
+    monkeypatch.setattr(G.T, "metric_layer_contract", lambda: layer)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused) as caught:
+        G.semantic_diff_from_stage_b_gates()
+    assert {"universe_change_count", "metric_layer_contract_change_count"} <= _moved(caught)
+
+
+def test_a_numerator_change_alone_is_counted_as_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    _moved_contracts(monkeypatch, V.REGIME_METRIC, "numerator", "something else")
+    with pytest.raises(G.SufficiencyGovernanceV2Refused) as caught:
+        G.semantic_diff_from_stage_b_gates()
+    moved = _moved(caught)
+    # the per-metric categories separate the two fields; the whole contracts (and the Stage-B contract,
+    # which embeds them) move with either
+    assert "numerator_change_count" in moved and "exclusion_change_count" not in moved
+    assert "universe_change_count" not in moved and "threshold_change_count" not in moved
+    assert "metric_evidence_contracts_change_count" in moved
+
+
+def test_an_exclusion_change_alone_is_counted_as_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    reasons = list(V.metric_evidence_contracts()["contracts"][V.GAP_THROUGH_METRIC]["not_comparable_reasons"])
+    _moved_contracts(monkeypatch, V.GAP_THROUGH_METRIC, "not_comparable_reasons", reasons[:-1])
+    with pytest.raises(G.SufficiencyGovernanceV2Refused) as caught:
+        G.semantic_diff_from_stage_b_gates()
+    moved = _moved(caught)
+    assert "exclusion_change_count" in moved and "numerator_change_count" not in moved
+    assert "universe_change_count" not in moved and "threshold_change_count" not in moved
+    assert "metric_evidence_contracts_change_count" in moved
+
+
+def test_a_stage_b_contract_change_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    contract = copy.deepcopy(V.stage_b_evaluation_contract())
+    contract["warmup_entry_requirement"] = "elapsed time suffices"
+    monkeypatch.setattr(G._v1, "stage_b_evaluation_contract", lambda: contract)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused) as caught:
+        G.semantic_diff_from_stage_b_gates()
+    assert _moved(caught) == {"stage_b_evaluation_contract_change_count"}
+
+
+def test_a_certified_child_other_than_the_bound_one_refuses(tmp_path: Path) -> None:
+    for namespace in (G.V1_CORPUS_NAMESPACE, G.CERTIFIED_R1_NAMESPACE):
+        target = tmp_path / namespace
+        target.mkdir(parents=True)
+        for name in ("protocol_definition.json", "metric_evidence_contracts.json", "metric_layer_contract.json"):
+            if (ROOT / namespace / name).exists():
+                shutil.copy(ROOT / namespace / name, target / name)
+    assert G.certified_v1_child("metric_evidence_contracts", root=tmp_path)
+    assert G.certified_r1_child("metric_layer_contract", root=tmp_path)
+    layer = json.loads((tmp_path / G.CERTIFIED_R1_NAMESPACE / "metric_layer_contract.json").read_text())
+    layer["census"] = "changed"
+    body = {k: v for k, v in layer.items() if k != "record_sha256"}
+    layer["record_sha256"] = G.M.digest(body)  # resealed: its own digest reproduces, the protocol's binding does not
+    (tmp_path / G.CERTIFIED_R1_NAMESPACE / "metric_layer_contract.json").write_text(json.dumps(layer))
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not the one the certified protocol binds"):
+        G.certified_r1_child("metric_layer_contract", root=tmp_path)
+    contracts = json.loads((tmp_path / G.V1_CORPUS_NAMESPACE / "metric_evidence_contracts.json").read_text())
+    contracts["schema_version"] = "changed"
+    body = {k: v for k, v in contracts.items() if k != "definition_sha256"}
+    contracts["definition_sha256"] = G._digest(body)
+    (tmp_path / G.V1_CORPUS_NAMESPACE / "metric_evidence_contracts.json").write_text(json.dumps(contracts))
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not the one the certified protocol binds"):
+        G.certified_v1_child("metric_evidence_contracts", root=tmp_path)
 
 
 def test_a_moved_gate_refuses_the_semantic_diff(monkeypatch: pytest.MonkeyPatch) -> None:
