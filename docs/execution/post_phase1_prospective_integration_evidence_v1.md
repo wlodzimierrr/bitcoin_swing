@@ -1428,7 +1428,7 @@ FINDINGS (S1-R3-1 P3, fixed in tests 30cb28d): STAGE 1 CLOSED 2027-01-02; owner 
 demonstrations, the long one regenerated; stage 2 split into 2a and 2b); stage 2a implemented
 (b67a83d); stage 2a review 1 FAIL (S2A-1..S2A-4 P1, S2A-5 P2, S2A-6 P3); owner ruling G11 (the
 compression predicate is the certified owner's RV7/RV60); fixed (0c7f952..3782f55); stage 2a re-review 1
-next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+FAIL (S2A-R1-1..S2A-R1-3 P1, S2A-R1-4..S2A-R1-5 P2; no owner questions); fixes next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2534,6 +2534,26 @@ Each finding is fixed in its own commit:
 **Tests:** stage 2a 61 passed (463 s); stage 1 75 passed (219 s).
 
 **Next:** stage 2a re-review 1. Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 stage 2a re-review 1 (2027-01-02): FAIL
+
+The same Codex session (xHigh) reviewed the fixes at `d83d637`.
+- **The tests ran:** stage 2a, 61 passed; stage 1, 73 passed and 2 deselected.
+- **R1 reproduced.**
+- **Corrected:** S2A-2, S2A-5 and S2A-6, and the original cases of S2A-1, S2A-3 and S2A-4. G11 is
+  recorded correctly.
+- **Still sound:** G5's loop and witness, the coverage categories, the stop unit and the staging.
+- **No owner questions.**
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S2A-R1-1 | P1 | **The warmup predicates still mishandled R1's owner guards.** The cross-check compared a value's presence with the raw owner completeness before R1's composition guards. With constant basis observations, the owner reports complete but `FUTURES_BASIS_ZERO_VARIANCE_GUARD_V1` withholds the health, and the legitimate decision refused. `POSITIONING_SCORE` omitted the OI intensity percentile, from which R1 derives its leverage-health input. G11's non-zero RV_60 was not enforced against a conflicting record. |
+| S2A-R1-2 | P1 | **Canonical slot accounting was unenforced.** A second identity at an already-accounted daily instant passed and doubled the regime counts. Synthetic manifests and risk units were checked by form, not derivation. |
+| S2A-R1-3 | P1 | **The whole-response contract was incomplete.** A float stood for an equal integer in the progress, and an `acceptance` response carried a projection marked production. The response was not bound to its requested tier, epoch, source and verified manifest. |
+| S2A-R1-4 | P2 | **The refusal codes and the launched paired case were incomplete.** Any string reason passed through the seal. The launched paired-outcome test used tier 1, which has no Boolean numerator and only warmup slots. |
+| S2A-R1-5 | P2 | **A new material dependency was missing from the census.** The warmup mapping reads R1's certified composition contract, which the data census omitted; the V1 warmup rows' authority was not bound against V1's certified warmup definition. |
+
+**Next:** the fixes, then stage 2a re-review 2. Collection remains NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -16083,7 +16103,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10; stage 2a implemented (b67a83d); stage 2a review 1 FAIL (S2A-1..S2A-4 P1, S2A-5 P2, S2A-6 P3); owner ruling G11; fixed (0c7f952..3782f55); stage 2a re-review 1 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 FAIL (S1-R2-1..S1-R2-2 P1, S1-R2-3 P3); fixed (a201d14); stage 1 re-review 3 PASS WITH NON-BLOCKING FINDINGS (S1-R3-1 P3, fixed 30cb28d): STAGE 1 CLOSED 2027-01-02; owner rulings G9-G10; stage 2a implemented (b67a83d); stage 2a review 1 FAIL (S2A-1..S2A-4 P1, S2A-5 P2, S2A-6 P3); owner ruling G11; fixed (0c7f952..3782f55); stage 2a re-review 1 FAIL (S2A-R1-1..S2A-R1-3 P1, S2A-R1-4..S2A-R1-5 P2); fixes next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
