@@ -1912,8 +1912,9 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (S2A-1..S2A-4 P1: the warmup rows' true predicates, later warmup failures
   counting, the projection's closed schema, the sealed failure boundary;
   S2A-5 P2, S2A-6 P3). Owner ruling G11 (2027-01-02): the compression
-  warmup predicate is the certified owner's RV7/RV60. **Next:** the fixes
-  and stage 2a re-review 1.
+  warmup predicate is the certified owner's RV7/RV60. Fixed, each in its own
+  commit (`0c7f952`..`3782f55`); stage 2a 61 tests, stage 1 75. **Next:**
+  stage 2a re-review 1.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
