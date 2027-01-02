@@ -25,7 +25,8 @@ NO_BYTECODE = "/dev/null/prospective-sufficiency-v2-no-bytecode"  # a directory 
 if __name__ == "__main__":
     sys.pycache_prefix = NO_BYTECODE
 
-import contextlib  # noqa: E402 - after the bytecode setting, deliberately
+import builtins  # noqa: E402 - after the bytecode setting, deliberately
+import contextlib  # noqa: E402
 import decimal  # noqa: E402
 import io  # noqa: E402
 import importlib.util  # noqa: E402
@@ -108,6 +109,27 @@ def _load_by_file(name, path):
     return module
 
 
+UNLISTED_REFUSAL = "UNLISTED_REFUSAL"
+UNLISTED_FAILURE = "UNLISTED_FAILURE"
+
+
+def _failure_code(failure, G, V, D):
+    """S2A-R1-4: a failure's code from a closed vocabulary only: R1's refusal reasons and the verifier's
+    own, for the refusal classes that carry one; the governance's refusal class by its name; a built-in
+    exception by its class's name; anything else a fixed fallback. No message or value is ever read."""
+
+    reasons = set(D.REFUSAL_REASONS) | {V.BINDING_REFUSED, V.MATERIAL_REFUSED, V.PARENT_REFUSED}
+    if type(failure) in (D.DriftRefused, V.MaterialRefused, V.ParentRefused):
+        reason = getattr(failure, "reason", None)
+        return reason if type(reason) is str and reason in reasons else UNLISTED_REFUSAL
+    if type(failure) is G.SufficiencyGovernanceV2Refused:
+        return "SufficiencyGovernanceV2Refused"
+    kind = type(failure)
+    if getattr(builtins, kind.__name__, None) is kind:  # exactly the interpreter's own exception class
+        return kind.__name__
+    return UNLISTED_FAILURE
+
+
 def _sealed_acceptance(G, V, D, tier, manifest):
     """Stage 2a (S2A-4): the sealed synthetic acceptance replay of one of R1's tiers. Everything from the
     replay on, the post-replay checks and the response's own check and serialization included, runs
@@ -134,8 +156,7 @@ def _sealed_acceptance(G, V, D, tier, manifest):
                                                tier=tier, manifest_sha256=manifest["manifest_sha256"])
                 text = json.dumps(response, sort_keys=True)
         except BaseException as failure:  # noqa: BLE001 - the seal covers every failure, by design
-            fixed = isinstance(failure, (D.DriftRefused, V.MaterialRefused, V.ParentRefused)) and isinstance(getattr(failure, "reason", None), str)
-            failure_kind = failure.reason if fixed else type(failure).__name__
+            failure_kind = _failure_code(failure, G, V, D)
     finally:
         sys.stdout.flush()
         sys.stderr.flush()

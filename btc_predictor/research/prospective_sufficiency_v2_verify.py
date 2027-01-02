@@ -88,8 +88,10 @@ MATERIAL_REFUSED = "GOVERNANCE_MATERIAL_CHANGED"
 # reads, each bound through its protocol
 V1_GOVERNANCE_NAMESPACE = "prospective_evidence/prospective_integration_evidence_sufficiency_governance_v1"
 V1_CORPUS_NAMESPACE = "prospective_evidence/prospective_integration_corpus_v1"
-V1_CORPUS_FILES = ("decision_universe.json", "metric_evidence_contracts.json", "protocol_definition.json", "stage_b_evaluation_contract.json")
-R1_NAMESPACE_FILES = ("metric_layer_contract.json", "protocol_definition.json", "scientific_closure_binding.json")
+V1_CORPUS_FILES = ("decision_universe.json", "metric_evidence_contracts.json", "protocol_definition.json", "stage_b_evaluation_contract.json",
+                   "warmup_history.json")  # S2A-R1-5: the warmup mapping's V1 authority
+R1_NAMESPACE_FILES = ("composition_contract.json", "metric_layer_contract.json", "protocol_definition.json",
+                      "scientific_closure_binding.json")  # S2A-R1-5: the composition contract the warmup mapping reads
 
 _GUARD = None
 _VERIFIED = None  # the launch snapshot (S1-2): what verify_environment verified, compared by every recheck

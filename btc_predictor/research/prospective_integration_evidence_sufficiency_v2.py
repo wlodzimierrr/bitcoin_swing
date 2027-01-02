@@ -1042,7 +1042,10 @@ def warmup_mapping() -> dict[str, Any]:
     No generic not-applicable standing: conditional owners outside the 33 (setups, sizing, buffers,
     stops, structure per setup) never enter the predicate."""
 
-    contract = _v1.warmup_history_contract()
+    # S2A-R1-5: V1's live warmup rows, type for type, are its certified warmup definition's
+    contract = _live_v1(_v1.warmup_history_contract(), "warmup history")
+    if not _same_json(contract, certified_v1_child("warmup_history")):
+        raise SufficiencyGovernanceV2Refused("V1's live warmup rows are not its certified warmup definition")
     rows = contract["rows"]
     composed = certified_r1_child("composition_contract")["feature_names"]
     if set(rows) != set(composed) or len(rows) != 33 or len(composed) != 33:
@@ -1073,6 +1076,7 @@ def warmup_mapping() -> dict[str, Any]:
                 for name in sorted(rows)
             },
             "schema_version": WARMUP_MAPPING_VERSION,
+            "certified_r1_composition_contract_sha256": certified_r1_child("composition_contract")[M.DIGEST_FIELD],
             "v1_warmup_history_sha256": contract["definition_sha256"],
             "v1_warmup_rule": _v1.WARMUP_EVALUABILITY_RULE,
         }

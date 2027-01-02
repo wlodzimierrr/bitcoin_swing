@@ -773,3 +773,77 @@ def test_paired_hidden_outcomes_give_one_launched_projection(tree: Path, tmp_pat
         (tree / GOVERNANCE_FILE).write_text(original)
     assert code == 0 and stderr == ""
     assert json.loads(flipped)["projection"] == json.loads(baseline)["projection"]
+
+
+# ---------------------------------------------------------------------------
+# S2A-R1-4 and S2A-R1-5
+# ---------------------------------------------------------------------------
+
+
+_RECHECK = '''    drift = _drift()
+    root = package_root()
+    check_launch(root)
+    check_guard()
+    _snapshot()'''
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new", "detail"),
+    [
+        # a refusal class with a reason outside the closed vocabulary, raised after the replay
+        (VERIFIER_FILE, _RECHECK, "    raise MaterialRefused('A_HARMLESS_UNLISTED_REASON', 'x')\n" + _RECHECK, "UNLISTED_REFUSAL"),
+        # an exception class of the governance's own making, named after an outcome
+        (GOVERNANCE_FILE, _AFTER_PROJECTION, f"    class {SECRET}(Exception): pass\n    raise {SECRET}()\n" + _AFTER_PROJECTION,
+         "UNLISTED_FAILURE"),
+    ],
+)
+def test_refusal_codes_come_from_a_closed_vocabulary(tree: Path, tmp_path: Path, path: Path, old: str, new: str, detail: str) -> None:
+    original = _patched(tree, path, old, new)
+    try:
+        code, stdout, stderr = _launch_in(tree, tmp_path, "acceptance", A.TIER_CHAIN)
+    finally:
+        (tree / path).write_text(original)
+    assert code == 2 and json.loads(stdout) == {"detail": detail, "refused": "SEALED_REPLAY_REFUSED"}, stdout
+    assert stderr == "" and SECRET not in stdout
+
+
+def test_paired_hidden_outcomes_on_counted_slots_give_one_launched_projection(tree: Path, tmp_path: Path, tier2) -> None:
+    # S2A-R1-4: tier 2, whose counted slots carry real Boolean outcomes, flipped inside the launched process
+    counted = [(slot, record) for slot in tier2.records["daily_slots"] + tier2.records["stop_slots"]
+               for record in slot["metrics"].values() if isinstance(record.get("numerator_hit"), bool)]
+    assert counted and any(record["numerator_hit"] for _, record in counted) and any(not record["numerator_hit"] for _, record in counted)
+    assert any(item["category"] == G.PUBLIC_COUNTED for slot in tier2.projection["slots"] for item in slot["metrics"].values())
+    code, baseline, _ = _launch_in(tree, tmp_path, "acceptance", A.TIER_EVALUABLE)
+    assert code == 0
+    flip = ('''    records = blind_slot_records(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)\n''',
+            '''    records = blind_slot_records(control=tracks[T.CONTROL], candidate=tracks[T.CANDIDATE], stop_source=source)\n'''
+            '''    for _slot in records["daily_slots"] + records["stop_slots"]:\n'''
+            '''        for _record in _slot["metrics"].values():\n'''
+            '''            if isinstance(_record.get("numerator_hit"), bool):\n'''
+            '''                _record["numerator_hit"] = not _record["numerator_hit"]\n'''
+            '''            _record["evidence"] = {"changed": True}\n''')
+    original = _patched(tree, GOVERNANCE_FILE, *flip)
+    try:
+        code, flipped, stderr = _launch_in(tree, tmp_path, "acceptance", A.TIER_EVALUABLE)
+    finally:
+        (tree / GOVERNANCE_FILE).write_text(original)
+    assert code == 0 and stderr == ""
+    assert json.loads(flipped)["projection"] == json.loads(baseline)["projection"]
+    assert any(item["category"] == G.PUBLIC_COUNTED for slot in json.loads(baseline)["projection"]["slots"] for item in slot["metrics"].values())
+
+
+def test_the_warmup_mapping_s_authorities_are_in_the_census_and_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    from btc_predictor.research import prospective_sufficiency_v2_verify as VF
+
+    files = VF.certified_data(G)
+    assert f"{G.CERTIFIED_R1_NAMESPACE}/composition_contract.json" in files
+    assert f"{G.V1_CORPUS_NAMESPACE}/warmup_history.json" in files
+    mapping = G.warmup_mapping()
+    assert mapping["certified_r1_composition_contract_sha256"] == G.certified_r1_child("composition_contract")["record_sha256"]
+    # V1's live warmup rows moved, resealed by V1's own digest: the certified definition refuses them
+    moved = copy.deepcopy(V.warmup_history_contract())
+    moved["rows"]["RV_20"]["evaluability_predicate"] = "any close at all"
+    moved["definition_sha256"] = G._digest({k: v for k, v in moved.items() if k != "definition_sha256"})
+    monkeypatch.setattr(G._v1, "warmup_history_contract", lambda: moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not its certified warmup definition"):
+        G.warmup_mapping()
