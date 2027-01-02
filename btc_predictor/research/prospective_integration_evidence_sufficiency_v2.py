@@ -540,17 +540,53 @@ def verify_change_manifest(manifest: Mapping[str, Any], *, root: Path | None = N
 # The identity rules (GD-3)
 # ---------------------------------------------------------------------------
 
-_IDENTITY_FIELDS = frozenset({"builder", "builder_contract_sha256", "role", "schema_version", "settings", M.DIGEST_FIELD})
+_IDENTITY_FIELDS = frozenset({"builder", "builder_contract_sha256", "role", "schema_version", "settings", C.DIGEST_FIELD})
+
+
+def _exact_json(value: Any, what: str, depth: int = 0) -> None:
+    """A presented value holds JSON values of their exact types only (S1-4): objects with text keys,
+    arrays, text, integers, finite floats, booleans and null. A tuple, a Decimal or any other value
+    standing in for one refuses, so no value reaches a digest under another type."""
+
+    if depth > 64:
+        raise SufficiencyGovernanceV2Refused(f"the presented {what} nests too deeply")
+    kind = type(value)
+    if kind is dict:
+        if any(type(key) is not str for key in value):
+            raise SufficiencyGovernanceV2Refused(f"the presented {what} holds a key that is not text")
+        for item in value.values():
+            _exact_json(item, what, depth + 1)
+    elif kind is list:
+        for item in value:
+            _exact_json(item, what, depth + 1)
+    elif kind is float:
+        if value != value or value in (float("inf"), float("-inf")):
+            raise SufficiencyGovernanceV2Refused(f"the presented {what} holds a non-finite number")
+    elif not (value is None or kind is str or kind is int or kind is bool):
+        raise SufficiencyGovernanceV2Refused(f"the presented {what} holds a {kind.__name__}, which no canonical record holds")
+
+
+def _same_json(a: Any, b: Any) -> bool:
+    """Two JSON values equal in value and in every type, at every depth."""
+
+    if type(a) is not type(b):
+        return False
+    if type(a) is dict:
+        return a.keys() == b.keys() and all(_same_json(a[key], b[key]) for key in a)
+    if type(a) is list:
+        return len(a) == len(b) and all(_same_json(x, y) for x, y in zip(a, b))
+    return a == b
 
 
 def reconstruct_identity(record: Any, *, role: str) -> R.ReferenceIdentity:
     """A reference identity rebuilt exactly from its canonical record, in the role it must hold."""
 
-    if not isinstance(record, Mapping) or set(record) != _IDENTITY_FIELDS:
+    if type(record) is not dict or set(record) != _IDENTITY_FIELDS:
         raise SufficiencyGovernanceV2Refused("a reference identity record has exactly its canonical fields")
+    _exact_json(record, "reference identity")
     if record["role"] != role:
         raise SufficiencyGovernanceV2Refused(f"the reference identity holds the role {record['role']!r}, not {role!r}")
-    if not isinstance(record["settings"], Mapping):
+    if type(record["settings"]) is not dict:
         raise SufficiencyGovernanceV2Refused("a reference identity's settings are a JSON object")
     try:
         identity = R.ReferenceIdentity(
@@ -558,17 +594,17 @@ def reconstruct_identity(record: Any, *, role: str) -> R.ReferenceIdentity:
         )
     except R.ReferenceRefused as exc:
         raise SufficiencyGovernanceV2Refused(f"the reference identity does not rebuild: {exc}") from exc
-    rebuilt = identity.as_record()
-    if M.canonical_json(rebuilt) != M.canonical_json(dict(record)):
+    if not _same_json(identity.as_record(), record):
         raise SufficiencyGovernanceV2Refused("the reference identity record is not its own canonical record")
     return identity
 
 
 def construction_identity(identity: R.ReferenceIdentity) -> dict[str, Any]:
-    """A reference's construction, without its role: builder, contract digest and settings."""
+    """A reference's construction, without its role: builder, contract digest and settings, sealed by
+    the identity's own serializer, so each setting keeps its exact type (S1-4)."""
 
     record = identity.as_record()
-    return M.sealed(
+    return C._sealed(
         {
             "builder": record["builder"],
             "builder_contract_sha256": record["builder_contract_sha256"],
@@ -590,21 +626,23 @@ def check_candidate_control(
 
     control = reconstruct_identity(control_record, role=_v1.CONTROL_REFERENCE_ROLE)
     candidate = reconstruct_identity(candidate_record, role=_v1.CANDIDATE_REFERENCE_ROLE)
-    built = {role: construction_identity(item) for role, item in ((control.role, control), (candidate.role, candidate))}
-    if built[control.role][M.DIGEST_FIELD] == built[candidate.role][M.DIGEST_FIELD]:
+    built = {item.role: construction_identity(item) for item in (control, candidate)}
+    if built[control.role][C.DIGEST_FIELD] == built[candidate.role][C.DIGEST_FIELD]:
         raise SufficiencyGovernanceV2Refused("candidate and control are the same construction under two roles")
     try:
+        validated = C.validate_capture_plan(copy.deepcopy(dict(plan)))
         # R1's certified identity check: each builder resolved by name and contract, its settings
         # validated against the plan's OHLCV providers
-        R._check_identities((control, candidate), plan, registry)
+        R._check_identities((control, candidate), validated, registry)
     except (R.ReferenceRefused, C.CaptureRefused) as exc:
         raise SufficiencyGovernanceV2Refused(f"the reference identities do not resolve: {exc}") from exc
-    return M.sealed(
+    # sealed by the identity's own serializer, the identity records kept exactly as rebuilt
+    return C._sealed(
         {
-            "builder_registry_sha256": registry.as_record()[M.DIGEST_FIELD],
+            "builder_registry_sha256": registry.as_record()[C.DIGEST_FIELD],
             "candidate": {"construction": built[candidate.role], "identity": candidate.as_record()},
             "control": {"construction": built[control.role], "identity": control.as_record()},
-            "plan_sha256": M.digest(C.validate_capture_plan(copy.deepcopy(dict(plan)))),
+            "plan_sha256": validated[C.DIGEST_FIELD],  # the plan's own R1 digest (S1-4)
             "schema_version": "PROSPECTIVE_SUFFICIENCY_CANDIDATE_CONTROL_IDENTITY_V1",
         }
     )

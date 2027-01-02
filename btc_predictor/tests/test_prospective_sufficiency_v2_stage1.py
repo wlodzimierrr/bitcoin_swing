@@ -254,6 +254,48 @@ def test_distinct_constructions_in_their_roles_are_admitted() -> None:
     assert bound["control"]["construction"]["record_sha256"] != bound["candidate"]["construction"]["record_sha256"]
     assert "role" not in bound["control"]["construction"]
     assert bound["builder_registry_sha256"] == R.SYNTHETIC_REGISTRY.as_record()["record_sha256"]
+    # S1-4: the plan by its own R1 digest, and the identity records kept exactly
+    assert bound["plan_sha256"] == A._chain_plan()["record_sha256"]
+    assert G._same_json(bound["candidate"]["identity"], candidate)
+
+
+def test_a_construction_keeps_each_setting_s_exact_type() -> None:
+    # S1-4: a number and its text are two constructions, as they are two R1 identities
+    role = V.CANDIDATE_REFERENCE_ROLE
+    number = R.ReferenceIdentity(role, "B", json.dumps({"weight": 0.5}, sort_keys=True), "a" * 64)
+    text = R.ReferenceIdentity(role, "B", json.dumps({"weight": "0.5"}, sort_keys=True), "a" * 64)
+    flag = R.ReferenceIdentity(role, "B", json.dumps({"weight": True}, sort_keys=True), "a" * 64)
+    one = R.ReferenceIdentity(role, "B", json.dumps({"weight": 1}, sort_keys=True), "a" * 64)
+    digests = [G.construction_identity(item)["record_sha256"] for item in (number, text, flag, one)]
+    assert len(set(digests)) == 4
+    assert number.identity_sha256 != text.identity_sha256
+    # each rebuilds from its own record, its float kept a float
+    assert G.reconstruct_identity(number.as_record(), role=role).as_record()["settings"]["weight"] == 0.5
+    assert type(G.construction_identity(number)["settings"]["weight"]) is float
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (lambda r: {**r, "settings": {"providers": ("coinbase",)}}, "holds a tuple"),
+        (lambda r: {**r, "settings": {"w": float("nan")}}, "non-finite"),
+        (lambda r: {**r, "settings": {1: "x"}}, "key that is not text"),
+    ],
+)
+def test_a_non_canonical_identity_value_refuses(change, match: str) -> None:
+    record = R.synthetic_single_provider(V.CANDIDATE_REFERENCE_ROLE, A.CANDIDATE_PROVIDER).as_record()
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.reconstruct_identity(change(record), role=V.CANDIDATE_REFERENCE_ROLE)
+
+
+def test_a_tuple_standing_for_a_list_refuses_though_its_digest_reproduces() -> None:
+    role = V.CANDIDATE_REFERENCE_ROLE
+    identity = R.ReferenceIdentity(role, "B", json.dumps({"providers": ["coinbase"]}, sort_keys=True), "a" * 64)
+    record = identity.as_record()
+    swapped = {**record, "settings": {"providers": ("coinbase",)}}
+    assert G.C._digest({k: v for k, v in swapped.items() if k != "record_sha256"}) == record["record_sha256"]
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="holds a tuple"):
+        G.reconstruct_identity(swapped, role=role)
 
 
 def test_one_construction_under_both_roles_refuses() -> None:
