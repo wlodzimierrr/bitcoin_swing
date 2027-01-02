@@ -1898,7 +1898,10 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   own commit (`2ed53c5`..`98b6de0`); the stage-1 module passes, 58 tests.
   Stage 1 re-review 1 **FAILED** (S1-R1-1..2 P1: certified records hashed
   without their JSON types, a lossy values census; S1-R1-3 P3; no owner
-  questions); fixed (`4350bf1`), 67 tests. **Next:** stage 1 re-review 2.
+  questions); fixed (`4350bf1`), 67 tests. Stage 1 re-review 2 **FAILED**
+  (S1-R2-1..2 P1: live contracts normalized before comparison, the pin's
+  namespace unchecked; S1-R2-3 P3); fixed (`a201d14`), 75 tests. **Next:**
+  stage 1 re-review 3.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
