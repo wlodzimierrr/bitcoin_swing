@@ -388,18 +388,32 @@ def recheck_environment() -> None:
 # ---------------------------------------------------------------------------
 
 
-def parent_result(returncode: int, stdout: str, anchor: str) -> dict[str, Any]:
-    """R1's restore printed one JSON line; it must have exited 0 with the anchored corpus hash."""
+PARENT_RESULT_FIELDS = frozenset({"command", "corpus_sha256", "manifest_sha256"})
 
-    lines = [line for line in stdout.splitlines() if line.strip()]
+
+def _is_digest(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def parent_result(returncode: int, stdout: str, anchor: str) -> dict[str, Any]:
+    """R1's restore prints exactly one JSON record: its command, the corpus hash and its environment
+    manifest's digest (S1-7). It must have exited 0 with exactly that record and the anchored hash."""
+
+    if returncode != 0:
+        raise ParentRefused(f"R1's restore exited {returncode}: {stdout.strip()[-300:]}")
+    lines = stdout.splitlines()
+    if len(lines) != 1 or not lines[0].strip():
+        raise ParentRefused(f"R1's restore did not print exactly one record ({len(lines)} lines)")
     try:
-        result = json.loads(lines[-1]) if lines else None
+        result = json.loads(lines[0])
     except ValueError:
-        result = None
-    if returncode != 0 or not isinstance(result, dict) or result.get("command") != "restore":
-        raise ParentRefused(f"R1's restore did not succeed (exit {returncode}): {(lines or [''])[-1][:300]}")
-    if result.get("corpus_sha256") != anchor:
-        raise ParentRefused(f"R1's restore reproduced {result.get('corpus_sha256')}, not the anchored {anchor}")
+        raise ParentRefused(f"R1's restore printed no JSON record: {lines[0][:300]}") from None
+    if type(result) is not dict or set(result) != PARENT_RESULT_FIELDS or result["command"] != "restore":
+        raise ParentRefused(f"R1's restore printed another record than its restore result: {lines[0][:300]}")
+    if not _is_digest(result["corpus_sha256"]) or not _is_digest(result["manifest_sha256"]):
+        raise ParentRefused("R1's restore result carries a digest that is not a SHA-256")
+    if result["corpus_sha256"] != anchor:
+        raise ParentRefused(f"R1's restore reproduced {result['corpus_sha256']}, not the anchored {anchor}")
     return result
 
 

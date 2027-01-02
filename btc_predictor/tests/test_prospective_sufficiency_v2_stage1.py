@@ -379,17 +379,25 @@ def test_the_parent_command_reproduces_the_anchored_r1_corpus(tmp_path: Path) ->
 
 
 def test_an_unreproduced_parent_refuses() -> None:
-    good = json.dumps({"command": "restore", "corpus_sha256": G.CERTIFIED_R1_CORPUS_SHA256, "manifest_sha256": "m"})
-    assert VF.parent_result(0, good + "\n", G.CERTIFIED_R1_CORPUS_SHA256)["corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256
+    anchor = G.CERTIFIED_R1_CORPUS_SHA256
+    record = {"command": "restore", "corpus_sha256": anchor, "manifest_sha256": "e" * 64}
+    good = json.dumps(record)
+    assert VF.parent_result(0, good + "\n", anchor) == record
     for code, stdout, match in [
-        (2, good, "did not succeed"),
-        (0, json.dumps({"refused": "CORPUS_REFUSED", "detail": "x"}), "did not succeed"),
-        (0, "not json", "did not succeed"),
-        (0, "", "did not succeed"),
-        (0, json.dumps({"command": "restore", "corpus_sha256": "0" * 64}), "not the anchored"),
+        (2, good, "exited 2"),
+        (0, json.dumps({"refused": "CORPUS_REFUSED", "detail": "x"}), "another record than its restore result"),
+        (0, "not json", "printed no JSON record"),
+        (0, "", "exactly one record"),
+        (0, good + "\n" + good, "exactly one record"),
+        (0, "noise\n" + good, "exactly one record"),
+        (0, json.dumps({**record, "extra": 1}), "another record than its restore result"),
+        (0, json.dumps({**record, "command": "build"}), "another record than its restore result"),
+        (0, json.dumps({**record, "manifest_sha256": "m"}), "not a SHA-256"),
+        (0, json.dumps([record]), "another record than its restore result"),
+        (0, json.dumps({**record, "corpus_sha256": "0" * 64}), "not the anchored"),
     ]:
         with pytest.raises(VF.ParentRefused, match=match):
-            VF.parent_result(code, stdout, G.CERTIFIED_R1_CORPUS_SHA256)
+            VF.parent_result(code, stdout, anchor)
 
 
 def _stub_tree(tmp_path: Path, extra_import: str | None = None, verifier_import: str | None = None) -> Path:
