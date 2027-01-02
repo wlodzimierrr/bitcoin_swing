@@ -140,6 +140,7 @@ CHANGE_KINDS = (
     CHANGE_CONSEQUENTIAL_DIGEST,
     CHANGE_OWNER_DESCRIPTION,
     CHANGE_PARENT_BINDING,
+    "POLICY_LINK",
     CHANGE_RECOMPUTED_COMPARISON,
     CHANGE_SCHEMA_VERSION,
     CHANGE_UNIT_POLICY_COPY,
@@ -239,6 +240,22 @@ _STOP_UNIT_FIELDS = {
     ),
     "evaluation_epoch_id": "the authorized evaluation epoch the chronology belongs to",
 }
+_RISK_UNIT_DERIVATION = (
+    "sha256(policy version, metric name, certified R1 corpus hash, evaluation epoch id, the canonical STRATEGY_DAILY "
+    "slot id of the paired sizing opportunity)"
+)
+_RISK_UNIT_FIELDS = {
+    "evaluation_epoch_id": "the authorized evaluation epoch the chronology belongs to",
+    "slot_id": "certified UTC strategy decision identity of the paired sizing opportunity",
+}
+V1_EVIDENCE_UNIT_POLICY_VERSION = "PROSPECTIVE_STAGE_B_EVIDENCE_UNIT_POLICY_V1"
+CHANGE_POLICY_LINK = "POLICY_LINK"
+_TEMPORAL_LINK_RULE = (
+    "the carried temporal policy names its natural-unit rule by the V1 evidence-unit policy's identity; under "
+    "governance V2 that identity resolves to this re-derived policy, which keeps V1's units (the canonical daily "
+    "slot, the paired sizing opportunity, the root control-position episode) and changes only their parent "
+    "binding, owners and identity fields"
+)
 _RISK_UNIT_OWNER = (
     "PROSPECTIVE_INTEGRATION_DECISION_UNIVERSE_V1 canonical daily slot, with R1's paired sizing derivation "
     "(prospective_r1_metrics, the risk-size comparison over both recomputed tracks)"
@@ -267,7 +284,21 @@ def evidence_unit_policy(*, root: Path | None = None) -> dict[str, Any]:
             row["dependence_unit_derivation"] = _STOP_UNIT_DERIVATION
             row["identity_fields"] = dict(_STOP_UNIT_FIELDS)
         elif metric == _v1.RISK_SIZE_METRIC:
+            # the design (GD-R1-5): the risk unit is the epoch and the daily slot
             row["dependence_unit_owner"] = _RISK_UNIT_OWNER
+            row["dependence_unit_derivation"] = _RISK_UNIT_DERIVATION
+            row["identity_fields"] = dict(_RISK_UNIT_FIELDS)
+    # S1-5: the carried temporal policy names the V1 policy; this is the explicit link to V2
+    temporal = v1_child("temporal_policy.json", root=root)
+    if temporal["evidence_unit_policy"] != V1_EVIDENCE_UNIT_POLICY_VERSION:
+        raise SufficiencyGovernanceV2Refused("the carried temporal policy names another evidence-unit policy")
+    payload["carried_temporal_policy"] = {
+        "definition_sha256": temporal[DEFINITION_FIELD],
+        "names_evidence_unit_policy": temporal["evidence_unit_policy"],
+        "resolves_to": EVIDENCE_UNIT_POLICY_VERSION,
+        "rule": _TEMPORAL_LINK_RULE,
+    }
+    payload["supersedes_policy_version"] = V1_EVIDENCE_UNIT_POLICY_VERSION
     return _with_definition_hash(payload)
 
 
@@ -460,6 +491,8 @@ def _change_kind(child: str, path: str) -> str:
         return CHANGE_PARENT_BINDING
     if path == "/schema_version":
         return CHANGE_SCHEMA_VERSION
+    if child == "evidence_unit_policy.json" and (path.startswith("/carried_temporal_policy") or path == "/supersedes_policy_version"):
+        return CHANGE_POLICY_LINK
     if child == "evidence_unit_policy.json" and leaf in ("dependence_unit_owner", "dependence_unit_derivation") or (
         child == "evidence_unit_policy.json" and "/identity_fields" in path
     ):

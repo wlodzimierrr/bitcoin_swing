@@ -122,10 +122,25 @@ def test_the_rederived_children_keep_every_accepted_rule() -> None:
         if metric in V.STOP_EVENT_METRICS:
             assert unit["dependence_unit_kind"] == "CONTROL_POSITION_ROOT_LIFECYCLE_EPISODE"
             assert set(unit["identity_fields"]) == {"control_position_opening_slot_id", "evaluation_epoch_id"}
+        elif metric == V.RISK_SIZE_METRIC:
+            # S1-5: the design's risk unit, the epoch and the daily slot
+            assert unit["dependence_unit_kind"] == v1_units["metrics"][metric]["dependence_unit_kind"]
+            assert set(unit["identity_fields"]) == {"evaluation_epoch_id", "slot_id"}
+            assert "evaluation epoch id" in unit["dependence_unit_derivation"]
         else:
             assert unit["dependence_unit_kind"] == v1_units["metrics"][metric]["dependence_unit_kind"]
             assert unit["identity_fields"] == v1_units["metrics"][metric]["identity_fields"]
     assert units["stop_move_creates_new_dependence_unit"] is False
+    # S1-5: the carried temporal policy's V1 name resolves, explicitly, to the re-derived policy
+    temporal = G.v1_child("temporal_policy.json")
+    assert G.carried_children()["temporal_policy.json"] == temporal  # still byte-identical
+    assert units["carried_temporal_policy"] == {
+        "definition_sha256": temporal["definition_sha256"],
+        "names_evidence_unit_policy": temporal["evidence_unit_policy"],
+        "resolves_to": units["schema_version"],
+        "rule": G._TEMPORAL_LINK_RULE,
+    }
+    assert units["supersedes_policy_version"] == temporal["evidence_unit_policy"] == v1_units["schema_version"]
     assert units["stop_active_identity_part_of_dependence_unit"] is False
 
 
