@@ -1421,7 +1421,8 @@ G6-G8 (each the recommended option); brief revision 1 written; design re-review 
 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2; no owner questions); brief revision 3 written; design
 re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved in the design text):
 DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2; no owner
-questions); fixed (2ed53c5..98b6de0); stage 1 re-review 1 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+questions); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1,
+S1-R1-3 P3; no owner questions); fixed (4350bf1); stage 1 re-review 2 next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
 CERTIFIED PARENT CHANGE REQUIRED`
 **Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
 `6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
@@ -2209,6 +2210,44 @@ finding has its regressions:
 The module probe now launches with `-I -S -B`, and the repository-wide scans pass.
 
 **Next:** stage 1 re-review 1, in the same Codex session. Collection remains NOT AUTHORIZED.
+
+### POSTP1-003R3 stage 1 re-review 1 (2027-01-02): FAIL, then fixes
+
+The same Codex session (xHigh) reviewed the fixes at `0718238`:
+- **The stage-1 module ran:** 57 passed and 1 deselected, the one that launches without `-S` on
+  purpose.
+- **The fixes held:** the earlier probes now refuse, and S1-1, S1-3 (in its original form), S1-4,
+  S1-5, S1-6 and S1-7 are corrected.
+- **No owner questions.**
+
+| Id | Severity | Finding |
+| --- | --- | --- |
+| S1-R1-1 | P1 | **The certified-child readers lost JSON types.** They hashed with R1's composition serializer, which turns a number into text. In a copy of V1's certified metric contracts, the cross-market threshold `"1.0"` became the number `1.0`, the digest kept, and both the reader and the data census accepted it. |
+| S1-R1-2 | P1 | **The governance value census was lossy.** It merged a tuple with a list, and a set with a frozenset: `CARRIED_CHILDREN` as a list kept its digest. It left out imported owners, and reduced callables to their defaults. |
+| S1-R1-3 | P3 | **The parent-result parser let duplicate JSON members collapse** before the field check. |
+
+**Fixed in `4350bf1`, one commit,** since all three touch the same readers:
+- **S1-R1-1: V1's canonical digest, R1's strict records.**
+  - V1's definitions are verified by V1's own canonical digest, the JSON as it is, after an exact-type
+    check. All 45 V1 files reproduce their digests that way.
+  - R1's persisted records must be R1's strict canonical form, with no float or stand-in type, before
+    they are hashed, by both the governance's readers and the verifier's.
+  - At launch and on every recheck, each data file's certified binding is established before its
+    digest is recorded or compared.
+- **S1-R1-2: R1's own typed values form.** The values are R1's `module_values`, read over a namespace
+  in which each genuine pin is the function it wraps. A genuine pin runs R1's wrapper code, closing
+  over exactly the module's own function it names. The pinned names are bound beside the values.
+- **S1-R1-3:** the parent result, and the verifier's record reader, refuse a repeated member name.
+
+**Tests:** 67 passed (219 s). The new regressions:
+- a number for its text with the digest kept;
+- a float in R1's metric layer contract or binding;
+- a tuple become a list, and a frozenset a set;
+- a rebound owner module, a removed pin and a changed default;
+- a forged pin;
+- a repeated member.
+
+**Next:** stage 1 re-review 2. Collection remains NOT AUTHORIZED.
 
 ### The first issue (against V1): parent-completeness audit and stopping-rule result
 
@@ -15758,7 +15797,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 next |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review 1 FAIL (GD-1..GD-7 P1, GD-8..GD-9 P2); owner rulings G6-G8; brief revision 1 written; design re-review 1 FAIL (GD-R1-1..GD-R1-7 P1, GD-R1-8 P2); brief revision 2 written; design re-review 2 FAIL (GD-R2-1..GD-R2-2 P1, GD-R2-3..GD-R2-5 P2); brief revision 3 written; design re-review 3 PASS WITH NON-BLOCKING FINDINGS (GD-R3-1..GD-R3-2 P2, resolved): DESIGN FINAL 2027-01-02; stage 1 implemented (6c2ace9); stage 1 review 1 FAIL (S1-1..S1-4 P1, S1-5..S1-7 P2); fixed (2ed53c5..98b6de0); stage 1 re-review 1 FAIL (S1-R1-1..S1-R1-2 P1, S1-R1-3 P3); fixed (4350bf1); stage 1 re-review 2 next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
