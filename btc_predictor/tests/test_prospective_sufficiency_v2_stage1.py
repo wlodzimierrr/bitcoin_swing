@@ -1,0 +1,455 @@
+"""POSTP1-003R3 stage 1a: the carried and re-derived children, the change manifest and the identity rules."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from btc_predictor.research import prospective_integration_corpus as V
+from btc_predictor.research import prospective_integration_evidence_sufficiency_v2 as G
+from btc_predictor.research import prospective_r1_acceptance as A
+from btc_predictor.research import prospective_r1_reference as R
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _copy_v1_folder(tmp_path: Path) -> Path:
+    shutil.copytree(ROOT / G.V1_GOVERNANCE_NAMESPACE, tmp_path / G.V1_GOVERNANCE_NAMESPACE)
+    return tmp_path
+
+
+# ---------------------------------------------------------------------------
+# The carried children
+# ---------------------------------------------------------------------------
+
+
+def test_the_six_carried_children_are_what_the_v1_builders_build() -> None:
+    # revision 2: the launched governance never runs these builders; this test does, once
+    from btc_predictor.research import prospective_integration_evidence_sufficiency as S
+
+    builders = {
+        "common_rate_evidence_strength.json": S.common_rate_evidence_strength,
+        "coverage_policy.json": S.coverage_policy,
+        "p95_tail_repeatability.json": S.p95_tail_repeatability,
+        "statistical_derivations.json": S.statistical_derivations,
+        "stopping_rule.json": S.stopping_rule,
+        "temporal_policy.json": S.temporal_policy,
+    }
+    assert set(builders) == set(G.CARRIED_CHILDREN)
+    carried = G.carried_children()
+    for name, build in builders.items():
+        assert carried[name] == build(), name
+
+
+def test_the_governance_module_loads_no_v1_governance_statistical_or_btc019_module() -> None:
+    probe = (
+        "import sys; sys.path.insert(0, sys.argv[1]);"
+        "from btc_predictor.research import prospective_integration_evidence_sufficiency_v2 as G;"
+        "assert G.__file__.startswith(sys.argv[1]), G.__file__;"
+        "G.stage1_definition();"
+        "bad = sorted(m for m in sys.modules if m.endswith('prospective_integration_evidence_sufficiency')"
+        " or 'structural_threshold_calibration' in m or 'btc019' in m or 'cross_provider_structure' in m"
+        " or 'structural_gate_denominator' in m);"
+        "print(bad)"
+    )
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", probe, str(ROOT)], capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "[]"
+
+
+def test_a_v1_child_is_read_only_as_the_frozen_file(tmp_path: Path) -> None:
+    root = _copy_v1_folder(tmp_path)
+    path = root / G.V1_GOVERNANCE_NAMESPACE / "coverage_policy.json"
+    payload = json.loads(path.read_text())
+    # a change with its definition digest recomputed is still not the frozen file
+    payload["accounting_requirement"] = {"changed": True}
+    body = {k: v for k, v in payload.items() if k != "definition_sha256"}
+    payload["definition_sha256"] = G._digest(body)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="is not the frozen file"):
+        G.v1_child("coverage_policy.json", root=root)
+    path.unlink()
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="cannot be read"):
+        G.v1_child("coverage_policy.json", root=root)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not one of the V1 governance's 18 children"):
+        G.v1_child("sufficiency_governance_definition.json")
+
+
+def test_a_v1_child_must_carry_its_own_definition_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _copy_v1_folder(tmp_path)
+    path = root / G.V1_GOVERNANCE_NAMESPACE / "stopping_rule.json"
+    payload = json.loads(path.read_text())
+    payload["outcome_blind"] = not payload["outcome_blind"]
+    raw = json.dumps(payload, indent=2, sort_keys=True).encode()
+    path.write_bytes(raw)
+    monkeypatch.setitem(G.V1_CHILD_FILE_SHA256, "stopping_rule.json", hashlib.sha256(raw).hexdigest())
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="does not carry its own definition digest"):
+        G.v1_child("stopping_rule.json", root=root)
+
+
+# ---------------------------------------------------------------------------
+# The re-derived children
+# ---------------------------------------------------------------------------
+
+
+def test_the_rederived_children_keep_every_accepted_rule() -> None:
+    units = G.evidence_unit_policy()
+    minima = G.metric_sufficiency_minima()
+    v1_units = G.v1_child("evidence_unit_policy.json")
+    v1_minima = G.v1_child("metric_sufficiency_minima.json")
+    assert units["certified_corpus_sha256"] == minima["certified_corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256
+    assert units["schema_version"] == G.EVIDENCE_UNIT_POLICY_VERSION
+    assert minima["evidence_unit_policy_sha256"] == units["definition_sha256"]
+    assert minima["statistical_derivations_sha256"] == G.v1_child("statistical_derivations.json")["definition_sha256"]
+    for key in ("decision_universe_sha256", "metric_evidence_contract_sha256"):
+        assert units[key] == v1_units[key]
+    for metric in V.TARGET_METRICS:
+        row, old = minima["metrics"][metric], v1_minima["metrics"][metric]
+        assert row["minimum_raw_sufficiency_denominator"] == row["minimum_distinct_dependence_units"] == G.ACCEPTED_MINIMA[metric]
+        assert row["authoritative_coverage_floor"] == "0.99"
+        assert row["unit_policy"] == units["metrics"][metric]
+        # everything but the embedded unit policy is V1's row, unchanged
+        assert {k: v for k, v in row.items() if k != "unit_policy"} == {k: v for k, v in old.items() if k != "unit_policy"}
+        unit = units["metrics"][metric]
+        assert unit["maximum_sufficiency_credit_per_unit"] == 1 and unit["revisions_or_replays_create_new_unit"] is False
+        if metric in V.STOP_EVENT_METRICS:
+            assert unit["dependence_unit_kind"] == "CONTROL_POSITION_ROOT_LIFECYCLE_EPISODE"
+            assert set(unit["identity_fields"]) == {"control_position_opening_slot_id", "evaluation_epoch_id"}
+        else:
+            assert unit["dependence_unit_kind"] == v1_units["metrics"][metric]["dependence_unit_kind"]
+            assert unit["identity_fields"] == v1_units["metrics"][metric]["identity_fields"]
+    assert units["stop_move_creates_new_dependence_unit"] is False
+    assert units["stop_active_identity_part_of_dependence_unit"] is False
+
+
+def test_a_minimum_other_than_the_accepted_one_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(G.ACCEPTED_MINIMA, V.REGIME_METRIC, 190)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="is not the accepted 190"):
+        G.metric_sufficiency_minima()
+
+
+def test_the_semantic_diff_is_recomputed_and_shows_no_change() -> None:
+    diff = G.semantic_diff_from_stage_b_gates()
+    counts = {key: value for key, value in diff.items() if key.endswith("_change_count")}
+    assert set(counts) == {
+        "cadence_change_count", "direction_change_count", "exclusion_change_count", "hard_role_change_count",
+        "metric_intent_change_count", "numerator_change_count", "performance_denominator_change_count",
+        "threshold_change_count", "universe_change_count",
+    }
+    assert all(value == 0 for value in counts.values())
+    assert diff["certified_corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256 and diff["metric_count"] == 8
+    for metric, row in diff["rows"].items():
+        assert all(row["against_gate_authority"].values()) and all(row["against_v1_governance_rows"].values())
+        assert row["r1_universe_chain"][-1] == row["universe"]
+
+
+def test_a_moved_gate_refuses_the_semantic_diff(monkeypatch: pytest.MonkeyPatch) -> None:
+    gates = copy.deepcopy(V.historical_gate_authority())
+    gates[V.SETUP_METRIC]["direction"] = "higher_is_better"
+    monkeypatch.setattr(G._v1, "historical_gate_authority", lambda: gates)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="direction_change_count"):
+        G.semantic_diff_from_stage_b_gates()
+
+
+def test_a_moved_v1_row_refuses_the_semantic_diff(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = G.v1_child
+
+    def moved(name: str, *, root: Path | None = None) -> dict:
+        child = real(name, root=root)
+        if name == "semantic_diff_from_stage_b_gates.json":
+            child = copy.deepcopy(child)
+            child["rows"][V.GAP_THROUGH_METRIC]["universe"] = "SOMEWHERE_ELSE"
+        return child
+
+    monkeypatch.setattr(G, "v1_child", moved)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="universe_change_count"):
+        G.semantic_diff_from_stage_b_gates()
+
+
+# ---------------------------------------------------------------------------
+# The change manifest
+# ---------------------------------------------------------------------------
+
+
+def test_the_change_manifest_classifies_all_18_and_is_checked() -> None:
+    manifest = G.change_manifest()
+    assert manifest["counts"] == {G.CLASS_CARRIED: 6, G.CLASS_REDERIVED: 3, G.CLASS_REPLACED: 9}
+    assert set(manifest["children"]) == set(G.V1_CHILD_FILE_SHA256)
+    for name, entry in manifest["children"].items():
+        if entry["class"] == G.CLASS_REDERIVED:
+            assert entry["changes"] and set(entry["changes"].values()) <= set(G.CHANGE_KINDS)
+            assert entry["changes"]["/certified_corpus_sha256"] == G.CHANGE_PARENT_BINDING
+        elif entry["class"] == G.CLASS_CARRIED:
+            assert entry["v2_definition_sha256"] == entry["v1_definition_sha256"]
+        else:
+            assert entry["replaced_in_stage"] in (2, 3)
+    assert G.verify_change_manifest(manifest) == manifest
+    units = manifest["children"]["evidence_unit_policy.json"]["changes"]
+    assert units["/schema_version"] == G.CHANGE_SCHEMA_VERSION
+    assert units[f"/metrics/{V.RISK_SIZE_METRIC}/dependence_unit_owner"] == G.CHANGE_OWNER_DESCRIPTION
+    minima = manifest["children"]["metric_sufficiency_minima.json"]["changes"]
+    assert minima["/evidence_unit_policy_sha256"] == G.CHANGE_CONSEQUENTIAL_DIGEST
+    # the minima change nowhere but their parent, the policy digest and the embedded policy rows
+    assert all(kind in (G.CHANGE_PARENT_BINDING, G.CHANGE_CONSEQUENTIAL_DIGEST, G.CHANGE_UNIT_POLICY_COPY) for kind in minima.values())
+
+
+@pytest.mark.parametrize("edit", ["class", "drop_change", "kind", "resealed_class"])
+def test_a_presented_manifest_other_than_its_derivation_refuses(edit: str) -> None:
+    manifest = copy.deepcopy(G.change_manifest())
+    entry = manifest["children"]["stopping_rule.json"]
+    if edit == "class":
+        entry["class"] = G.CLASS_REPLACED
+    elif edit == "drop_change":
+        changes = manifest["children"]["metric_sufficiency_minima.json"]["changes"]
+        changes.pop(sorted(changes)[0])
+    elif edit == "kind":
+        manifest["children"]["evidence_unit_policy.json"]["changes"]["/schema_version"] = G.CHANGE_OWNER_DESCRIPTION
+    if edit == "resealed_class":
+        entry["class"] = G.CLASS_REPLACED
+        body = {k: v for k, v in manifest.items() if k != "definition_sha256"}
+        manifest["definition_sha256"] = G._digest(body)
+        match = "differs from its derivation"
+    else:
+        match = "does not carry its own definition digest"
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.verify_change_manifest(manifest)
+
+
+def test_a_change_no_kind_covers_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = G.evidence_unit_policy
+
+    def widened(*, root: Path | None = None) -> dict:
+        policy = real(root=root)
+        policy.pop("definition_sha256")
+        policy["raw_observations_are_independent_by_default"] = True
+        return G._with_definition_hash(policy)
+
+    monkeypatch.setattr(G, "evidence_unit_policy", widened)
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="which no change kind covers"):
+        G.change_manifest()
+
+
+# ---------------------------------------------------------------------------
+# The identity rules
+# ---------------------------------------------------------------------------
+
+
+def _pair(control_provider: str = A.CONTROL_PROVIDER, candidate_provider: str = A.CANDIDATE_PROVIDER) -> tuple[dict, dict]:
+    control = R.synthetic_single_provider(V.CONTROL_REFERENCE_ROLE, control_provider).as_record()
+    candidate = R.synthetic_single_provider(V.CANDIDATE_REFERENCE_ROLE, candidate_provider).as_record()
+    return control, candidate
+
+
+def test_distinct_constructions_in_their_roles_are_admitted() -> None:
+    control, candidate = _pair()
+    bound = G.check_candidate_control(control, candidate, plan=A._chain_plan(), registry=R.SYNTHETIC_REGISTRY)
+    assert bound["control"]["identity"] == control and bound["candidate"]["identity"] == candidate
+    assert bound["control"]["construction"]["record_sha256"] != bound["candidate"]["construction"]["record_sha256"]
+    assert "role" not in bound["control"]["construction"]
+    assert bound["builder_registry_sha256"] == R.SYNTHETIC_REGISTRY.as_record()["record_sha256"]
+
+
+def test_one_construction_under_both_roles_refuses() -> None:
+    # R1's identity digest includes the role, so the two identity digests differ; the constructions do not
+    control, candidate = _pair(A.CONTROL_PROVIDER, A.CONTROL_PROVIDER)
+    assert control["record_sha256"] != candidate["record_sha256"]
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="same construction under two roles"):
+        G.check_candidate_control(control, candidate, plan=A._chain_plan(), registry=R.SYNTHETIC_REGISTRY)
+
+
+def _resealed(record: dict, **changes) -> dict:
+    identity = R.ReferenceIdentity(
+        changes.get("role", record["role"]),
+        changes.get("builder", record["builder"]),
+        json.dumps(changes.get("settings", record["settings"]), sort_keys=True),
+        changes.get("builder_contract_sha256", record["builder_contract_sha256"]),
+    )
+    return identity.as_record()
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"builder": "UNREGISTERED_BUILDER_V1"}, "no builder UNREGISTERED_BUILDER_V1 is registered"),
+        ({"builder_contract_sha256": "0" * 64}, "binds another contract"),
+        ({"settings": {"provider": "kraken"}}, "do not resolve"),
+        ({"settings": {"provider": A.CANDIDATE_PROVIDER, "extra": 1}}, "do not resolve"),
+    ],
+)
+def test_an_unresolvable_candidate_refuses(change: dict, match: str) -> None:
+    control, candidate = _pair()
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match=match):
+        G.check_candidate_control(control, _resealed(candidate, **change), plan=A._chain_plan(), registry=R.SYNTHETIC_REGISTRY)
+
+
+def test_an_identity_in_the_wrong_role_or_not_canonical_refuses() -> None:
+    control, candidate = _pair()
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="holds the role"):
+        G.check_candidate_control(candidate, control, plan=A._chain_plan(), registry=R.SYNTHETIC_REGISTRY)
+    extra = {**candidate, "note": "x"}
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="exactly its canonical fields"):
+        G.check_candidate_control(control, extra, plan=A._chain_plan(), registry=R.SYNTHETIC_REGISTRY)
+    wrong = {**candidate, "record_sha256": "f" * 64}
+    with pytest.raises(G.SufficiencyGovernanceV2Refused, match="not its own canonical record"):
+        G.check_candidate_control(control, wrong, plan=A._chain_plan(), registry=R.SYNTHETIC_REGISTRY)
+
+
+# ---------------------------------------------------------------------------
+# The stage-1 definition
+# ---------------------------------------------------------------------------
+
+
+def test_the_stage1_definition_binds_its_children_and_authorizes_nothing() -> None:
+    definition = G.stage1_definition()
+    children = G.stage1_children()
+    assert definition["child_definition_sha256"] == {name: child["definition_sha256"] for name, child in children.items()}
+    assert set(children) == set(G.CARRIED_CHILDREN) | set(G.REDERIVED_CHILDREN) | {"change_manifest.json"}
+    assert definition["certified_parent"]["corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256
+    assert definition["collection_authorized"] is False and definition["status"] == G.GOVERNANCE_STATUS
+    assert definition["failed_governance_lineage"]["hashes"] == list(G.FAILED_GOVERNANCE_HASHES)
+    assert definition["failed_governance_lineage"]["authoritative"] is False
+    assert G.stage1_definition() == definition  # deterministic
+
+
+# ---------------------------------------------------------------------------
+# Stage 1b: the governance's own verified launch
+# ---------------------------------------------------------------------------
+
+import os  # noqa: E402
+
+from btc_predictor.research import prospective_r1_drift as D  # noqa: E402
+from btc_predictor.research import prospective_sufficiency_v2_verify as VF  # noqa: E402
+
+LAUNCHER = ROOT / "btc_predictor" / "research" / "prospective_sufficiency_v2_launch.py"
+
+
+def _launch(*arguments: str, flags: tuple[str, ...] = ("-I", "-S", "-B"), cwd: Path, env: dict | None = None) -> tuple[int, dict]:
+    environment = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "COVERAGE"))}
+    if env:
+        environment.update(env)
+    result = subprocess.run([sys.executable, *flags, str(LAUNCHER), *arguments], cwd=cwd, env=environment,
+                            capture_output=True, text=True, timeout=3000)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines, result.stderr[-2000:]
+    return result.returncode, json.loads(lines[-1])
+
+
+def test_the_governance_launch_verifies_its_whole_environment(tmp_path: Path) -> None:
+    code, manifest = _launch("verify", cwd=tmp_path)
+    assert code == 0, manifest
+    assert manifest["schema_version"] == VF.MANIFEST_VERSION
+    assert manifest["governance_imports"] == list(VF.GOVERNANCE_IMPORTS)
+    assert manifest["governance_files"] == {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in VF.GOVERNANCE_FILES}
+    assert len(manifest["drift"]["bound_files"]) == 117 and len(manifest["drift"]["r1_files"]) == 15
+    assert manifest["values"] == D.VALUES_SHA256
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("flags", "arguments", "reason"),
+    [
+        (("-I", "-B"), ("verify",), D.LAUNCH_REQUIRED),  # site would have run first
+        (("-I", "-S", "-B"), ("build",), D.LAUNCH_REQUIRED),  # not a governance command
+        (("-I", "-S", "-B"), ("verify", "extra"), D.LAUNCH_REQUIRED),
+        (("-I", "-S", "-B"), (), D.LAUNCH_REQUIRED),
+    ],
+)
+def test_a_launch_other_than_the_governance_launch_refuses(tmp_path: Path, flags: tuple, arguments: tuple, reason: str) -> None:
+    code, out = _launch(*arguments, flags=flags, cwd=tmp_path)
+    assert code == 2 and out["refused"] == reason, out
+
+
+def test_a_startup_hook_variable_refuses_the_launch(tmp_path: Path) -> None:
+    code, out = _launch("verify", cwd=tmp_path, env={"COVERAGE_PROCESS_START": "x"})
+    assert code == 2 and out["refused"] == D.LAUNCH_REQUIRED and "COVERAGE_PROCESS_START" in out["detail"]
+
+
+def test_the_parent_command_reproduces_the_anchored_r1_corpus(tmp_path: Path) -> None:
+    code, out = _launch("parent", cwd=tmp_path)
+    assert code == 0, out
+    assert out["corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_unreproduced_parent_refuses() -> None:
+    good = json.dumps({"command": "restore", "corpus_sha256": G.CERTIFIED_R1_CORPUS_SHA256, "manifest_sha256": "m"})
+    assert VF.parent_result(0, good + "\n", G.CERTIFIED_R1_CORPUS_SHA256)["corpus_sha256"] == G.CERTIFIED_R1_CORPUS_SHA256
+    for code, stdout, match in [
+        (2, good, "did not succeed"),
+        (0, json.dumps({"refused": "CORPUS_REFUSED", "detail": "x"}), "did not succeed"),
+        (0, "not json", "did not succeed"),
+        (0, "", "did not succeed"),
+        (0, json.dumps({"command": "restore", "corpus_sha256": "0" * 64}), "not the anchored"),
+    ]:
+        with pytest.raises(VF.ParentRefused, match=match):
+            VF.parent_result(code, stdout, G.CERTIFIED_R1_CORPUS_SHA256)
+
+
+def _stub_tree(tmp_path: Path, extra_import: str | None = None, verifier_import: str | None = None) -> Path:
+    """A tree holding the two governance modules (optionally widened) and empty stand-ins for what they import."""
+
+    research = tmp_path / "btc_predictor" / "research"
+    research.mkdir(parents=True)
+    (tmp_path / "btc_predictor" / "__init__.py").write_text("")
+    (research / "__init__.py").write_text("")
+    for name in VF.GOVERNANCE_IMPORTS:
+        if name.count(".") == 2:
+            (research / f"{name.rsplit('.', 1)[-1]}.py").write_text("")
+    (research / "structural_threshold_calibration.py").write_text("")
+    source = (ROOT / "btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py").read_text()
+    if extra_import:
+        source = source.replace("from btc_predictor.research import prospective_r1_reference as R\n",
+                                f"from btc_predictor.research import prospective_r1_reference as R\n{extra_import}\n")
+    (research / "prospective_integration_evidence_sufficiency_v2.py").write_text(source)
+    verifier = (ROOT / "btc_predictor/research/prospective_sufficiency_v2_verify.py").read_text()
+    if verifier_import:
+        verifier = verifier.replace("import ast\n", f"import ast\n{verifier_import}\n", 1)
+    (research / "prospective_sufficiency_v2_verify.py").write_text(verifier)
+    return tmp_path
+
+
+def test_the_governance_imports_are_enumerated_mechanically(tmp_path: Path) -> None:
+    assert VF.check_governance_imports(ROOT) == VF.GOVERNANCE_IMPORTS
+    widened = _stub_tree(tmp_path / "a", extra_import="from btc_predictor.research import structural_threshold_calibration")
+    with pytest.raises(D.DriftRefused) as caught:
+        VF.check_governance_imports(widened)
+    assert caught.value.reason == D.CLOSURE_CHANGED and "structural_threshold_calibration" in caught.value.detail
+    dynamic = _stub_tree(tmp_path / "b", extra_import="import importlib")
+    with pytest.raises(D.DriftRefused) as caught:
+        VF.check_governance_imports(dynamic)
+    assert caught.value.reason == D.CLOSURE_CHANGED
+    verifier = _stub_tree(tmp_path / "c", verifier_import="import btc_predictor")
+    with pytest.raises(D.DriftRefused) as caught:
+        VF.check_governance_imports(verifier)
+    assert caught.value.reason == D.UNBOUND_MODULE and "verifier imports a first-party module" in caught.value.detail
+
+
+def test_the_guard_admits_only_the_governance_bound_first_party_set() -> None:
+    allowed = VF.first_party_modules()
+    assert G.__name__ in allowed and VF.VERIFIER_MODULE in allowed
+    assert D.LAUNCHER_MODULE not in allowed and VF.LAUNCHER_MODULE not in allowed
+    assert "btc_predictor.research.structural_threshold_calibration" not in allowed
+    assert "btc_predictor.research.prospective_integration_evidence_sufficiency" not in allowed
+    assert allowed == (set(D.CLOSURE_MODULES) | set(D.R1_MODULES) | set(VF.GOVERNANCE_MODULES)) - {D.LAUNCHER_MODULE}
+
+    class Spec:
+        has_location = True
+
+        def __init__(self, origin: str) -> None:
+            self.origin = origin
+
+    unbound = "btc_predictor.research.structural_threshold_calibration"
+    with pytest.raises(D.DriftRefused) as caught:
+        VF._admit(unbound, Spec(str(ROOT / "btc_predictor/research/structural_threshold_calibration.py")), root=ROOT, verified=frozenset())
+    assert caught.value.reason == D.UNBOUND_MODULE
+    # a bound name from another file refuses too
+    with pytest.raises(D.DriftRefused):
+        VF._admit(G.__name__, Spec(str(ROOT / "btc_predictor/research/prospective_r1_metrics.py")), root=ROOT, verified=frozenset())
+    VF._admit(G.__name__, Spec(str(ROOT / "btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py")), root=ROOT, verified=frozenset())
