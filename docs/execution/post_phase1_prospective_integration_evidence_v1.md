@@ -1412,16 +1412,134 @@ POSTP1-004 and collection remain unauthorized.
 
 ## POSTP1-003R3 — `CLOSE_CERTIFIED_PARENT_REPLAY_AND_EXECUTABLE_SEMANTIC_BINDING_V1`
 
-**Status:** `BLOCKED / CERTIFIED PARENT CHANGE REQUIRED`
-**Dependency:** POSTP1-003R2 failed final review on non-authoritative hash
-`0c0c0f96bc68afee0cbecc285546e0721e6fc621b09354af079adffd5863c64e`;
-certified parent corpus
-`8915d991fde536450a959a350f1a619544289ea0b9544f308b184cf7fbfac7d7`
-was audited unchanged
-**Implementation model:** GPT-5.6 Sol — Extra High (xHigh)
-**Required classification:** `SUFFICIENCY_GOVERNANCE_REQUIRES_CERTIFIED_CORPUS_CHANGE`
+**Status:** `IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus
+6ca0c63c...be249fc (POSTP1-001V2R1 DONE, POSTP1-002V2R1 PASS 2027-01-01); owner rulings
+G1-G5 2027-01-02 (each the recommended option); design brief proposed 2027-01-02; design
+review next. The first issue, against V1, stopped under its hard stopping rule: BLOCKED /
+CERTIFIED PARENT CHANGE REQUIRED`
+**Dependency:** POSTP1-001V2R1 DONE, its corpus certified by POSTP1-002V2R1 at
+`6ca0c63cf96edceca2a1e4f530e8bc43b6cecaa6bf33c22a97434f2b6be249fc` (satisfied
+2027-01-01). The first issue depended on POSTP1-003R2's failed final review of
+non-authoritative hash
+`0c0c0f96bc68afee0cbecc285546e0721e6fc621b09354af079adffd5863c64e`, with the certified
+V1 parent corpus `8915d991fde536450a959a350f1a619544289ea0b9544f308b184cf7fbfac7d7`
+audited unchanged.
+**Implementation effort:** high (owner ruling G1). The first issue named GPT-5.6 Sol —
+Extra High (xHigh) as its implementation model.
+**Required review:** a Codex xHigh review of the design brief; a focused review of each of
+the three stages (G4); an independent exact-hash xHigh review of the frozen governance hash.
+**Owner module:** a new
+`btc_predictor/research/prospective_integration_evidence_sufficiency_v2.py` (G2). The V1
+module stays unchanged.
+**Artifacts:** a new
+`prospective_evidence/prospective_integration_evidence_sufficiency_governance_v2/` (G2).
+**Required classification (first issue):** `SUFFICIENCY_GOVERNANCE_REQUIRES_CERTIFIED_CORPUS_CHANGE`
 
-### Parent-completeness audit and stopping-rule result
+### The reissue against R1: design brief (2027-01-02)
+
+`PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2` freezes, before collection, the
+evidence-quantity rules and the blind stopping point for the eight Stage-B metrics, against the
+certified R1 corpus. The frozen dependency order (POSTP1-001V2) sets its requirements: it binds the
+R1 parent, replays at owner level, binds its executable semantics and enforces canonical
+candidate/control identity, with the accepted 381 / 93 / 0.99 rules unchanged.
+
+**Owner rulings G1-G5 (2027-01-02),** each the recommended option:
+
+| Ruling | Question | Decision |
+| --- | --- | --- |
+| G1 | who implements | Claude implements; Codex xHigh reviews, report-only. The block's model field becomes its implementation effort. |
+| G2 | naming | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`, with a new module and folder. The ticket stays POSTP1-003R3, as the frozen dependency order names it. |
+| G3 | blindness | The monitor runs R1's certified replay in an isolated launched process that returns only a hash-bound blind projection. Numerators and disagreement-revealing reasons never leave that process, and nothing outcome-bearing persists before the cutoff. |
+| G4 | staging | This brief and its design review; then three stages, each with a focused review; then the freeze and the exact-hash review. |
+| G5 | the replay path | R1's public `build_metric_evidence` refuses real data until V1's lifecycle state is `SUFFICIENT_FOR_EVALUATION`, a constant of the certified V1 module. So the sealed process calls R1's certified per-slot owners directly and computes no aggregate. The governance holds only the slot loop, and a witness proves its per-slot records byte-equal to `build_metric_evidence(synthetic=True)` on the synthetic chronologies. R1 is not reopened. |
+
+**Carried over unchanged:**
+- **Six V1 children, byte-identical.** They bind no parent:
+  - the common-rate evidence strength: epsilon 0.01, reference 0.99, confidence 0.95, so 381
+    all-success units for the exact-1.0 gate;
+  - the p95 tail repeatability: 93;
+  - the statistical derivations: the Wilson minima 381/73/189/381/381/381;
+  - the coverage policy: exact 0.99 authoritative replay coverage, every scheduled slot
+    accounted for, none unaccounted;
+  - the temporal policy: no calendar minimum;
+  - the stopping rule.
+
+  V2 builds each with the V1 module's own builder, and refuses unless its bytes equal the frozen
+  V1 child's.
+- **Three V1 children, re-derived against R1:** the evidence-unit policy, the metric minima and the
+  semantic diff from the Stage-B gates. Each binds the V1 parent. V2's differ from V1's only in
+  that binding, and a child states it field by field. R1's metric layer reads V1's own metric
+  evidence and universe contracts, so those bindings do not move.
+- **The evidence unit stays R2's.** The daily metrics count the canonical UTC slot, and the risk
+  metric the paired sizing opportunity. The three stop metrics count the root control-position
+  lifecycle episode: stop revisions inside one open position are one unit, and an exit and
+  re-entry open a new one.
+
+**New, against R1:**
+1. **Blind replay by R1's certified owners** (R2's first finding; the first issue's audit).
+   - The sealed process takes a persisted R1 evidence graph, in the shape of R1's tier-2
+     records: each track's chronology, entries, pre-slot states and sizing inputs. It verifies
+     R1's corpus hash and replays each slot through R1's per-slot owners (G5).
+   - For each slot and metric it derives the state, the universe path, a coarse reason
+     category, the coverage class and the evidence unit. The unit is the daily slot, the sizing
+     opportunity, or the root episode found by R1's chronology traversal.
+   - It returns only the blind projection, a closed hash-bound schema. `numerator_hit`, the
+     evidence beside and any reason that reveals cross-track disagreement never cross the
+     boundary.
+   - The projection is a derivation, never an authority: the cutoff and the terminal result
+     replay again before binding it.
+   - R1 closes the first issue's audit gaps. Each slot's manifest is content-addressed with its
+     owners' histories, so warmup comes from the replay. Each chronology entry binds its
+     predecessor, transition and state, so root openings and active-stop membership come by
+     traversal (V2_4). Quality is derived, never asserted (F3).
+2. **Executable semantics bound** (R2's second finding). The definition binds, by file hash, its
+   own module, the V1 module whose builders it reuses, its launcher and the R1 corpus hash, which
+   binds R1's code and its 117 owner files. The replay and the cutoff validation run only in a
+   launched `python -I -S -B` process whose loaded modules are checked against those hashes, as
+   R1's launcher does (Q55, Q56).
+3. **Canonical candidate/control identity** (R2's third finding). The evaluation contract names
+   each role by R1's canonical `ReferenceIdentity` record and its digest; an identity is never
+   compared as text. Empty, unknown-field, same-identity, cross-corpus and cross-governance
+   contracts refuse, as R2's did.
+4. **Epoch, cutoff and terminal result:** R2's state machine, against R1.
+   - One initial epoch, authorized before its first qualifying observation.
+   - The earliest cutoff, recomputed from the blind projection and frozen with its
+     content-addressed manifest.
+   - PASS and FAIL are terminal, and each replays the frozen manifest first.
+   - Later evidence never moves the cutoff.
+
+**The three stages (G4):**
+- **Stage 1:** the carried-over and re-derived children, the semantic diff, the definition's
+  skeleton and the executable binding.
+- **Stage 2:** the sealed replay process, the projection schema, the category mapping, the
+  evidence units, coverage and accounting over a persisted R1 graph, and G5's witness.
+- **Stage 3:** the evaluation contract, the epoch, the cutoff, the terminal result and their
+  validation; the acceptance demonstration; the freeze.
+
+**Open points for the design review:**
+- **The demonstration's scale.** R1's frozen tier-2 graph spans 62 days (1,465 hourly slots per
+  track) and reaches no minimum; replaying it shows the monitor counting and refusing to freeze
+  early. Showing a cutoff reached needs at least 381 evaluable daily slots and 381 stop root
+  episodes. Proposed: a larger synthetic chronology, built once by R1's certified builders and
+  persisted in the governance folder as R1's histories are. Its build time is measured in stage
+  2 before its size is fixed.
+- **The terminal evaluation.** A real Stage-B aggregate needs V1's lifecycle state advanced, which
+  V1 reserves for a later reviewed revision. This governance defines the terminal result's
+  identity and its state machine. The revision that advances the lifecycle, and the evaluation it
+  runs, are outside this ticket.
+- **The seal.** The sealed process runs R1's owners, which compute numerators; G3 keeps them
+  inside. The projection's closed schema, and a test that no outcome field or disagreement reason
+  crosses the boundary, make that checkable.
+
+**Unchanged boundaries:**
+- The certified R1 corpus and its namespace are not edited.
+- The V1 governance module and folder, and the three failed hashes (`3f51c4d9...f4ae2c7`,
+  `0ca7a2a8...e86c8242`, `0c0c0f96...5863c64e`), stay immutable, non-authoritative lineage.
+- No observation is collected, and POSTP1-004 and collection stay NOT AUTHORIZED.
+- No real Stage-B numerator is inspected.
+- BTC-019 stays terminal with its sealed sample unopened, and Epic T is unchanged.
+
+### The first issue (against V1): parent-completeness audit and stopping-rule result
 
 The mandatory pre-adapter audit established that genuine transitive replay
 cannot be implemented from the immutable certified parent without inventing a
@@ -14969,7 +15087,7 @@ field. That holds for digests held as values, and the record now says so.
 | POSTP1-003 | `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V1` | COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R1 | corrected/refrozen sufficiency governance `0ca7a2a8...e86c8242` | COMPLETE / FAILED REPEAT INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-003R2 | bounded authority/epoch correction `0c0c0f96...5863c64e` | COMPLETE / FAILED FINAL INDEPENDENT EXACT-HASH xHIGH REVIEW |
-| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | BLOCKED / CERTIFIED-PARENT DEPENDENCY MET (R1 `6ca0c63c...be249fc`, POSTP1-002V2R1 PASS 2027-01-01); ITS REISSUE AGAINST THE R1 PARENT IS THE OWNER'S CALL |
+| POSTP1-003R3 | certified-parent replay and executable-semantic binding audit | IN_PROGRESS — reissued 2027-01-02 against the certified R1 corpus `6ca0c63c...be249fc` as `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`; owner rulings G1-G5; design brief proposed; design review next |
 | POSTP1-001V2 | `DEFINE_AND_FREEZE_PROSPECTIVE_INTEGRATION_CORPUS_V2_REPLAY_CLOSURE` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |
 | POSTP1-002V2 | independent exact-hash xHigh review of `488251df...0ec0b6d` | COMPLETE / FAIL — V2 INVALID / MISSING EXISTING OWNER AUTHORITY |
 | POSTP1-001V2A | `DEFINE_AND_FREEZE_ETF_PUBLICATION_CALENDAR_AUTHORITY_V1` | IMPLEMENTATION COMPLETE / FAILED INDEPENDENT EXACT-HASH xHIGH REVIEW |

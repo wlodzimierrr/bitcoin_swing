@@ -1431,7 +1431,7 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 
 ## Snapshot
 
-- **Last updated:** 2027-01-01
+- **Last updated:** 2027-01-02
 - **Current phase:** Phase-1 deterministic implementation is COMPLETE. Every
   Phase-1 implementation ticket except BTC-019 is DONE, and BTC-019 itself is
   terminal at `BTC019_TERMINALLY_BLOCKED_BY_MISSING_INTEGRATION_EVIDENCE`: its
@@ -1864,9 +1864,16 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
   (2026-09-04), PASS WITH NON-BLOCKING FINDINGS after two P2 review fixes.
   EPIC S2 was audited earlier the same day; EPIC S, EPIC Q, EPIC P, EPIC O,
   EPIC E and EPIC E2 were audited on 2026-09-03
-- **Current IN_PROGRESS ticket:** none. EPIC X's next step is the owner's
-  call on reissuing the sufficiency governance (POSTP1-003R3) against the
-  certified R1 corpus `6ca0c63c...be249fc`.
+- **Current IN_PROGRESS ticket:** EPIC X **POSTP1-003R3**, the sufficiency
+  governance reissued on 2027-01-02 against the certified R1 corpus
+  `6ca0c63c...be249fc`, as
+  `PROSPECTIVE_INTEGRATION_EVIDENCE_SUFFICIENCY_GOVERNANCE_V2`. Owner rulings
+  G1-G5 (2027-01-02, each the recommended option): Claude implements and
+  Codex xHigh reviews; a new V2 module and folder; outcomes sealed in an
+  isolated replay process; a design brief, then three stages; the sealed
+  process drives R1's certified per-slot owners, since R1's public metric
+  replay refuses real data before sufficiency. The design brief is
+  proposed. **Next:** its Codex xHigh design review.
 - **Last completed EPIC X ticket:** **POSTP1-001V2R1**, closed **DONE** on
   2027-01-01 with its exact-hash xHigh review POSTP1-002V2R1 **COMPLETE /
   PASS**, certifying the R1 corpus at `6ca0c63c...be249fc`. The owner chose
@@ -3782,14 +3789,14 @@ BTC-019 sealed sample = STILL NOT COLLECTED / NOT OPENED
 - **Current BLOCKED tickets:** POSTP1-003R3 and POSTP1-004 are
   **BLOCKED**. Their certified-corpus dependency is met: the R1 corpus
   `6ca0c63c...be249fc` passed its exact-hash review on 2027-01-01.
-  Reissuing POSTP1-003R3 against it is the owner's call, and POSTP1-004
-  waits for that reissued sufficiency governance and its review. POSTP1-001V2A-I2 is **SUPERSEDED —
+  POSTP1-003R3 is now IN_PROGRESS against it (reissued 2027-01-02), and
+  POSTP1-004 waits for that governance and its review. POSTP1-001V2A-I2 is **SUPERSEDED —
   NOT REQUIRED**. Collection is **NOT AUTHORIZED** and observations remain
   **0**. No real Stage-B evaluation ran
-- **Next dependency-satisfied EPIC X ticket:** none without an owner
-  decision. POSTP1-001V2R1 is DONE (2027-01-01) and its R1 corpus is
-  certified at `6ca0c63c...be249fc`; the next step is the owner's call on
-  reissuing the sufficiency governance (POSTP1-003R3) against it.
+- **Next dependency-satisfied EPIC X ticket:** **POSTP1-003R3**, IN_PROGRESS
+  since 2027-01-02: the sufficiency governance reissued against the R1
+  corpus, certified at `6ca0c63c...be249fc` (POSTP1-001V2R1 DONE
+  2027-01-01).
   POSTP1-004 and collection stay blocked behind that. V1 stays EPIC Y's
   closure table. No collector is certified, and no PAD5-R1 or PAD6 is
   authorized
